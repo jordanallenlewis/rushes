@@ -576,7 +576,7 @@ route('GET', '/api/profiles', (req, res) => {
     gameplay: 'Edits gameplay around the action (on the roadmap).',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
-  const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
+  const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'picture.fit': /screen|gameplay/.test(name) ? 'pad' : 'crop', 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
   send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
 function freeName(name, self) {

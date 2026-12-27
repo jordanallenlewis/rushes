@@ -160,6 +160,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = Fa
 
 def cmd_run(args: argparse.Namespace) -> int:
     from . import signoff  # noqa: PLC0415
+    from .canvas import crop_warning  # noqa: PLC0415
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
@@ -205,6 +206,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .util import log  # noqa: PLC0415
 
     warns = [*profile_warnings(prof), *style_warnings(prof)]
+    if crop := crop_warning(ctx):
+        warns.append(crop)
+        ctx._shared["crop_notice"] = crop
     for w in warns:
         log(f"profile warning: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
@@ -359,6 +363,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
+    from .canvas import crop_warning  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -374,6 +379,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
+    if crop := crop_warning(ctx):
+        log(f"profile warning: {crop}")
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
     except KeyboardInterrupt:
@@ -385,7 +392,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
         raise
     data = {"outdir": str(ctx.outdir), "draft": rec["video"]["file"], **rec}
     v = rec["video"]
-    _out(args, data, f"DRAFT: {v['file']} ({v['width']}x{v['height']}, {rec['seconds']['total']} s; review only, never out/)")
+    text = f"DRAFT: {v['file']} ({v['width']}x{v['height']}, {rec['seconds']['total']} s; review only, never out/)"
+    _out(args, data, text, warnings=[crop] if crop else [])
     return 0
 
 

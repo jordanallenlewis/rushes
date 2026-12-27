@@ -1,7 +1,7 @@
 // One start page: what the person chose, saved as it is chosen, and what the page works out by itself until then.
 import { app } from './app.svelte';
 import { ApiError } from './api';
-import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
+import { cutAway, lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
 import type { ProfileRow, TakeFile } from './types';
 
 type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
@@ -38,6 +38,8 @@ export class StartSession {
   private readonly styleShape = $derived(shapeOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
+  /** The share of the picture (in %) that is lost because an upright recording becomes a wide video. */
+  readonly cutAway = $derived(cutAway(this.files, this.shapeNow, this.styles?.find((p) => p.name === this.styleNow)?.facts));
   private readonly request = $derived(lengthRequest(this.about));
   readonly lengthSaid = $derived(this.length !== null ? null : this.request.seconds);
   readonly unclearLength = $derived(this.length === null && this.request.unclear);

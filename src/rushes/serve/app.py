@@ -1883,7 +1883,10 @@ def build_app(cfg: Config) -> Starlette:
                 changed = path.stat().st_mtime_ns
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
                     values = _load_profile(name).values
-                    kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | {"length": start_mod.own_length(values)})
+                    kept = drawn_kept[str(path)] = (
+                        changed,
+                        _facts(values, (*DRAWN, "picture.fit")) | {"length": start_mod.own_length(values)},
+                    )
                 out[name] = dict(kept[1])
         return out
 
