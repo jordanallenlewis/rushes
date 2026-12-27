@@ -863,7 +863,9 @@ def ingest(ctx: Ctx) -> None:
             detail="Check that the main recording plays and shows a picture.",
         )
     probes = {"main": pr} | ({"cam": open_recording(cam)} if cam else {})
-    picks, originals, notes = {"main": main, "cam": cam}, {}, []
+    picks = {"main": main} | ({"cam": cam} if cam else {})
+    originals: dict[str, str] = {}
+    notes: list[str] = []
     for role in [] if spans else list(probes):  # joined clips are plain already
         src = picks[role]
         picks[role], probes[role], why = plain_copy(ctx, src, probes[role], role)
@@ -874,7 +876,7 @@ def ingest(ctx: Ctx) -> None:
             if "cut off" in why:
                 ctx.events.notice("warning", f"{src.name} is not complete: only its first part could be read.", fix=COPY_AGAIN)
     name, own = main.name, main
-    main, cam, pr = picks["main"], picks["cam"], probes["main"]
+    main, cam, pr = picks["main"], picks.get("cam"), probes["main"]
     vs, aud = video_stream(pr) or {}, audio_streams(pr)
     seconds = real_duration(pr, main)[0]
     if seconds < MIN_TAKE_S:
@@ -884,7 +886,7 @@ def ingest(ctx: Ctx) -> None:
             fix=f"use a recording of at least {MIN_TAKE_S:g} s",
             detail="The recording is too short to edit.",
         )
-    info = {
+    info: dict = {
         "main": str(main),
         "cam": str(cam) if cam else None,
         "audio_file": str(ext_audio) if ext_audio else None,

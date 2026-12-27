@@ -112,8 +112,8 @@ def _spread(rows: list, most: int) -> list:
     return [rows[round(k * (len(rows) - 1) / (most - 1))] for k in range(most)]
 
 
-def places(pieces: list[dict]) -> list[tuple[float, float, float]]:
-    """``(second of the edit, second of the take, how long)`` for the places to look at, each inside one part of the edit
+def places(pieces: list[dict]) -> list[tuple[float, float, float, bool]]:
+    """``(second of the edit, second of the take, how long, whether a picture is held there)`` for the places to look at, each inside one part of the edit
     and away from its ends, where fades and split joins are."""
     rows = []
     for p, h in zip(pieces, heard_pieces(pieces)):
