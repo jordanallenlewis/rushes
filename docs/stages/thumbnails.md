@@ -166,13 +166,13 @@ history, and only the thumbnails are made again. In `edits.json`:
 - **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
   has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
   does not exist, another frame for a made scene that shows no picture of the recording. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
-  why. Rushes checks both the time you chose and the time of the picture the recording returns, including the last
-  picture when the sound runs longer. The same check applies to previews and suggested frames. Rushes skips a
-  picture that stays unchanged across the start or end of a private stretch.
+  why. Rushes checks both the time you chose and the picture the recording returns. It skips pictures on screen
+  when a private stretch starts or ends, even between frames or while the last picture stays up as the sound
+  continues. The same check applies to previews and suggested frames.
 - **New words reuse frame measurements.** Rushes keeps the frame scores and checks, including the scores of
   B-roll, frames you chose yourself and the parts of a recorded screen, in
-  `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person
-  gives never change which frames are good.
+  `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. If Rushes could
+  not read a screen, it keeps the whole screen and tries to read it again the next time it makes a new set.
 - A thumbnail that was changed has `own` (`text`, `frame`).
 - `rushes run --only thumbnails --force` makes a new set, with new words from the model.
 

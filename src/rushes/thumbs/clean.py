@@ -39,6 +39,7 @@ Invariants:
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
 - A straight cut across the crown matters even above the face box. Test: tests/test_thumbs_clean.py::test_a_straight_cut_above_the_face_loses_the_crown
 - A few stray hairs cannot hide a straight cut. Test: tests/test_thumbs_clean.py::test_stray_hairs_do_not_hide_a_straight_cut
+- A straight cut on both sides of a tuft is still visible after placement. Test: tests/test_thumbs_clean.py::test_a_tuft_cannot_hide_a_missing_crown
 """
 
 from __future__ import annotations
@@ -630,13 +631,18 @@ def head_fault(alpha: np.ndarray, face: list[float] | tuple[float, ...]) -> str 
     main = parts[round(chin - 60), round(middle)]
     if main == 0 or solid.sum() > 1.1 * (parts == main).sum():
         return HEAD_MISSING
-    # an outline that stays in one column, where the picture itself does not end (wide hair may reach past its edge)
-    ends = [max(0.0, -x0 * scale), min(float(head.shape[1]), (alpha.shape[1] - x0) * scale) - 1]
     part = parts == main
     top = part[:, round(middle - 0.3 * wide) : round(middle + 0.3 * wide)].argmax(axis=0)
-    heights = np.bincount(top, minlength=3)[1:]  # row zero may be the edge of the sample
-    if top.size and (heights[:-1] + heights[1:]).max() >= 0.8 * top.size:
-        return HEAD_STRAIGHT
+    heights = np.bincount(top, minlength=3)
+    heights[0] = 0  # row zero may be the edge of the sample
+    aligned = heights[:-1] + heights[1:]
+    for row in np.flatnonzero(aligned > 0.5 * top.size):
+        # A tuft stands clear of the line. A rounded crown rises through the row just above it.
+        tuft = np.count_nonzero((top > 0) & (top < row - 1))
+        if aligned[row] >= 0.8 * (top.size - tuft):
+            return HEAD_STRAIGHT
+    # an outline that stays in one column, where the picture itself does not end (wide hair may reach past its edge)
+    ends = [max(0.0, -x0 * scale), min(float(head.shape[1]), (alpha.shape[1] - x0) * scale) - 1]
     side = [np.where(part.any(axis=1), part.argmax(axis=1), -1)]
     side.append(np.where(part.any(axis=1), part.shape[1] - 1 - part[:, ::-1].argmax(axis=1), -1))
     run = round(STRAIGHT * 120)

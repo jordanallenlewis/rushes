@@ -4,7 +4,9 @@ Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - A saved headline needs no other usable words. Test: tests/test_thumbs_change.py::test_saved_words_work_without_a_usable_title
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
-- No offered picture may show a private frame or its identical neighbour. Test: tests/test_thumbs_clean.py::test_no_private_picture_is_offered_even_at_an_earlier_time
+- No offered picture may be on screen when privacy starts, even between frames. Test: tests/test_thumbs_clean.py::test_no_private_picture_is_offered_even_at_an_earlier_time
+- A picture that returns just inside a private stretch is also private. Test: tests/test_thumbs_clean.py::test_a_picture_that_reappears_just_inside_a_private_stretch
+- A private last picture leaves earlier, different pictures available. Test: tests/test_thumbs_change.py::test_a_private_last_picture_leaves_earlier_pictures_available
 - A chosen moment and the picture it decodes must both be clear. Test: tests/test_thumbs_change.py::test_a_seek_cannot_show_a_private_picture
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
@@ -19,6 +21,7 @@ Invariants:
 - A change to one thumbnail makes only that one again and measures no frame. Test: tests/test_thumbs_change.py::test_new_words_on_the_second_leave_the_others_and_measure_nothing
 - A frame chosen outside the list keeps its measurements too. Test: tests/test_thumbs_change.py::test_new_words_on_an_unlisted_frame_reuse_its_measurements
 - Changing words reuses the measured parts of a chosen screen. Test: tests/test_thumbs_change.py::test_new_words_on_a_chosen_screen_reuse_its_measurements
+- A screen that could not be read is checked again on the next search. Test: tests/test_thumbs_change.py::test_a_new_text_reader_checks_previously_unread_screens
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
@@ -423,10 +426,14 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
 LAST_PICTURE_S = 1.0  # a recording's last picture may stand this long before its end
 
 
-def _picture(src: Path, seek: float, until: float | None = None) -> tuple[float, str] | None:
-    """Time and content of the first picture at the seek, or the last through ``until``, on the recording's clock."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seek:.6f}", "-copyts", "-start_at_zero", "-i", src]
-    cmd += ["-frames:v", "1"] if until is None else ["-to", f"{until + 0.000001:.6f}"]
+def _picture(src: Path, seek: float, *, standing: bool = False) -> tuple[float, str] | None:
+    """Time and content of the picture a seek returns, or the one already on screen at a privacy boundary."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-copyts", "-start_at_zero"]
+    if standing:
+        # A frame can last seconds. Trim on the same clock as the hashes, including a frame that starts exactly here.
+        cmd += [*media.seek_args(src, seek), "-i", src, "-vf", f"settb=AVTB,trim=end_pts={round(seek * 1_000_000) + 1}"]
+    else:
+        cmd += ["-ss", f"{seek:.6f}", "-i", src, "-frames:v", "1"]
     cmd += ["-an", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000", "-f", "framehash", "-"]
     for line in reversed(out(cmd).splitlines()):
         if line.startswith("0,"):
@@ -473,17 +480,18 @@ def _resolve(
             return at, PRIVATE_MOMENT
         before = max((b for a, b in private if b < picture), default=None)
         after = min((a for a, b in private if a > picture), default=None)
-        edges = []
-        if before is not None and before + offset >= 0:
-            edges.append((max(0.0, before + offset - LAST_PICTURE_S), before + offset))
-        if after is not None:
-            edges.append((after + offset, None))
-        for start, end in edges:
-            edge = read(src, start, end)
+        for boundary in (before, after):
+            if boundary is None or boundary + offset < 0:
+                continue
+            edge = read(src, boundary + offset, standing=True)
             if edge is None:
                 return at, UNCERTAIN_MOMENT
-            if edge[1] == content and protected(round(edge[0] - offset, 6)):
+            if edge[1] == content:
                 return at, PRIVATE_MOMENT
+            if boundary == after and edge[0] < boundary + offset:
+                first = read(src, boundary + offset)
+                if first and first[1] == content and protected(round(first[0] - offset, 6)):
+                    return at, PRIVATE_MOMENT
         return seek, None
     except (OSError, ValueError, RushesError, subprocess.SubprocessError):
         return at, UNCERTAIN_MOMENT
@@ -1068,7 +1076,7 @@ FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too
 FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
 
 
-SCREEN_UNREAD = "the whole screen is shown: no text reader is installed to check a closer part for private words (ocr extra)"
+SCREEN_UNREAD = "Rushes shows the whole screen because the text reader could not check it for private words."
 SCREEN_PRIVATE = "the screen shows text that looks private: check it before you publish"
 
 
@@ -1285,15 +1293,15 @@ def _band_thumbnails(
             if row.get("screen") and subject > 0.5:  # more a person than a screen: judged and framed as a picture of them
                 item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
         if row.get("screen"):
-
-            def read_screen() -> list[dict] | None:
-                lines = ocr_lines(image)
-                if lines is None:
-                    return None
-                return screen_part(rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces)
-
             key = digest(picture_key(item, image), canvas, places, faces, words_share)
-            parts = measured.ask("screen", key, read_screen)
+            parts = measured.known("screen", key)
+            if parts is None:
+                lines = ocr_lines(image)
+                if lines is not None:
+                    parts = screen_part(
+                        rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces
+                    )
+                    measured.keep("screen", key, parts)
             if parts is None:
                 item["note"] = SCREEN_UNREAD
             elif not parts:
@@ -2085,7 +2093,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
-VERSION = 23
+VERSION = 24
 
 
 @stage(

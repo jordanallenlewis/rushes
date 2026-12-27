@@ -497,6 +497,22 @@ def test_stray_hairs_do_not_hide_a_straight_cut():
             assert stage.head_fault(alpha, box) == HEAD_STRAIGHT, (x, rows)
 
 
+@pytest.mark.parametrize("finished", [False, True])
+@pytest.mark.parametrize("cut, width, rows", [(150, 28, 5), (130, 30, 8)])
+def test_a_tuft_cannot_hide_a_missing_crown(finished, cut, width, rows):
+    from rushes.thumbs.clean import HEAD_STRAIGHT
+    from rushes.thumbs.staged import Person, compose_scene
+
+    alpha, box = _head()
+    alpha[:cut] = 0
+    alpha[cut - rows : cut, 640 - width // 2 : 640 + width // 2] = 1
+    if finished:
+        cutout = Person(np.asarray(person().resize((1280, 720))), alpha, tuple(box))
+        card = compose_scene(boat(), cutout, "", "left", (1280, 720))
+        alpha, box = card.masks["subject"], card.metrics["face_box"]
+    assert stage.head_fault(alpha, box) == HEAD_STRAIGHT
+
+
 def _parts(ctx, film: Path, pieces: list[tuple[float, float]], runtime: float) -> None:  # noqa: ANN001
     """The edit is these parts of the made film."""
     (ctx.take / "take.mp4").write_bytes(film.read_bytes())
@@ -672,7 +688,8 @@ def test_a_sharper_picture_without_a_face_outside_the_edit_is_only_offered(tmp_p
 
 
 @ffmpeg_only
-def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_path):
+@pytest.mark.parametrize("start", [5.5, 5.6])
+def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_path, start):
     import cv2
 
     sharp = np.asarray(boat().resize((320, 180)))
@@ -682,7 +699,7 @@ def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_
         ctx_factory, tmp_path, face=False, runtime=10, **{"thumbnails.style": "poster", "thumbnails.max_candidates": 8}
     )
     _parts(ctx, film, [(0, 5)], 10)
-    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[5.5, 10, "scan"]]}
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[start, 10, "scan"]]}
     ctx.w("scan.json").write_text(json.dumps(scan))
     stage.thumbnails(ctx)
     doc = _doc(ctx)
@@ -695,6 +712,32 @@ def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_
     for at in (6, 8):
         assert "private" in stage.moment_fault(ctx, at)
     assert stage.moment_fault(ctx, 5) is None
+
+
+@ffmpeg_only
+def test_a_picture_that_reappears_just_inside_a_private_stretch(ctx_factory, tmp_path):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, runtime=4)
+    dark = np.zeros((180, 320, 3), np.uint8)
+    light = np.full_like(dark, 210)
+    _film(ctx.take / "take.mp4", [light, dark, dark, dark, light, dark, dark, dark], 2)
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[2.2, 3.1, "scan"]]}
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    assert stage.moment_fault(ctx, 1.5) == stage.PRIVATE_MOMENT
+    assert stage.moment_fault(ctx, 2) == stage.PRIVATE_MOMENT
+
+
+@ffmpeg_only
+def test_privacy_between_two_pictures_of_a_variable_rate_recording(ctx_factory, tmp_path):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, runtime=4)
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=4"]
+    # The picture at 2 seconds stays on screen until 3.8 seconds.
+    video = ["-vf", "select='not(between(n,21,37))'", "-fps_mode", "vfr", "-bf", "0"]
+    subprocess.run([*command, *video, ctx.take / "take.mp4"], check=True)
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[3.55, 3.61, "scan"]]}
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    assert stage.moment_fault(ctx, 1.99) == stage.PRIVATE_MOMENT
+    assert stage.moment_fault(ctx, 1) is None
+    assert stage.moment_fault(ctx, 3.8) is None
 
 
 @ffmpeg_only

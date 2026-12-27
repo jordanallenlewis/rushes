@@ -107,8 +107,7 @@ def test_new_words_on_an_unlisted_frame_reuse_its_measurements(ctx_factory, tmp_
     assert after["text"] == "SNOW FELL" and after["frame_scores"] == before["frame_scores"]
 
 
-@ffmpeg_only
-def test_new_words_on_a_chosen_screen_reuse_its_measurements(ctx_factory, tmp_path, monkeypatch):
+def _screens(ctx_factory, tmp_path, monkeypatch):  # noqa: ANN001, ANN202
     from PIL import ImageOps
 
     from .thumb_scenes import desktop, film
@@ -124,6 +123,30 @@ def test_new_words_on_a_chosen_screen_reuse_its_measurements(ctx_factory, tmp_pa
     )
     film(ctx.take / "take.mp4", [image, ImageOps.invert(image)], seconds=2)
     monkeypatch.setattr(stage, "_screen_pieces", lambda _ctx, edl, _ingest: edl["pieces"])
+    return ctx, lines
+
+
+@ffmpeg_only
+def test_a_new_text_reader_checks_previously_unread_screens(ctx_factory, tmp_path, monkeypatch):
+    from rushes.pipeline import load_stages, run_stage
+
+    ctx, lines = _screens(ctx_factory, tmp_path, monkeypatch)
+    thumbnails = load_stages()["thumbnails"]
+    monkeypatch.setattr(stage, "ocr_lines", lambda _image: None)
+    assert run_stage(ctx, thumbnails)
+    assert all(stage.SCREEN_UNREAD in card["notices"] for card in _doc(ctx)["items"])
+    read = []
+    monkeypatch.setattr(stage, "ocr_lines", lambda image: read.append(image.getpixel((0, 0))) or lines)
+    assert run_stage(ctx, thumbnails, force=True)
+    assert len(set(read)) == 2
+    for card in _doc(ctx)["items"]:
+        assert stage.SCREEN_UNREAD not in card["notices"]
+        assert card["compositor"]["crop"][2] < 1920
+
+
+@ffmpeg_only
+def test_new_words_on_a_chosen_screen_reuse_its_measurements(ctx_factory, tmp_path, monkeypatch):
+    ctx, lines = _screens(ctx_factory, tmp_path, monkeypatch)
     read = []
     monkeypatch.setattr(stage, "ocr_lines", lambda image: read.append(image.getpixel((0, 0))) or lines)
     stage.thumbnails(ctx)
@@ -257,6 +280,22 @@ def test_a_seek_cannot_show_a_private_picture(ctx_factory, tmp_path):
             stage.thumbnails(ctx)
             assert _pictures(ctx) == before
             assert any("private" in why for why in _doc(ctx)["items"][0]["needs_a_look_reasons"])
+
+
+@ffmpeg_only
+def test_a_private_last_picture_leaves_earlier_pictures_available(ctx_factory, tmp_path):
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=False, runtime=4, **{"thumbnails.style": "poster", "thumbnails.max_candidates": 8}
+    )
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[3.99, 4, "scan"]]}
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    stage.thumbnails(ctx)
+    assert _doc(ctx)["frames"]
+    assert stage.moment_fault(ctx, 1) is None
+    assert stage.moment_fault(ctx, 3.9) == stage.PRIVATE_MOMENT
+    _edit(ctx, {"candidates": [{"candidate": 1, "frame": 1}]})
+    stage.thumbnails(ctx)
+    assert _doc(ctx)["items"][0]["take_t"] == 1
 
 
 def test_a_wrong_entry_is_refused(ctx_factory):
