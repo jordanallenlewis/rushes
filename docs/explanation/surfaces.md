@@ -12,10 +12,11 @@ started in one can be opened in another.
 | **[Desktop app](../desktop.md)** | In the 0.4 test versions | Editing on your own computer every day, without a terminal |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
-The command line, the studio and the agent skill are the open-source project, free and available now. The desktop app
-is part of it too; its installers are in the 0.4 test versions, without a paid certificate, so Windows and macOS ask once
-at first start ([what you see](../desktop.md#the-first-time-you-open-it)). Rushes Cloud is a hosted service run on rented
-GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for the project
+**Rushes OSS** is the free, open source version, on your own computer. The command line, the studio and the agent skill
+are part of it and available now. The desktop app is part of it too; its installers are in the 0.4 test versions, without
+a paid certificate, so Windows and macOS ask once at first start
+([what you see](../desktop.md#the-first-time-you-open-it)). **Rushes Cloud** is a hosted service run on rented
+GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for Rushes OSS
 ([brand rules](../assets/brand/README.md)).
 
 ## The browser studio is not a website
@@ -50,9 +51,9 @@ same version ([how](../desktop.md#always-in-sync)).
 
 ## Rushes Cloud, hosted (opening soon)
 
-- **For:** no install and no GPU, from any device, and a way to try Rushes before installing it.
+- **For:** no install and no GPU, from any device, and a way to try Rushes before installing Rushes OSS.
 - **Against:** your footage has to be uploaded, rented GPUs cost money, and it cannot use the models or tools on your
-  computer. None of the local surfaces depend on it.
+  computer. Rushes OSS works without it.
 
 ## Which one should I use?
 
