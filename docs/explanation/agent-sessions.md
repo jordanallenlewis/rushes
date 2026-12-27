@@ -314,5 +314,5 @@ README presents it as a supported way to use a consumer plan.
 
 - `rushes agent` runs one-shot sessions only (`claude -p`, `codex exec`). For a conversation, add the server to your
   agent program.
-- A background run ends with the connection, and cannot be paused on Windows.
+- A background run ends with the connection, also when it is paused, and cannot be paused on Windows.
 - A wish in plain words works for the finished cut (`rushes_say`). On the storyboard an agent sends exact changes.

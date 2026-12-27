@@ -4,7 +4,8 @@ Tool children (`rushes ...`) and the agent program each start in a new session, 
 it started (ffmpeg, Node, the agent's MCP server). ``stop_all`` stops every live child; ``rushes mcp`` calls it when it
 exits or is terminated. A ``rushes mcp`` that is SIGKILLed cannot do that: on Linux each tool child arms
 PR_SET_PDEATHSIG (``rushes.agent.child``) and takes its whole group down when the server dies. On macOS such children
-run until their command finishes or its timeout would have passed; they are not stopped.
+run until their command finishes or its timeout would have passed; they are not stopped. A paused child cannot act on any
+signal but SIGKILL, so on both a helper process ends it when the server is gone (``rushes.paused``).
 
 Windows has no process group to signal: each child gets a Job Object (``rushes.procs``). Stopping it ends every process
 in the job at once, without a grace, and the job ends with the program that holds it, however that program ends.
@@ -18,12 +19,14 @@ import subprocess
 import threading
 from typing import Any
 
+from .. import paused
 from .. import procs as jobs
 
 GRACE_S = 10.0  # the agent adapter's grace: SIGTERM to the agent's group, SIGKILL after this
 SERVER_GRACE_S = 4.0  # `rushes mcp` stopping its tool children; shorter, so it finishes inside the adapter's grace
 
 _LIVE: set[subprocess.Popen] = set()
+_WATCHED: dict[subprocess.Popen, paused.Watch] = {}  # the children that are paused
 _LOCK = threading.Lock()
 
 
@@ -45,6 +48,14 @@ def forget(p: subprocess.Popen) -> None:
     with _LOCK:
         _LIVE.discard(p)
         jobs.close_job(p)
+    _unwatch(p)
+
+
+def _unwatch(p: subprocess.Popen) -> None:
+    with _LOCK:
+        watch = _WATCHED.pop(p, None)
+    if watch is not None:
+        watch.over()
 
 
 def stop_group(p: subprocess.Popen, grace: float = GRACE_S, *, whole: bool = False) -> None:
@@ -82,10 +93,18 @@ def _signal(p: subprocess.Popen, sig: int) -> None:
 
 
 def hold(p: subprocess.Popen, on: bool) -> bool:
-    """Pause the child's whole group, or let it go on. False: this system has no signal for it (Windows)."""
+    """Pause the child's whole group, or let it go on. False: this system has no signal for it (Windows). OSError: it was
+    not paused, because nothing would end it should this process be killed."""
     if not hasattr(signal, "SIGSTOP"):  # pragma: no cover - Windows
         return False
-    _signal(p, signal.SIGSTOP if on else signal.SIGCONT)
+    if on:
+        with _LOCK:
+            if p in _LIVE and p not in _WATCHED:  # else it is over, or paused already
+                _WATCHED[p] = paused.Watch(p.pid)
+        _signal(p, signal.SIGSTOP)
+    else:
+        _signal(p, signal.SIGCONT)
+        _unwatch(p)
     return True
 
 

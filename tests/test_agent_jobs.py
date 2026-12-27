@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 
 import pytest
 
+from rushes import paused
 from rushes.agent import procs, tools
 from rushes.agent.jobs import Jobs, _steps
 from rushes.contract import RushesError, envelope
+
+from .test_paused import RUN as RUN_IN_FOLDER
+from .test_paused import free, there, until
 
 RUN = {"take": "take", "background": True}
 
@@ -113,3 +120,54 @@ def test_progress_holds_only_steps_and_numbers(tmp_path):
     got = _steps(path)
     assert got == {"steps_done": 1, "steps": 3, "now": [{"step": "transcribe", "part_done": 0.25, "seconds_left": 12.34}]}
     assert _steps(tmp_path / "gone") == {}
+
+
+# a server that pauses its run and is told what to do then, line by line
+SERVER = r"""
+import os, signal, sys
+from rushes.agent import procs
+p = procs.popen([sys.executable, sys.argv[1], sys.argv[2]])
+print(p.pid, flush=True)
+for line in sys.stdin:
+    {"pause": lambda: procs.hold(p, True), "resume": lambda: procs.hold(p, False), "stop": lambda: procs.stop_group(p),
+     "kill": lambda: os.kill(os.getpid(), signal.SIGKILL)}[line.strip()]()
+    print(len(procs._WATCHED), flush=True)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot pause a process")
+@pytest.mark.parametrize("then", ["kill", "stop", "resume"])
+def test_a_paused_job_never_outlives_its_server(tmp_path, then):
+    """Killed while a job is paused: the job ends and its project is free. No helper stays after a stop or a resume."""
+    folder = tmp_path / "run"
+    arm = "import os\nfrom rushes.agent.child import arm\narm(os.getppid())\n"  # as a real tool child
+    (tmp_path / "run.py").write_text(arm + RUN_IN_FOLDER)
+    server = tmp_path / "server.py"
+    server.write_text(SERVER)
+    argv = [sys.executable, str(server), str(tmp_path / "run.py"), str(folder)]
+    s = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def tell(what):
+        s.stdin.write(what + "\n")
+        s.stdin.flush()
+        return s.stdout.readline().strip()
+
+    pid = int(s.stdout.readline())
+    try:
+        until(lambda: (folder / "kid").exists())
+        kid = int((folder / "kid").read_text())
+        assert tell("pause") == "1" and tell("pause") == "1"  # twice is still one helper
+        until(lambda: paused.stopped(pid))
+        assert not free(folder)
+        left = tell(then)
+        if then == "resume":
+            assert left == "0" and there(pid) and not paused.stopped(pid)
+            return
+        assert left == ("" if then == "kill" else "0")
+        until(lambda: not there(pid) and not there(kid))
+        assert free(folder)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
+        s.kill()
+        s.wait()

@@ -1,5 +1,7 @@
 """Ends a paused run when the studio that paused it is gone, so that it does not hold its project for ever.
 
+The server of an agent's tools (``rushes mcp``) pauses its runs in the same way: here it is "the studio" too.
+
 A paused run is stopped (SIGSTOP): it uses nothing, keeps its folder's lock and cannot act by itself. While the studio is
 open it offers Resume and Cancel. When the studio is killed or crashes, nobody can: the next one does not know the run.
 So for as long as a run is paused, a small helper process, this file, waits on a pipe whose other end only the studio

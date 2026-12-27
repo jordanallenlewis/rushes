@@ -168,9 +168,13 @@ class Jobs:
                     threading.Thread(target=procs.stop_group, args=(job.proc,), daemon=True).start()
             elif job.proc is None:
                 raise RushesError("usage", f"{job_id} is just starting", fix="try again in a second")
-            elif not procs.hold(job.proc, do == "pause"):  # pragma: no cover - Windows
-                raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept")
             else:
+                try:
+                    done = procs.hold(job.proc, do == "pause")
+                except OSError as e:
+                    raise RushesError("internal", f"{job_id} was not paused: {e}", fix="try again") from e
+                if not done:  # pragma: no cover - Windows
+                    raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept")
                 job.state = "paused" if do == "pause" else "running"
         if do == "stop":
             until = time.monotonic() + STOP_S
