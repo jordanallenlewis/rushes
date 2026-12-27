@@ -1885,7 +1885,8 @@ def build_app(cfg: Config) -> Starlette:
                     values = _load_profile(name).values
                     kept = drawn_kept[str(path)] = (
                         changed,
-                        _facts(values, (*DRAWN, "picture.fit")) | {"length": start_mod.own_length(values)},
+                        _facts(values, DRAWN)
+                        | {"length": start_mod.own_length(values), "picture.fit": str(values.get("picture.fit") or "pad")},
                     )
                 out[name] = dict(kept[1])
         return out

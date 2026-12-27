@@ -47,15 +47,24 @@ def film(path: Path, kind: str, seconds: float = 2, *more: str) -> Path:
 
 def shown(path: Path | str, more: str = "null") -> np.ndarray:
     """The six bars as an ordinary player shows them (RGB 0..255)."""
-    cmd = ["ffmpeg", "-v", "error", "-ss", "0.5", "-i", str(path), "-frames:v", "1", "-vf", f"{more},scale={W}:{H},format=rgb24"]
+    seek = [] if str(path).endswith(".jpg") else ["-ss", "0.5"]
+    cmd = ["ffmpeg", "-v", "error", *seek, "-i", str(path), "-frames:v", "1", "-vf", f"{more},scale={W}:{H},format=rgb24"]
     raw = subprocess.run([*cmd, "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(float)
     return np.array([a[60:150, k * W // 6 + 20 : (k + 1) * W // 6 - 20].mean((0, 1)) for k in range(6)])
 
 
+# worked out once and written down, so that a fault in the table is seen. The shares of red, green and blue light are those of
+# another converter for PQ; for HLG that one bends every colour by itself, where BT.2100 bends the brightness.
+HDR = {
+    "hlg": [[109] * 3, [230] * 3, [0] * 3, [150, 118, 103], [139, 80, 86], [62, 121, 84]],
+    "pq": [[108] * 3, [230] * 3, [0] * 3, [209, 120, 90], [176, 51, 69], [2, 131, 77]],
+}
+
+
 def wanted(kind: str) -> np.ndarray:
-    if kind in ("hlg", "pq"):
-        return sdr.convert(bars(kind), kind) * 255
+    if kind in HDR:
+        return np.array(HDR[kind], float)
     if kind == "ten":
         return bars(kind) * 255
     light = np.where(bars(kind) < 0.081, bars(kind) / 4.5, ((bars(kind) + 0.099) / 1.099) ** (1 / 0.45)) @ np.array(sdr.TO_709).T
@@ -197,6 +206,69 @@ def test_an_intro_in_hdr_has_ordinary_colours_in_the_video(tmp_path):
     assert ordinary(part) == PLAIN and np.abs(shown(part) - wanted("pq")).max() < 5
 
 
+def test_a_second_camera_in_hdr_with_late_sound_is_converted_and_placed(take, capsys):
+    """The camera started its sound 0.5 s after its picture; both files heard the same words."""
+    speech = Path(__file__).resolve().parents[1] / "examples" / "sample-take" / "take.mp4"
+    quiet = film(take.parent / "cam.mp4", "hlg", 8)
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    screen = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8", "-t", "8", "-i", str(speech), "-pix_fmt", "yuv420p"]
+    subprocess.run([*cmd, *screen, "-map", "0:v", "-map", "1:a", str(take / "screen.mp4")], check=True)
+    late = ["-i", str(quiet), "-itsoffset", "0.5", "-ss", "0.5", "-t", "7.5", "-i", str(speech), "-map", "0:v", "-map", "1:a"]
+    subprocess.run([*cmd, *late, "-c:v", "copy", "-c:a", "aac", str(take / "cam.mp4")], check=True)
+    _env, ing = ingest(take, capsys, "--set", "ingest.cam=cam*")
+    assert ing["main"] == str(take / "screen.mp4") and ing["originals"] == {"cam": "cam.mp4"}
+    assert ordinary(ing["cam"]) == PLAIN and np.abs(shown(ing["cam"]) - wanted("hlg")).max() < 5
+    assert ing["offsets"]["cam"] == pytest.approx(0, abs=0.04)
+
+
+def test_the_storyboards_still_of_a_fast_hdr_recording_is_converted(tmp_path):
+    """A light copy leaves out every second picture of 50 a second: the still then comes from the recording itself."""
+    from rushes.serve import storyboard as board
+    from rushes.storyboard import read
+
+    take = tmp_path / "take"
+    take.mkdir()
+    src = film(take / "phone.mp4", "hlg", 2, "-r", "50")
+    row = read.look_at_file(src, take, take / "_rushes" / "hashes.json", take / "_rushes" / read.LOOK_DIR)
+    assert row["fps"] == 50
+    (tmp_path / "still.jpg").write_bytes(board.still(take, Path(row["dir"]).name, 0.5))
+    assert np.abs(shown(tmp_path / "still.jpg") - wanted("hlg")).max() < 7
+
+
+def test_an_intro_inside_a_short_is_converted(tmp_path):
+    from types import SimpleNamespace
+
+    from rushes.render.compose import run_chain
+    from rushes.stages import shorts
+
+    intro = film(tmp_path / "intro.mp4", "hlg")
+    ctx = SimpleNamespace(p=lambda _k: str(intro))
+    edl = {"intro": {"place": "after_hook", "at_frame": 10, "frames": 50}, "out_fps": 25}
+    at, src = shorts._intro_run(ctx, edl, 0, 100)
+    assert at == 10
+    graph = run_chain("0:v", src.start, src.frames, 25, "v", sdr.ORDINARY, plain=src.plain)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(intro), "-filter_complex", graph, "-map", "[v]", *sdr.ORDINARY.args()]
+    subprocess.run([*cmd, "-c:v", "ffv1", str(tmp_path / "sting.mkv")], check=True)
+    assert ordinary(tmp_path / "sting.mkv") == PLAIN
+    assert np.abs(shown(tmp_path / "sting.mkv") - wanted("hlg")).max() < 5
+
+
+def test_other_looks_at_a_file_have_ordinary_colours_too(tmp_path, monkeypatch):
+    """The page of looks, a picture wall and the search for a shot."""
+    from rushes import footage_log, looks, montage
+
+    src = film(tmp_path / "phone.mp4", "hlg", 3)
+    want = wanted("hlg")
+    assert np.abs(shown(looks._frame(src, 0.5, tmp_path / "a")) - want).max() < 7
+    assert np.abs(shown(looks._sheet(src, 1, tmp_path / "b")[0]) - want).max() < 7
+    tile = np.asarray(montage._frame_of(str(src), 0.5, W, H).convert("RGB")).astype(float)
+    assert np.abs(tile[100, [k * W // 6 + 30 for k in range(6)]] - want).max() < 7
+    seen: list[np.ndarray] = []
+    monkeypatch.setattr(footage_log, "_shot_scorer", lambda _d: lambda batch: (seen.extend(batch), [0.5] * len(batch))[1])
+    footage_log.find_shot(tmp_path, "bars")
+    assert np.abs(seen[0][100, [k * 224 // 6 + 18 for k in range(6)]].astype(float) - want).max() < 9
+
+
 def test_the_camera_behind_a_plain_copy_is_still_known(tmp_path):
     from rushes.footage import owed
     from rushes.made_facts import camera_file
@@ -257,6 +329,8 @@ def test_an_hdr_film_is_finished_with_its_thumbnails_in_ordinary_colours(take, c
     assert ordinary(out / "out" / "master.mp4") == PLAIN
     qa = json.loads((out / "out" / "qa.json").read_text())
     assert qa["gates"]["recording_sync"] is True
+    truth, sheet = shown(out / "out" / "master.mp4").mean(0), shown(out / "out" / "contact.jpg").mean(0)
+    assert np.abs(sheet - truth).max() < 40  # the sheet has black between its pictures
     from PIL import Image
 
     thumb = np.asarray(Image.open(out / "out" / "thumbnail_1.jpg").convert("RGB")).astype(float).mean((0, 1))

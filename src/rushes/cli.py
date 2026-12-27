@@ -4187,7 +4187,7 @@ def main(argv: list[str] | None = None) -> int:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
-    if err.fix and err.envelope_kind == "stage_failed":  # a full disk: what to do now
+    if err.fix and (err.envelope_kind == "stage_failed" or "read-only disk" in err.message):  # a disk: what to do now
         print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 

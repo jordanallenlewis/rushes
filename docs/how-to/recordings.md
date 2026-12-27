@@ -49,7 +49,7 @@ ingest: joined 2 clips (line2.mp4, line10.mp4)
 
 Clips from different devices are fitted to the first one: its size, its frame rate, its sound. Black fills what is left
 over. The joined file is then large, because it is stored without loss. HDR and
-standard clips can be mixed: all of them get ordinary colours. Clips with different numbers of sound tracks are refused. Joining does not work together with a separate camera or microphone
+standard clips can be mixed: all of them get ordinary colours, and the joined file is then stored nearly without loss. Clips with different numbers of sound tracks are refused. Joining does not work together with a separate camera or microphone
 file.
 
 ## Add a camera beside the screen

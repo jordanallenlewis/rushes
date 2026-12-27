@@ -232,7 +232,8 @@ def test_forty_clips_with_short_sound_do_not_drift(take, capsys):
     for k, sound in enumerate((0.988, 1.015)):
         beep = f"aevalsrc='0.8*sin(2*PI*1500*t)*between(t,0.1,0.13)':s=48000:d={sound}"
         clip = take.parent / f"{k}.mp4"
-        ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=1", "-f", "lavfi", "-i", beep, *CODECS, clip)
+        flash = "color=c=black:s=160x90:r=30:d=1,drawbox=c=white:t=fill:enable='between(t,0.095,0.14)'"
+        ff("-f", "lavfi", "-i", flash, "-f", "lavfi", "-i", beep, *CODECS, clip)
     for name, most in (("line", 20), ("last", 20)):
         for i in range(most):
             (take / f"line{i + (0 if name == 'line' else 20)}.mp4").write_bytes(
@@ -245,6 +246,22 @@ def test_forty_clips_with_short_sound_do_not_drift(take, capsys):
     for c in ing["clips"]:
         a = round(c["t0"] * rate)
         assert np.argmax(np.abs(x[a : a + rate // 2]) > 0.2) / rate == pytest.approx(0.1, abs=0.004), c["file"]
+    got = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        ing["main"],
+        "-vf",
+        "fps=30:start_time=0,scale=32:18,format=gray",
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    seen = np.frombuffer(subprocess.run(got, capture_output=True, check=True).stdout, np.uint8).reshape(-1, 18 * 32).mean(1)
+    flash = np.flatnonzero(seen > 200) / 30
+    first = flash[np.concatenate([[True], np.diff(flash) > 0.2])]
+    assert len(first) == 40 and np.abs(first - [c["t0"] + 0.1 for c in ing["clips"]]).max() < 0.045  # no drift there either
 
 
 def test_a_second_run_works_when_there_is_space_again(take, capsys, monkeypatch):
@@ -295,3 +312,26 @@ def test_a_program_that_gives_up_is_one_plain_sentence(take, capsys, monkeypatch
     env, _ = ingest(take, capsys)
     assert env["error"]["message"] == "ffmpeg could not finish: Invalid data found"
     assert "plays to its end" in env["error"]["fix"]
+
+
+def test_a_project_of_an_older_version_is_still_read(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    old = {"schema": "rushes.ingest/2", "main": "/x/take.mp4", "cam": None, "audio_file": None, "duration": 9.5, "offsets": {},
+           "width": 1920, "height": 1080, "fps": 30.0, "codec": "h264", "rotation": 0, "audio_streams": 1, "warnings": []}  # fmt: skip
+    (tmp_path / "ingest.json").write_text(json.dumps(old))
+    got = read_artifact(tmp_path / "ingest.json", "ingest")
+    assert places(got) == {"take.mp4": 0.0} and "originals" not in got
+
+
+def test_a_read_only_disk_says_in_the_terminal_what_to_do(take, capsys, monkeypatch):
+    from rushes import cli
+
+    def locked(*_a, **_k):
+        raise OSError(errno.EROFS, "Read-only file system", "/card/_rushes")
+
+    monkeypatch.setattr(cli, "_whose_project", locked)
+    ff(*PICTURE, *SOUND, *CODECS, take / "take.mp4")
+    assert main(["run", str(take), "--out", str(take.parent / "out")]) != 0
+    said = capsys.readouterr().err
+    assert "read-only disk" in said and "fix: copy the recordings" in said and "Traceback" not in said
