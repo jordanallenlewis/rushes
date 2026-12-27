@@ -161,8 +161,9 @@ def test_a_big_stage_runs_alone_and_waits_say_why():
         on_state=lambda n, s, pl, w: said.append((n, s, tuple(w))),
         poll_s=0.01,
     ).run()
-    assert rec.peak_mem == 10.0
-    assert ("b", "waiting", ("memory",)) in said
+    assert rec.peak_mem == 10.0  # never 11: the big stage did not share the machine
+    # Placements are looked up side by side, so either stage may come first; the other one waits and says why.
+    assert [n for n, s, w in said if s == "waiting" and w == ("memory",)] in (["a"], ["b"])
 
 
 def test_waiting_names_the_missing_inputs():
