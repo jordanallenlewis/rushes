@@ -5,7 +5,7 @@
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
   import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, goesOnAsking, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
   import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
@@ -243,7 +243,7 @@
   }
   async function deliver(turn: Pending, confirmed = false) {
     sending = turn;
-    const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
+    const run = goesOnAsking(runRequestFor(profile, autonomy.level, app.caps.signoff), s?.run.waitsFor, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
@@ -262,7 +262,8 @@
           // use the last whole run as an upper estimate, before any write.
           const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
-          const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
+          const known = parsed?.effect?.seconds; // the server knows which pieces it touches, and where the run asks next
+          const duration = parsed?.refused ? 0 : typeof known === 'number' ? known : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
             const pack = parsed?.understood ? await app.client.reviewPack(take, profile).catch(() => null) : null;
             understood = understoodLine(parsed, pack);

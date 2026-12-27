@@ -109,6 +109,8 @@ export interface NeedsYou {
   group: SignoffGroupName | null;
   /** The one thing to do: sign the group off, approve the storyboard, or build (changes come first, or all is signed). */
   next: 'sign' | 'board' | 'build';
+  /** The question is answered already, elsewhere: nothing is left but to go on. */
+  resumes?: true;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -151,7 +153,7 @@ const GROUP_COVERS: Record<SignoffGroupName, string> = {
   package: 'the graphics, captions and chapter names',
 };
 
-function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
+function signoffNeed(signoff: SignoffStatus | null, asked?: SignoffGroupName): NeedsYou | null {
   if (!signoff) return null;
   const order: SignoffGroupName[] = ['cut', 'look', 'package'];
   const groups = [...signoff.groups].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
@@ -163,6 +165,11 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
     return { title: 'Your changes come first', covers: `Rushes makes them, then you sign off the ${changed.group}.`, group: null, next: 'build', steps: [] };
   }
   if (!target) return null;
+  // what comes after a signed cut was not made yet: the run goes on to the next question
+  if (target.group !== 'cut' && !target.can_sign && target.missing?.length) {
+    const title = asked === target.group ? `The ${asked} is not ready to sign off` : `The ${asked ?? 'cut'} is signed off`;
+    return { title, covers: `Rushes goes on, then you sign off the ${target.group}.`, group: null, next: 'build', resumes: true, steps: [] };
+  }
   let seen = false;
   const steps = groups.map((group) => {
     let state: 'signed' | 'current' | 'next' | 'stale';
@@ -314,7 +321,7 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
   if (r.waitsFor?.waits_for === 'signoff') {
     const group = r.waitsFor.group;
     if (!signoff && group) return { title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, next: 'sign', steps: [] };
-    return signoffNeed(signoff) ?? { title: 'Everything is signed off', covers: 'The finished video can be made now.', group: null, next: 'build', steps: [] };
+    return signoffNeed(signoff, group ?? undefined) ?? { title: 'Everything is signed off', covers: 'The finished video can be made now.', group: null, next: 'build', steps: [] };
   }
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(e =>

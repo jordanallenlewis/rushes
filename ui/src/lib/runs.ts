@@ -56,7 +56,7 @@ export function interrupted(status: Status | null | undefined): Interrupted | nu
   return { stage: hit[0], at: Number.isNaN(at) ? null : at, done: stages.filter(([, s]) => s.status === 'done').length };
 }
 
-const STATUS_TEXT: Record<string, string> = { done: 'Finished', failed: 'Stopped', partial: 'Part done', none: 'Not run' };
+const STATUS_TEXT: Record<string, string> = { done: 'Finished', failed: 'Stopped', partial: 'Part done', waiting: 'Waiting for you', none: 'Not run' };
 export const runStatusText = (row: RunRow): string => (row.running ? 'Running' : (STATUS_TEXT[row.status] ?? row.status));
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */

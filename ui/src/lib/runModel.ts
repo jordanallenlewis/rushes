@@ -144,7 +144,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.secs = ev.secs ?? null;
     next.current = null;
     if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
-    if (ev.waits_for) next.waitsFor = { waits_for: ev.waits_for, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' };
+    next.waitsFor = ev.waits_for ? { waits_for: ev.waits_for, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' } : null;
     next.log = log(s, ev, ev.waits_for ? 'the run waits for you' : ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }

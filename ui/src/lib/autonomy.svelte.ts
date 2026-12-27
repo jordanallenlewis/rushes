@@ -80,6 +80,11 @@ export function runRequestFor(profile: string, level: Autonomy = autonomy.level,
   return request;
 }
 
+/** A run that stopped for a sign-off goes on asking, whatever level this page has: only hands-off stops the questions (#1062). */
+export function goesOnAsking(request: RunRequest, waitsFor: { waits_for: string } | null | undefined, canSignoff = true): RunRequest {
+  return waitsFor?.waits_for === 'signoff' && canSignoff && !request.no_signoff ? { ...request, signoff: true } : request;
+}
+
 /** What `rushes publish` names (#1117), as the body of a run. Unlike a run that starts a video it says nothing of the
  * storyboard: the video is there, and a run that is told to ask would stop before it has updated anything. A storyboard
  * that somebody did want to see first holds this run as well (`rushes.storyboard.approve`). */

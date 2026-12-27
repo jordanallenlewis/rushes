@@ -349,7 +349,8 @@ export interface Source {
   offset?: number | null;
 }
 
-export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+/** `waiting`: it stopped for its person, for a sign-off or the storyboard; nothing failed. */
+export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'waiting' | 'cancelled';
 
 export interface Run {
   run_id: string;
@@ -857,6 +858,8 @@ export interface DirectionAnswer {
   refused?: boolean;
   /** In plain words: what it will do, or why it was NOT applied. */
   message: string;
+  /** What it would make again, and the seconds measured in this project (null: not known). */
+  effect?: { stages: string[]; pieces: string[]; seconds: number | null; say: string } | null;
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
