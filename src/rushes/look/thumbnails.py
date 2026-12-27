@@ -242,9 +242,9 @@ def _drawn(rgb: np.ndarray, r: L.Row, enlarged: float) -> bool:
 def _alone(rgb: np.ndarray, r: L.Row) -> L.Row | None:
     """The row without shapes of the picture that joined it: of another height or colour, or outside the box it stands in."""
     left = [c for c, ok in zip(r.letters, L._good(r)) if ok]
-    # no letter stands over or under another one of its line: the smaller shape is a gap beside it
+    # a lower shape that stands under a letter is a gap beside it; slanted letters, which reach over each other, are equally tall
     both = lambda a, b: min(a.x + a.w, b.x + b.w) - max(a.x, b.x)  # noqa: E731
-    left = [c for c in left if not any(o.h * o.w > c.h * c.w and both(o, c) > 0.4 * c.w for o in left)]
+    left = [c for c in left if not any(c.h < 0.95 * o.h and o.h * o.w > c.h * c.w and both(o, c) > 0.4 * c.w for o in left)]
     if len(left) < L.LEAST:
         return None
     groups = [g for g in clusters([c.rgb for c in left]) if len(g) >= 2]

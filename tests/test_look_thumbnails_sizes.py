@@ -221,6 +221,20 @@ def test_gaps_beside_a_letter_are_no_small_letters(others, width):
     assert _read(jpeg(others["headline"][2], width))["case"] == "upper"
 
 
+@pytest.mark.parametrize("text", ["AVATAR WAVY", "LAVA WAVE", "TRAVEL TIPS"])
+@pytest.mark.parametrize("slant", [0.0, 0.2, 0.25])
+def test_slanted_letters_that_reach_over_each_other_are_letters(text, slant):
+    mask = Image.new("L", thumb_sets.SIZE, 0)
+    ImageDraw.Draw(mask).text((80, 300), text, font=ImageFont.truetype(str(BUNDLED["instrument-serif"]), 150), fill=255)
+    mask = mask.transform(mask.size, Image.Transform.AFFINE, (1, slant, -slant * 400, 0, 1, 0), Image.Resampling.BICUBIC)
+    on = np.asarray(mask, np.float32)[..., None] / 255
+    pic = thumb_sets.scene(1, (30, 40, 58), (52, 60, 74)) * (1 - on) + 255 * on
+    got = T.read_picture(pic.astype(np.uint8), nobody)
+    assert got["words"] and got["face"] == "serif"
+    if slant < 0.25:  # further over, neighbours run into each other and are counted as one shape
+        assert (got["words"], got["case"]) == (2, "upper")
+
+
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_a_damaged_note_about_the_camera_does_not_matter():
     exif = Image.Exif()
