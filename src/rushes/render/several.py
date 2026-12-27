@@ -14,6 +14,7 @@ Invariants:
 - No window starts into memory that is not there. Test: tests/test_render_several.py::test_no_piece_starts_into_memory_that_is_not_there
 - Extra decoder threads fit beside all the planned windows. Test: tests/test_render_several.py::test_extra_decoder_threads_do_not_cost_a_window
 - Count each part once with one decoder thread first, splitting oversized parts at cuts. Test: tests/test_render_several.py::test_long_parts_share_the_memory_and_keep_needed_splits
+- A light part can start while a heavier one waits for memory. Test: tests/test_render_several.py::test_a_waiting_large_piece_does_not_block_a_smaller_one
 - Both sides of a dissolve count towards memory. Test: tests/test_render_several.py::test_a_dissolve_opens_both_recordings_on_each_side_of_a_split
 - Finished windows are reported in the order of the edit. Test: tests/test_render_several.py::test_progress_and_the_live_picture_go_forward
 - A failed window stops the others and its own error is the one reported. Test: tests/test_render_several.py::test_a_failed_piece_stops_the_others
@@ -36,7 +37,7 @@ from typing import TYPE_CHECKING
 from .. import procs
 from ..hardware import EncoderChoice, free_memory_bytes, gpu_memory_mib, rss_mb, total_ram_gb
 from ..util import log
-from .compose import WindowSources, compose_window, opaque_card, read_span
+from .compose import WindowSources, compose_window, prepare_card, read_span
 from .windows import Window, limit_runs
 
 if TYPE_CHECKING:
@@ -142,7 +143,7 @@ class Plan:
     threads: int | None = None
     read_mb: ReadMb = 0.0
     direct: bool = False  # plain windows go straight to the delivery encoder
-    card_box: tuple[int, int] | None = None
+    card_box: tuple[str, str] | None = None
 
 
 def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadMb, gap_s: float = 0.0) -> Plan:
@@ -160,23 +161,25 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadM
         target = max(least, ceil(frames / (jobs * PARTS_EACH)))
         edges = [at for at, _ in sources.base if at not in sources.dissolves]
         parts = []
-        for w in split_long(windows, sources.fps, target, least=least, edges=tuple(edges)):
+        for w in windows:
             if window_mb(w, sources, read_mb, 1) > available:
                 # Each side of a cut already opens its own decoder, even with widely spaced keyframes.
                 parts.extend(limit_runs([w], edges, sources.fps, 1))
             else:
                 parts.append(w)
+        parts = split_long(parts, sources.fps, target, least=least, edges=tuple(edges))
     if not parts:
         return Plan(windows)
 
-    def largest(n: int, threads: int) -> list[float]:
-        return nlargest(n, (window_mb(w, sources, read_mb, threads) for w in parts))
-
-    costs = largest(jobs, 1)
+    costs = sorted((window_mb(w, sources, read_mb, 1) for w in parts), reverse=True)
+    places = min(jobs, len(parts))
     # Keep places for when memory frees up, and use any extra places the actual parts fit into now.
-    jobs = max(1, min(len(costs), int(budget // costs[0])))
-    while jobs < len(costs) and sum(costs[: jobs + 1]) <= available:
+    jobs = max(1, min(places, int(budget // costs[0])))
+    while jobs < places and sum(costs[: jobs + 1]) <= available:
         jobs += 1
+    # Two heavy parts can take turns while lighter parts run beside them.
+    if jobs == 1 and places > 1 and sum(costs[-2:]) <= available:
+        jobs = 2
     cuda = any(args[:2] == ["-hwaccel", "cuda"] for args, _ in sources.hwdec.values())
     card = float("inf")
     if cuda and (memory := gpu_memory_mib("cuda")):
@@ -192,7 +195,7 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadM
         return Plan(windows, 1, None if free else 1, read_mb)
     # Spending spare threads on each decoder also spends memory. Keep the windows running side by side first.
     threads = max(1 if jobs == 1 else THREADS, share // jobs)
-    while threads > 1 and sum(largest(jobs, threads)) > available:
+    while threads > 1 and sum(nlargest(jobs, (window_mb(w, sources, read_mb, threads) for w in parts))) > available:
         threads -= 1
     return Plan(parts, jobs, threads, read_mb)
 
@@ -249,7 +252,7 @@ class _Room:
 
 
 class UnverifiedCard(Exception):
-    """At least one card needs the recording underneath it."""
+    """At least one card could not be prepared separately."""
 
 
 def compose_all(
@@ -294,7 +297,7 @@ def compose_all(
             w = windows[i]
             dst = parts[i][0]
             if todo.card_box:
-                if w.overlays and not opaque_card(w, sources, enc, dst, threads or 1):
+                if w.overlays and not prepare_card(w, sources, enc, dst, threads or 1):
                     unverified.set()
                 dst = dst.with_suffix(".preview.mkv")
             if preview[i] or todo.card_box:
@@ -325,6 +328,7 @@ def _side_by_side(
     run = procs.current()  # the run's own programs: an interrupted run stops ours with them
     room = _Room(ctx)
     waiting = deque(range(len(windows)))
+    needs = [window_mb(w, sources, todo.read_mb, todo.threads or 1) for w in windows]
     going: dict[Future, tuple[int, _Job]] = {}
     done: set[int] = set()
     again: set[int] = set()
@@ -347,10 +351,17 @@ def _side_by_side(
                     threads = places // min(todo.jobs, left)
                     if not going:
                         threads = room.threads_alone(lambda k, i=i: window_mb(windows[i], sources, todo.read_mb, k), threads)
-                    need = window_mb(windows[i], sources, todo.read_mb, threads)
-                    if going and (alone or not room.fits(need)):
+                    need = needs[i] if threads == todo.threads else window_mb(windows[i], sources, todo.read_mb, threads)
+                    if going and alone:
                         break
-                    waiting.popleft()
+                    if going and not room.fits(need):
+                        if threads != todo.threads:
+                            break
+                        i = min(waiting, key=needs.__getitem__)
+                        if needs[i] >= need or not room.fits(needs[i]):
+                            break
+                        need = needs[i]
+                    waiting.remove(i)
                     job = _Job(procs.Group(run), need, alone)
                     room.running.append(job)
                     going[pool.submit(contextvars.copy_context().run, work, i, job, threads)] = (i, job)

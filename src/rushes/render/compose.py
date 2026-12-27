@@ -866,28 +866,42 @@ def edge_fades(
     return out
 
 
-def card_box(windows: list[Window], sources: WindowSources) -> tuple[int, int] | None:
-    """Small cards in the same place can share one stream in the final encode."""
+def card_box(windows: list[Window], sources: WindowSources) -> tuple[str, str] | None:
+    """Cards of one size can share a stream. Place each at its own position in the final encode."""
     if sources.pix_fmt != "yuv420p":
         return None
-    boxes = set()
+    boxes = []
     for w in windows:
         if not w.overlays:
             continue
         o = sources.overlays[w.overlays[0]]
         if len(w.overlays) != 1 or o.get("plate") or o.get("fade") or not o.get("clip") or _is_still(o["clip"]):
             return None
-        boxes.add(_box(o, sources, 2, 2))
-    if len(boxes) != 1:
+        box = _box(o, sources, 2, 2)
+        x, y, width, height = box
+        if x + width > sources.width or y + height > sources.height:
+            return None
+        boxes.append((w, box))
+    if len({box[2:] for _, box in boxes}) != 1:
         return None
-    x, y, width, height = boxes.pop()
-    return (x, y) if width * height < sources.width * sources.height else None
+    _, _, width, height = boxes[0][1]
+    if width * height >= sources.width * sources.height:
+        return None
+
+    def position(axis: int) -> str:
+        if len({box[axis] for _, box in boxes}) == 1:
+            return str(boxes[0][1][axis])
+        # Some overlay versions count positions from one and enabled frames from zero.
+        return any_of([f"between(round(t*{sources.rate}),{w.f0},{w.f1 - 1})*{box[axis]}" for w, box in boxes])
+
+    return position(0), position(1)
 
 
-def opaque_card(w: Window, sources: WindowSources, enc: EncoderChoice, dst: Path, threads: int) -> bool:
-    """Only an opaque card on the chroma grid gives the same pixels when reduced to 4:2:0 before the blend."""
-    o = sources.overlays[w.overlays[0]]
-    _, _, width, height = _box(o, sources, 2, 2)
+def prepare_card(w: Window, sources: WindowSources, enc: EncoderChoice, dst: Path, threads: int) -> bool:
+    """An opaque card needs no recording. For a translucent one, blend only the rectangle it covers."""
+    oid = w.overlays[0]
+    o = sources.overlays[oid]
+    x, y, width, height = _box(o, sources, 2, 2)
     start = w.f0 - round(float(o["out0"]) * sources.fps)
     graph = (
         f"[0:v]{cfr_filter(sources.fps)},trim=start_pts={start}:end_pts={start + w.frames},setpts=PTS-STARTPTS,"
@@ -899,16 +913,27 @@ def opaque_card(w: Window, sources: WindowSources, enc: EncoderChoice, dst: Path
     cmd = ["ffmpeg", "-v", "error", "-y", "-copyts", "-start_at_zero", "-filter_complex_threads", str(threads)]
     cmd += [*each, *_input(o["clip"], start, sources.fps), "-filter_complex", graph, "-map", "[v]", "-an"]
     result = ff.ffmpeg([*cmd, *enc.cargs, *each, *sources.col.args(), "-fps_mode", "passthrough", str(dst)])
-    return (
-        not result.returncode
-        and not result.stderr.strip()
-        and result.stdout.splitlines().count("lavfi.signalstats.YMIN=255") == w.frames
-    )
+    if result.returncode or result.stderr.strip():
+        return False
+    alpha = re.findall(r"^lavfi\.signalstats\.YMIN=(\d+)$", result.stdout, re.MULTILINE)
+    if len(alpha) != w.frames or len(set(alpha)) != 1:
+        return False
+    if alpha[0] != "255":
+        # Crop after fitting so the scaling and the 2x2 chroma samples match the full picture.
+        patch = replace(
+            sources,
+            base_size=(sources.width, sources.height),
+            width=width,
+            height=height,
+            post=[f"crop={width}:{height}:{x}:{y}"],
+            overlays={oid: o | {"box": None}},
+        )
+        compose_window(w, patch, None, enc, dst, threads=threads)
+    return True
 
 
-def direct_picture(windows: list[Window], sources: WindowSources, box: tuple[int, int] | None = None) -> tuple[str, str]:
-    """Put the parts at their original output indices. Opaque cards cover only their own rectangle,
-    while full pictures replace frames skipped in the forward read."""
+def direct_picture(windows: list[Window], sources: WindowSources, box: tuple[str, str] | None = None) -> tuple[str, str]:
+    """At the original output indices, insert a card's rectangle or an entire picture."""
     plain = [w for w in windows if not w.overlays]
     cards = [w for w in windows if w.overlays]
     runs = [r for _, r in sources.base] if box else [r for w in plain for r in sources.runs("base", w.f0, w.f1)]
@@ -930,7 +955,7 @@ def direct_picture(windows: list[Window], sources: WindowSources, box: tuple[int
     if box:
         active = any_of([f"between(n,{w.f0},{w.f1 - 1})" for w in cards])
         graph += f"{times(windows)}[film];[0:v]{times(cards)}[cards];"
-        return last.path, graph + f"[film][cards]overlay={box[0]}:{box[1]}:eof_action=pass:enable='{active}',"
+        return last.path, graph + f"[film][cards]overlay='{box[0]}':'{box[1]}':eof_action=pass:enable='{active}',"
     return last.path, graph + f"{times(plain)}[plain];[0:v]{times(cards)}[cards];[plain][cards]interleave,"
 
 
@@ -947,6 +972,7 @@ def encode_delivery(
     fades: list[str] | None = None,
     mark: str | None = None,
     direct: tuple[str, str] | None = None,
+    filter_threads: int = 2,
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
@@ -966,8 +992,7 @@ def encode_delivery(
         script = src.with_suffix(".filter")
         script.write_text(graph + ",".join(vf) + "[v]", encoding="utf-8")
         if enc.accel == "cpu":
-            # The decoder and encoder already run their own thread pools alongside the scale and blend.
-            cmd += ["-filter_complex_threads", "2"]
+            cmd += ["-filter_complex_threads", str(filter_threads)]
         cmd += ["-i", path, filter_script_flag(), str(script), "-map", "[v]", "-map", "1:a"]
     else:
         cmd += ["-map", "0:v", "-map", "1:a", "-vf", ",".join(vf)]

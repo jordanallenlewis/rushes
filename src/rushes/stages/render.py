@@ -13,7 +13,7 @@ Invariants:
 - Record whether anything in the master was generated. Test: tests/test_generated_media.py::test_a_real_run_notes_it_in_the_finished_files
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 - Plain stretches between sparse cards can go straight to the encoder. Test: tests/test_render_several.py::test_sparse_cards_do_not_send_the_whole_film_through_temporary_files
-- A card can be made separately only if it covers every pixel of its box. Test: tests/test_render_several.py::test_downscaling_only_prepares_the_card_when_it_covers_its_box
+- Cards of one size keep their positions and the picture behind them. Test: tests/test_render_several.py::test_downscaling_keeps_card_positions_and_transparency
 """
 
 from __future__ import annotations
@@ -666,6 +666,8 @@ def window_path(
                     fades=fades,
                     mark=mark_chain,
                     direct=direct,
+                    # Resizing runs alongside the decoder and encoder, each with its own threads.
+                    filter_threads=max(1, min(4, ctx.compute_threads() // 2)),
                 )
                 used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
                 break

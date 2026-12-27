@@ -38,13 +38,16 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
 
 When a recording plays in order with occasional cards, Rushes can read the plain stretches directly during the
 final encode. It makes the parts with cards in parallel and puts them back at their exact frame numbers. When
-shrinking an 8-bit 4:2:0 recording, Rushes can prepare just the cards if they occupy the same rectangle and cover it
-completely in every frame. If it cannot confirm that, it blends each card with the recording as usual and says so. Keeping
-the temporary files, using a remote worker or applying effects such as dissolves keeps the full set of parts.
+shrinking an 8-bit 4:2:0 recording, Rushes can prepare just the rectangles covered by cards of the same size.
+Each card keeps its own position. An opaque card needs no background. For a translucent card, Rushes blends in the
+recording inside that rectangle. If the transparency check changes from frame to frame or fails, Rushes blends the
+full pictures as usual and says so. Rushes makes the full set of parts when you keep the temporary files, use a remote
+worker or apply effects such as dissolves.
 
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
-memory that is free when the next one is about to start. Rushes adds up the largest parts that could run together.
+memory that is free when the next one is about to start. If two large parts cannot fit together, Rushes can start
+a smaller part while the next large one waits.
 Each part counts both recordings it needs at a dissolve. If a part is too large to run alone, Rushes can divide
 it at existing cuts even when keyframes are far apart. It budgets one thread per decoder first and adds threads
 only when their extra pictures fit. One part always runs, even when memory is short.
