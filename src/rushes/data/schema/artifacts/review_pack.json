@@ -20,6 +20,19 @@
     "overlays",
     "warnings"
   ],
+  "$defs": {
+    "kept": {
+      "description": "Matching words that play, with their start in recording and edit seconds.",
+      "type": "object",
+      "required": ["text", "src0", "out0"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "src0": {"type": "number", "minimum": 0},
+        "out0": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    }
+  },
   "properties": {
     "findings": {
       "type": "array",
@@ -220,6 +233,7 @@
               "type": "integer"
             }
           },
+          "why_before": {"type": "string", "description": "Why the gap before this piece was cut."},
           "reason": {
             "type": "string",
             "description": "a piece without words: why it is in the edit, in plain words"
@@ -359,6 +373,8 @@
           "text": {
             "type": "string"
           },
+          "why": {"type": "string", "description": "Why this was cut, in plain words."},
+          "kept": {"$ref": "#/$defs/kept"},
           "reasons": {
             "type": "array",
             "minItems": 1,
@@ -446,7 +462,9 @@
               "keep"
             ]
           },
+          "kept": {"$ref": "#/$defs/kept"},
           "why": {
+            "description": "Cut explanation, null on older cuts, or the reason code for keeping these words.",
             "type": [
               "string",
               "null"

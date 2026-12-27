@@ -80,7 +80,7 @@
       {/each}
     </div>
     <p class="told" role="status">
-      {told ? about(told) : 'Click a word to take it out or put it back.'}{unwritten ? ' The captions leave it out already.' : ''}
+      {told ? about(told, pack) : 'Click a word to take it out or put it back.'}{unwritten ? ' The captions leave it out already.' : ''}
       {#if told && !told.waits && told.w.rest}<button class="btn sm" onclick={() => put([told], true, true)}>Cut it closer</button>{/if}
       {#if captionOnly}<button class="btn sm" onclick={() => { const to = captionOnly; if (to) s.edit((fb) => ({ fb, changes: to })); }}>Only out of the captions</button>{/if}
       {#if told && onhear}<button class="btn sm" onclick={() => onhear(told.t)}><Icon name="play" size={12} />Listen</button>{/if}

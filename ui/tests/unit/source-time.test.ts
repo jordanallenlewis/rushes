@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editToSource, sourceLayout, sourceToEdit, whyOut } from '../../src/lib/sourceTime';
+import { editToSource, sourceLayout, sourceToEdit } from '../../src/lib/sourceTime';
 import type { EdlPiece, RemovedEntry, TrimEntry } from '../../src/lib/types';
 
 const piece = (src0: number, src1: number, out0: number, rush = 'main'): EdlPiece => ({ src0, src1, out0, out1: out0 + (src1 - src0), f0: 0, f1: 0, rush });
@@ -22,10 +22,10 @@ describe('sourceLayout (#459)', () => {
       ['kept', 5, 7, null],
       ['gone', 7, 8, 'pause'],
       ['kept', 8, 9, null],
-      ['gone', 9, 10, 'aside'],
+      ['gone', 9, 10, 'editor'],
     ]);
-    expect(L.blocks[2].label).toBe('retake, 2.0 s: “Let me say that again”');
-    expect(L.blocks[4].label).toBe('pause, 1.0 s');
+    expect(L.blocks[2].label).toBe('Cut: you said it again later, 2.0 s: “Let me say that again”');
+    expect(L.blocks[4].label).toBe('Cut: shortens a pause, 1.0 s');
   });
   it('closes every gap at the join in edit time: a removed span has no length there', () => {
     const gone = L.blocks.filter((b) => b.kind === 'gone');
@@ -50,9 +50,10 @@ describe('sourceLayout (#459)', () => {
   });
 });
 
-it('says why a part is out as a sentence, for every reason a gap can have', () => {
-  expect(whyOut('pause')).toBe('A pause with nothing said, closed to keep the pace.');
-  expect(whyOut('retake')).toMatch(/^Left out because you said it again/);
-  expect(whyOut('scan')).toBe('Left out by the cut.');
-  expect(whyOut(null)).toBe('Left out by the cut.');
+it('shows the words that stayed at a restart, and never uses a new or old internal code as the label', () => {
+  const pieces = [piece(0, 1, 0), piece(2, 3, 1)];
+  const kept = { text: 'we can', src0: 2.1, out0: 1.1 };
+  const tr = { ...trim(1.1, 1.9, 'false_start'), text: 'we can', kept };
+  expect(sourceLayout(pieces, [], [tr], 3)!.blocks[1]).toMatchObject({ why: 'Cut: starts the sentence again', kept });
+  expect(sourceLayout(pieces, [removed(1, 2, ['new_code'])], [], 3)!.blocks[1].why).toBe('Cut: no reason was recorded');
 });

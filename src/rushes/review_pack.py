@@ -39,10 +39,12 @@ from pathlib import Path
 from typing import Callable
 
 from . import cut_spans, word_cuts
+from . import trims as trimlib
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
+from .cut_reasons import CUT, KEEP, cut_reason
 from .decision_id import HASH_LEN, ID_SCHEME, REV_LEN, _ord_key, assign_ids, canon, decision_key, digest, ms, rev_of  # noqa: F401
-from .timeline import _EPS, Piece, from_dicts, heard_pieces, master_offset_s, output_fps
+from .timeline import _EPS, Piece, from_dicts, heard_pieces, master_offset_s, output_fps, words_in_pieces
 from .util import jload
 
 KINDS = (
@@ -172,30 +174,6 @@ def _r(x: float) -> float:
     return round(float(x), 6)
 
 
-# Why a sentence is not in the edit: the pack's ``reasons`` codes in the words a person reads. The studio says the same
-# (ui/src/lib/decisionText.ts).
-WHY_REMOVED = {
-    "retake": "you said it again later",
-    "other_take": "another take was chosen",
-    "filler": "only filler words",
-    "editor": "said to the editor, not the viewer",
-    "aside_to_editor": "said to the editor, not the viewer",
-    "fragment": "an unfinished sentence",
-    "false_start": "a false start",
-    "tangent": "off the topic",
-    "scan": "the screen scan left it out",
-    "edits.json": "you cut it",
-    "length": "left out to keep the video short",
-    "not_chosen": "other moments were chosen",
-    "quiet": "too quiet to count as sound",
-    "storyboard": "the approved storyboard leaves it out",
-    "partly": "only a part of it is in the video",
-    "cut_off": "the recording cuts it off",
-    "damaged": "the picture is damaged here",
-    "no_voice": "no voice can be heard here",
-    "no_clean_cut": "it could not be cut without clipping a word",
-    "unknown": "no reason was written down",
-}
 PART_S = 0.25  # a piece that reaches this far into a sentence keeps a part of it; less is only the room around a cut
 FILLER_ONLY = {"uh", "um", "er", "and", "so"}  # a sentence of these alone goes with a cut neighbour (stages/cut.py)
 _DROPPED = re.compile(r"dropped sentence (\d+)\b(.*)", re.S)
@@ -263,6 +241,51 @@ def picture_reason(raw: dict, engine: str | None) -> str | None:
     if why := str(raw.get("reason") or ""):
         return why[0].upper() + why[1:]
     return "There is sound here" if engine in ("silence", "auto-editor") else None
+
+
+def _kept_words(row: dict, words: list[dict], pieces: list[Piece], gone: set[int]) -> dict:
+    """Link a restart to the shared opening that actually plays. A repeat can lose either copy."""
+    if not words or "w0" not in row or "w1" not in row:
+        return {}
+    start, end = row["w0"], row["w1"] + 1
+    if not 0 <= start < end <= len(words):
+        return {}
+    if row.get("moved") == "connector":
+        start += 1
+    tokens = trimlib.tokens
+    original = [t for w in words[start:end] for t in tokens(w["w"])]
+    if not original:
+        return {}
+    # An opener can go with the abandoned sentence ("and we are ... We're ...").
+    starts = [original]
+    if original[0] in trimlib.OPENERS:
+        starts.append(original[1:])
+    after = end
+    while after < len(words) and (after in gone or trimlib.is_filler(words[after]["w"])):
+        after += 1
+    at = [] if row.get("moved") == "second" else [after]
+    if row.get("moved") in ("second", "min_piece", "min_piece_short") and start >= end - start:
+        at.insert(0, start - (end - start))
+    body = [p for p in pieces if not p.copy and p.rush == row.get("rush", "main")]
+    for first in at:
+        matched: list[str] = []
+        stop = first
+        for k in range(first, min(len(words), first + len(original))):
+            w = words[k]
+            if k in gone or w.get("unheard") or start <= k < end:
+                break
+            matched.extend(tokens(w["w"]))
+            if not any(seq[: len(matched)] == matched for seq in starts):
+                # A broken word can restart as the whole word ("th- the").
+                if k == first and words[end - 1]["w"].endswith("-") and trimlib.norm(w["w"]).startswith(original[-1]):
+                    stop = k + 1
+                break
+            stop = k + 1
+        if stop > first:
+            played = words_in_pieces(words[first:stop], body)
+            if len(played) == stop - first:
+                return {"kept": {"text": " ".join(w[2] for w in played), "src0": _r(words[first]["t0"]), "out0": played[0][0]}}
+    return {}
 
 
 def pack(
@@ -377,6 +400,10 @@ def pack(
     # auto-editor engines keep a sentence only when it lies wholly inside a piece), with why it is out
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
+    # A later copy can itself be cut, or there may be a discarded aside between the two.
+    for t in [*(trims or []), *(hand or []), *(S[sid] for sid in out_sids if sid in S)]:
+        if t.get("action", "cut") == "cut" and "w0" in t and "w1" in t:
+            gone.update(range(t["w0"], t["w1"] + 1))
     removed = []
     noted = noted_reasons(edl.get("warnings") or [])
     for sid in out_sids:
@@ -403,6 +430,8 @@ def pack(
                 src1=_r(s["t1"]),
                 text=str(s.get("text", "")),
                 reasons=why,
+                why=cut_reason(*why),
+                **(_kept_words(s, words or [], pieces, gone) if "false_start" in why or "retake" in why else {}),
                 stale=False,
                 **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
             )
@@ -424,6 +453,7 @@ def pack(
                 src1=_r(t1),
                 text="",
                 reasons=[reason],
+                why=cut_reason(reason),
                 stale=False,
             )
         )
@@ -437,13 +467,19 @@ def pack(
         trim_entries.append(
             entry(
                 [str(t["rush"]), ms(float(t["t0"])), ms(float(t["t1"]))],
-                [t.get("action"), t.get("why"), ms(float(t["cut0"])) if cut else None, ms(float(t["cut1"])) if cut else None],
+                [
+                    t.get("action"),
+                    None if cut else t.get("why"),
+                    ms(float(t["cut0"])) if cut else None,
+                    ms(float(t["cut1"])) if cut else None,
+                ],
                 "take",
                 rush=str(t["rush"]),
                 reason=str(t["reason"]),
                 text=" ".join(str(w) for w in t.get("words") or []),
                 action=str(t.get("action")),
-                why=t.get("why"),
+                why=cut_reason(t["reason"]) if cut else t.get("why"),
+                **(_kept_words(t, words or [], pieces, gone) if cut and t["reason"] in ("false_start", "repeat") else {}),
                 src0=_r(t["t0"]),
                 src1=_r(t["t1"]),
                 cut0=_r(t["cut0"]) if cut else None,
@@ -454,6 +490,19 @@ def pack(
             )
         )
     trim_entries.sort(key=lambda e: (e["src0"], e["src1"]))
+
+    # A join may close several decisions, or just a pause. Keep the strongest reason with the
+    # following piece, without creating another votable decision or changing its revision.
+    fallback = {"silence": "quiet", "auto-editor": "quiet", "highlights": "not_chosen"}.get(edl.get("engine"), "pause")
+    for before, after in zip(cuts, cuts[1:]):
+        a, b = before["src1"], after["src0"]
+        if b - a < 0.02 or before["rush"] != after["rush"] or before.get("cold_open") or after.get("cold_open"):
+            continue
+        reasons = [code for r in removed if a <= (r["src0"] + r["src1"]) / 2 <= b for code in r["reasons"]]
+        reasons += [t["reason"] for t in trim_entries if t["action"] == "cut" and a <= (t["cut0"] + t["cut1"]) / 2 <= b]
+        if not reasons and any(a <= (h["t0"] + h["t1"]) / 2 <= b for h in hand or []):
+            reasons.append("edits.json")
+        after["why_before"] = cut_reason(*(reasons or [fallback]))
 
     chapters = []
     for c in edl.get("chapters") or []:
@@ -954,6 +1003,45 @@ def split_joins(edl: dict, broll: dict | None, layout: dict | None) -> list[dict
     return rows
 
 
+def cut_inputs(work: Path, take: Path | None, inputs: list[str], missing: list[str]) -> dict:
+    """Inputs common to the draft pack and the finished master's cut report."""
+    words = _opt(work, "words", "words", inputs, missing, "caption and graphic anchors fall back to snapped times")
+    sentences = _opt(work, "sentences", "sentences", inputs, missing, "no sentence text or removed sentences")
+    flags = _opt(work, "flags", "flags", inputs, missing, "removed sentences carry no retake reasons")
+    trims = None  # optional and quiet when absent: runs cut before word-level trims existed have none to list
+    if (work / "trims.json").exists():
+        trims = read_artifact(work / "trims.json", "trims")
+        inputs.append("work/trims.json")
+    shortened, scanned = set(), set()  # sentences the cut left out for the length, and the ones the scan dropped
+    for name, field, into in (("selection", "drop_sentences", shortened), ("scan", "dropped_sentences", scanned)):
+        if (work / f"{name}.json").exists():
+            into.update(int(x) for x in read_artifact(work / f"{name}.json", name).get(field) or [])
+            inputs.append(f"work/{name}.json")
+    board = board_reasons(work, sentences or [])
+    if board is not None:
+        inputs += [f"work/{n}/cut.json" for n in ("pins", "followed") if (work / n / "cut.json").exists()]
+    edits_cut: set[int] = set()
+    cut_out: list[str] = []
+    if take is not None and (Path(take) / "edits.json").exists():
+        ed = read_artifact(Path(take) / "edits.json", "edits")
+        edits_cut, cut_out = {int(x) for x in ed.get("cut") or []}, list(ed.get("cut_spans") or [])
+        inputs.append("<take>/edits.json")
+    return dict(
+        words=words,
+        sentences=sentences,
+        flags=flags,
+        model_flags=jload(work / "flags.json").get("model") if flags is not None else None,
+        edits_cut=edits_cut,
+        cut_out=cut_out,
+        shortened=shortened,
+        scanned=scanned,
+        board=board,
+        trims=(trims or {}).get("items") if trims else None,
+        hand=(trims or {}).get("hand"),
+        tight=(trims or {}).get("tight_words"),
+    )
+
+
 def build(
     run: Path,
     dest: Path | None = None,
@@ -1002,17 +1090,11 @@ def build(
 
     inputs, missing, warnings = ["work/edl.json"], [], []
     edl = read_artifact(edl_path, "edl")
-    words = _opt(work, "words", "words", inputs, missing, "caption and graphic anchors fall back to snapped times")
-    sentences = _opt(work, "sentences", "sentences", inputs, missing, "no sentence text or removed sentences")
+    cut = cut_inputs(work, take, inputs, missing)
     plan = _opt(work, "plan", "plan", inputs, missing, "chapters are anchored on their first kept sentence")
-    flags = _opt(work, "flags", "flags", inputs, missing, "removed sentences carry no retake reasons")
     cap = _opt(decision_file("captions.json").parent, "captions", "captions", inputs, missing, "no caption cues or placement")
     gfx = _opt(decision_file("graphics.json").parent, "graphics", "graphics", inputs, missing, "no graphics")
     sound = _sound(work, inputs, edl["runtime"])
-    trims = None  # optional and quiet when absent: runs cut before word-level trims existed have none to list
-    if (work / "trims.json").exists():
-        trims = read_artifact(work / "trims.json", "trims")
-        inputs.append("work/trims.json")
     mvs = optional("moves")
     if mvs and mvs.get("dissolves"):  # the quiet cut covers by dissolve are listed (and vetoable) beside the moves
         flat = {"scale0": 1.0, "scale1": 1.0, "ease": "hold", "centre": [[0.5, 0.5], [0.5, 0.5]]}
@@ -1028,21 +1110,6 @@ def build(
     lay = optional("layout")
     if lay and lay.get("appearances"):
         inputs.append("work/layout.json")
-    shortened, scanned = set(), set()  # sentences the cut left out for the length, and the ones the scan dropped
-    for name, field, into in (("selection", "drop_sentences", shortened), ("scan", "dropped_sentences", scanned)):
-        if (work / f"{name}.json").exists():
-            into.update(int(x) for x in read_artifact(work / f"{name}.json", name).get(field) or [])
-            inputs.append(f"work/{name}.json")
-    board = board_reasons(work, sentences or [])
-    if board is not None:
-        inputs += [f"work/{n}/cut.json" for n in ("pins", "followed") if (work / n / "cut.json").exists()]
-    edits_cut: set[int] = set()
-    cut_out: list[str] = []
-    if take is not None and (Path(take) / "edits.json").exists():
-        ed = read_artifact(Path(take) / "edits.json", "edits")
-        edits_cut, cut_out = {int(x) for x in ed.get("cut") or []}, list(ed.get("cut_spans") or [])
-        inputs.append("<take>/edits.json")
-
     state = _state(run)
     draft_state = _state(subtree) if draft else {}
     stale: set[str] = set()
@@ -1113,26 +1180,15 @@ def build(
         ovs += got
     p = pack(
         edl,
-        words=words,
-        sentences=sentences,
+        **cut,
         cues=cues,
         placement=placement if cues else None,
         graphics=(gfx or {}).get("cues") if gfx else None,
         overlays=ovs,
         plan=(plan or {}).get("chapters") if plan else None,
         plan_source=(plan or {}).get("source") if plan else None,
-        flags=flags,
-        model_flags=jload(work / "flags.json").get("model") if flags is not None else None,
-        edits_cut=edits_cut,
-        cut_out=cut_out,
-        shortened=shortened,
-        scanned=scanned,
-        board=board,
         stale=stale,
         sound=sound or None,
-        trims=(trims or {}).get("items") if trims else None,
-        hand=(trims or {}).get("hand"),
-        tight=(trims or {}).get("tight_words"),
         moves=(mvs or {}).get("moves") or None,
         broll=(brs or {}).get("spans") or None,
         cards=(cards_doc or {}).get("cards") or None,
@@ -1233,6 +1289,44 @@ def _idc(e: dict) -> str:
     return f"`{e['id']}`" + (" (stale)" if e.get("stale") else "")
 
 
+def _proof(e: dict, offset: float = 0) -> str:
+    kept = e.get("kept")
+    if not kept:
+        return ""
+    text = kept["text"]
+    if len(text) > 48:  # leave room in the Markdown cell for the jump time
+        text = text[:47] + "…"
+    return f"“{text}” at {_tc(kept['out0'] + offset)}"
+
+
+def _why(e: dict) -> str:
+    if e.get("action") == "keep":
+        return "Kept: " + KEEP.get(e.get("why", ""), KEEP["unknown"])
+    if e.get("why") in CUT.values():
+        return e["why"]
+    return cut_reason(*e["reasons"]) if "reasons" in e else cut_reason(e["reason"])
+
+
+def cut_line(e: dict, offset: float = 0) -> str:
+    """One explanation and its evidence. The master can have an intro before the edit."""
+    line = _why(e)
+    if e["text"]:
+        line += f" · “{e['text']}”"
+    if proof := _proof(e, offset):
+        line += f" · Kept {proof}"
+    return line
+
+
+def cut_lines(p: dict, offset: float = 0) -> list[str]:
+    """Cuts in recording order, including the waits that have no transcript entry."""
+    entries = [*p["removed"], *(e for e in p["trims"] if e["action"] == "cut")]
+    rows = [(e["src0"], cut_line(e, offset)) for e in entries]
+    for a, b in zip(p["cuts"], p["cuts"][1:]):
+        if b.get("why_before") and not any(a["src1"] <= (e["src0"] + e["src1"]) / 2 <= b["src0"] for e in entries):
+            rows.append((a["src1"], b["why_before"]))
+    return [f"{_tc(t)}  {line}" for t, line in sorted(rows)]
+
+
 def markdown(p: dict) -> str:
     """``review.md``: the decisions as tables, ids first, for a person or an agent reading the draft."""
     c = p["counts"]
@@ -1265,7 +1359,7 @@ def markdown(p: dict) -> str:
 
     table(
         "Cuts (kept pieces)",
-        ["n", "id", "output", "source", "text"],
+        ["n", "id", "output", "source", "text", "cut before"],
         [
             [
                 e["n"],
@@ -1273,35 +1367,37 @@ def markdown(p: dict) -> str:
                 f"{_tc(e['out0'])}-{_tc(e['out1'])}",
                 f"{e['rush']} {_tc(e['src0'])}-{_tc(e['src1'])}",
                 e.get("text", ""),
+                e.get("why_before", ""),
             ]
             for e in p["cuts"]
         ],
     )
     table(
         "Removed sentences",
-        ["n", "id", "source", "why", "text"],
+        ["n", "id", "source", "why", "text", "kept (edit time)"],
         [
             [
                 e["n"],
                 _idc(e),
                 f"{_tc(e['src0'])}-{_tc(e['src1'])}",
-                ", ".join(WHY_REMOVED.get(r, r) for r in e["reasons"]),
+                _why(e),
                 e["text"],
+                _proof(e),
             ]
             for e in p["removed"]
         ],
     )
     table(
         "Word-level trims (fillers, repeats, false starts)",
-        ["n", "id", "source", "reason", "action", "words"],
+        ["n", "id", "source", "why", "words", "kept (edit time)"],
         [
             [
                 e["n"],
                 _idc(e),
                 f"{_tc(e['src0'])}-{_tc(e['src1'])}",
-                e["reason"],
-                e["action"] + (f" ({e['why']})" if e.get("why") else ""),
+                _why(e),
                 e["text"],
+                _proof(e),
             ]
             for e in p["trims"]
         ],

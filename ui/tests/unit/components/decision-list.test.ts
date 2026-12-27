@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DecisionList from '../../../src/components/DecisionList.svelte';
 import type { Decided } from '../../../src/lib/agentModel';
-import { emptyFeedback, vote, type Decision } from '../../../src/lib/reviewModel';
+import table from '../../../../src/rushes/data/cut-reasons.json';
+import type { ReviewPack } from '../../../src/lib/types';
+import { decisions, emptyFeedback, vote, type Decision } from '../../../src/lib/reviewModel';
 
 const list = [
   { id: 'cut:1', rev: 'a', kind: 'cut', label: 'Piece 1', text: 'Hello there', t0: 0, t1: 2, stale: false, votable: true },
@@ -14,6 +16,28 @@ const unsure = { id: 'd1', decision: 'move:1', choice: 'Push in', why: 'tightens
 afterEach(cleanup);
 
 describe('DecisionList', () => {
+  it('shows every cut reason in plain words, even in old packs, and seeks to the exact kept word', async () => {
+    const removed = Object.keys(table.cut).map((code, i) => ({ id: 'removed:' + i, reasons: [code], src0: i, src1: i + 1, text: 'test' }));
+    const kept = { text: 'we saw', src0: 9.104, out0: 2.104 };
+    const trims = ['false_start', 'repeat', 'filler', 'new_kind'].map((reason, i) => ({
+      id: 'trim:' + i, reason, src0: i, text: 'we saw', action: 'cut', why: null, kept: i === 0 ? kept : undefined,
+    }));
+    const list = decisions({ cuts: [], removed, trims, graphics: [], overlays: [], chapters: [], captions: [], runtime: 40 } as unknown as ReviewPack);
+    const onkept = vi.fn();
+    render(DecisionList, { list, current: list.findIndex(d => d.id === 'trim:0'), fb: emptyFeedback(), onkept, onseek: vi.fn(), onvote: vi.fn() });
+    const entries = [...removed, ...trims];
+    expect(document.querySelectorAll('li.dec .body')).toHaveLength(entries.length);
+    const sentences = [...Object.values(table.cut), 'Cut: starts the sentence again', 'Cut: says it twice', 'Cut: filler word', 'Cut: no reason was recorded'];
+    for (const [i, sentence] of sentences.entries()) {
+      const row = document.querySelector<HTMLElement>(`[data-id="${entries[i].id}"] .body`)!;
+      expect(row.textContent).toContain(sentence);
+      expect(row.title).toBe(sentence + (i < removed.length ? ' · test' : ' · “we saw”'));
+      expect(row.textContent + row.title).not.toContain('_');
+    }
+    await fireEvent.click(screen.getByRole('button', { name: 'Kept “we saw” at 0:02.10' }));
+    expect(onkept).toHaveBeenCalledWith(kept.out0);
+  });
+
   it('votes, seeks and flags stale decisions', async () => {
     const onvote = vi.fn();
     const onseek = vi.fn();

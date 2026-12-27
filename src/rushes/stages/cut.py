@@ -67,6 +67,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..contract import RushesError
+from ..cut_reasons import cut_reason
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
@@ -436,7 +437,7 @@ def say_loud(ctx: Ctx, pieces: list[dict], rows: list[dict], edits: dict) -> tup
         for a, b in spanlib.minus([ms_of(r["src0"], r["src1"])], shown):
             if (b - a) / 1000 >= loud_moments.LEAST_S:
                 left.append({"src0": a / 1000, "src1": b / 1000, "why": r["why"]})
-                notes.append(f"Left out {(b - a) / 1000:.0f} s without words at {mmss(a / 1000)}: {r['why']}")
+                notes.append(f"{cut_reason(r['why'])} · {(b - a) / 1000:.0f} s without words at {mmss(a / 1000)}")
     return left, notes
 
 
@@ -1539,7 +1540,7 @@ def word_trims(
         if t["action"] == "cut" and shown:
             t["action"], t["why"] = "keep", "approved"
         elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
-            t["action"], t["why"] = "cut", None
+            t["action"], t["why"] = "cut", cut_reason(t["reason"])
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -2888,7 +2889,7 @@ def build_edl(
     for t in found:  # what the cut left in and a person took out is out
         got = next((d for d in taken if "cut0" in d and set(range(t["w0"], t["w1"] + 1)) <= set(d["out"])), None)
         if got and t["action"] == "keep":
-            t |= {"action": "cut", "why": None, "cut0": got["cut0"], "cut1": got["cut1"]}
+            t |= {"action": "cut", "why": cut_reason(t["reason"]), "cut0": got["cut0"], "cut1": got["cut1"]}
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans)
     share = aligned_share(words)
     playing = [i for i, sid in sent_of.items() if sid in kept and i not in removed]
@@ -2896,8 +2897,8 @@ def build_edl(
     hand = hand_rows(by_word, taken, words)
     write_trims(ctx, found, timing, joins, unmatched, share, hand=hand, no_word=no_word, tight=tight)
     for t in found:
-        if t["action"] == "cut" and "explanation" in t:
-            ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
+        if t["action"] == "cut":
+            ctx.events.decided("word trim", t["why"], chosen=t["words"], decision_id=t["id"])
     log(
         f"cut ({eng}): {len(pieces)} pieces, {ing['duration']:.1f}s -> {total:.1f}s, {len(cut)} sentences cut, "
         f"{len(chs)} chapters"

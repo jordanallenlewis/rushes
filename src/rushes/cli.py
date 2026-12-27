@@ -2425,9 +2425,10 @@ def cmd_review(args: argparse.Namespace) -> int:
     prof = _load(args)
     if args.frames < 1:
         raise RushesError("usage", f"--frames must be at least 1, got {args.frames}", fix="rushes review <take> --frames 8")
-    ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames)
+    ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames, take=take)
     verdict = {True: "pass", False: "FAIL", None: "not run"}[ix["pass"]]
-    _out(args, ix, f"review pack: {ix['dir']} ({len(ix['cuts'])} cut strips, qa {verdict})")
+    summary = f"review pack: {ix['dir']} ({len(ix['cuts'])} cut strips, qa {verdict})"
+    _out(args, ix, "\n".join([summary, *ix["cut_reasons"]]))
     return 0
 
 
@@ -2933,7 +2934,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     if missing:
         p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
-    _out(args, p, f"review pack: {p['path']} ({counts})", warnings=p["warnings"])
+    summary = f"review pack: {p['path']} ({counts})"
+    _out(args, p, "\n".join([summary, *review_pack.cut_lines(p)]), warnings=p["warnings"])
     return 0
 
 
