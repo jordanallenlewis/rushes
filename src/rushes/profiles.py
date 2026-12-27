@@ -32,6 +32,7 @@ from typing import Any
 
 import jsonschema
 
+from . import subtitles
 from .cache import decode_text, read_text_shared
 from .contract import RushesError
 from .schema import BRAND, SPEC, TOP, json_schema
@@ -185,7 +186,8 @@ def _agent_refused(flat: dict[str, Any]) -> list[str]:
 
 def _locked(values: dict[str, Any], locks: list[str]) -> list[str]:
     """The keys of ``values`` a lock holds: a locked key itself, or a key inside a locked table."""
-    return sorted(k for k in values if any(k == lock or k.startswith(f"{lock}.") for lock in locks))
+    held = subtitles.with_locks(locks)
+    return sorted(k for k in values if any(k == lock or k.startswith(f"{lock}.") for lock in held))
 
 
 def _settings_layer() -> tuple[dict[str, Any], str]:
@@ -449,11 +451,13 @@ class Profile:
         return {k[n:]: v for k, v in self.values.items() if k.startswith(sec + ".")}
 
     def subset(self, prefixes: list[str]) -> dict[str, Any]:
-        """The values a stage reads: its cache key depends on exactly these."""
+        """The values a stage reads: its cache key depends on exactly these. The subtitle choice is in them only where
+        ``captions.burn`` does not say it all, so choosing what a video shows already makes nothing again."""
+        quiet = {subtitles.PARTS, subtitles.KEY} if not subtitles.parts(self) else set()
         return {
             k: v
             for k, v in sorted(self.values.items())
-            if k not in NON_OUTPUT_KEYS and any(k == p or k.startswith(p + ".") for p in prefixes)
+            if k not in NON_OUTPUT_KEYS and k not in quiet and any(k == p or k.startswith(p + ".") for p in prefixes)
         }
 
     def tree(self) -> dict[str, Any]:
@@ -572,12 +576,14 @@ def load(
     brand_file: Path | None = None
     branded = path  # the profile that names the brand file
     made: dict[str, tuple[str, str]] = {}  # key -> (file, the source below it)
+    chosen = False  # somebody said captions.subtitles, not only the built-in
     for f in reversed(chain):
         data, kept = _read(f), {}
         if "share" in data:
             data, kept = _share().parted(data)
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
+            chosen = subtitles.layer(flat, source, kept, str(f), chosen=chosen)
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):
@@ -588,6 +594,9 @@ def load(
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
             branded = f
         _layer(flat, source, data, str(f), entries)
+        if f != chain[-1]:
+            own = not f.resolve().is_relative_to(BUILTIN.resolve())
+            chosen = subtitles.layer(flat, source, flatten(data), str(f), chosen=chosen, style=own)
         for k in PLATFORM_KEYS.keys() & kept.keys():  # "platform" in the author's file: the lock has that day's number
             if flat[k] == "platform":
                 flat[k] = kept[k]
@@ -635,6 +644,7 @@ def load(
             f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
         )
     _merge_values(flat, source, cli_values, "--set")
+    subtitles.layer(flat, source, cli_values, "--set", chosen=chosen)
     if (
         flat.get("llm.provider") == "openai-compatible"
         and flat.get("llm.api_key_env")
@@ -669,7 +679,7 @@ def load(
                 raise
             prof.platforms[plat] = {"error": str(e)}
     _from_platform(prof, extra)
-    return prof
+    return subtitles.settle(prof)
 
 
 def _home(p: Path) -> tuple[Path, str]:
@@ -949,7 +959,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     from .setkeys import is_safe_set_key  # noqa: PLC0415
 
     if respect_locks:
-        locks = set(prof.get("locks") or [])
+        locks = subtitles.with_locks(prof.get("locks") or [])
         values = {k: v for k, v in values.items() if k not in locks}
     if not values:
         return prof
@@ -978,6 +988,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
             log(f"warning: {where} profile sets {k}, overriding --set {k}={prof.values.get(k)!r}")
     flat = {**prof.values, **copy.deepcopy(values)}
     source = {**prof.source, **dict.fromkeys(values, where)}
+    subtitles.layer(flat, source, values, where, chosen=True)
     out = Profile(name=prof.name, path=prof.path, values=flat, source=source, chain=list(prof.chain), platforms=prof.platforms)
     before = set(validate(prof))
     new = [e for e in validate(out) if e not in before]
@@ -988,4 +999,4 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
             fix=f"fix the value(s) in {where} profile (keys and types: docs/profile-reference.md)",
             file=where,
         )
-    return out
+    return subtitles.settle(out)

@@ -92,6 +92,8 @@ PNG per cut, `gates.md`, `transcript.md` with flags). For any other range:
 - A chart or a map from the person's own numbers: `rushes project add ./take --file numbers.csv`, then `rushes storyboard
   edit ./take --do '[{"do": "numbers", ...}]'` (docs/stages/data-pictures.md). It is the only way to add one: never draw it with
   another program, never type a value in, and ask the person when Rushes asks how a table is read.
+- Subtitles in the picture: automatic, so only in upright videos and Shorts. When the person wants them or not, set
+  `captions.subtitles` to `on` or `off`.
 - Caption look: `[captions]`. Sound: `[audio]`. Picture: `[picture]`. Packaging: `[package]`.
 - A one-off experiment: `--set cut.max_pause=0.5` (not saved).
 

@@ -23,7 +23,7 @@ export const LOOK_GROUPS: LookGroup[] = [
     { key: 'cut.max_pause', label: 'Longest pause kept (s)' }, { key: 'cut.min_piece', label: 'Shortest piece (s)' },
     { key: 'cut.fillers', label: 'Filler words' } ] },
   { id: 'captions', label: 'Captions', keys: [
-    { key: 'captions.mode', label: 'Captions' }, { key: 'captions.size', label: 'Size (share of the frame)' },
+    { key: 'captions.subtitles', label: 'Subtitles in the picture' }, { key: 'captions.size', label: 'Size (share of the frame)' },
     { key: 'captions.bold', label: 'Bold' }, { key: 'captions.lines', label: 'Lines' },
     { key: 'captions.max_chars', label: 'Characters per line' }, { key: 'captions.position', label: 'Height on the frame' } ] },
   { id: 'zooms', label: 'Zooms and punch-ins', keys: [

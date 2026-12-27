@@ -497,7 +497,7 @@ def pack(
         else:
             snapped = an.at_out(float(c["t0"]))
             at = snapped[1] if snapped else None
-        pl = {k: placed[i][k] for k in ("baseline", "style", "box") if k in placed[i]} if placed else None
+        pl = {k: placed[i][k] for k in ("baseline", "style", "box") if k in placed[i]} if placed and placed[i] else None
         key = [at] if at is not None else ["out", ms(float(c["t0"]))]
         reason = str(c.get("reason") or "")
         e = entry(
@@ -963,13 +963,15 @@ def build(
     lines: int = 1,
     live: Callable[[str], bool] | None = None,
     draft: bool = False,
+    subtitles: str = "",
 ) -> dict:
     """Read a run folder's work files, write ``<dest>/review.json`` and ``<dest>/review.md`` (``dest`` defaults to
     ``<run>/work/draft``) and return the pack with ``path`` and ``summary``. ``take`` is the take folder (its
     ``edits.json`` names sentences a person cut); ``max_chars``/``lines`` rebuild caption cues for runs whose
     captions.json has no cue list; ``live(owner)`` filters overlay files the way the render does. Needs
     ``work/edl.json``; everything else is optional and listed under ``missing`` when absent. Use draft decisions for
-    an explicit draft or when the last completed draft is newer than the edit and master."""
+    an explicit draft or when the last completed draft is newer than the edit and master. ``subtitles``: the
+    choice in effect (auto, on, off; `rushes.subtitles.said`), for the page's control."""
     run = Path(run)
     work = run / "work"
     edl_path = work / "edl.json"
@@ -1095,6 +1097,9 @@ def build(
     if lay and lay.get("appearances"):
         check("work/layout.json", "layout", "face beats")
     placement = ((cap or {}).get("placement") or {}).get("cues") or None
+    if placement and (hidden := set((cap or {}).get("hidden") or [])):  # a cue that is not in the picture has no place there
+        shown = iter(placement)
+        placement = [{} if i in hidden else next(shown, {}) for i in range(len(placement) + len(hidden))]
     ovs = []
     odir = work / "overlays"
     overlays = {f.name: f for f in odir.glob("*.json")}
@@ -1169,6 +1174,8 @@ def build(
     p["warnings"] = warnings + p["warnings"]
     p["inputs"] = inputs
     p["missing"] = missing
+    if subtitles:
+        p["subtitles"] = subtitles
     p["links"] = {
         "draft": videos[0].relative_to(run).as_posix() if videos else None,
         "review": review_md.relative_to(run).as_posix() if review_md.exists() else None,

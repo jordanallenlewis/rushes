@@ -1020,6 +1020,7 @@ def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
             "matte.enabled=false",
             "skin.enabled=false",
             "bokeh.enabled=false",
+            "captions.subtitles=on",  # the camera keeps clear of them
         ],
     )
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)

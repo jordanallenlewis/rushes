@@ -58,7 +58,15 @@ NEGATION_REACH = 24  # characters: a negation ending this close before a match n
 # words (never fades, thresholds or work sizes, which only made the question long and the answers odd).
 MODEL_KEYS = (
     *("cut.max_pause", "cut.key_pause", "cut.lead_in", "cut.tail", "retakes.enabled"),
-    *("captions.mode", "captions.size", "captions.bold", "captions.lines", "captions.max_chars", "captions.position"),
+    *(
+        "captions.subtitles",
+        "captions.mode",
+        "captions.size",
+        "captions.bold",
+        "captions.lines",
+        "captions.max_chars",
+        "captions.position",
+    ),
     *("captions.highlight", "captions.box", "captions.clean_repeats"),
     *("moves.style", "moves.max_per_min", "intro.place", "chapters.strip", "plan.chapters"),
     *("sound.music", "sound.music_mood", "sound.music_under_db", "sound.music_where", "sound.ambience"),

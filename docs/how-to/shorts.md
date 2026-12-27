@@ -85,11 +85,12 @@ When a camera was recorded beside the screen and its face was found, the clip sh
 
 ## Change the captions
 
-Shorts follow `captions.mode`: `running` shows one line with the spoken word highlighted, `emphasis` only the chosen
-words, `off` none. `[captions]` holds for the long video too. For one run with bare Shorts:
+Shorts have subtitles, also when the wide video they come from has none. `captions.subtitles = "off"` takes them out of
+both ([how to choose](captions.md#turn-the-subtitles-on-or-off)). `captions.mode` says which kind: `running` shows one line
+with the spoken word highlighted, `emphasis` only the chosen words. For one run with bare Shorts:
 
 ```bash
-rushes run my-take --profile talking-head --set captions.mode=off --only shorts
+rushes run my-take --profile talking-head --set captions.subtitles=off --only shorts
 ```
 
 The line sits above the buttons and the title that the upright platforms draw.

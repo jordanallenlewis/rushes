@@ -85,7 +85,7 @@ MAX_COMMENT = 1000
 MAX_LINES = 20  # of a comment
 # The settings a card may carry, so that a page can say in words what a style does. Others are dropped.
 FACTS = (
-    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.mode", "captions.burn", "captions.style",
+    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.mode", "captions.subtitles", "captions.burn", "captions.style",
     "captions.max_chars", "captions.lines", "captions.size", "captions.position", "captions.animate", "render.width",
     "render.height", "render.fps", "moves.style", "sound.music", "shorts.enabled", "shorts.count",
 )  # fmt: skip

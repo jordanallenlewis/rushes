@@ -31,7 +31,7 @@ def words(image: Image.Image, get: Callable[[str], Any]) -> Image.Image:
     typ = get("graphics.type") or {}
     if typ.get("where", "off") != "off":
         return _large(image, typ)
-    if get("captions.burn") is False or get("captions.mode") == "off":
+    if get("captions.subtitles") == "off" or get("captions.burn") is False or get("captions.mode") == "off":
         return image
     return _caption(image, get)
 

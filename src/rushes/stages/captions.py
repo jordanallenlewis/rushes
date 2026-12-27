@@ -43,7 +43,7 @@ import numpy as np
 import pysubs2
 
 from .. import caption_scrim as scrim_mod
-from .. import edges
+from .. import edges, subtitles
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
@@ -2392,6 +2392,20 @@ def step_aside(
     return gone
 
 
+def parts_off(subs: pysubs2.SSAFile, times: Sequence[Sequence], pieces: list, usual: bool, own: Sequence[dict]) -> list[int]:
+    """Take the burned-in lines off in the parts of the video whose subtitles are off (``captions.subtitle_parts``); the
+    caption files keep every cue. A line belongs to the part its middle lies in. Returns the numbers of those cues."""
+    gone = []
+    for k, (t0, t1, *_) in enumerate(times):
+        at = to_take(pieces, (float(t0) + float(t1)) / 2)
+        if usual if at is None else subtitles.shown_at(at, usual, own):
+            continue
+        gone.append(k)
+        a, b = round(float(t0) * 1000), round(float(t1) * 1000)
+        subs.events = [e for e in subs.events if not a <= (e.start + e.end) / 2 < b]
+    return gone
+
+
 def _caption_edits(ctx: Ctx) -> Path:
     """``work/edits_captions.json``: the caption overrides of the take's edits.json (``captions``) alone, rewritten
     only when they change, so the captions key follows them and not every other edit (a cut reaches captions through
@@ -2764,6 +2778,10 @@ def _emphasis_captions(
         allow_cards=bool(C.get("emphasis_overlays", False)),
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
+    if own := subtitles.parts(ctx.profile):
+        seen = [to_take(pieces, (float(c["t0"]) + float(c["t1"])) / 2) for c in cards]
+        usual = subtitles.whole(ctx.profile)
+        cards = [c for c, t in zip(cards, seen) if (usual if t is None else subtitles.shown_at(t, usual, own))]
 
     box_cfg = emphasis_cfg(C, H)
     brand = cfg["brand"]
@@ -3104,6 +3122,9 @@ def captions(ctx: Ctx) -> None:
         log(f"captions: {n_plain} cues keep the plain colour, their highlight is too close to the picture under it")
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
     aside = step_aside(subs, spans, frs, groups, fps)
+    own = subtitles.parts(ctx.profile)
+    gone = parts_off(subs, times, pieces, subtitles.whole(ctx.profile), own) if own else []
+    aside = sorted([*aside, *([float(times[k][0]), float(times[k][1])] for k in gone)])
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -3151,6 +3172,7 @@ def captions(ctx: Ctx) -> None:
             "chunks": len(chunks),
             **({"display_words": [w for c in shown for w in c]} if ov else {}),
             **({"aside": aside} if aside else {}),
+            **({"hidden": gone} if gone else {}),
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
@@ -3197,7 +3219,8 @@ def captions(ctx: Ctx) -> None:
                     | ({"highlight": "plain", "highlight_why": p["highlight_why"]} if p.get("highlight") else {})
                     | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
-                    for p in placed or []
+                    for k, p in enumerate(placed or [])
+                    if k not in gone
                 ],
             },
         },

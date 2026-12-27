@@ -2,9 +2,10 @@
 import { app } from './app.svelte';
 import { ApiError } from './api';
 import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
-import type { ProfileRow, TakeFile } from './types';
+import { subtitlesOf } from './subtitles';
+import type { ProfileRow, Subtitles, TakeFile } from './types';
 
-type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
+type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'subtitles' | 'about'>>;
 const TYPING_MS = 400;
 const AGAIN_MS = [2000, 5000, 10_000];
 const local = { // what is typed survives a closed tab, also before it was sent
@@ -20,6 +21,9 @@ export class StartSession {
   style = $state<string | null>(null);
   shape = $state<Shape | null>(null);
   length = $state<number | null>(null);
+  subtitles = $state<Subtitles | null>(null);
+  /** An older server does not know the choice. */
+  canSubtitles = $state(false);
   about = $state('');
   files = $state.raw<TakeFile[]>([]);
   styles = $state.raw<ProfileRow[] | null>(null);
@@ -45,6 +49,8 @@ export class StartSession {
   readonly over = $derived({ shape: !!this.shape && ![null, this.shape].includes(shapeInWords(this.about)), length: this.length !== null && ![null, this.length].includes(this.request.seconds) });
   readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
   readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
+
+  readonly subtitlesNow = $derived(this.subtitles ?? subtitlesOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
 
   /** Why the choices cannot be read; the page says it, and nothing is made without them. */
   unread = $state('');
@@ -79,6 +85,7 @@ export class StartSession {
     if ('style' in c) this.style = c.style ?? null;
     if ('shape' in c) this.shape = c.shape ?? null;
     if ('length' in c) this.length = c.length ?? null;
+    if ('subtitles' in c) { this.subtitles = c.subtitles ?? null; this.canSubtitles = true; }
     if ('about' in c) this.about = c.about ?? '';
   }
 

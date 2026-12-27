@@ -61,7 +61,7 @@ def _project(tmp_path, monkeypatch, context):
     return ctx, base, link, sent
 
 
-@pytest.mark.parametrize("context, form", [(60_000, "full"), (17_000, "short"), (0, "short"), (None, "full")])
+@pytest.mark.parametrize("context, form", [(60_000, "full"), (17_100, "short"), (0, "short"), (None, "full")])
 def test_the_sixtieth_turn_has_what_the_first_had(tmp_path, monkeypatch, context, form):
     ctx, base, link, sent = _project(tmp_path, monkeypatch, context)
     for n in range(1, TURNS + 1):

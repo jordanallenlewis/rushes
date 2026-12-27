@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, hearing, origin, pages, procs, speech_model
+from .. import edit_log, hearing, origin, pages, procs, speech_model, subtitles
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -415,7 +415,7 @@ def view(
         )
     boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
-    captions = _captions_on(prof, dirs)
+    captions = _captions_on(p, take, run)
     why: dict[str, str] = {}
     frame = _frame(p, entries, _first(doc, files))
     return {
@@ -494,10 +494,11 @@ def _profile(prof: str, dirs: list[str]) -> Any:
         return None
 
 
-def _captions_on(prof: str, dirs: list[str], p: Any = None) -> bool:
-    p = p or _profile(prof, dirs)
+def _captions_on(p: Any, take: Path, run: Path) -> bool:
+    """Whether the finished video will show its captions, by the style and this video's own values."""
     if p is None:
         return True
+    p = subtitles.for_video(p, take, run)
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 
 
@@ -668,7 +669,7 @@ def edit(
                     continue
                 for entry, _ in numbers.of_part(entries, beat):
                     if entry in changed:
-                        numbers.drawn(take, doc, said, entries, entry, p, _first(doc, files), _captions_on(prof, [], p))
+                        numbers.drawn(take, doc, said, entries, entry, p, _first(doc, files), _captions_on(p, take, run))
         if table:
             charts = [entries[key]["scene"]["data"] for key in changed if key in entries]
             if not any(d["file"] == table.name and d.get("sha256") == table.sha256 for d in charts):

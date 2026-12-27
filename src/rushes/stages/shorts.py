@@ -56,7 +56,7 @@ import numpy as np
 import pysubs2
 
 from .. import credit as CR
-from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
+from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice, subtitles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -82,7 +82,7 @@ from ..render.fastpath import cut_chain, delivery_choices, encode
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
-from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
+from ..timeline import from_dicts, intro_frame_range, output_fps, to_take, video_offset_s, video_tail_clone_frames
 from ..util import cut_mark, log, norm_words, put_in_place
 from .captions import (
     HIGHLIGHTS,
@@ -309,6 +309,8 @@ def _credited(ctx: Ctx) -> bool:
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
+    if values.get("captions.mode") != "off" and not subtitles.in_shorts(ctx.profile):
+        more["captions.subtitles"] = "off"  # captions.burn says it for the wide video only
     return {**values, "vertical_captions": vertical_captions(ctx), **more}
 
 
@@ -649,6 +651,17 @@ def fit_chunks(
     return out
 
 
+def _shown_cues(ctx: Ctx, cues: list, T0: float, usual: bool, own: list[dict]) -> list:
+    """The cues of a Short (cards, or lists of words, in its own time) whose part of the video shows subtitles."""
+    if not own:
+        return cues
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    pieces = from_dicts(edl["pieces"], output_fps(edl))
+    middle = lambda c: (c["t0"] + c["t1"]) / 2 if isinstance(c, dict) else (c[0][0] + c[-1][1]) / 2  # noqa: E731
+    seen = [to_take(pieces, T0 + middle(c)) for c in cues]
+    return [c for c, t in zip(cues, seen) if (usual if t is None else subtitles.shown_at(t, usual, own))]
+
+
 def short_caption_subs(
     ctx: Ctx,
     T0: float,
@@ -664,7 +677,8 @@ def short_caption_subs(
 ) -> pysubs2.SSAFile:
     """Caption events for one Short, respecting the long-form caption mode and using Short-local times."""
     mode = str(ctx.p("captions.mode", "running"))
-    if mode == "off":
+    own, usual = subtitles.parts(ctx.profile), subtitles.in_shorts(ctx.profile)
+    if mode == "off" or not (usual or any(p["show"] for p in own)):
         return pysubs2.SSAFile()
     C, B = cfg["captions"], cfg["brand"]
     x0, _, x1, _ = safe_box(W, H, vertical_platforms(ctx))
@@ -686,6 +700,7 @@ def short_caption_subs(
                     "accent_i": int(cue.get("accent_i", 0)),
                 }
             )
+        cards = _shown_cues(ctx, cards, T0, usual, own)
         local_cfg = {**cfg, "captions": {**cfg["captions"], "emphasis_position": cfg["captions"]["position"]}}
         full = build_emphasis_subs(cards, local_cfg, W, H, cx=cx)
         fs = int(full.styles["Emphasis"].fontsize)
@@ -703,6 +718,7 @@ def short_caption_subs(
     if C.get("animate") == "bounce":  # it grows past its size on the way in
         room /= BOUNCE_PEAK
     chunks = fit_chunks(words, cfg, room, fs, rules, joins, runtime)
+    chunks = _shown_cues(ctx, chunks, T0, usual, own)
     # the row is settled here: no later step may wrap it again
     one = {**cfg, "captions": {**C, "lines": 1, "max_chars": max((len(" ".join(w[2] for w in c)) for c in chunks), default=1)}}
     return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room)

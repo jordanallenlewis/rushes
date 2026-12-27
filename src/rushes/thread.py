@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import directions, origin
+from . import directions, origin, subtitles
 from . import feedback as fb
 
 FILE = "thread.json"
@@ -54,7 +54,7 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
         if "decision" in c:
             decisions = [d for d in decisions if d["id"] != c["decision"]["id"]] + [c["decision"]]
         else:
-            profile |= c["profile"]
+            profile = subtitles.beside(profile, c["profile"])
     doc["decisions"] = decisions
     if profile:
         doc["profile"] = profile

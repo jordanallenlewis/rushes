@@ -296,6 +296,9 @@ SAMPLE_ARGS = [
     "skin.enabled=false",
     "--set",
     "bokeh.enabled=false",
+    # wide videos show none by themselves; the shared run has them, so the burn-in and its checks are tested
+    "--set",
+    "captions.subtitles=on",
 ]
 # SAMPLE_ARGS' --set values, for `load(..., overrides=SAMPLE_SET)`: tests that rebuild the sample run's profile in process
 # (a second, cached run; a draft beside it) must use these, or their stage keys differ from the session run's.

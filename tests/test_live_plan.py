@@ -23,7 +23,7 @@ MOVES = json.loads((Path(__file__).parent / "fixtures/live_moves.json").read_tex
 def ctx_of(run, **values):
     from rushes.pipeline import Ctx
 
-    prof = load("talking-head", hardware="cpu")
+    prof = load("talking-head", hardware="cpu", overrides=["captions.subtitles=on"])  # as the shared run was made
     prof.values.update(values)
     return Ctx(take=run.take, outdir=run.out, profile=prof)
 
@@ -287,6 +287,8 @@ def test_the_routes(sample_run, tmp_path):
     c = make_client(root)
     c.headers.update(AUTH)
     take = next(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+    # the shared run was made with --set captions.subtitles=on, which the studio does not know: here the video says it
+    (root / take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": {"captions.subtitles": "on"}}))
     url = f"/api/takes/{take}/live"
     end = time.time() + 60
     while (doc := c.get(url).json()["data"])["making"]:

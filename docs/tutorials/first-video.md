@@ -65,7 +65,7 @@ thumbnail_1.jpg
 
 | File | What it is |
 |---|---|
-| `master.mp4` | The finished video, with captions in the picture |
+| `master.mp4` | The finished video |
 | `captions.srt`, `captions.vtt` | The captions as files |
 | `meta.json` | Title, description and tags; private until you say otherwise |
 | `thumbnail_1.jpg` | The first thumbnail |

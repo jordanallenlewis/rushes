@@ -940,6 +940,9 @@
         "additionalProperties": false
       }
     },
+    "subtitles": {
+      "enum": ["auto", "on", "off"]
+    },
     "warnings": {
       "type": "array",
       "items": {

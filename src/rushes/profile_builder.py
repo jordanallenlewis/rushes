@@ -215,6 +215,7 @@ def _normalise(given: dict[str, Any]) -> dict[str, Any]:
 
 def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
+        "captions.subtitles": "auto",  # the questions are about how they look, not whether a wide video shows them
         "captions.position": 0.708
         if answer["base_profile"] == "short-vertical" and answer["caption_position"] == "bottom"
         else _POSITION[answer["caption_position"]],

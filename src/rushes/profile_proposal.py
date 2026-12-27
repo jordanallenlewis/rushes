@@ -154,5 +154,6 @@ def write(
         raise RushesError("usage", "the proposal does not validate: " + "; ".join(errs), fix="accept other rows")
     if changes:
         why = reason or "a proposal"
-        profile_edit.set_keys(path, changes, lock=False, reason=f"{why}: {', '.join(k for k, _v, _p in changes)}")
+        told = f"{why}: {', '.join(k for k, _v, _p in changes)}"
+        profile_edit.set_keys(path, changes, lock=False, reason=told, keep_choice=True)
     return path

@@ -182,12 +182,12 @@ def _words(r: _Rows, kind: str) -> None:
     if pick == "none" and r.sure("text.kind") < SURE and why not in ("", "no text was found"):
         says = f"No words are on screen, but {why}."
     off = {"graphics__type__where": "off"}
-    on = {"captions__mode": "running", "captions__burn": True}
+    on = {"captions__mode": "running", "captions__subtitles": "on"}
     r.add("words", "Words", "How words are shown", says, ["text.kind"], pick, [
         _c("captions", "Captions on one line", **on, **off),
         _c("all", "Large words, every sentence", **on, graphics__type__where="all"),
         _c("key", "Large words, the main sentences", **on, graphics__type__where="key"),
-        _c("none", "No words on screen", captions__burn=False, **off),
+        _c("none", "No words on screen", captions__subtitles="off", **off),
     ])  # fmt: skip
 
 

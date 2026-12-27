@@ -768,6 +768,7 @@ export interface SoundEntry extends EntryBase { out0: number | null; out1: numbe
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }
+export type Subtitles = 'auto' | 'on' | 'off';
 export interface ReviewPack {
   findings?: DraftFinding[];
   schema?: string;
@@ -790,6 +791,8 @@ export interface ReviewPack {
   cards?: SpanEntry[];
   layout?: SpanEntry[];
   sound?: SoundEntry[];
+  /** The subtitles in effect for this video. Absent from an older Rushes: then there is no control for them. */
+  subtitles?: Subtitles;
   warnings: string[];
   links: { draft: string | null; review: string | null };
   path?: string;

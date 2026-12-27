@@ -52,7 +52,8 @@ On Windows, or if you prefer it, open the file in a text editor and paste the li
 
 - `max_pause`: no pause is longer than half a second. A lower number is a quicker video.
 - `key_pause`: the same after an important line, where Rushes leaves up to 1.1 seconds otherwise.
-- `max_chars`: at most 18 letters of the captions at a time.
+- `max_chars`: at most 18 letters of the captions at a time. A style that sets `[captions]` has them in the picture, also
+  in a wide video.
 - `target_lufs`: how loud the video is. -16 is a little quieter than the -14 of the usual style.
 
 ## 4. Check the file
@@ -67,6 +68,7 @@ different, yours first:
 
 ```text
 audio.target_lufs                -16.0                          -14.0
+captions.burn                    true                           false
 captions.max_chars               18                             32
 ...
 cut.key_pause                    0.5                            1.1
@@ -81,7 +83,8 @@ rushes draft style-test --profile my-style
 ```
 
 Open `style-test/_rushes/my-style/work/draft/draft.mp4` next to the first draft. Each style has its own folder, so
-nothing was overwritten. Yours is about three seconds shorter, and its captions change more often.
+nothing was overwritten. Yours is about three seconds shorter, and has captions in the picture. The usual style puts them
+only in an upright video ([more](../how-to/captions.md#turn-the-subtitles-on-or-off)).
 
 A setting you wonder about has a page: `rushes profile explain` shows every value and the file it comes from.
 

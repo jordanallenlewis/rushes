@@ -1,0 +1,200 @@
+"""Whether a video shows its subtitles in the picture: ``captions.subtitles`` = auto, on or off (#1210).
+
+One setting for the person, two that the stages read. ``settle`` turns the choice into ``captions.burn`` (and takes back
+``captions.mode = "off"``) when a profile is loaded and again when a video's own values are laid over it, so every stage,
+check and cache key goes on seeing a plain true or false:
+
+- ``auto``: an upright picture has them, a wide or square one has none. Shorts are upright, so they have them.
+- ``on`` / ``off``: in the wide video and in its Shorts. The subtitle files (SRT, VTT) are written either way.
+- ``as_set``: ``captions.mode`` and ``captions.burn`` decide, as before there was a choice. No person picks it: it is what a
+  layer means that sets one of the two without saying ``subtitles``, a style of the person's own that sets anything under
+  ``[captions]``, and a project that was made before the choice existed.
+
+``captions.subtitle_parts`` turns them on or off for parts of one video, in seconds of the recording; the last part that
+holds a moment counts.
+
+Invariants:
+- A wide video has no subtitles in the picture and an upright one has them, with nothing set. Test: tests/test_subtitles.py::test_automatic_follows_the_shape
+- A person's own style that sets captions keeps what it had. Test: tests/test_subtitles.py::test_a_style_of_ones_own_keeps_its_captions
+- So does a project from before the choice. Test: tests/test_subtitles.py::test_a_project_from_before_keeps_its_subtitles
+- A locked ``captions.burn`` or ``captions.mode`` also locks the choice. Test: tests/test_subtitles.py::test_a_lock_on_the_captions_holds_the_choice_too
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .cache import read_text_shared
+
+if TYPE_CHECKING:
+    from .profiles import Profile
+
+KEY, PARTS = "captions.subtitles", "captions.subtitle_parts"
+MODE, BURN = "captions.mode", "captions.burn"
+AS_SET = "as_set"
+DERIVED = "captions.subtitles = "  # how the source of a value reads that came from the choice
+
+
+def upright(prof: Any) -> bool:
+    return int(prof.get("render.height") or 0) > int(prof.get("render.width") or 0)
+
+
+def whole(prof: Any) -> bool:
+    """Whether the video shows subtitles, parts of it aside."""
+    choice = str(prof.get(KEY) or AS_SET)
+    if choice == "auto":
+        return upright(prof)
+    if choice == AS_SET:
+        return bool(prof.get(BURN, True)) and str(prof.get(MODE, "running")) != "off"
+    return choice == "on"
+
+
+def in_shorts(prof: Any) -> bool:
+    """Whether its Shorts show them. Before there was a choice only ``captions.mode = "off"`` took them away there."""
+    choice = str(prof.get(KEY) or AS_SET)
+    return str(prof.get(MODE, "running")) != "off" if choice == AS_SET else choice != "off"
+
+
+def said(prof: Any) -> str:
+    """The choice in effect as a person would make it: what ``as_set`` comes to is one of the three, too."""
+    choice = str(prof.get(KEY) or AS_SET)
+    if choice != AS_SET:
+        return choice
+    return "on" if whole(prof) else "auto" if in_shorts(prof) and not upright(prof) else "off"
+
+
+def parts(prof: Any) -> list[dict]:
+    """The parts with a choice of their own; none where ``captions.burn`` decides."""
+    return [] if str(prof.get(KEY) or AS_SET) == AS_SET else list(prof.get(PARTS) or [])
+
+
+def shown_at(t: float, usual: bool, own: Sequence[dict]) -> bool:
+    """Whether the words at ``t`` seconds of the recording are shown."""
+    return next((bool(p["show"]) for p in reversed(own) if float(p["from"]) <= t < float(p["to"])), usual)
+
+
+def layer(
+    flat: dict[str, Any], source: dict[str, str], keys: Iterable[str], label: str, *, chosen: bool, style: bool = False
+) -> bool:
+    """What a layer that was just laid over ``flat`` says about the choice; whether somebody has chosen by now. ``style``:
+    a style of the person's own, where any caption setting means "captions as I set them"."""
+    own = {k for k in keys if k.startswith("captions.")}
+    if KEY in own:
+        return True
+    if own & {MODE, BURN} or (style and own - {PARTS} and not chosen):
+        flat[KEY], source[KEY] = AS_SET, label
+    return chosen
+
+
+def settle(prof: "Profile") -> "Profile":
+    """Write the choice into the values the stages read. Changes and returns ``prof``; doing it again changes nothing."""
+    choice, values = str(prof.values.get(KEY) or AS_SET), prof.values
+    if choice == AS_SET:
+        if prof.source.get(BURN, "").startswith(DERIVED):  # the choice was taken back: burn is the built-in's again
+            values[BURN], prof.source[BURN] = True, prof.source.get(KEY, "")
+        return prof
+    shape = f" ({'upright' if upright(prof) else 'wide'} video)" if choice == "auto" else ""
+    values[BURN] = whole(prof) or any(p["show"] for p in parts(prof))
+    prof.source[BURN] = f"{DERIVED}{choice}{shape}"
+    if values.get(MODE) == "off":
+        values[MODE], prof.source[MODE] = "running", prof.source[BURN]
+    return prof
+
+
+def to_keep(path: Path, keys: Iterable[str]) -> str:
+    """What to write as ``captions.subtitles`` beside ``keys`` when Rushes changes a profile file: a new caption size must
+    not also put the subtitles into the picture, as it would in a file its owner wrote by hand. Empty: nothing."""
+    from .profiles import ProfileError, load  # noqa: PLC0415
+
+    new = {k for k in keys if k.startswith("captions.")}
+    if not new or new & {KEY, MODE, BURN}:
+        return ""
+    try:
+        prof = load(str(path), [str(path.parent)])
+    except ProfileError:
+        return ""  # what is wrong with the file is said where it is read
+    choice = str(prof.get(KEY) or AS_SET)
+    return "" if choice == AS_SET or prof.source.get(KEY) == str(path.resolve()) else choice
+
+
+def with_locks(locks: Iterable[str]) -> set[str]:
+    """The locked keys and what they hold besides: the choice decides what a locked ``burn`` or ``mode`` is."""
+    got = set(locks)
+    if got & {BURN, MODE, KEY, "captions"}:
+        got |= {KEY, PARTS}
+    return got
+
+
+def drop_older_choice(values: dict[str, Any], new: Iterable[str]) -> None:
+    """A video's own values after ``new`` ones came in: a new ``mode`` or ``burn`` goes before an older choice."""
+    keys = set(new)
+    if keys & {MODE, BURN} and KEY not in keys:
+        values.pop(KEY, None)
+
+
+def beside(waiting: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """A video's values that wait to be applied, with ``new`` ones: a choice for the whole video takes back the parts before
+    it, and a part goes beside the parts and the choice that already wait."""
+    out = {**waiting, **new}
+    if PARTS in new and new[PARTS]:
+        old = waiting.get(PARTS) or []
+        out[PARTS] = [*(p for p in old if p not in new[PARTS]), *new[PARTS]]
+        out |= {k: waiting[k] for k in (KEY,) if k in waiting}
+    elif KEY in new and not new.get(PARTS):
+        out.pop(PARTS, None)
+        out |= {PARTS: []} if PARTS in new else {}
+    return out
+
+
+def _run_of(outdir: Path) -> Path:
+    """The run folder of ``outdir``, also from a folder inside its ``work`` (the draft, the storyboard)."""
+    parts_ = outdir.parts
+    if "work" in parts_:
+        return Path(*parts_[: len(parts_) - 1 - parts_[::-1].index("work")])
+    return outdir
+
+
+def _made_before(outdir: Path) -> bool:
+    """Whether this run showed its captions before there was a choice, and nobody has chosen since."""
+    try:
+        values = json.loads(read_text_shared(_run_of(Path(outdir)) / "state.json")).get("profile_values") or {}
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+    return (
+        isinstance(values, dict)
+        and bool(values)
+        and values.get(KEY, AS_SET) == AS_SET
+        and values.get(BURN, True) is not False
+        and values.get(MODE) != "off"
+    )
+
+
+def keep_as_made(prof: "Profile", outdir: Path) -> "Profile":
+    """``prof``, or for a project from before the choice existed the same profile with its captions as they were. Only
+    where nobody chose: a choice in a style, with ``--set`` or for this video counts."""
+    from .profiles import BUILTIN, Profile  # noqa: PLC0415
+
+    where = prof.source.get(KEY, "")
+    if prof.values.get(KEY) != "auto" or where != str((BUILTIN / "base.toml").resolve()) or not _made_before(outdir):
+        return prof
+    out = Profile(**{**vars(prof), "values": dict(prof.values), "source": dict(prof.source)})
+    out.values[KEY], out.source[KEY] = AS_SET, "this project was made before the choice existed"
+    return settle(out)
+
+
+def for_video(prof: "Profile", take: Path, outdir: Path) -> "Profile":
+    """``prof`` as this video has it: its own values, and what it had before there was a choice."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+    from .profiles import with_take_values  # noqa: PLC0415
+
+    f = Path(take) / "edits.json"
+    try:
+        if f.exists():
+            prof = with_take_values(prof, read_artifact(f, "edits").get("profile") or {}, "edits.json")
+    except (OSError, ValueError, RushesError):
+        pass  # the run says what is wrong with the file; here the style's own choice is shown
+    return keep_as_made(prof, outdir)

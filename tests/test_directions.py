@@ -281,7 +281,6 @@ NOT_UNDERSTOOD = [
     "camera",
     "the captions are too small",
     "captions",
-    "hide the captions",
     "put the captions back",
     "put the camera at the top left of the captions",
     "trim the silence",

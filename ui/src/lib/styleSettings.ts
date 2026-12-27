@@ -51,6 +51,7 @@ const WORDS: Record<string, Say> = {
   'cut.cold_open': ['Pace', 'Starts with a strong line from later', word({ auto: 'yes', off: 'no' })],
   'cut.lead_in': ['Pace', 'Quiet before the first word', s],
   'cut.tail': ['Pace', 'Quiet after the last word', s],
+  'captions.subtitles': ['Captions', 'Subtitles in the picture', word({ auto: 'in Shorts and upright videos', on: 'always', off: 'none', as_set: 'as its caption settings say' })],
   'captions.mode': ['Captions', 'Captions', word({ off: 'none', running: 'all the way through', emphasis: 'only the words that count' })],
   'captions.burn': ['Captions', '', () => null],
   'captions.show': ['Captions', 'Shown', word({ word: 'one word at a time', cue: 'a phrase at a time' })],

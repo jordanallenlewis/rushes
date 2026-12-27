@@ -26,7 +26,7 @@
     },
     "aside": {
       "type": "array",
-      "description": "Output times [t0, t1] in seconds without a burned line, because its words stand there as large type (work/type.json). Absent without any.",
+      "description": "Output times [t0, t1] in seconds without a burned line, because its words stand there as large type (work/type.json) or the subtitles of that part are off (captions.subtitle_parts). Absent without any.",
       "items": {
         "type": "array",
         "items": {
@@ -35,6 +35,14 @@
         },
         "minItems": 2,
         "maxItems": 2
+      }
+    },
+    "hidden": {
+      "type": "array",
+      "description": "The cues (positions in cues) without a burned line because the subtitles of their part are off (captions.subtitle_parts); placement.cues leaves them out. Absent without any.",
+      "items": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "lint": {

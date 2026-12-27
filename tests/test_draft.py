@@ -130,7 +130,8 @@ print(json.dumps({"rec": rec, "secs": secs, "ok": ok, "rest": time.perf_counter(
 
 
 @e2e
-def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_path):
+@pytest.mark.parametrize("shown", ["on", "off"])  # with the captions in the picture and without
+def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_path, shown):
     fps, edit_frames, pad_frames = 30, 24, 7
     flash_frame, caption_frame = 14, 6
     take = tmp_path / "take"
@@ -157,7 +158,8 @@ def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_
         check=True,
         capture_output=True,
     )
-    profile = load("talking-head", hardware="cpu", overrides=["render.width=160", "render.height=90"])
+    size = ["render.width=160", "render.height=90"]
+    profile = load("talking-head", hardware="cpu", overrides=[*size, f"captions.subtitles={shown}"])
     dctx = DraftCtx(take=take, outdir=tmp_path / "draft", profile=profile)
     ing = {
         "main": str(source),
@@ -251,7 +253,8 @@ def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_
     audio_onset = int(np.flatnonzero(np.abs(audio) > 0.1)[0] * fps / sr)
     assert abs(audio_onset - flash_out) <= 1
     captioned = draft_frames.std(axis=(1, 2)) > 8
-    assert int(np.flatnonzero(captioned)[0]) == pad_frames + caption_frame
+    assert captioned.any() == (shown == "on")
+    assert not captioned.any() or int(np.flatnonzero(captioned)[0]) == pad_frames + caption_frame
 
 
 @e2e

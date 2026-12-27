@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from PIL import Image
 
 from rushes.screen import _edge_text_heights, chrome_bounds, chrome_present, frame_gates
 
@@ -29,3 +30,10 @@ def test_smaller_text_on_the_page_measures_smaller():
     assert glyph_small < glyph_big
     measured = [frame_gates([p], [[]])[1]["text_height_share"] * SIZE[1] for p in (big, small)]
     assert measured[1] == pytest.approx(glyph_small + EDGE_SPREAD_PX, abs=1.0) and measured[1] < measured[0]
+
+
+def test_a_screen_without_any_text_is_no_warning():
+    """A wide video has no captions in the picture, so nothing but the screen's own text can be measured (#1210)."""
+    gates, info = frame_gates([Image.new("RGB", (1280, 720), (30, 30, 60))], [[]])
+    assert gates["screen_readable"] and info["text_height_share"] is None and info["methods"] == ["unmeasured"]
+    assert not frame_gates([], [])[0]["screen_readable"]  # no frame could be read: that is not the same

@@ -122,7 +122,7 @@ def video_graph(
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")
         last = "pip"
     tail = []
-    if start_pad_frames and ass is not None:
+    if start_pad_frames:  # by frame count: a start pad alone has no frame rate to space its clones by, and they are lost
         rate = fps_rational(fps)
         g.append(f"[{last}]split=2[padfirst][edit]")
         g.append(
@@ -130,14 +130,11 @@ def video_graph(
             f"tpad=stop_mode=clone:stop={start_pad_frames - 1},"
             f"setpts=N/({rate.numerator}/{rate.denominator})/TB[hold]"
         )
-        g.append(f"[edit]{ass_filter(ass, fontsdir)}[captioned]")
+        g.append(f"[edit]{ass_filter(ass, fontsdir) if ass is not None else 'null'}[captioned]")
         g.append("[hold][captioned]concat=n=2:v=1:a=0[padded]")
         last = "padded"
-    else:
-        if start_pad_frames:
-            tail.append(f"tpad=start_mode=clone:start={start_pad_frames}")
-        if ass is not None:
-            tail.append(ass_filter(ass, fontsdir))
+    elif ass is not None:
+        tail.append(ass_filter(ass, fontsdir))
     if mark:
         g.append(f"[{last}]" + ",".join(tail or ["null"]) + "[wm_in]")
         g.append(mark)

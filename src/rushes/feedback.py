@@ -71,7 +71,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import cut_spans, notes, word_cuts
+from . import cut_spans, notes, subtitles, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -1062,6 +1062,7 @@ def apply(
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
         prof = ed.setdefault("profile", {})
+        subtitles.drop_older_choice(prof, requested)
         for k, v in sorted(requested.items()):
             if prof.get(k) != v or k not in prof:
                 prof[k] = v
@@ -1095,6 +1096,7 @@ def apply(
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
+                    subtitles.drop_older_choice(prof, [r["key"]])
                     prof[r["key"]] = r["value"]
                     ed["profile"] = dict(sorted(prof.items()))
                     changes.append(
@@ -1193,7 +1195,8 @@ def model_keys(profile: Any) -> list[str]:
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
     if not (profile.get("audio.music") or profile.get("audio.music_generate")):
         choose -= {"audio.music_start_s", "audio.music_end"}  # a place in a track of one's own: there is none
-    return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
+    choose -= {subtitles.PARTS, subtitles.BURN}  # captions.subtitles says it, for the video and its Shorts
+    return sorted((choose & set(SAFE_SET_KEYS)) - subtitles.with_locks(profile.get("locks") or []))
 
 
 def notes_provider(provider: Any) -> Any:
@@ -1445,7 +1448,7 @@ def apply_to_run(
                 doc["decisions"].append(decision)
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
-        locks = set(base_profile.get("locks") or [])
+        locks = subtitles.with_locks(base_profile.get("locks") or [])
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
@@ -1700,6 +1703,7 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
         [(a["key"], a["value"], a["provenance"]) for a in out],
         effective_locks=tuple(base_profile.get("locks") or []),
         reason=f'an "always" note on {Path(take).name}',
+        keep_choice=True,
     )
     return out
 

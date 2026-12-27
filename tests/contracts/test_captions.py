@@ -143,6 +143,7 @@ def test_a_draft_burns_with_the_brand_face_and_inter(tmp_path, brand, monkeypatc
 
     ctx = _take_ctx(tmp_path, fit="pad")
     ctx.profile.values["brand_values.font_dir"] = str(brand)
+    ctx.profile.values["captions.burn"] = True  # a wide video has none by itself
     for owner in ("camoverlay", "graphics", "chapterstrip"):
         overlays.clear(ctx, owner)
     ctx.w("captions.ass").write_text("")

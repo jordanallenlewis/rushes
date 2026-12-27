@@ -1953,12 +1953,43 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "captions": {
+        "subtitles": (
+            S,
+            "Subtitles in the picture. auto = an upright video and Shorts have them, a wide or square video has none; on = the "
+            "video and its Shorts; off = neither. The subtitle files (srt, vtt) are written either way. A style of your own that "
+            "sets captions.mode, captions.burn or another [captions] key without this one keeps deciding by those two keys "
+            "(shown as as_set; you do not write that yourself).",
+            {"enum": ["auto", "on", "off", "as_set"]},
+        ),
+        "subtitle_parts": (
+            L,
+            "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; "
+            "the last part that holds a moment counts. The studio's chat writes it (turn the subtitles off from 0:10 to 0:20).",
+            {
+                "maxItems": 200,
+                "items": {
+                    "type": "object",
+                    "required": ["from", "to", "show"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "from": {"type": "number", "minimum": 0},
+                        "to": {"type": "number", "minimum": 0},
+                        "show": {"type": "boolean"},
+                    },
+                },
+            },
+        ),
         "mode": (
             S,
-            "running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions.",
+            "running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions and "
+            "no subtitle files. Whether they are in the picture is captions.subtitles.",
             {"enum": ["running", "emphasis", "off"]},
         ),
-        "burn": (B, "Burn captions into the master.", {}),
+        "burn": (
+            B,
+            "Burn captions into the master. Follows captions.subtitles, unless a profile sets this key and not that one.",
+            {},
+        ),
         "clean_repeats": (
             B,
             "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions "

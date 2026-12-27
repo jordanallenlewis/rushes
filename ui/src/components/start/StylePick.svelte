@@ -5,21 +5,23 @@
   import { cleanProfileDescription, groupProfiles, profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
   import type { Shape } from '../../lib/start';
-  import type { ProfileRow } from '../../lib/types';
+  import { subtitlesOf, withSubtitles } from '../../lib/subtitles';
+  import type { ProfileRow, Subtitles } from '../../lib/types';
   import { shapeOf } from '../../lib/start';
   import Icon from '../Icon.svelte';
   import StyleDrawing from '../styles/StyleDrawing.svelte';
 
-  let { styles, picked, mine, shape, failed, take, onpick, onagain }: { styles: ProfileRow[] | null; picked: string; /** By the person, not only likely: only that is in the accent. */ mine: boolean; shape: Shape; failed: boolean; take: string; onpick: (name: string) => void; onagain: () => void } = $props();
+  let { styles, picked, mine, shape, subtitles = null, failed, take, onpick, onagain }: { styles: ProfileRow[] | null; picked: string; /** By the person, not only likely: only that is in the accent. */ mine: boolean; shape: Shape; /** Picked for this video; else each style shows its own. */ subtitles?: Subtitles | null; failed: boolean; take: string; onpick: (name: string) => void; onagain: () => void } = $props();
   const SAYS: Record<string, string> = {
-    'talking-head': 'One person talking to the camera: clean cuts and captions.', 'screen-tutorial': 'A recorded screen with a voice, and a camera if there is one.',
+    'talking-head': 'One person talking to the camera: clean cuts and an even sound.', 'screen-tutorial': 'A recorded screen with a voice, and a camera if there is one.',
     'short-vertical': 'Short and quick, with every spoken word marked.', 'voiceover-essay': 'A told story over pictures.', 'news-explainer': 'A clear, brisk explanation.',
-    vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'A long talk, shown in the wide picture.',
+    vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences.', 'podcast-2cam': 'A long talk, shown in the wide picture.',
   };
   const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A style of your own.');
   const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');
   const SIZE = { wide: { 'render.width': 1920, 'render.height': 1080 }, upright: { 'render.width': 1080, 'render.height': 1920, 'captions.max_chars': 18, 'captions.size': 0.056, 'captions.position': 0.708 } };
-  const facts = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
+  const shaped = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
+  const facts = (p: ProfileRow) => withSubtitles(shaped(p), subtitles ?? subtitlesOf(p.facts));
   const twin = (id: string) => (styles ?? []).filter((p) => profileName(p.name) === profileName(id)).length > 1;
   const groups = $derived(groupProfiles(styles ?? []));
   const headed = $derived((styles?.length ?? 0) > 9 || groups[0]?.name === 'Yours'); // a few need no headings

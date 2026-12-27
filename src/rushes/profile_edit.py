@@ -17,6 +17,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from . import subtitles
 from .cache import read_text_shared
 from .contract import RushesError
 
@@ -108,9 +109,11 @@ def set_keys(
     lock: bool = True,
     effective_locks: tuple[str, ...] = (),
     reason: str = "a Rushes edit",
+    keep_choice: bool = False,
 ) -> None:
     """Verify the entire batch in memory before replacing the profile once; the old file goes into the profile's
-    history first (``rushes.profile_history``, with ``reason``)."""
+    history first (``rushes.profile_history``, with ``reason``). ``keep_choice``: a caption setting does not also turn the
+    subtitles on (``subtitles.to_keep``)."""
     from .cache import atomic_write  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
     from .profiles import hub_ref, shared_file  # noqa: PLC0415
@@ -125,8 +128,11 @@ def set_keys(
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
     text = read_text_shared(path)
+    said = subtitles.to_keep(path, [key for key, _value, _provenance in changes]) if keep_choice else ""
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
+    if said:  # not locked: nobody asked for it
+        text = _edit(path, text, subtitles.KEY, said, "as this profile had it", False, ())
     snapshot(path, reason)
     with atomic_write(path) as tmp:
         Path(tmp).write_text(text, encoding="utf-8")

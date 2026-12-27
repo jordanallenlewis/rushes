@@ -600,3 +600,23 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
   });
 });
+
+for (const scheme of ['dark', 'light'] as const) for (const [w, h] of [[1440, 900], [390, 844]]) {
+  test(`subtitles under Look wait for Apply and can be taken back, ${scheme}, ${w} wide`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto('#/take/sample-take/talking-head/review');
+    if (w < 600) await page.getByRole('button', { name: /^Picture tools/ }).click();
+    await page.getByRole('button', { name: 'Look', exact: true }).click();
+    const group = page.getByRole('radiogroup', { name: 'Subtitles' });
+    await expect(group.getByRole('radio', { name: 'Automatic' })).toBeChecked();
+    await group.getByRole('radio', { name: 'Off' }).click();
+    await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
+    await expect(applyButton(page)).toBeVisible();
+    await expect(group).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (process.env.RUSHES_SHOTS) await page.screenshot({ path: `${process.env.RUSHES_SHOTS}/look-${scheme}-${w}.png` });
+    await group.getByRole('radio', { name: 'Automatic' }).click();
+    await expect(applyButton(page)).toHaveCount(0);
+  });
+}

@@ -480,6 +480,8 @@ class Ctx:
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
                 self.own = own_values(self, {"profile": values})
+        # a video from before captions.subtitles keeps its captions; by name for the same reason as the line below
+        self.profile = importlib.import_module(".subtitles", __package__).keep_as_made(self.profile, self.outdir)
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)

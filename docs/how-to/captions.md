@@ -1,7 +1,8 @@
 # Change the captions
 
-Every built-in profile burns one line of captions into the video and lights up the word being spoken. This guide shows
-how to change their look and place, correct a word, turn them off, and find the caption files.
+An upright video gets subtitles in the picture: one line, with the spoken word lit up. A wide video gets none in the
+picture, but its Shorts do. A subtitle file is always written when somebody speaks. This guide shows how to turn the
+subtitles on or off, change their look and place, correct a word, and find the files.
 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile).
@@ -18,7 +19,53 @@ A corrected word in `[lint.proper]` or another language starts earlier, at the t
 the cards, the drawn scenes, the title text and the thumbnails, so they are made again with it.
 [What each edit makes again](../reference/edits.md) has the full list.
 
+## Turn the subtitles on or off
+
+| Choice | In the video | In its Shorts | Subtitle files |
+|---|---|---|---|
+| Automatic | only when it is upright | yes | yes |
+| On | yes | yes | yes |
+| Off | no | no | yes |
+
+**In the studio.** Choose **Subtitles** when you start an edit. Later, open **Look** in Review, choose, and apply.
+
+**In the chat.** Write what you want, for the whole video or for a part. No AI service is needed:
+
+- "turn the subtitles off"
+- "put subtitles on from 0:10 to 0:25"
+- "no subtitles for the first 5 seconds"
+- "set the subtitles to automatic"
+
+The times are those of the finished video. A part stays with what is said in it when a later cut moves it. A choice for
+the whole video takes back the parts.
+
+**In the terminal.**
+
+```bash
+rushes run my-take --profile talking-head --set captions.subtitles=on
+```
+
+The values are `auto`, `on` and `off`. In a profile it is the same setting:
+
+```toml
+[captions]
+subtitles = "off"
+```
+
+**Your own profiles and earlier projects stay as they are.** A profile of yours that sets anything in `[captions]`, but not
+`subtitles`, has captions in the picture as before. So has a project made with an earlier version. Add
+`subtitles = "auto"` to the profile, or choose in the studio, to change that. A style learned from an example video has
+subtitles when the example has them.
+
+Two older settings still work, and decide when `subtitles` is not set beside them:
+
+- `captions.mode=off`: no captions and no files.
+- `captions.mode=emphasis`: no running text, only a card with two or three words now and then.
+
 ## Change the size and the look
+
+This is about the subtitles in the picture. A wide video has none until you turn them on; with `--set`, add
+`--set captions.subtitles=on` to the commands below.
 
 ```bash
 rushes run my-take --profile talking-head --set captions.size=0.06 --set captions.lines=2
@@ -110,17 +157,6 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 ```
 
 `hide` takes one caption away. Then run again. The sound does not change.
-
-## Turn them off, or keep only the files
-
-```bash
-rushes run my-take --profile talking-head --set captions.burn=false
-rushes run my-take --profile talking-head --set captions.mode=off
-```
-
-- `burn=false`: nothing in the picture, but the caption files are written. Good for platforms with their own captions.
-- `mode=off`: no captions and no files.
-- `mode=emphasis`: no running text, only a card with two or three words now and then.
 
 ## Find the caption files
 

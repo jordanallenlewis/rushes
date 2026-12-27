@@ -38,7 +38,7 @@ corner of the screen, filler words trimmed and chapters in the description.
 
 ```text
 my-tutorial/_rushes/screen-tutorial/
-  out/master.mp4          the tutorial, captions burned in
+  out/master.mp4          the tutorial
   out/captions.srt|vtt    caption tracks
   out/meta.json           title, description with chapters, tags, privacy = private
   out/qa.json             every gate, pass or fail

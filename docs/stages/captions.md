@@ -23,7 +23,13 @@ within two pixels had to reach 3:1 contrast for at least 95% of samples. At 0.1 
 first passing strokes were 2.6 px landscape and 1.9 px portrait. The defaults are wider, because on real sky those were
 still faint. These are source pixels.
 
-Maps the transcript words onto output time, groups them into readable caption chunks, and writes three things: a styled ASS file that `render` burns in, and SRT and VTT tracks for platforms that take separate captions. It also runs a lint pass (line length, lines per cue, reading speed) and reports the results for `qa`.
+Maps the transcript words onto output time, groups them into readable caption chunks, and writes three things: a styled ASS file that `render` burns in when the video has subtitles in the picture, and SRT and VTT tracks for platforms that take separate captions. It also runs a lint pass (line length, lines per cue, reading speed) and reports the results for `qa`.
+
+`captions.subtitles` says whether they are in the picture. `auto`, the default: in upright videos and in Shorts; a wide
+or square video gets the files only. `on`: also in a wide video. `off`: in none, also not in the Shorts.
+`captions.subtitle_parts` turns them on or off for parts, in seconds of the recording. Both set `captions.burn`, which the
+other stages read. A profile outside Rushes that sets `[captions]` but not `subtitles`, and a run made before this
+setting, keep what `captions.mode` and `captions.burn` say (`as_set`).
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
 
@@ -225,7 +231,9 @@ Alternatives:
 | Key | Default | Meaning |
 |---|---|---|
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
-| `captions.burn` | `true` | Burn captions into the master (read by `render`). |
+| `captions.subtitles` | `"auto"` | Subtitles in the picture. `auto`: in upright videos and Shorts; `on`; `off`; `as_set`: `mode` and `burn` decide (never needs to be picked). |
+| `captions.subtitle_parts` | `[]` | Parts with another choice: `{from, to, show}`, in seconds of the recording. |
+| `captions.burn` | `true` | Burn captions into the master (read by `render`). Follows from `captions.subtitles`; on its own it decides only where that is not set. |
 | `captions.clean_repeats` | `false` | `true`: a repeated short word (English), a restart or a broken-off word that is still heard is written once. |
 | `captions.style` | `"clean"` | Both styles use spoken highlighting by default. |
 | `captions.highlight` | `"spoken"` | What the running captions emphasise. `spoken`: the active word stays lit until the next word or the end of the cue. `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
@@ -287,7 +295,7 @@ rushes run <take> --profile talking-head --only captions
 rushes run <take> --profile talking-head --set captions.max_chars=28 --set captions.lines=2 --only captions render
 rushes run <take> --profile short-vertical --set captions.style=highlight --only captions
 rushes run <take> --profile talking-head --set captions.mode=emphasis --set captions.emphasis_build=true --only captions render
-rushes run <take> --profile talking-head --set captions.burn=false --only render
+rushes run <take> --profile talking-head --set captions.subtitles=off --only captions render
 ```
 
 Fix one misheard word in every caption by adding it to `lint.proper` in the profile (heard spelling in small letters -> right spelling) and running again: `transcribe` reads that key.

@@ -231,7 +231,7 @@ class Table:
         from . import numbers  # noqa: PLC0415
         from .drawn import scenes_of  # noqa: PLC0415
 
-        captions = _captions_on(self.prof.name, [], self.prof)
+        captions = _captions_on(self.prof, self.take, self.run)
         got = scenes_of(
             self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), captions, take=self.take, why=why
         )
@@ -741,7 +741,7 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
                 from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
 
                 entries = {k: v for k, v in t.entries.items() if k not in drop} | {entry: value}
-                captions = _captions_on(t.prof.name, [], t.prof)
+                captions = _captions_on(t.prof, t.take, t.run)
                 scene = numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
             return {"entry": entry, "row": value, "drop": drop, "scene": scene, **who}
         except RushesError:

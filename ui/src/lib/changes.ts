@@ -123,7 +123,8 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
-  for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
+  const says = (k: string, v: unknown) => (k === 'captions.subtitles' ? `Subtitles ${v === 'auto' ? 'automatic' : String(v)}` : k === 'captions.subtitle_parts' ? 'Subtitles of some parts' : `${k} ${String(v)}`);
+  for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: says(k, v), profile: { [k]: v }, stage: stageOfKey(k) });
   (f.notes ?? []).forEach((n, i) => {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });
   });

@@ -84,7 +84,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
 | **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
 | **Sound** | A cleaner voice, even loudness, music and effects |
-| **Captions** | One clean line with the spoken word highlighted, plus caption files |
+| **Captions** | One clean line with the spoken word highlighted in upright videos, and in wide ones if you want it; always as files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |

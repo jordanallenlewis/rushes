@@ -65,8 +65,8 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 | `layout` | a face beat (`work/layout.json`), present when the layout stage placed any | `kind` (`face`), `out0`, `out1`, `src` (take time of the first word), `text`, `reason`, `cues`, `ref` (the stage's own id) |
 
 Top level: `id_scheme` (`rushes.decision-id/1`), `out_fps`, `runtime`, `source_duration`, `counts` per key,
-`warnings`, `inputs` (the run files it read), `missing` (optional files that were absent and what that leaves out) and
-`links` (`draft`: the draft video under `work/draft/` if there is one; `review`: `out/review/review.md`).
+`warnings`, `inputs` (the run files it read), `missing` (optional files that were absent and what that leaves out),
+`subtitles` (`auto`, `on` or `off`: whether they are in the picture) and `links` (`draft`: the draft video under `work/draft/` if there is one; `review`: `out/review/review.md`).
 
 Where the entries come from:
 

@@ -74,10 +74,16 @@ def change(op, entry, to):
     return {"op": op, "say": "x", "set": [{"entry": entry, "to": to}]}
 
 
+def test_the_board_shows_the_subtitles_this_video_will_have(client, take):
+    assert show(client)["captions"] == {}  # a wide video: they are in a file, not in the picture
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": {"captions.subtitles": "on"}}))
+    assert show(client)["captions"] == DATA["captions"]
+
+
 def test_the_board_with_all_the_page_needs(client):
     got = show(client)
     assert got["state"] == "ready" and got["rev"] == got["newest"]
-    assert got["board"] == DATA["board"] and got["words"] == DATA["words"] and got["captions"] == DATA["captions"]
+    assert got["board"] == DATA["board"] and got["words"] == DATA["words"] and got["captions"] == {}
     (row,) = got["files"].values()
     assert row["light"] == [True] and row["voice"] and row["fps"] == 30.0
     assert "/" not in json.dumps(got["files"])  # no path of this computer

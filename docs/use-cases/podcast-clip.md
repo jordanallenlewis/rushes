@@ -31,10 +31,10 @@ from it.
 
 ```text
 my-podcast/_rushes/podcast-2cam/
-  out/master.mp4          the episode, captions burned in
+  out/master.mp4          the episode
   out/captions.srt|vtt    caption tracks
   out/meta.json           title, description with chapters, tags
-  out/short_1.mp4 ...     three vertical clips (shorts.count = 3, 25 to 60 s)
+  out/short_1.mp4 ...     three vertical clips with subtitles (shorts.count = 3, 25 to 60 s)
   out/shorts.json         window, score and text of each clip
   out/qa.json             every gate
 ```

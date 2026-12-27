@@ -122,7 +122,7 @@ def test_the_logo_passes_the_overlay_checks(show, extends, faces, keys):
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("faces", [([0.42, 0.62, 0.16, 0.3],), (FACE,), ([0.05, 0.1, 0.25, 0.4],), ([0.7, 0.1, 0.25, 0.4],), ()])
 def test_two_products_show_each_logo_once_clear_of_face_and_captions(show, faces):
-    ctx, doc = show(NAMES, faces=faces)
+    ctx, doc = show(NAMES, faces=faces, **{"captions.subtitles": "on"})
     rows = doc["logos"]["shown"]
     assert [(r["name"], r["out0"]) for r in rows] == [("Tern Desk", 3.0), ("Harbour Paint", 6.0)]
     assert not doc["logos"]["skipped"] and all(r["licence"] == "We make it." for r in rows)

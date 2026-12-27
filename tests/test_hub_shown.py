@@ -228,7 +228,12 @@ def test_the_settings_shown_are_the_ones_really_installed(api, fake_hub, hidden)
     assert {r["key"]: r["to"] for r in d["changes"]} == really  # compared with that built-in, it is the same list
     assert "qa.max_pause" in really  # a check that follows from the pauses is part of it
     if hidden:
-        assert QUIET.keys() <= really.keys() and d["facts"]["render.width"] == 3840 and d["facts"]["captions.burn"] is False
+        # captions.burn is off in that wide built-in too; what differs is that the style itself decides it
+        assert (
+            QUIET.keys() - {"captions.burn"} | {"captions.subtitles"} <= really.keys()
+            and d["facts"]["render.width"] == 3840
+            and d["facts"]["captions.burn"] is False
+        )
         assert f"It changes {len(really)} settings:" in plan["lines"]
 
 

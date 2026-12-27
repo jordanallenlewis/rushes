@@ -50,6 +50,7 @@ from typing import Any, NamedTuple
 import jsonschema
 
 from . import profiles as P
+from . import subtitles
 from .contract import RushesError
 from .schema import json_schema
 
@@ -589,7 +590,7 @@ _never("scenes", "asks a language model", "llm")
 _shared(
     "captions",
     "how captions look and read",
-    "mode burn clean_repeats style highlight animate case show keyword_colour bold srt vtt place scrim accent_numbers "
+    "subtitles mode burn clean_repeats style highlight animate case show keyword_colour bold srt vtt place scrim accent_numbers "
     "emphasis_build emphasis_overlays",
     max_chars=(8, 80),
     lines=(1, 2),
@@ -613,6 +614,7 @@ _shared(
     emphasis_min_gap=(0, 600),
 )
 _local("captions", "phrases of one video", "accent_words")
+_local("captions", "times in one video", "subtitle_parts")
 _local("captions", "a style cannot loosen a check", "over_faces")
 
 # ---- the sound
@@ -1318,7 +1320,9 @@ def parted(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         return data, {}
     usual = _builtin_flat(P.BUILTIN, base)
     same = lambda k: usual.get(k) in ("platform", flat[k]) or _plain(flat[k]) == _plain(usual.get(k))  # noqa: E731
-    made = {k: flat[k] for k in shareable & flat.keys() if k != "description" and same(k)}
+    choice = flat.get(subtitles.KEY, subtitles.AS_SET)  # worked out, not written by the author: one of the two is
+    worked_out = subtitles.KEY if choice == subtitles.AS_SET else subtitles.BURN
+    made = {k: flat[k] for k in shareable & flat.keys() if k != "description" and (same(k) or k == worked_out)}
     now, all_of_it = derived({k: v for k, v in flat.items() if k not in made}), _over_builtin(flat)
     for c in COUPLED:  # the check was written for the built-in's own pauses too
         longest = round(max(float(all_of_it[k]) for k in c.settings) + c.margin, 3)
@@ -1413,6 +1417,8 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         k: v for k, v in prof.values.items() if k.startswith("brand_values.") and k not in prof.made
     }  # read from the brand file
     flat = {k: v for k, v in flat.items() if k not in P.DEPRECATED_THUMBNAIL_KEYS}
+    if subtitles.KEY in flat and prof.values.get(subtitles.KEY) == subtitles.AS_SET:
+        flat[subtitles.KEY] = subtitles.AS_SET  # a layer above the choice went back to mode and burn
     doc = _cleaned(P.unflatten(flat | {"extends": f"builtin:{base.stem}"}))
     sifted = _sift(doc)
     names = local_names() if names is None else names

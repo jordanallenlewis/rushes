@@ -302,7 +302,8 @@ def test_stage_fingerprints_leave_out_the_cli():
     # (engines.face really calls mediapipe_runtime before importing the optional extra); 40 with engines.asr_model, the
     # leaf that names the ASR model so hardware.stage_plan and the run agree (engines.asr itself reaches transcribe: kept out);
     # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out)
-    assert len(fingerprint_modules("rushes.stages.ingest")) <= 41
+    # 42 with subtitles, the leaf that profiles reads the subtitle choice with
+    assert len(fingerprint_modules("rushes.stages.ingest")) <= 42
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
     assert not {"rushes.roles", "rushes.draft_review"} & set(fingerprint_modules("rushes.stages.ingest"))

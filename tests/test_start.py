@@ -96,7 +96,7 @@ def test_choices_are_there_after_a_restart(beach):
         "length": 30,
         "about": "Our day\nat the beach",
     }
-    assert again == {"take": "Beach day", "likely": [], **want}
+    assert again == {"take": "Beach day", "likely": [], "subtitles": None, **want}
     assert (listed(beach)["name"], listed(beach)["name_source"]) == ("Summer", "manual")
 
 

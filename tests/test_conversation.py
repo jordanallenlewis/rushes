@@ -80,12 +80,14 @@ def test_answer_respects_disclosure(ctx, monkeypatch):
     assert "privacy" in result["reply"]["text"]
 
 
-@pytest.mark.parametrize(("value", "mode"), [("key lines only", "emphasis"), ("every sentence", "running"), ("off", "off")])
+@pytest.mark.parametrize(("value", "mode"), [("key lines only", "emphasis"), ("every sentence", "running"), ("off", None)])
 def test_caption_choices_change_the_edit_and_undo(ctx, value, mode):
     reply = conversation.turn(ctx, "change", f"Captions: {value}", None, None, None, value)
     assert reply["message"]["text"] == value
     assert reply["reply"]["undoable"] and reply["next"]
-    assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.mode"] == mode
+    # off: only the picture is without them, so the mode stays
+    want = {"captions.mode": mode, "captions.subtitles": "on"} if mode else {"captions.subtitles": "off"}
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == want
     conversation.turn(ctx, "undo", "Undo", None, None, reply["reply"]["id"])
     assert not read_artifact(ctx.take / "edits.json", "edits").get("profile")
 

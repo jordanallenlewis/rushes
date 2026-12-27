@@ -117,7 +117,7 @@ Alternatives:
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
-| `captions.burn` | `true` | Burn captions in. |
+| `captions.burn` | `true` | Burn captions in. Follows from `captions.subtitles` ([captions](captions.md)). |
 | `brand_values.font` | from the brand file | The caption font. For Inter, Instrument Serif, Anton and Abril Fatface, which come with Rushes, no folder is needed. |
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. Empty: the folder of the font above when it comes with Rushes, else Inter's. |
 

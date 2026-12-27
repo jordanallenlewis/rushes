@@ -37,14 +37,14 @@ stable when a project has its own `profiles/talking-head.toml`.
 
 ## Built-in profiles
 
-All formats default to one line of captions with the spoken word in colour. Cards, lower thirds and on-screen chapter labels are opt-in.
+Upright videos and Shorts have one line of captions with the spoken word in colour; wide videos have a caption file instead ([how to choose](how-to/captions.md#turn-the-subtitles-on-or-off)). Cards, lower thirds and on-screen chapter labels are opt-in.
 
 | Profile | Best starting point for |
 |---|---|
 | `talking-head` | one speaker on camera with tight pacing |
 | `screen-tutorial` | a screen recording with narration and an optional camera overlay |
 | `vlog` | handheld footage with looser pacing |
-| `short-vertical` | vertical short-form video with highlighted captions |
+| `short-vertical` | vertical short-form video, with captions because it is upright |
 | `podcast-2cam` | a two-camera conversation |
 | `gameplay` | commentary over game capture |
 | `news-explainer` | a narrated news or analysis explainer led by designed visuals |

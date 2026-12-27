@@ -63,6 +63,10 @@ def test_safe_set_keys_are_reviewed_creative_keys():
             assert key in _TEXT_KEYS, f"{key}: free text must be reviewed"
             for word in ("path", "url", "environment", "glob", "template", "ffmpeg", "file"):
                 assert not re.search(r"\b" + word, desc.lower()), (key, word)
+        elif key == "captions.subtitle_parts":  # closed rows of numbers and one yes or no: nothing that can hold text
+            row = extra["items"]
+            assert row["additionalProperties"] is False
+            assert {p["type"] for p in row["properties"].values()} == {"number", "boolean"}
         elif typ == "array":
             items = extra.get("items", {})
             assert items.get("type") in ("number", "array") or (items.get("type") == "string" and items.get("enum")), key

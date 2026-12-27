@@ -52,7 +52,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, subtitles
 from .cache import read_text_shared
 from .contract import EXIT, RushesError, contract, emit, envelope
 from .folders import FolderInUse
@@ -2936,6 +2936,7 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
         max_chars=int(prof.get("captions.max_chars", 32)),
         lines=int(prof.get("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
+        subtitles=subtitles.said(ctx.profile),
     )
     if missing:
         p["profile_missing"] = missing

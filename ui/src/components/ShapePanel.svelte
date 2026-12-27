@@ -6,7 +6,9 @@
   import { fmtTime } from '../lib/runModel';
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
-  import type { NoteMark } from '../lib/types';
+  import SubtitleChoice from './SubtitleChoice.svelte';
+  import { choose, waiting } from '../lib/subtitles';
+  import type { NoteMark, Subtitles } from '../lib/types';
   import { applies } from '../lib/changes';
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
@@ -16,6 +18,7 @@
   let {
     s,
     at = 0,
+    subtitles,
     ondraft,
     onseek,
     marking = $bindable(false),
@@ -27,6 +30,8 @@
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
     selected?: string | null;
     at?: number;
+    /** What this video has now; none from an older Rushes. */
+    subtitles?: Subtitles;
     ondraft?: () => void;
     onseek?: (t: number) => void;
     /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
@@ -129,6 +134,9 @@
 
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
+      {#if subtitles}
+        <div class="subs"><SubtitleChoice value={waiting(s.changes) ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next) }))} /></div>
+      {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
         <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />
@@ -180,6 +188,7 @@
   .bar input:focus-visible { outline: none; }
   .bar:focus-within { box-shadow: inset 0 -1px 0 var(--c-accent); }
   .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
+  .subs { flex: 0 0 100%; }
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }

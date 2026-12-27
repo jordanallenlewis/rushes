@@ -123,7 +123,7 @@ def test_cli_learn_writes_only_accepted_rows(tmp_path, capsys):
     assert tomllib.loads((d / "mine.toml").read_text()) == {"extends": "talking-head"}  # nothing written
     assert main([*base, "--write", "--accept", "captions.position"]) == 0
     doc = tomllib.loads((d / "mine.toml").read_text())
-    assert doc["captions"] == {"position": 0.82} and "sound" not in doc
+    assert doc["captions"] == {"position": 0.82, "subtitles": "auto"} and "sound" not in doc
     assert doc["provenance"]["captions.position"].startswith("learned from corrections")
     assert (d / "mine.toml").read_text().startswith("# mine\n")
 

@@ -23,7 +23,7 @@ tracks next to it. Nothing is written to `out/`.
 | Size and encode | 480p or 720p (never larger than the full render), libx264 `veryfast` | the profile's size and encoder |
 | Matte, skin, bokeh | off | as the profile says |
 | Graphics | flat boxes with their text, at the final position | designed cards (HyperFrames) |
-| Captions | burned in at their final positions | the same |
+| Captions | burned in at their final positions, when the video has them in the picture | the same |
 | Camera overlay | rendered at the draft size; the `cutout` style is drawn `rounded` (no matte in a draft) | as the profile says |
 | Redaction, intro and outro | as the profile says | the same |
 

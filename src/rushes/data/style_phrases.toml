@@ -23,6 +23,7 @@
 "cut.min_piece" = "Shortest piece (s)"
 "cut.fillers" = "Filler words"
 "cut.repeats" = "Repeated words"
+"captions.subtitles" = "Subtitles in the picture"
 "captions.mode" = "Captions"
 "captions.size" = "Caption size (share of the frame)"
 "captions.bold" = "Bold captions"
@@ -153,10 +154,17 @@ op = "none"
 # ---------------------------------------------------------------- captions
 [[phrase]]
 pattern = '\bno (captions|subtitles|subs)\b|\bwithout (captions|subtitles)\b'
-key = "captions.mode"
+key = "captions.subtitles"
 op = "set"
 value = "off"
-why = "no captions are burned in"
+why = "nothing is written in the picture; the subtitle files are still made"
+
+[[phrase]]
+pattern = '\b(with|add|show|burn in|always) (captions|subtitles|subs)\b|\b(captions|subtitles|subs) on\b'
+key = "captions.subtitles"
+op = "set"
+value = "on"
+why = "the words are shown in the picture, in the video and its Shorts"
 
 [[phrase]]
 pattern = '\b(big|bigger|large|larger|huge|giant)( \w+)? (captions?|subtitles?|text)\b|\b(captions?|subtitles?) (big|large|huge)\b'

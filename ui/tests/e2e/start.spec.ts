@@ -88,7 +88,8 @@ test('one page holds the recording, the words, shape, length and style, with one
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
-  expect(await page.getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0); // each has a picture
+  await expect(page.getByRole('radiogroup', { name: 'Subtitles' }).getByRole('radio', { name: 'Automatic' })).toBeChecked();
+  expect(await page.locator('fieldset').getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0); // each has a picture
   expect(await white(page)).toBe(1);
   await expect(page.locator('main')).not.toContainText(/--profile|\/_rushes|Step \d/);
   expect(await faint(page.locator('main'))).toEqual([]);
@@ -650,3 +651,36 @@ test('two recordings with identical file details both reach the project', async 
   await expect(files).toHaveCount(2);
   for (const name of ['Park.mp4', 'Park 2.mp4']) await expect(files.getByText(name, { exact: true })).toBeVisible();
 });
+
+test('subtitles: automatic, on or off, kept with the project and shown in the drawing of each style', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  const group = page.getByRole('radiogroup', { name: 'Subtitles' });
+  await expect(group).toHaveAccessibleDescription('In Shorts and other upright videos. A wide video gets a subtitle file.');
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && 'subtitles' in (r.postDataJSON() ?? {}));
+  await group.getByRole('radio', { name: 'On', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ subtitles: 'on' });
+  await expect(group).toHaveAccessibleDescription('In the video and in its Shorts.');
+  await group.getByRole('radio', { name: 'On', exact: true }).press('ArrowRight');
+  await expect(group.getByRole('radio', { name: 'Off' })).toBeFocused();
+  await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
+  await expect(group).toHaveAccessibleDescription('Not in the picture. You still get a subtitle file.');
+  await page.waitForTimeout(600);
+  await page.reload();
+  await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
+});
+
+for (const scheme of ['dark', 'light'] as const) for (const [w, h] of [[1440, 900], [390, 844]]) {
+  test(`the subtitles choice fits and can be read, ${scheme}, ${w} wide`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto('');
+    await choose(page, TAKE);
+    const group = page.getByRole('radiogroup', { name: 'Subtitles' });
+    await group.scrollIntoViewIfNeeded();
+    expect(await fits(page)).toBe(true);
+    expect(await faint(page.locator('main'))).toEqual([]);
+    if (process.env.RUSHES_SHOTS) await page.screenshot({ path: join(process.env.RUSHES_SHOTS, `start-${scheme}-${w}.png`), fullPage: true });
+    else await info.attach('choice', { body: await group.screenshot(), contentType: 'image/png' });
+  });
+}

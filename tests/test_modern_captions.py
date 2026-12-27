@@ -18,7 +18,8 @@ from rushes.stages.shorts import vertical_captions
 def test_default_edit(name):
     profile = profiles.load(name)
     c = profile.section("captions")
-    assert c["burn"] and c["mode"] == "running" and c["lines"] == 1 and c["highlight"] == "spoken"
+    assert c["subtitles"] == "auto" and c["burn"] is (name == "short-vertical")  # upright: in the picture
+    assert c["mode"] == "running" and c["lines"] == 1 and c["highlight"] == "spoken"
     assert not any(c[k] for k in ("accent_numbers", "accent_words", "shadow", "box"))
     assert c["scrim"] == "off" and c["halo_above"] == 255
     assert not any(

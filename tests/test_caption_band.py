@@ -72,11 +72,12 @@ def test_reserved_follows_the_caption_keys(tmp_path):
         prof = load("talking-head", hardware="cpu", overrides=list(ov))
         return reserved(Ctx(take=tmp_path, outdir=tmp_path / "o", profile=prof))
 
-    assert band() is not None and band().baseline == pytest.approx(0.879)
+    assert band() is None  # a wide video has no captions in the picture
+    assert band("captions.burn=true").baseline == pytest.approx(0.879)
     assert band("captions.burn=false") is None
     assert band("captions.mode=off") is None
-    assert band("captions.place=auto") is None
-    assert band("captions.place=off") is None
+    assert band("captions.burn=true", "captions.place=auto") is None
+    assert band("captions.burn=true", "captions.place=off") is None
 
 
 def test_emphasis_cards_timed_around_graphics_free_only_those_owners(tmp_path):

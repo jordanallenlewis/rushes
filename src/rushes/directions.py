@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
+from . import subtitles
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -42,7 +43,8 @@ LENGTHS = ("graphics", "broll", "cuts")
 MIN_S = 0.5  # the shortest a direction makes a graphic, an insert or a piece
 UNDERSTANDS = (
     "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “put this back”, "
-    "“take out the uh at 1:44”, “move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
+    "“take out the uh at 1:44”, “move the camera to the top left”, “put the captions at the top” and “subtitles off”, "
+    "about the selected decision, the one at "
     "the playhead or one named by its name"
 )
 
@@ -74,6 +76,16 @@ _CAPTION = re.compile(
 CAMERA = ("camera", "webcam", "facecam")
 
 
+_SUBS = r"(?:the |my |any )?(?:subtitles|subs|captions)"
+_CLOCK = r"(?:\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?)?|the start|the beginning|the end)"
+_PART = (
+    rf"(?: (?:from )?(?P<a>{_CLOCK}) (?:to|until|till) (?P<b>{_CLOCK})| (?:from|after) (?P<since>{_CLOCK})(?: on| onwards?)?"
+    rf"| (?:until|till|before) (?P<till>{_CLOCK})| (?:for|in) the (?P<side>first|last) {_A}"
+    r"| (?P<here>here|(?:in|for|during) this (?:part|piece))| (?:in|on|for|from) (?:the|this) (?:whole |entire )?video)?"
+)
+_BETWEEN = re.compile(rf"\bbetween ({_CLOCK}) and ({_CLOCK})")  # "and" joins two requests everywhere else
+
+
 def _word_clauses(word: str, at: str) -> list[tuple[str, str]]:
     ways = (
         rf"(?:remove|delete|drop|cut|lose|get rid of|take out) {word}{at}",
@@ -87,6 +99,16 @@ def _word_clauses(word: str, at: str) -> list[tuple[str, str]]:
 CLAUSES = [
     (kind, re.compile(pat))
     for kind, pat in [
+        ("subtitles", rf"(?:turn|switch|put|set|leave|keep) {_SUBS}(?: back)?(?: to)? (?P<show>on|off|automatic){_PART}"),
+        ("subtitles", rf"(?:turn|switch) (?P<show>on|off) {_SUBS}{_PART}"),
+        ("subtitles", rf"{_SUBS} (?P<show>on|off|automatic){_PART}"),
+        ("subtitles", rf"make {_SUBS} (?P<show>automatic)"),
+        ("subtitles", rf"(?P<on>add|show|use|bring back|put back) {_SUBS}{_PART}"),
+        (
+            "subtitles",
+            rf"(?:remove|hide|drop|delete|lose|get rid of|take out|take away|no|(?:do not|don't) (?:show|use|add)"
+            rf"|i (?:do not|don't) want) {_SUBS}{_PART}",
+        ),
         *_word_clauses(_QUOTED, f"(?:{_AT})?"),
         ("by", rf"(?:(?:make|hold|keep) )?(?:{_T} )?{_A} (?P<dir>longer|shorter)"),
         ("by", rf"(?:make|hold|keep) {_T} (?P<dir>longer|shorter) by {_A}"),
@@ -235,13 +257,15 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
+def parse(
+    text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None, shows: Any = None
+) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
     (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
-    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
-    nothing is written."""
+    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. ``shows``:
+    the profile with this video's own values, for the subtitles it has now. Pure: nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     s, question = _words(text)
     if question:
@@ -263,17 +287,19 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     if match := re.fullmatch(
         r"captions: (key lines only|every sentence|off)(?:, instead of (?:every sentence|key lines only|off))?", s
     ):
-        mode = {"key lines only": "emphasis", "every sentence": "running", "off": "off"}[match[1]]
+        mode = {"key lines only": "emphasis", "every sentence": "running"}.get(match[1])
         say = f"Captions: {match[1]}"
-        change = {"profile": {"captions.mode": mode}, "say": say, "stage": "captions", "t": None}
+        chosen = {subtitles.KEY: "off"} if mode is None else {"captions.mode": mode, subtitles.KEY: "on"}
+        change = {"profile": chosen, "say": say, "stage": "captions", "t": None}
         return {"understood": True, "changes": [change], "message": say}
-    parts = _JOIN.split(s)
+    parts = _JOIN.split(_BETWEEN.sub(r"from \1 to \2", s))
     changes: list[dict] = []
     for part in parts:
         got = _clause(part, pack, at, selected)
         if isinstance(got, str):
             return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
         changes += got
+    changes = [_subtitles_now(c, shows) if "subtitles" in c else c for c in changes]
     keys = [c["decision"]["id"] if "decision" in c else next(iter(c["profile"])) for c in changes]
     if len(set(keys)) < len(keys):
         return no("two parts of this direction change the same thing; say them one at a time")
@@ -422,6 +448,87 @@ def _captions(m: re.Match, *_: Any) -> list[dict]:
     return [change | {"where": where, "exact": bool(m["exact"])}]
 
 
+def _clock(said: str, end: float) -> float:
+    if said in ("the start", "the beginning", "the end"):
+        return end if said == "the end" else 0.0
+    mins, _, secs = said.rpartition(":")
+    return int(mins or 0) * 60 + float(re.match(r"[\d.]+", secs)[0])  # type: ignore[index]
+
+
+def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]]:
+    """The seconds of the recording that play from ``a`` to ``b`` of the video. What the cut left out in between belongs to
+    them too, unless another part of the video shows it: words put back later are then treated like those around them."""
+    cuts = sorted(pack.get("cuts") or [], key=lambda c: float(c["out0"]))
+    got: list[list[float]] = []
+    rest: list[tuple[float, float]] = []
+    for c in cuts:
+        o0, o1, s0, s1 = (float(c[k]) for k in ("out0", "out1", "src0", "src1"))
+        x, y = max(a, o0), min(b, o1)
+        if y - x > 1e-6:
+            got.append([s0 + x - o0, s0 + y - o0])
+            rest += [(s0, s0 + x - o0), (s0 + y - o0, s1)]
+        else:
+            rest.append((s0, s1))
+    out: list[list[float]] = []
+    for s0, s1 in sorted(got):
+        if out and not any(p < s0 - 1e-6 and out[-1][1] + 1e-6 < q for p, q in rest if q - p > 1e-6):
+            out[-1][1] = max(out[-1][1], s1)
+        else:
+            out.append([s0, s1])
+    return [(round(x, 3), round(y, 3)) for x, y in out]
+
+
+def _subtitles(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    """Subtitles on, off or automatic, for the whole video or one part of it."""
+    g = m.groupdict()
+    choice = {"automatic": "auto"}.get(g.get("show") or "", g.get("show")) or ("on" if g.get("on") else "off")
+    end = max([float(pack.get("runtime") or 0.0), *(float(c["out1"]) for c in pack.get("cuts") or [])])
+    a, b = 0.0, end
+    if g.get("a"):
+        a, b = _clock(g["a"], end), _clock(g["b"], end)
+    elif g.get("since"):
+        a = _clock(g["since"], end)
+    elif g.get("till"):
+        b = _clock(g["till"], end)
+    elif g.get("side"):
+        a, b = (0.0, _seconds(g["amt"])) if g["side"] == "first" else (max(0.0, end - _seconds(g["amt"])), end)
+    elif g.get("here"):
+        hit = _index(pack).get(selected) if selected else None
+        got = hit if hit and _span(*hit) else _this(pack, ("cuts",), None, at)
+        if isinstance(got, str):
+            return "say from when to when, or move the playhead onto the part you mean"
+        a, b = _span(*got) or (a, b)
+    else:
+        what = {"on": "Put subtitles on", "off": "Turn the subtitles off", "auto": "Subtitles: automatic"}[choice]
+        return [{"subtitles": choice, "say": what, "stage": fb.rerun_from([{"path": f"profile.{subtitles.KEY}"}]), "t": None}]
+    if choice == "auto":
+        return "automatic is a choice for the whole video; a part can have its subtitles on or off"
+    if b <= a:
+        return f"{_fmt(a)} to {_fmt(b)} is no part of a video"
+    spans = _recorded(pack, a, b)
+    if not spans:
+        return f"the video ends at {_fmt(end)}"
+    say = f"{'Put subtitles on' if choice == 'on' else 'Turn the subtitles off'} from {_fmt(a)} to {_fmt(min(b, end))}"
+    stage = fb.rerun_from([{"path": f"profile.{subtitles.PARTS}"}])
+    return [{"subtitles": choice, "spans": spans, "say": say, "stage": stage, "t": a}]
+
+
+def _subtitles_now(c: dict, shows: Any) -> dict:
+    """The change as this video's own values, over what it has now (``shows``: its profile; None: nothing of its own)."""
+    choice, spans = c.pop("subtitles"), c.pop("spans", None)
+    old = list(shows.get(subtitles.PARTS) or []) if shows is not None else []
+    if spans is None:
+        return c | {"profile": {subtitles.KEY: choice, **({subtitles.PARTS: []} if old else {})}}
+    if shows is not None and shows.get(subtitles.KEY, subtitles.AS_SET) == subtitles.AS_SET:
+        # a part needs a choice for the rest: the one this video has in effect
+        rest, old = subtitles.said(shows), []
+    else:
+        rest = None
+    inside = lambda p: any(a <= float(p["from"]) and float(p["to"]) <= b for a, b in spans)  # noqa: E731
+    parts = [p for p in old if not inside(p)] + [{"from": a, "to": b, "show": choice == "on"} for a, b in spans]
+    return c | {"profile": {subtitles.PARTS: parts, **({subtitles.KEY: rest} if rest else {})}}
+
+
 def _settled(c: dict, scene: Any, moves_camera: bool) -> dict | str:
     """The captions' named place on this edit (`caption_faces.settle`), or why it would cover a face there."""
     where, exact = c.pop("where"), c.pop("exact")
@@ -488,7 +595,8 @@ def caption_scene(ctx: Any, *, moves_camera: bool = False) -> Any:
     )
 
 
-_HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "word": _word, "camera": _camera, "captions": _captions}
+_HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "word": _word, "camera": _camera}
+_HANDLE |= {"captions": _captions, "subtitles": _subtitles}
 
 
 def _room(pack: dict, sec: str, e: dict) -> tuple[float, float, str]:
@@ -644,7 +752,8 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
+    scene = lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera)  # noqa: E731
+    r = parse(text, pack, at=at, selected=selected, scene=scene, shows=ctx.profile)
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
