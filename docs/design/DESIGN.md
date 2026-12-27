@@ -543,7 +543,7 @@ or Light; System follows the OS while the page is open.
 |---|---|---|
 | built by Rushes and kept | solid, in the text colour (white on dark) | kept pieces and decisions, a finished step, a filled progress bar |
 | cut out, rejected or off | dim grey, and one of: hatched, struck through, hollow, half as high | removed spans, a rejected decision, a long pause |
-| yours, now | green | the keyboard focus ring (a clicked text field takes a grey one), the one piece you picked on the timeline or the storyboard (a green ring), an edge you dragged and what it brings back (a green fill with a dashed edge) or takes away (a green hatch) until it is applied |
+| yours, now | green | the keyboard focus ring (a clicked text field takes a grey one), the one piece you picked on the timeline or the storyboard (a green ring), an edge you dragged and what it brings back (a light green tint with a dashed edge) or takes away (a green hatch) until it is applied |
 | needs a look | the text colour with a broken (dashed or open) outline, an icon and a word | an unsure decision, a stale sign-off, a warning |
 | failed, or destroys | red, always with an icon and a word | a failed step or check, an error, the confirm button of a delete |
 
@@ -560,10 +560,10 @@ Rules that keep it readable:
 - **Red is the one exception**, kept because missing it costs work: something failed, or a button destroys something.
   It is never the only signal, and nothing else is red (the playhead is the text colour, with its head).
 - **Green and red never do the same job.** To many colour-blind people they look alike, so where each is drawn tells
-  them apart. Green is an outline round the thing you picked, or an edge, fill or hatch on the timeline; its only
-  words are the seconds of a cut you dragged (`+0.4 s`). Red is a sentence, a mark next to a word such as "Failed", or
-  the button that deletes, and it always says what is wrong or what goes. Green is never a button, a tick or a status,
-  and red is never a ring or a mark on the timeline.
+  them apart. Green is an outline round the thing you picked, or an edge, tint or hatch on the timeline; its only
+  words are the seconds of a cut you dragged (`+0.4 s`). Red is a sentence, a mark next to a word such as "Failed", the
+  side of the message about a failure, or the button that deletes, and it always says what is wrong or what goes.
+  Green is never a button, a tick or a status, and red is never a ring or a mark on the timeline.
 - **Green is not "done".** Done is a tick in the text colour. A green tick would say that the person did it.
 - **Green on light.** `#4dff4d` on a white pane is 1.3:1, too pale for a line or words. The light theme uses one darker
   green, `#0a7a1f`, for rings, edges and fills (`you`, at least 3:1 on every pane and on a hovered row) and for words

@@ -697,6 +697,8 @@
   .handle.moved { z-index: 1; background: var(--c-you); }
   /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
   .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-you) 45%, transparent); }
+  /* on the voice track the edges and the dashed outline say it: the fill is only a tint, never a green block */
+  .wave .changed:not(.less) { background: color-mix(in srgb, var(--c-you) 14%, transparent); }
   .changed.less { background: repeating-linear-gradient(135deg, var(--c-you) 0 2px, transparent 2px 6px); }
   .wave .changed.in { border-left: 2px solid var(--c-you); }
   .wave .changed.out { border-right: 2px solid var(--c-you); }
