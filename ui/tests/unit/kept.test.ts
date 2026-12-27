@@ -11,6 +11,8 @@ const file = (more: Partial<Feedback> = {}): Feedback => ({ schema: 'rushes.feed
 const serve = (f: Feedback) => vi.spyOn(app.client, 'feedback').mockResolvedValue(f);
 /** What a new tab finds: the browser's storage, none of the old tab's. */
 const closeTab = (...open: Session[]) => { for (const s of open) s.hold(false); sessionStorage.clear(); };
+/** The first tab again: in one page of tests the name it had looks as if another tab used it. */
+const backTo = (tab: string) => { localStorage.removeItem(`rushes.tab.${tab}`); sessionStorage.setItem('rushes.tab', tab); };
 const kept = () => Object.keys(localStorage).filter((k) => k.startsWith('rushes.unsaved.'));
 async function open(take = 't') { const s = new Session(take, 'p'); await s.loadFeedback(); return s; }
 const asks = (s: Session) => { const e = { preventDefault: vi.fn() }; s.leaving(e); return e.preventDefault.mock.calls.length > 0; };
@@ -91,7 +93,7 @@ describe('what was decided in Review and not saved', () => {
     expect(b.fb.dirty).toBe(false);
     b.edit((fb, changes) => ({ fb: vote(fb, caption, 'reject'), changes }));
     closeTab(b);
-    sessionStorage.setItem('rushes.tab', first);
+    backTo(first);
     closeTab(a);
     expect(Object.keys((await open()).fb.votes).sort()).toEqual([caption.id, cut.id]);
   });
@@ -103,7 +105,7 @@ describe('what was decided in Review and not saved', () => {
     const first = sessionStorage.getItem('rushes.tab')!;
     sessionStorage.clear();
     closeTab(await open()); // opened, looked, closed
-    sessionStorage.setItem('rushes.tab', first);
+    backTo(first);
     a.undo();
     closeTab(a);
     expect((await open()).fb.dirty).toBe(false);

@@ -83,7 +83,7 @@ test('a caption that is being corrected is kept too', async ({ page }) => {
   await expect(bar(page)).toContainText(/Other words/);
 });
 
-test('a caption is kept as it is typed, also when the tab ends without a word', async ({ page, context }) => {
+test('a caption is kept as it is typed, also when the tab is closed', async ({ page, context }) => {
   await open(page);
   await page.locator('.dl li[data-id^="caption:"] .body').first().click();
   await page.getByRole('tab', { name: 'Item' }).click();
@@ -106,4 +106,20 @@ test('a deleted project that Undo brings back has its unsaved choices', async ({
   await expect(page.getByRole('status').filter({ hasText: 'Restored the project' })).toBeVisible();
   await open(page);
   await expect(page.locator('.dl .tally')).toContainText('1 rejected');
+});
+
+test('a copy of the tab keeps its own choices beside those of the first', async ({ page, context }) => {
+  await open(page);
+  const reject = (p: Page, n: number) => p.locator('.dl li.dec').nth(n).getByRole('button', { name: /^Reject/ }).click();
+  await reject(page, 0);
+  const [copy] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => void window.open(location.href))]);
+  await expect(copy.locator('.dl li').first()).toBeVisible();
+  await expect(copy.locator('.dl .tally')).toContainText('0 rejected');
+  await reject(copy, 3);
+  await reject(page, 6);
+  await copy.close();
+  await page.close();
+  const next = await context.newPage();
+  await open(next);
+  await expect(next.locator('.dl .tally')).toContainText('3 rejected');
 });

@@ -13,16 +13,32 @@ const LOST_MS = 5 * 60 * 1000; // a tab that ended without a word (a crash); one
 const PARTS = ['unsaved', 'typing'] as const;
 const start = (part: Part, take: string, profile: string) => `rushes.${part}.${take}/${profile}#`;
 
+const alive = (id: string) => `rushes.tab.${id}`;
 let here = '';
-/** This tab's own name: the same after a reload, another one in a new tab. */
+/** This tab's own name: the same after a reload, another one in a new tab. A tab opened from this one, or a copy of it,
+ *  starts with a copy of its storage: a name that is in use is not taken. */
 function tab(): string {
   try {
-    here = sessionStorage.getItem('rushes.tab') ?? '';
-    if (!here) sessionStorage.setItem('rushes.tab', (here = Math.random().toString(36).slice(2, 10)));
+    const mine = sessionStorage.getItem('rushes.tab');
+    if (mine && mine === here) return here;
+    const used = !!mine && Date.now() - Number(localStorage.getItem(alive(mine)) ?? 0) < LOST_MS;
+    here = mine && !used ? mine : Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem('rushes.tab', here);
+    localStorage.setItem(alive(here), String(Date.now()));
   } catch {
     here ||= Math.random().toString(36).slice(2, 10); // private mode: until the page closes
   }
   return here;
+}
+/** The page goes, or is there (again): asked for once by the app. */
+export function watchTab(): () => void {
+  const say = () => { try { localStorage.setItem(alive(tab()), String(Date.now())); } catch { /* private mode */ } };
+  const bye = () => { try { localStorage.removeItem(alive(tab())); } catch { /* private mode */ } };
+  say();
+  addEventListener('pagehide', bye);
+  addEventListener('pageshow', say);
+  const timer = setInterval(say, 60_000);
+  return () => { removeEventListener('pagehide', bye); removeEventListener('pageshow', say); clearInterval(timer); };
 }
 function read(key: string): Kept | null {
   try {

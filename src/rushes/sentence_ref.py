@@ -25,8 +25,8 @@ SHOWN_CHARS = 60  # characters of each
 
 _NTH = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
 _COUNT = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-_VERB = r"(?:remove|delete|erase|omit|skip|drop|cut(?: out)?|lose|get rid of|(?:take|leave|throw) out)"
-_APART = r"(?:cut|take|leave|throw)"  # "take the last sentence out"
+_VERB = r"(?:remove|delete|erase|omit|skip|kill|scrap|strip|drop|cut(?: out)?|lose|get rid of|(?:take|leave|throw) out)"
+_APART = r"(?:cut|take|leave|throw|get)"  # "take the last sentence out"
 _NOUN = r"(?:sentence|line|phrase)"  # one thing somebody says
 _VAGUE = r"(?:part|bit)"  # a sentence, a piece or a chapter: always asked about
 _ORD = rf"(?:\d+(?:st|nd|rd|th)|{'|'.join(_NTH)})"
@@ -81,8 +81,14 @@ _ONE = rf"(?:{_NOUN}s?|{_VAGUE}s?|{_ORDINAL} (?:one|two|three|\d+))"
 _OBJECT = re.compile(
     rf"{_ASK}(?:(?:{_VERB}|{_APART}|trim)|(?:(?:we|i|you) )?(?:don't|do not) (?:really )?need)"
     rf" (?:(?:(?!{_THERE}\b)[\w'\"“”-]+ ){{0,6}}?{_ONE}\b|(?:everything|anything|all|the rest)\b.*\b{_ONE}\b|[\"“][^\"“”]*\s)"
+    rf"|{_ASK}{_VERB} (?:the )?(?:first|{_LAST}|previous|next)$"
     rf"|(?:(?!{_THERE}\b)[\w'-]+ ){{0,4}}?{_ONE} (?:.*\b)?(?:(?:should|can|could|must|has to|needs? to)"
     r" (?:go|be (?:removed|deleted|cut|dropped|left out|taken out))|unnecessary|not needed)\b"
+)
+# a sentence that is told apart from the others: "the last sentence is bad, cut it" is about that one, not the screen
+_REFERS = re.compile(
+    rf"\b{_ORDINAL} (?:{_NOUN}|{_VAGUE}|one)\b|\b(?:{_NOUN}|{_VAGUE}) (?:number |no\.? ?|#)?(?:\d+|{'|'.join(_COUNT)})\b"
+    rf"|\b(?:{_NOUN}|{_VAGUE}) (?:about|at|near|where|that|with|saying)\b|[\"“][^\"“”]*\s"
 )
 _AND = re.compile(r",? (?:and then|and|then|but) ")
 _NOT = re.compile(rf"\b(?:don't|do not|never|not)\b.*\b(?:{_VERB}|{_APART})\b")
@@ -153,8 +159,20 @@ def asks_to_cut(text: str) -> bool:
     """Whether the request, or a part of it, is to cut a sentence it says something about: "cut the last line, the music
     is too loud", "the first one should go"."""
     s = normal(text)
+    if _elsewhere(_CLAUSE.split(s)):
+        return True
     parts = [part for clause in [s, *_CLAUSE.split(s)] for part in [clause, *_AND.split(clause)]]
     return not all(_HERE.fullmatch(p) or not _OBJECT.match(p) for p in parts) and not _plainly_here(s)
+
+
+def _elsewhere(clauses: list[str]) -> bool:
+    """Whether "cut it" is about a sentence another part names: before it ("the last sentence is bad, cut it"), or right
+    after it and on its own ("cut it, the last sentence"). "Cut this, it repeats the first one" is about the screen."""
+    here = [k for k, c in enumerate(clauses) if _HERE.fullmatch(c)]
+    if not here:
+        return False
+    after = re.compile(rf"(?:i mean |namely )?(?:the )?(?:{_REFERS.pattern})")
+    return any(_REFERS.search(c) for c in clauses[: here[-1]]) or any(after.match(c) for c in clauses[here[0] + 1 :])
 
 
 def _plainly_here(s: str) -> bool:
@@ -162,6 +180,8 @@ def _plainly_here(s: str) -> bool:
     clauses = _CLAUSE.split(s)
     if len(clauses) > 1 and re.search(rf"^{_ASK}\w+(?: \w+)? the (?:{_NOUN}|{_VAGUE})\b", s):
         return False  # "remove the sentence, hello and welcome": what follows may be its words
+    if _elsewhere(clauses):
+        return False
     return any(_HERE.fullmatch(c) for c in clauses) and not any(_OBJECT.match(c) and not _HERE.fullmatch(c) for c in clauses)
 
 

@@ -62,6 +62,8 @@ NAMED = [
     ("we don't need the last sentence", 4),
     ("remove the sentence before the last", 5),
     ("erase the last sentence", 4),
+    ("scrap the last sentence", 4),
+    ("get the last sentence out", 4),
     ("I want you to remove the last sentence", 4),
     ("get rid of the very last sentence of the video", 4),
     ("remove the first sentence", 0),
@@ -154,7 +156,15 @@ UNCLEAR = [
     ("delete everything after the second sentence", "One sentence at a time"),
     ("remove the last 2 sentences", "One sentence at a time"),
     ("remove sentence 1.5", "Which sentence do you mean?"),
-    ("don't remove the last sentence", "Nothing is cut"),
+    ("the last sentence is bad, cut it", "Do you mean sentence 5"),
+    ("I repeat myself in the last sentence, cut that", "Do you mean sentence 5"),
+    ("cut it, the last sentence", "Do you mean sentence 5"),
+    ("the last sentence is wrong, remove this", "Do you mean sentence 5"),
+    ("the first sentence is boring. Remove it", "Do you mean sentence 1"),
+    ("The last sentence drags. Remove it", "Do you mean sentence 5"),
+    ("sentence 3 is wrong, delete it", "Do you mean sentence 3"),
+    ("the sentence about the dog is dull, cut it", "Do you mean sentence 3"),
+    ("remove the last", "Do you mean sentence 5"),
 ]
 
 
@@ -164,7 +174,13 @@ def test_unclear_is_a_question_and_names_nothing(text, asked):
         got = directions.parse(text, PACK, at=at, sentences=SENTENCES)
         assert not got["understood"] and got["refused"] and got["changes"] == [] and asked in got["ask"], got
         note = notes.resolve({"t": at, "text": text}, PACK, SENTENCES, lambda k: None)
-        assert note["status"] in ("needs_pick", "applied", "not_understood") and "cut" not in note, note
+        assert note["status"] == "needs_pick" and "cut" not in note and asked in note["why"], note
+
+
+def test_asked_not_to_cut_nothing_is_cut():
+    got = directions.parse("don't remove the last sentence", PACK, at=3.0, sentences=SENTENCES)
+    assert got["refused"] and got["changes"] == [] and "Nothing is cut" in got["ask"]
+    assert "cut" not in notes.resolve({"t": 3.0, "text": "don't remove the last sentence"}, PACK, SENTENCES, lambda k: None)
 
 
 def test_a_question_can_be_answered_as_it_says():
