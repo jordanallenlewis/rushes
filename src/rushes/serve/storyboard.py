@@ -368,7 +368,8 @@ class Boards:
         there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [(there[n][0], ks, files.get(n, {}).get("key", "")) for n, ks in sorted(missing.items()) if n in there]
+            older = {n: r["key"] for n, r in files.items() if str(r.get("key")).endswith(f"-r{read.EARLIER}")}
+            todo = [(there[n][0], ks, older.get(n, "")) for n, ks in sorted(missing.items()) if n in there]
             todo = [
                 (p, left, at) for p, ks, at in todo if (left := {k for k in ks if (spot, _ident(p), at, k) not in self._tried})
             ]
@@ -409,7 +410,7 @@ class Boards:
                         "page": True,
                     }
                     read._store(folder / "file.json", row)
-                elif at.endswith(f"-r{read.EARLIER}"):  # this board plays from there
+                elif at:  # what an older Rushes kept: this board plays from there
                     own = rushes / read.LOOK_DIR / at
                     row = {**(self._kept(own) or {}), "name": p.name, "path": str(p), "dir": str(own)}
                 else:
