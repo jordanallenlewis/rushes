@@ -126,7 +126,9 @@ def disk_full(e: BaseException) -> bool:
         if isinstance(x, OSError) and (x.errno in _FULL_CODES or getattr(x, "winerror", None) in _FULL_WINDOWS):
             return True
         said = [getattr(x, "stderr", None), getattr(x, "output", None)]
-        if type(x) is RuntimeError or type(x).__name__ == "StageFailed":  # ffmpeg's last words, in our message
+        if type(x) is RuntimeError or any(
+            c.__name__ == "StageFailed" for c in type(x).__mro__
+        ):  # ffmpeg's last words, in our message
             said.append(str(x))
         if any(_FULL.search(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
             return True

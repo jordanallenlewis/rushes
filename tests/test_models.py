@@ -10,6 +10,7 @@ import threading
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -197,6 +198,17 @@ def test_a_models_folder_that_cannot_be_written_is_a_failed_download(raised, ser
         models.fetch("toy", registry=_reg(server))
     assert e.value.kind == "stage_failed" and f"toy: Rushes has no permission to use {store}" in e.value.message
     assert asked == []
+
+
+def test_a_whole_file_without_its_stamp_needs_no_room(server, store, monkeypatch):
+    """A full disk had no room for the stamp: the file is there and is only checked."""
+    reg = _core_reg(server)
+    models.fetch_core(registry=reg)
+    for stamp in store.rglob("*.sha256"):
+        stamp.write_text("", encoding="utf-8")
+    asked.clear()
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    assert models.fetch_core(registry=reg) and not asked
 
 
 def test_a_disk_without_locks_still_gets_its_model(server, store, monkeypatch):

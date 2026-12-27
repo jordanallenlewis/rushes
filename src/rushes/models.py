@@ -152,7 +152,7 @@ def remaining(id: str, *, registry: list[dict] | None = None) -> int:
     m = _entry(id, registry)
     left = 0
     for p, f in zip(_files(m), m["files"], strict=True):
-        if not _intact(p, f, deep=False):
+        if not (p.is_file() and p.stat().st_size == f["size"]):  # one without its stamp is only checked again
             left += max(0, f["size"] - _arrived(p))
     return left
 

@@ -167,6 +167,14 @@ def ffmpeg_major(version_line: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def last_words(code: int, said: bytes) -> bytes:
+    """What ffmpeg ``said`` as it ended with ``code``. Its messages go to a file, and where the disk is full they found no
+    room either: its exit code (-ENOSPC, in a byte or in Windows' 32 bits) still tells."""
+    if code in (228, 2**32 - 28) and b"No space left on device" not in said:
+        return said + b"No space left on device"
+    return said
+
+
 def ffmpeg_version() -> str:
     """The first line of ``ffmpeg -version``; empty when it does not run."""
     try:

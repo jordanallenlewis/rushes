@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Sequence
 
 from . import procs
-from .util import fitting_command
+from .util import fitting_command, last_words
 
 
 class Pipe:
@@ -63,7 +63,7 @@ class Pipe:
         self._close_pipes()
         code = self.proc.wait()
         procs.close_job(self.proc)
-        text = self.stderr_text()
+        text = last_words(code, self.stderr_text().encode()).decode()
         self._err.close()
         self._command.__exit__(None, None, None)
         return code, text

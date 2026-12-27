@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import __version__, firstaid, hardware, newest, pipeline
+from rushes import __version__, firstaid, hardware, newest, pipeline, util
 from rushes.artifacts import write_artifact
 from rushes.cli import main
 from rushes.contract import RushesError, envelope
@@ -379,6 +379,33 @@ def test_the_container_says_whole_sentences(installed):
 def test_words_alone_are_no_proof(error, monkeypatch):
     monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
     assert firstaid.explain(error) is None
+
+
+def test_a_window_of_the_render_that_finds_no_room_is_a_full_disk():
+    from rushes.render.compose import WindowFailed
+
+    assert firstaid.disk_full(WindowFailed("window 1-9 failed:\nav_write_trailer: No space left on device", 228))
+
+
+@pytest.mark.parametrize("code", [228, pytest.param(4294967268, id="windows")])
+def test_an_ffmpeg_whose_last_words_found_no_room_either(code):
+    """Its messages go to a file on the same disk, so only its exit code tells."""
+    assert firstaid.disk_full(RuntimeError(util.last_words(code, b"").decode()))
+    assert util.last_words(code, b"x: No space left on device") == b"x: No space left on device"
+    assert util.last_words(1, b"") == b"" and util.last_words(-9, b"killed") == b"killed"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for ffmpeg")
+def test_both_ways_to_start_ffmpeg_pass_a_full_disk_on(tmp_path):
+    from rushes import ffpipe, ffprogress
+
+    fake = tmp_path / "ffmpeg"
+    fake.write_text("#!/bin/sh\nexit 228\n", encoding="utf-8")
+    fake.chmod(0o755)
+    r = ffprogress.run([str(fake)], text=True, scratch=tmp_path, stall_s=30)
+    assert r.returncode == 228 and "No space left on device" in r.stderr
+    code, said = ffpipe.Pipe([str(fake)]).finish()
+    assert code == 228 and "No space left on device" in said
 
 
 def test_the_full_disk_of_another_computer_is_not_this_one():
