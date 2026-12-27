@@ -4,7 +4,8 @@
   import type { Decided } from '../lib/agentModel';
   import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
-  import { proposeDirection } from '../lib/direct';
+  import { alternative, type Change } from '../lib/changes';
+  import { app } from '../lib/app.svelte';
   import { stepName } from '../lib/stepNames';
   import { KIND_WORD, rowState } from '../lib/reviewFilters';
   import { outdated, type Decision } from '../lib/reviewModel';
@@ -24,12 +25,29 @@
   const track = $derived(d?.kind === 'sound' ? pack?.sound?.find((x) => x.id === d.id)?.track ?? null : null);
   const voted = $derived(d ? rowState(s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
-  let asking = $state(false);
-  async function useInstead(label: string) {
-    if (!d || asking) return;
-    asking = true;
-    await proposeDirection(s, `Use ${label} instead`, d.t0 + 0.001, d.id);
-    asking = false;
+  let playing = $state('');
+  let audio: HTMLAudioElement | undefined;
+  $effect(() => { void d; return stop; });
+  function stop() {
+    audio?.pause();
+    audio = undefined;
+    playing = '';
+  }
+  function listen(track: string) {
+    const pause = playing === track;
+    stop();
+    if (pause) return;
+    playing = track;
+    const clip = new Audio(app.client.music(s.take, s.profile, 'track-' + track));
+    audio = clip;
+    clip.onended = () => { if (audio === clip) stop(); };
+    void clip.play().catch(() => {
+      if (audio === clip) { stop(); app.toast('info', 'This track is unavailable.'); }
+    });
+  }
+  function useInstead(change: Change) {
+    stop();
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter(x => x.id !== change.id), change] }), d?.id);
   }
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);
@@ -69,6 +87,7 @@
         <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
       </div>
     {/if}
+    {#if d.reason?.endsWith('?')}<p class="warn">{d.reason}</p>{/if}
     {#if a}
       {@const words = spoken(a)}
       <div class="why"><p>{words.did} {words.why}</p></div>
@@ -77,8 +96,16 @@
       <div class="instead">
         <span class="label">Instead of</span>
         <ul>
-          {#each a.rejected as r (r.label)}
-            <li><span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span><button class="btn sm" disabled={asking} onclick={() => useInstead(r.label)}>Use this instead</button></li>
+          {#each a.rejected as r}
+            {@const change = alternative(d, r)}
+            {@const applied = change && s.changes.some(c => c.id === change.id && c.label === change.label)}
+            <li>
+              <span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span>
+              {#if change}
+                {#if r.track && r.track !== 'none'}<button class="btn sm" onclick={() => listen(r.track!)}>{playing === r.track ? 'Stop' : 'Listen'}</button>{/if}
+                <button class="btn sm" disabled={!!applied} onclick={() => useInstead(change)}>{applied ? 'Selected' : 'Use this instead'}</button>
+              {/if}
+            </li>
           {/each}
         </ul>
       </div>

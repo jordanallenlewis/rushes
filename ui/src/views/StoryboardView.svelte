@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte';
   import BeatPanel from '../components/BeatPanel.svelte';
   import BoardHistory from '../components/BoardHistory.svelte';
+  import StoryboardMatch from '../components/StoryboardMatch.svelte';
   import BoardStrip from '../components/BoardStrip.svelte';
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -27,7 +28,8 @@
   $effect(() => {
     if (!s) return;
     s.board = b;
-    return () => { if (s) s.board = null; };
+    b.select = select;
+    return () => { if (s) { s.board = null; s.point = null; } };
   });
   let selected = $state<string | null>(null);
   /** The part footage is looked for. */
@@ -107,8 +109,11 @@
     cued = null;
     void player.play();
   }
+  $effect(() => {
+    if (s && part && selected) s.point = { part: part.id, at: part.from, label: b.names[part.id] };
+  });
   function select(id: string) {
-    if (s) s.point = { part: id, at: b.now?.parts.find(p => p.id === id)?.from ?? 0, label: b.names[id] };
+    player?.pause();
     selected = id;
     pane = 'part';
     show(b.now?.parts.find((p) => p.id === id));
@@ -288,7 +293,9 @@
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
-    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+    <div class="decide">
+      <StoryboardMatch load={() => app.client.qa(take, profile)} run="{s?.run.run}:{s?.run.ended}" />
+      <p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
 {#snippet wish()}
@@ -299,7 +306,7 @@
 {/snippet}
 
 {#if !b.loaded}
-  <div class="board" aria-busy="true"><div class="screen-wrap"><div class="skeleton stand"></div></div></div>
+  <div class="board" aria-busy="true" style:--ratio={ratio}><div class="screen-wrap"><div class="skeleton stand"></div></div></div>
 {:else if b.failed && !b.doc}
   <div class="centre"><EmptyState icon="warn" title="The storyboard could not be read"><p>{b.failed}</p><button class="btn" onclick={() => b.refresh()}>Try again</button></EmptyState></div>
 {:else if !b.doc && b.busy}
@@ -350,7 +357,7 @@
         {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
-      {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
+      {#if thumb}<figure class="thumb" style:--ratio={ratio}><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
         {@render decision()}
         {#if b.busy}{@render progress()}
@@ -404,9 +411,9 @@
     </div></div>
 
     {#if !shell.phone}
-      <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
+      <BoardStrip {b} {ratio} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { selected = [...kept].reverse().find(p => p.from <= t)?.id ?? null; cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'Approved length ' + b.now?.seconds + ' s.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 {#if finding && b.now?.parts.some((p) => p.id === finding)}{#key finding}<FindFootage {b} id={finding} onclose={() => (finding = null)} />{/key}{/if}
@@ -451,7 +458,7 @@
   .question { display: flex; gap: var(--s-4); color: var(--c-text); }
   .question :global(svg) { flex: none; margin-top: var(--s-1); color: var(--c-warning); }
   .thumb { display: flex; align-items: center; gap: var(--s-5); max-width: 380px; margin: 0; }
-  .thumb img { width: 144px; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
+  .thumb img { width: calc(81px * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-sm); object-fit: cover; }
   .thumb figcaption { color: var(--c-muted); }
   .thumb b { display: block; color: var(--c-text); font-weight: 500; }
   .side-top { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-4); }
@@ -467,7 +474,7 @@
   .watch { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; min-height: 0; }
   .screen-wrap { flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
   .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: black; cursor: pointer; } /* isolate: the player's layers stay under every dialog */
-  .stand { width: min(100cqw, 100cqh * 1.78); aspect-ratio: 16 / 9; border-radius: var(--r-lg); }
+  .stand { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-lg); }
   .controls { display: flex; align-items: center; gap: var(--s-4); }
   .play { min-width: 92px; }
   .tc { white-space: nowrap; }

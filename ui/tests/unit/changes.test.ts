@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesFrom, isDecisionChange, plainText, PROPOSED, withChanges, type Change } from '../../src/lib/changes';
+import { alternative, changesFrom, isDecisionChange, plainText, PROPOSED, withChanges, type Change } from '../../src/lib/changes';
 
 const base = { schema: 'rushes.feedback/1' as const, decisions: [{ id: 'caption:aaaaaaa', action: 'approve' as const }], notes: [{ t: 1, text: 'hi' }] };
 
@@ -54,4 +54,15 @@ it('saves a draft caption suggestion as a revision-checked feedback change', asy
   const change = draftCorrection({kind:'caption',time:1,reason:'Missing letter',decision:d});
   expect(change && withChanges(base,[change]).decisions).toEqual([{...d,note:'Missing letter'}]);
   expect(draftCorrection({kind:'cut',time:1,reason:'Abrupt join'})).toBeNull();
+});
+
+it('turns an exact alternative into one feedback choice without any note', () => {
+  const d = { id: 'move:12345678', rev: '1', kind: 'move' as const, t0: 0, t1: 1, label: 'Zoom', text: '', votable: true, stale: false };
+  expect(alternative(d, { label: 'No zoom', scale: 1 })).toMatchObject({ id: d.id, action: 'reject' });
+  expect(alternative(d, { label: 'Zoom', scale: 1.1234 })?.fb).toEqual({ params: { scale: 1.1234 } });
+  expect(alternative(d, { label: 'Guess' })).toBeNull();
+  const music = alternative({ ...d, id: 'music:12345678' }, { label: 'Warm keys', track: 'warm-keys' })!;
+  expect(withChanges({ ...base, notes: [] }, [music])).toMatchObject({ profile: { 'sound.music': 'warm-keys' }, notes: [] });
+  const cut = { id: 'cut:12345678', rev: '1', fb: { sid: 0 }, label: 'Remove one sentence' };
+  expect(changesFrom(withChanges({ ...base, notes: [] }, [cut]))).toContainEqual(expect.objectContaining(cut));
 });

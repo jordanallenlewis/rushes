@@ -53,6 +53,13 @@
   <Sidebar />
   <div class="col">
     <div class="view">
+      <svelte:boundary>
+        {#snippet failed()}
+          <div role="alert">
+            <p>This page couldn’t open.</p>
+            <button class="btn" onclick={() => window.location.reload()}>Reload page</button>
+          </div>
+        {/snippet}
       {#if app.route.view === 'new'}
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}
@@ -71,6 +78,7 @@
           <TakeShell take={app.route.take} profile={app.route.profile} />
         {/key}
       {/if}
+      </svelte:boundary>
     </div>
     <StatusBar />
   </div>

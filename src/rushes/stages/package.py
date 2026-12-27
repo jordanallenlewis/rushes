@@ -11,6 +11,7 @@ chapters (the model never supplies timestamps), enforces platform field rules an
 ``work/copy.json`` and ``titles.json`` record which tier produced the text and why; so do ``decided`` events.
 
 Invariants:
+- The description quotes only whole sentences that play. Test: tests/test_plan_package_text.py::test_description_quotes_only_complete_sentences_in_the_cut
 - Without a model or explicit title, prefer a usable content phrase over the folder name. Test: tests/test_plan_package_text.py::test_package_without_model_uses_a_transcript_title
 - No prompt label, number or quote reaches a title, the description or a tag. Test: tests/test_plan_package_text.py::test_package_copy_carries_no_prompt_labels
 - A name nobody said or typed is dropped from titles, description and tags. Test: tests/test_plan_package_text.py::test_package_drops_names_nobody_said
@@ -100,6 +101,33 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     return {**values, "llm.local_endpoint": local_endpoint(ctx.profile.section("llm"))}
 
 
+def description_lead(words: list[dict], src: list[int], proposal: str = "") -> str:
+    """Only quote whole source sentences that play intact, in output order."""
+    sentences = {}
+    ids, text = [], []
+    for i, word in enumerate(words):
+        ids.append(word.get("i", i))
+        text.append(word["w"])
+        if re.search(r"""[.!?]["'”’)]*$""", word["w"]):
+            sentences[ids[0]] = ids, " ".join(text)
+            ids, text = [], []
+    kept = []
+    for k, index in enumerate(src):
+        if index in sentences:
+            span, line = sentences[index]
+            if src[k : k + len(span)] == span and line not in kept:
+                kept.append(line)
+    if proposal and all(s in kept for s in re.split(r"(?<=[.!?])\s+", proposal)):
+        return proposal
+    lead = []
+    for line in kept:
+        if len(" ".join([*lead, line])) <= 300:
+            lead.append(line)
+        if len(lead) == 2:
+            break
+    return " ".join(lead)
+
+
 def describe(template: str, lead: str, chapters: list[dict], links: dict, credits: str, hashtags: list[str]) -> str:
     ch = ("Chapters\n" + "\n".join(f"{mmss(c['t'])} {c['title']}" for c in chapters)) if chapters else ""
     ln = ("Links\n" + "\n".join(f"{k}: {v}" for k, v in links.items())) if links else ""
@@ -176,7 +204,7 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
 
 @stage(
     "package",
-    version=2,
+    version=3,
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
     inputs=_inputs,
     needs=[*INPUTS, "work/broll.json", "work/ingest.json"],
@@ -190,7 +218,7 @@ def package(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
-    ow, _, _ = caption_stream(words, edl, items)
+    ow, src, _ = caption_stream(words, edl, items)
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {}
     P = ctx.profile.section("package")
     keywords = plan.get("keywords", [])
@@ -304,7 +332,7 @@ def package(ctx: Ctx) -> None:
     write_artifact(ctx.w("titles.json"), "titles", scored)
     title, title_tier = scored[0]["title"], scored[0]["tier"]
     title_why = scored[0]["source"]
-    lead = copy.get("lead") or " ".join(sents[:2])[:300]
+    lead = description_lead(words, src, copy.get("lead", ""))
     B = ctx.profile.section("brand_values")
     # master time from the EDL's plan (work/edl.json master_offset_s / master_tail_s), never from out/master.json: under the
     # DAG package can run beside render, and a previous run's master.json would be stale; qa checks the master against the plan

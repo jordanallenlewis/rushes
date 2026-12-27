@@ -208,7 +208,7 @@ it('suggestions fill and focus the box, never overwrite a draft or send, and hid
   const { s } = open();
   const field = screen.getByLabelText('Message to Rushes');
   s.run.stages.cut = { name: 'cut' } as never;
-  const example = 'Make the opening shorter';
+  const example = 'Remove the last sentence';
   await fireEvent.click(await screen.findByRole('button', { name: example }));
   expect(field).toHaveFocus();
   expect(field).toHaveValue(example);
@@ -552,4 +552,37 @@ it('says two decisions that read the same once, with both inside', async () => {
   await fireEvent.click(line);
   expect(screen.getAllByTestId('agent-decision')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull();
+});
+
+it('delivers a question while a change is still being sent, once each', async () => {
+  open();
+  const say = vi.mocked(app.client.say);
+  const sendNow = say.getMockImplementation()!;
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  say.mockImplementationOnce(async (take, body) => { await hold; return sendNow(take, body); });
+  await send('No music');
+  await waitFor(() => expect(say).toHaveBeenCalledTimes(1));
+  await send('Why?');
+  expect(await screen.findByText('A quieter opening.')).toBeVisible();
+  expect(saved.map(m => m.text)).toEqual(['Why?', 'A quieter opening.']);
+  release();
+  await screen.findByText('Changed the music.');
+  expect(say).toHaveBeenCalledTimes(2);
+  expect(new Set(say.mock.calls.map(([, b]) => b.request_id)).size).toBe(2);
+  expect(screen.getAllByTestId('thread-message')).toHaveLength(4);
+});
+
+it('offers working buttons for an ambiguous removal on the sketch', async () => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  s.board = board;
+  await send('Remove a part');
+  const button = await screen.findByRole('button', { name: /Tied to the wall/ });
+  expect(board.operations).toHaveLength(0);
+  await fireEvent.click(button);
+  expect(board.now!.parts.filter(p => p.keep)).toHaveLength(3);
+  expect(app.client.say).not.toHaveBeenCalled();
 });

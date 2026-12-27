@@ -822,6 +822,7 @@ export interface SignoffStatus {
 /** What a `change` decision may carry: captions take text, chapters title, graphics params / hold / place,
  * overlays params (the owner's profile values, safe keys only). */
 export interface ChangeFields {
+  sid?: number;
   text?: string;
   title?: string;
   params?: Record<string, unknown>;
@@ -854,6 +855,8 @@ export interface DirectionAnswer {
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
+  request_id?: string;
+  picks?: { id: string; rev: string; sid: number; text: string }[];
   undoable?: boolean;
   id: string;
   from: 'you' | 'rushes';

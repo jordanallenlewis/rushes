@@ -483,7 +483,9 @@ def test_the_music_of_an_option_can_be_heard(client, take):
     got = client.get("/media/harbour/@music/calm?profile=talking-head")
     assert got.status_code == 200 and got.headers["content-type"].startswith("audio/") and got.content
     assert client.head("/media/harbour/@music/calm?profile=talking-head").status_code == 200
-    for mood in ("loud", "..%2Fx", "CALM"):
+    exact = client.get("/media/harbour/@music/track-warm-keys?profile=talking-head")
+    assert exact.status_code == 200 and exact.content and exact.content != got.content
+    for mood in ("loud", "..%2Fx", "CALM", "track-unknown", "track-..%2Fx"):
         assert client.get(f"/media/harbour/@music/{mood}?profile=talking-head").status_code == 404
     assert client.get("/media/harbour/@music/calm?profile=talking-head", headers={"Authorization": "Bearer no"}).status_code in (
         401,
@@ -531,3 +533,14 @@ def test_the_page_shows_the_notes_of_its_own_style(take, client):
     _edges(take, "aaaaaaaa", 2.0)
     os.utime(_edges(take, "bbbbbbbb", 2.4), (time.time() + 60,) * 2)
     assert show(client)["words"][A]["no_start"] == [[2.0, "runs_on"]]
+
+
+def test_why_uses_the_selected_part_before_there_is_a_cut(client, monkeypatch):
+    from rushes import conversation
+
+    monkeypatch.setattr(conversation, "Provider", lambda cfg: pytest.fail("asked a service"))
+    part = show(client)["board"]["beats"][1]
+    data = {"mode": "ask", "text": "Why?", "id": "board:" + part["id"]}
+    answer = client.post("/api/takes/harbour/thread", json=data)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"]["reply"]["text"] == part["why"]

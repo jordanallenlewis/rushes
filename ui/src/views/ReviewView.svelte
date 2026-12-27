@@ -4,7 +4,7 @@
   import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
   import { saidOf, withCut } from '../lib/words';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
@@ -349,9 +349,10 @@
     else video.pause();
   }
   $effect(() => {
-    s.review = { list, seek, saving, src, off };
+    s.review = { list, seek: x => { picked = null; seek(x); }, saving, src, off, pick: pickById };
     return () => { s.review = null; };
   });
+  onDestroy(() => { s.point = null; });
   // Until somebody plays or moves, a video that fades up from black shows its first frame that can be seen.
   let untouched = $state(true);
   $effect(() => { void src; untouched = true; loaded = false; });
@@ -372,7 +373,6 @@
     unskim();
     moment = null;
     t = Math.min(Math.max(0, x), duration || 0);
-    if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
   }
   // Skimming: the picture shows the moment you point at on the timeline; the playhead and its timecode stay.
@@ -397,9 +397,19 @@
     const target = shownList[Math.min(shownList.length - 1, Math.max(0, (at < 0 ? (d > 0 ? -1 : 0) : at) + d))];
     if (target) pick(target, true);
   }
-  // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
-  // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
+  // A click stays selected through a J/L preview. Playback or a timeline click follows the clock again.
   let picked = $state<string | null>(null);
+  function pickById(id: string) {
+    const d = list.find(x => x.id === id);
+    if (!d) return;
+    if (!shownList.includes(d)) filter = 'all';
+    pick(d, true);
+  }
+  $effect(() => {
+    const d = curD;
+    if (d) s.point = { id: d.id, at: d.t0, label: d.label };
+    else s.point = { at: t };
+  });
   // a result card asked for this decision (#42): pick it once the list has it
   $effect(() => {
     const want = openRequest.decision;
@@ -409,9 +419,12 @@
     untrack(() => pick(d, true));
   });
   function pick(d: Decision, focus = false) {
+    video?.pause();
+    playing = false;
     seek(d.t0 + 0.001);
     picked = d.id;
-    s.point = { id: d.id, at: d.t0, label: d.label };
+    const removed = pack?.removed.find(r => r.id === d.id);
+    if (removed) showMoment(removed.src0, d.label);
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -455,10 +468,7 @@
     const d = selected ?? curD?.id;
     return d ? markFromDecision(d, c) : null;
   }
-  const selected = $derived.by(() => {
-    const d = picked ? list.find((x) => x.id === picked) : undefined;
-    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
-  });
+  const selected = $derived(curD?.id ?? null);
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;
   $effect(() => {
@@ -472,7 +482,8 @@
   }
   function onvote(d: Decision, a: 'approve' | 'reject') {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
-    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
+    if (picked !== d.id) pick(d);
+    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }), d.id);
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
@@ -971,7 +982,7 @@
             <div class="content" style="transform: translate({view.x * 100}%, {view.y * 100}%) scale({view.z})">
               <!-- svelte-ignore a11y_media_has_caption -->
               {#if source === 'live' && plan && planNow}
-              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
+              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => { picked = null; playing = true; }} onpause={() => (playing = false)} onclick={videoClick} />
               {:else}
               <video
                 bind:this={element}
@@ -981,7 +992,7 @@
                 preload="auto"
                 playsinline
                 ontimeupdate={ontime}
-                onplay={() => (playing = true)}
+                onplay={() => { picked = null; playing = true; }}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
                 onloadedmetadata={opened}
@@ -1084,7 +1095,7 @@
 
   {#if pack || !packError}<Timeline
     {duration}
-    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
+    bind:time={() => t, (value) => { picked = null; t = value; }}
     bind:span
     peaks={s.peaks}
     words={s.words}

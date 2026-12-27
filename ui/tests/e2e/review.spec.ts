@@ -600,3 +600,18 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
   });
 });
+
+test('J previews an earlier picture while R and Undo act on the highlighted row', async ({ page }) => {
+  const rows = page.locator('li.dec');
+  await rows.first().locator('.body').click();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+  const row = rows.nth(3);
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('j');
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('r');
+  await expect(row).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await expect(row).toHaveAttribute('data-state', 'open');
+});

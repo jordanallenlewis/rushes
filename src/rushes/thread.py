@@ -73,8 +73,17 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
-        said = [f"Applied the note: {what}" if what else "Applied the note"]
+        labels = {
+            "captions_bigger": "Captions 15% bigger, whole video",
+            "captions_smaller": "Captions 15% smaller, whole video",
+            "music_quieter": "Music 3 dB quieter, whole video",
+            "music_louder": "Music 3 dB louder, whole video",
+            "no_music": "Music off, whole video",
+            "no_sfx": "Sound effects off, whole video",
+            "tighter": "Maximum pause 20% shorter, whole video",
+            "looser": "Maximum pause 25% longer, whole video",
+        }
+        said = [labels.get(mine.get("intent"), mine["text"])]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""

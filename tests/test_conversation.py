@@ -275,3 +275,65 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     feedback.propose(provider, {"captions": captions}, {"structure_only": True, "notes": [note]})
     ordered = [c["id"] for c in reversed(captions)]
     assert requests == [ordered, ordered[: feedback.NEAR_LEAST]]
+
+
+@pytest.mark.parametrize(("target", "expected"), [("first", 0), ("the last sentence", -1), ("the second part", 1), ("part 2", 1)])
+def test_named_sentence_wins_over_selection_and_clock(ctx, target, expected):
+    from rushes.review_pack import build
+
+    cuts = build(ctx.outdir, take=ctx.take)["cuts"]
+    other = cuts[0] if expected else cuts[-1]
+    said = conversation.turn(ctx, "change", "Remove " + target, other["out0"], other["id"], None)
+    assert said["reply"]["status"] == "applied", said
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == cuts[expected]["sids"]
+    conversation.turn(ctx, "undo", "Undo", None, None, said["reply"]["id"])
+    assert not read_artifact(ctx.take / "edits.json", "edits").get("cut")
+
+
+def test_ambiguous_sentence_offers_choices_without_writing_feedback(ctx):
+    said = conversation.turn(ctx, "change", "Remove the sentence", 0.2, None, None)
+    assert said["reply"]["status"] == "unchanged"
+    picks = said["reply"]["picks"]
+    assert len(picks) >= 2 and all(p["text"] and p["rev"] for p in picks)
+    assert not (ctx.take / "edits.json").exists() and not (ctx.take / "feedback.json").exists()
+
+
+def test_a_retry_returns_one_saved_pair_and_does_not_start_another_run(ctx):
+    def deliver():
+        return conversation.turn(ctx, "change", "Bigger captions", None, None, None, request_id="once")
+
+    sent = deliver()
+    assert "Captions 15% bigger, whole video" in sent["reply"]["text"]
+    assert sent["next"]
+    retry = deliver()
+    assert retry["reply"] == sent["reply"] and retry["next"] is None
+    assert len(conversation.history(ctx.take)["messages"]) == 2
+
+
+def test_why_reads_a_selected_reason_while_a_change_is_in_progress(ctx, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from rushes import directions, review_pack
+
+    row = review_pack.build(ctx.outdir, take=ctx.take)["removed"][0]
+    monkeypatch.setattr(conversation, "Provider", lambda cfg: pytest.fail("asked a service"))
+    parse = directions.parse_to_run
+    started, release = Event(), Event()
+
+    def pause(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return parse(*args, **kwargs)
+
+    monkeypatch.setattr(directions, "parse_to_run", pause)
+    with ThreadPoolExecutor(2) as work:
+        change = work.submit(conversation.turn, ctx, "change", "No music", None, None, None)
+        try:
+            assert started.wait(5)
+            ask = work.submit(conversation.turn, ctx, "ask", "Why?", 0.0, row["id"], None)
+            assert review_pack.WHY_REMOVED["retake"] in ask.result(timeout=5)["reply"]["text"]
+        finally:
+            release.set()
+        assert change.result()["reply"]["status"] == "applied"
+    assert [m["id"] for m in conversation.history(ctx.take)["messages"]] == ["m1", "m2", "m3", "m4"]

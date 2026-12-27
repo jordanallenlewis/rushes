@@ -44,7 +44,7 @@
   <dl>
     {#if beat.heard.text}
       <div><dt>Heard</dt>
-        <dd class="heard">{#if words.length}{#each words as w (w.t0)}<span class:cut={w.out}>{w.text}</span>{' '}{/each}{:else}{beat.heard.text}{/if}</dd></div>
+        <dd class="heard">{#if words.length}{#each words as w}<span class:cut={w.out}>{w.text}</span>{' '}{/each}{:else}{beat.heard.text}{/if}</dd></div>
     {:else}
       <div><dt>Heard</dt><dd class="muted">Nobody speaks here</dd></div>
     {/if}

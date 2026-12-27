@@ -498,3 +498,14 @@ def test_plan_checks_chapter_gaps_on_the_compressed_output_timeline(tmp_path, mo
     p = read_artifact(ctx.w("plan.json"), "plan")
     assert any("at least 10 s apart" in error for error in checked)
     assert p["source"] == "llm" and p["chapters"] == one["chapters"]
+
+
+def test_description_quotes_only_complete_sentences_in_the_cut():
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in "First line. Missing middle word. Another line! An unfinished".split()]
+    src = [0, 1, 2, 4, 5, 6, 7, 8]
+    assert description_lead(words, src, "Missing word.") == "First line. Another line!"
+    assert description_lead(words, src, "Another line!") == "Another line!"
+    assert description_lead(words, [5, 6, 0, 1]) == "Another line! First line."
+    assert description_lead([{"w": "x" * 301 + "."}], [0]) == ""

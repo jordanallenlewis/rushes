@@ -148,7 +148,7 @@ def test_a_note_that_found_nothing_is_not_looked_up_again_on_a_recut_video():
         {"id": "cut:b", "rev": "1", "sids": [1], "src0": 10.0, "src1": 20.0, "out0": 10.0, "out1": 20.0},
     ]
     removed = [{"id": "removed:c", "rev": "1", "sid": 2, "src0": 20.0, "src1": 21.0, "text": "s2"}]
-    note = {"t": 10.0, "text": "put it back"}
+    note = {"t": 10.0, "text": "put this back"}
     v1 = {"cuts": cuts, "removed": removed}
     first = _apply(v1, {}, note)
     assert first["notes"][0]["status"] == "no_target" and first["edits"] == {}

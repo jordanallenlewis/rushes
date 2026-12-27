@@ -330,6 +330,9 @@ def pack(
             return ["storyboard"] if board.get(sid) == "storyboard" else []
         return sorted(set(flags.get(sid, [])) & CUT_FLAGS)
 
+    questions = {
+        int(m[1]): m[2] for warning in edl.get("warnings", []) if (m := re.fullmatch(r"review sentence (\d+): (.+\?)", warning))
+    }
     cuts = []
     sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     gone = set(edl.get("trimmed_words") or [])
@@ -358,6 +361,8 @@ def pack(
         )
         if not sids and (reason := picture_reason(raw, edl.get("engine"))):
             e["reason"] = reason
+        if (sid := next((s for s in sids if s in questions), None)) is not None:
+            e["reason"] = questions[sid]
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
             # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)

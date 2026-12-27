@@ -10,6 +10,7 @@ import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
 export interface Pending {
+  request_id?: string;
   text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
   /** the question this answers, so it is not asked again while the answer waits */
   about?: string;
@@ -83,6 +84,10 @@ function longerBy(c: Read, pack: ReviewPack | null): number | null {
   if (gone) return d.action === 'reject' ? gone.src1 - gone.src0 : 0;
   const piece = pack?.cuts.find((x) => x.id === d.id);
   if (!pack || !piece) return null;
+  if (d.sid != null) {
+    const span = piece.sentences?.find(row => row.sid === d.sid);
+    return span ? span.src0 - span.src1 : null;
+  }
   if (d.action === 'reject') return piece.out0 - piece.out1;
   const spans = (list: [number, number][]) => list.reduce((n, [a, b]) => n + b - a, 0);
   const w = d.words ? stretches(piece, d.words) : { out: [], back: [] };
@@ -383,6 +388,7 @@ export function keepWaiting(take: string, profile: string, { queue, undecided }:
 /** Whether a message that was on its way when the page closed is in the conversation now. */
 export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {
   if (turn.sent === undefined) return false;
+  if (turn.request_id && messages.some(m => m.request_id === turn.request_id)) return true;
   if (turn.undo) return messages.some(m => m.id === turn.undo && !m.undoable);
-  return messages.slice(turn.sent).some(m => m.from === 'you' && m.text.trim() === (turn.words ?? turn.text).trim());
+  return messages.slice(turn.sent).some(m => !m.request_id && m.from === 'you' && m.text.trim() === (turn.words ?? turn.text).trim());
 }

@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .. import cut_spans
-from . import pins
+from . import edits, pins
 
 HAND = "changed by you in Review"
 PLANNED = "the approved storyboard has it here"  # why a stretch without words is in the edit
@@ -73,6 +73,24 @@ class Board:
         self.silent = [(k, a) for k, a in enumerate(self.parts) if a["spans"] and not a["words"] and a is not self.front]
         ks = [self.order[i] for i in sorted(self.kept_words)]
         self.moved = ks != sorted(ks) or bool(self.silent)
+
+    def rolls(self, first: int, last: int, pre: float, post: float) -> tuple[float, float]:
+        """The recording's first and last words may now be in the middle of the edit."""
+        return (
+            pre if self.order[first] == 0 else edits.LEAD_S,
+            post if self.order[last] == len(self.parts) - 1 else edits.TAIL_S,
+        )
+
+    def pause(self, left: dict, right: dict) -> tuple[float, float] | None:
+        """The quiet kept either side of a part boundary or a pause taken out inside a part."""
+        a, b = self.order[left["i"]], self.order[right["i"]]
+        if a != b:
+            return edits.TAIL_S, edits.LEAD_S
+        spans = self.parts[a]["spans"]
+        for (_, end), (start, _) in zip(spans, spans[1:]):
+            if left["t0"] < end and right["t1"] > start:
+                return max(0.0, end - left["t1"]), max(0.0, right["t0"] - start)
+        return None
 
     def rows_of(self, sids: set[int]) -> set[int]:
         """The rows that hold the end of one of these sentences."""

@@ -43,6 +43,7 @@ export class BoardSession {
 
   // ---- what the page shows ----
 
+  select?: (id: string) => void;
   readonly operations = $derived([...this.known, ...this.waiting]);
   readonly state: EditState = $derived.by(() => {
     if (!this.answer || this.answer.state !== 'ready') return NOTHING;

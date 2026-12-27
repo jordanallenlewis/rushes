@@ -534,6 +534,8 @@ def lay_out(
 ) -> dict:
     """The document. ``extra``: ``questions``, ``review``, ``made``. ``mend``: what puts the pictures right once every part has
     its place (``run_on.mend``; given, so that this module needs none of those that read a finished storyboard)."""
+    from . import edits  # noqa: PLC0415
+
     by_n = {u["n"]: u for u in units}
     shots = number_shots(look)
     if units and not speaks(units):
@@ -566,6 +568,14 @@ def lay_out(
         cuts += [
             [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)] for a, b in zip(us, us[1:]) if b["t0"] - a["t1"] > 0.6
         ]  # a pause, or a part left out, between two units
+        if idx:
+            said = {
+                "words": [[w["w"], w["t0"], w["t1"]] for w in (words[i] for i in idx)],
+                "before": words[idx[0] - 1]["t1"] if idx[0] else None,
+                "after": words[idx[-1] + 1]["t0"] if idx[-1] + 1 < len(words) else None,
+            }
+            spans = edits._spans(said, at["t0"], at["t1"], sorted(cuts), k == 0, k == len(groups) - 1)
+            length = edits.r3(sum(end - start for start, end in spans))
         beat: dict[str, Any] = {
             "id": decision_key("beat", [at["file"], ms(at["t0"]), *(["again"] if us[0].get("again") else [])]),
             "units": [u.get("again") or u["n"] for u in us],

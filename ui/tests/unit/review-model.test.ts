@@ -49,7 +49,8 @@ describe('decision list', () => {
     const at = r.t0 + 0.001;
     expect(two[currentIndex(two, at, undefined, r.id)].id).toBe(r.id);
     expect(two[currentIndex(two, at, undefined, 'other')].id).toBe('other');
-    expect(currentIndex(two, at + 10, undefined, r.id)).toBe(-1);
+    expect(two[currentIndex(two, at + 10, undefined, r.id)].id).toBe(r.id);
+    expect(currentIndex(two, at + 10)).toBe(-1);
   });
 
   it('the playhead picks the innermost decision that contains it', () => {

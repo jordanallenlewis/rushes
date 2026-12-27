@@ -35,7 +35,7 @@ def history(take: Path) -> dict:
     return doc
 
 
-def _choices(run: Path) -> list[dict]:
+def _choices(run: Path, selected: str | None = None) -> list[dict]:
     """Only recent editorial reasons. Never include logs, arguments or diagnostic events."""
     path = run / "work/events.ndjson"
     rows: deque[dict] = deque(maxlen=20)
@@ -49,6 +49,8 @@ def _choices(run: Path) -> list[dict]:
                 except (ValueError, UnicodeError):
                     continue
                 if isinstance(event, dict) and event.get("type") == "decided":
+                    if selected and selected not in (event.get("decision_id"), event.get("decision")):
+                        continue
                     rows.append(
                         {k: event[k][:300] for k in ("message", "choice", "why", "reason") if isinstance(event.get(k), str)}
                     )
@@ -60,6 +62,32 @@ def _choices(run: Path) -> list[dict]:
 def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str | None) -> str:
     pack_path = ctx.outdir / "work/draft/review.json"
     pack = read_artifact(pack_path, "review_pack") if pack_path.is_file() else {}
+    if selected and re.match(r"^(?:why\b|explain\b)", text, re.I):
+        from .review_pack import WHY_REMOVED  # noqa: PLC0415
+        from .serve.storyboard import Boards  # noqa: PLC0415
+
+        if selected.startswith("board:"):
+            board = Boards().board(ctx.outdir, ctx.profile.name, edit_log.snapshot(ctx.take), read_only=True)
+            if board:
+                doc = board[0]
+                if "order" in text.lower() or selected == "board:":
+                    return doc["point"] or "The parts follow the order in the storyboard."
+                for beat in doc["beats"] + doc.get("left_out", []):
+                    if "board:" + beat["id"] == selected and beat.get("why"):
+                        return beat["why"]
+        else:
+            for section in feedback.KINDS:
+                for item in pack.get(section) or []:
+                    if item["id"] != selected:
+                        continue
+                    if reasons := item.get("reasons"):
+                        return "I left it out because " + ", ".join(WHY_REMOVED.get(r, r) for r in reasons) + "."
+                    if reason := item.get("reason") or item.get("why"):
+                        return reason
+            for event in reversed(_choices(ctx.outdir, selected)):
+                if reason := event.get("why") or event.get("reason"):
+                    return reason
+        return "There’s no recorded reason for this choice."
     kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
@@ -78,7 +106,6 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         "edit": [r[2] for r in sorted(rows, key=lambda r: r[:2])[:40]],
     }
     if selected and selected.startswith("board:") and (ctx.outdir / "work/storyboard/proposal.json").is_file():
-        from . import edit_log  # noqa: PLC0415
         from .serve.storyboard import Boards  # noqa: PLC0415
 
         entries = edit_log.snapshot(ctx.take)
@@ -205,7 +232,14 @@ def _undo(ctx: Any, reply: dict) -> None:
 
 
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    request_id: str | None = None,
 ) -> dict:
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -215,12 +249,21 @@ def turn(
     ):
         raise RushesError("usage", "Invalid reply.", fix="Give a short answer.")
     take, profile = ctx.take, ctx.profile
-    with file_lock(take / thread.LOCK):
+    if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", request_id)):
+        raise RushesError("usage", "Invalid message id.", fix="Send the message again.")
+    # Questions read a snapshot while a change runs. Only appending the pair needs the shared thread lock.
+    with file_lock(take / (".thread-ask.lock" if mode == "ask" else ".thread-change.lock")):
         msgs = thread.load(take)["messages"]
-        n = int(msgs[-1]["id"][1:]) if msgs else 0
+        if request_id:
+            for mine, reply in zip(msgs, msgs[1:]):
+                if mine.get("request_id") == request_id and reply.get("reply_to") == mine["id"]:
+                    if _receipt(take, reply).is_file():
+                        reply["undoable"] = True
+                    return {"message": mine, "reply": reply, "rerun_from": None, "next": None, "run": None}
+        receipt_data = None
         stamp = now()
         mine = {
-            "id": f"m{n + 1}",
+            **({"request_id": request_id} if request_id else {}),
             "from": "you",
             "text": words or text,
             "profile": profile.name,
@@ -228,7 +271,7 @@ def turn(
             "t": at,
             "decision": selected,
         }
-        reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
+        reply = {"from": "rushes", "at": stamp}
         next_run = None
         if mode == "ask":
             try:
@@ -255,6 +298,8 @@ def turn(
             refused = bool(parsed.get("refused"))
             if refused:  # understood, and it would spoil the picture: the answer says what works instead
                 reply.update(status="unchanged", text=parsed["message"])
+                if parsed.get("picks"):
+                    reply["picks"] = parsed["picks"]
             if not parsed["understood"] and not refused:
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
@@ -292,10 +337,17 @@ def turn(
                 next_run = result["next"]
                 if result["edits_changed"]:
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
-                    receipt = _receipt(take, reply)
-                    receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
-        write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
+                    receipt_data = {"profile": profile.name, "delta": diff, "history": result["history"]}
+        with file_lock(take / thread.LOCK):
+            msgs = thread.load(take)["messages"]
+            n = int(msgs[-1]["id"][1:]) if msgs else 0
+            mine["id"] = f"m{n + 1}"
+            reply.update(id=f"m{n + 2}", reply_to=mine["id"], at=now())
+            if receipt_data:
+                receipt = _receipt(take, reply)
+                receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                jsave(receipt, receipt_data)
+            write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True
         return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}

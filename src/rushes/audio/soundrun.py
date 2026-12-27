@@ -85,8 +85,11 @@ def settings(ctx: Ctx, step: str = "audio") -> tuple[dict, dict]:
     """``([audio], [sound])`` as they hold for this video: the profile's, with the music somebody decided on in their place.
     A mood is chosen for as ``sound.music_mood`` is, whatever track the profile names."""
     A, S = dict(ctx.profile.section("audio") or {}), section(ctx)
-    if music := asked(ctx, step).get("music"):
+    music = asked(ctx, step).get("music")
+    override = ctx.profile.source.get("sound.music") == "edits.json"
+    if music or override:
         A |= {"music": "", "music_generate": ""}
+    if music and not override:
         S |= {"music": "none" if music == "none" else "auto", "music_start": -1.0}
         if music != "none":
             S["music_mood"] = music

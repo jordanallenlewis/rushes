@@ -1,4 +1,6 @@
 import { render } from '@testing-library/svelte';
+import BeatPanel from '../../src/components/BeatPanel.svelte';
+import { boardDirection } from '../../src/lib/boardDirections';
 import BeatPictures from '../../src/components/BeatPictures.svelte';
 import { Client } from '../../src/lib/api';
 import { BoardSession } from '../../src/lib/boardSession.svelte';
@@ -378,5 +380,54 @@ describe('a page on a part', () => {
     const page = { width: 1280, height: 5000, frame: [1280, 720], zoom: 2.5 } as sb.WebPage;
     expect(sb.fitArea(page, 1205, 4905, 10)).toEqual([768, 4712, 512, 288]);
     expect(sb.fitArea(page, 2450, 0, 5000)).toEqual([0, 0, 1280, 720]);
+  });
+});
+
+describe('editing the sketch from the message box', () => {
+  const beats = new Map(sb.beatsOf(board).map(b => [b.id, b]));
+  const ask = (text: string, entries = {}) => boardDirection(text, A, sb.resolve(board, words, entries), beats, words, entries);
+  it('resolves parts without guessing and offers real edits', () => {
+    const gone = ask('Remove the second part').edit!;
+    expect(gone.set).toEqual({ ['beats/' + B + '/keep']: { keep: false } });
+    expect(gone.focus).toBe(C);
+    expect(ask('Bring back part 2', gone.set).edit?.set).toEqual({ ['beats/' + B + '/keep']: { keep: true } });
+    expect(ask('Remove the last part').edit?.set).toHaveProperty('beats/' + D + '/keep');
+    expect(ask('Remove this').edit?.set).toHaveProperty('beats/' + A + '/keep');
+    expect(ask('Remove a part').options).toHaveLength(4);
+    expect(ask('Rotate it').options?.every(option => Object.keys(option.set).length > 0)).toBe(true);
+    const move = ask('Move part 2 to the end').edit!;
+    expect(sb.resolve(board, words, move.set).parts.filter(p => p.keep).at(-1)?.id).toBe(B);
+  });
+  it('sets a title, music or a shorter duration in one edit', () => {
+    expect(ask('Change the title to A Boat').edit?.set).toEqual({ title: 'A Boat' });
+    expect(ask('No music', { sound: { place: 'up' } }).edit?.set).toEqual({ sound: { place: 'up', music: 'none' } });
+    expect(ask('Use warm music').edit?.set).toEqual({ sound: { music: 'warm' } });
+    for (const text of ['Make it shorter and punchier…', 'Make it 8 seconds long', '8 seconds']) {
+      const got = ask(text).edit!;
+      expect(sb.resolve(board, words, got.set).seconds).toBeLessThan(sb.resolve(board, words, {}).seconds);
+    }
+  });
+  it('removes only the last sentence of a part with two sentences', () => {
+    const now = sb.resolve(board, words, {});
+    const last = now.parts.filter(p => p.keep).at(-1)!;
+    const split = last.t0 + (last.t1 - last.t0) / 2;
+    const said: sb.Said = { words: [['First.', last.t0, split], ['Last.', split, last.t1]], before: null, after: null };
+    const got = boardDirection('Remove the last sentence', A, now, beats, { ...words, [last.id]: said }, {});
+    expect(got.edit?.set).toEqual({ ['beats/' + last.id + '/end']: { t1: split } });
+  });
+  it('keeps showing trimmed words even when two start together', () => {
+    const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
+    const said = structuredClone(words);
+    said[A].words[1][1] = said[A].words[0][1];
+    const start = { ['beats/' + A + '/end']: { t1: said[A].words.at(-2)![2] } };
+    b.answer = { state: 'ready', board, words: said, log: { start, operations: [] }, files } as unknown as sb.BoardAnswer;
+    const ignore = () => {};
+    const view = render(BeatPanel, { b, id: A, onremove: ignore, onback: ignore, onmove: ignore, onstep: ignore });
+    expect(view.container.querySelectorAll('.heard span').length).toBeGreaterThan(1);
+    view.unmount();
+  });
+  it('shows both numbers for a small difference', () => {
+    const line = sb.matchLine({ parts: 2, as_approved: 2, faults: 0, differences: [], length: { approved: 15, finished: 15.25, difference: 0.25 } });
+    expect(line).toContain('Approved 15 s · Finished 15.25 s · 0.25 s longer');
   });
 });

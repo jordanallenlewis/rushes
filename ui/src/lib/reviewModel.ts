@@ -42,7 +42,7 @@ export function decisions(pack: ReviewPack): Decision[] {
   const out: Decision[] = [];
   const cuts = [...pack.cuts].sort((a, b) => a.out0 - b.out0);
   for (const c of cuts)
-    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Piece ${c.n}`, text: trim(c.text) || trim(c.reason) || 'A piece without words', ...silent(c, c.sids), stale: c.stale, votable: true });
+    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Piece ${c.n}`, text: trim(c.text) || trim(c.reason) || 'A piece without words', ...silent(c, c.sids), reason: c.reason, stale: c.stale, votable: true });
   for (const r of pack.removed) {
     // Where it was cut out: the output start of the first kept piece after it (the end of the video otherwise).
     const after = cuts.find((c) => c.src0 >= r.src1 - 1e-6);
@@ -88,7 +88,7 @@ function titleCase(s: string): string {
 }
 
 /**
- * The decision the playhead is in: among the spans that contain t, the one that started last (ties: the later in
+ * Keep an explicit pick through picture previews. Otherwise follow the playhead: among the spans that contain t, the one that started last (ties: the later in
  * list order, so a caption inside a piece wins over the piece). Points (removed, chapters) count for 0.25 s.
  */
 export function currentIndex(list: Decision[], t: number, kinds?: Set<DecisionKind>, picked?: string | null): number {
@@ -96,9 +96,9 @@ export function currentIndex(list: Decision[], t: number, kinds?: Set<DecisionKi
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
     if (kinds && !kinds.has(d.kind)) continue;
+    if (picked && d.id === picked) return i;
     const end = d.t1 > d.t0 ? d.t1 : d.t0 + 0.25;
     if (d.t0 <= t + 1e-6 && t < end) {
-      if (picked && d.id === picked) return i;
       if (best < 0 || d.t0 >= list[best].t0) best = i;
     }
   }

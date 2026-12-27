@@ -33,7 +33,7 @@ from ..edit_log import AUTOMATIC
 from .board import STUMBLE_GAP_S, spell
 from .run_on import played
 
-LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
+LEAD_S, TAIL_S = 0.1, 0.22  # sound kept around the words of a part, where nobody else speaks
 PART_MIN_S = 0.5  # a part shorter than this is no part
 SPAN_MIN_S = 0.04
 EPS = 1e-3
@@ -71,15 +71,13 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
         t0, t1 = max(at["t0"], min(t0, at["t1"])), min(at["t1"], max(t1, at["t0"]))
         if t1 - t0 < PART_MIN_S:  # a start and an end that were set apart and do not fit together
             t0, t1 = at["t0"], at["t1"]
-        spans = _spans(words.get(key), t0, t1, b["heard"]["trims"])
         rows.append(
             {
                 "id": key,
                 "keep": bool((entries.get(f"beats/{key}/keep") or {}).get("keep", b["keep"])),
                 "t0": r3(t0),
                 "t1": r3(t1),
-                "spans": spans,
-                "s": r3(sum(b - a for a, b in spans)),
+                "trims": b["heard"]["trims"],
                 "rank": (entries.get(f"order/{key}") or {}).get("rank", b["rank"]),
                 "moved": f"order/{key}" in entries,
                 "cut": abs(t0 - at["t0"]) > EPS or abs(t1 - at["t1"]) > EPS,
@@ -92,6 +90,15 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
     clock, n = 0.0, 0
     kept = [r for r in rows if r["keep"]]
     for r in rows:
+        spans = _spans(
+            words.get(r["id"]),
+            r["t0"],
+            r["t1"],
+            r.pop("trims"),
+            r is kept[0] if kept else False,
+            r is kept[-1] if kept else False,
+        )
+        r.update(spans=spans, s=r3(sum(b - a for a, b in spans)))
         r["from"] = r3(clock)
         if r["keep"]:
             n += 1
@@ -210,14 +217,16 @@ def pictured(doc: dict, entries: dict[str, Any]) -> dict:
     return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
 
 
-def _spans(said: dict | None, t0: float, t1: float, trims: list[list[float]]) -> list[list[float]]:
+def _spans(said: dict | None, t0: float, t1: float, trims: list[list[float]], first: bool, last: bool) -> list[list[float]]:
     """What is played of a recording between two word edges: with a little air, without the pauses taken out."""
     a, b = t0, t1
     if said and said["words"]:
         before = max([w[2] for w in said["words"] if w[2] <= t0 + EPS], default=said["before"])
         after = min([w[1] for w in said["words"] if w[1] >= t1 - EPS], default=said["after"])
-        a -= LEAD_S if before is None else min(LEAD_S, max(0.0, (t0 - before) / 2))
-        b += TAIL_S if after is None else min(TAIL_S, max(0.0, (after - t1) / 2))
+        # Include the opening and closing beats of the full cut in what the person hears and approves.
+        lead, tail = 0.3 if first else LEAD_S, 0.7 if last else TAIL_S
+        a -= lead if before is None else min(lead, max(0.0, (t0 - before) / 2))
+        b += tail if after is None else min(tail, max(0.0, (after - t1) / 2))
     out = []
     at = max(0.0, a)
     for x, y in trims:

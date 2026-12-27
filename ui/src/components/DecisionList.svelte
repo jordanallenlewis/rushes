@@ -96,7 +96,7 @@
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
-            <span class="text">{d.text}</span>
+            <span class="text">{#if d.kind === 'cut' && d.reason?.endsWith('?')}{d.reason} {/if}{d.text}</span>
           </button>
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}

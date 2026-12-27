@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
+from . import notes
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -172,6 +173,8 @@ def _resolve(t: str | None, kinds: tuple[str, ...], pack: dict, selected: str | 
     when several share it. A string says why there is none."""
     w = (t or "this").split()
     if w[0] in ("this", "that", "it"):
+        if w[0] == "it" and not selected:
+            return "select the one you mean"
         kinds = tuple(k for k in kinds if len(w) == 1 or k == NOUNS[w[1]])
         return _this(pack, kinds, selected, at) if kinds else f"“{t}” cannot be changed that way"
     want = set(w) - {"the"}
@@ -186,7 +189,6 @@ def _resolve(t: str | None, kinds: tuple[str, ...], pack: dict, selected: str | 
     if not found:
         return f"nothing in this video that can be changed that way is called “{t}”"
     on = [x for x in found if x[1]["id"] == selected]
-    on = on or [x for x in found if at is not None and (s := _span(*x)) and s[0] <= at < s[1]]
     if on or len(found) == 1:
         return (on or found)[0]
     return f"{len(found)} decisions are called “{t}”: select the one you mean, or say which by its full name"
@@ -197,7 +199,7 @@ def _this(pack: dict, kinds: tuple[str, ...], selected: str | None, at: float | 
         hit = _index(pack).get(selected)
         if hit is None:
             return f"the selected decision {selected} is not in the current review pack"
-        # the reviewer picked it (the studio sends a pick only while the playhead is on it): never another one instead
+        # A preview may have moved the clock away from the selected row.
         return hit if hit[0] in kinds else f"{name(*hit)} cannot be changed that way"
     if at is None:
         return "select a decision, or move the playhead onto it"
@@ -235,7 +237,46 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
+def _sentences(s: str, pack: dict, selected: str | None, at: float | None, sentences: list[dict] | None) -> dict | None:
+    rows = notes.sentences_in(pack, sentences)
+    match = notes.sentence_match(s, rows)
+    if not match:
+        return None
+    choices, exact = match
+    if (hit := notes._REMOVE.fullmatch(s)) and notes.NEAR.fullmatch(hit[1]):
+        if selected:
+            choices = [r for r in rows if selected == r["piece"]["id"]]
+        elif at is not None:
+            cands, _ = notes._sentence_at(pack, at, sentences)
+            choices = [r for r in rows if r["id"] in {c["id"] for c in cands}]
+        else:
+            choices = []
+        exact = len(choices) == 1
+    if not exact:
+        picks = [{"id": r["piece"]["id"], "rev": r["piece"]["rev"], "sid": r["id"], "text": r["text"]} for r in choices or rows]
+        return {
+            "understood": False,
+            "changes": [],
+            "refused": True,
+            "picks": picks,
+            "message": "Which sentence should I remove?" if picks else "There is no sentence to remove.",
+        }
+    row = choices[0]
+    piece = row["piece"]
+    decision = {"id": piece["id"], "rev": piece["rev"], "action": "change", "sid": row["id"]}
+    say = f"Remove “{row['text']}”" if row["text"] else f"Remove sentence {rows.index(row) + 1}"
+    return {"understood": True, "changes": [_change(decision, "cuts", say, piece["out0"], piece)], "message": say}
+
+
+def parse(
+    text: str,
+    pack: dict,
+    *,
+    at: float | None = None,
+    selected: str | None = None,
+    scene: Any = None,
+    sentences: list[dict] | None = None,
+) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
@@ -267,6 +308,8 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
         say = f"Captions: {match[1]}"
         change = {"profile": {"captions.mode": mode}, "say": say, "stage": "captions", "t": None}
         return {"understood": True, "changes": [change], "message": say}
+    if notes.names_sentence(s) and (answer := _sentences(s, pack, selected, at, sentences)):
+        return answer
     parts = _JOIN.split(s)
     changes: list[dict] = []
     for part in parts:
@@ -314,7 +357,7 @@ def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> 
     hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
     if isinstance(hit, str):
         name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])  # "take out the uh" names no decision, but may name a word
-        got = _word(name_, pack, at, selected) if name_ and at is not None else hit
+        got = _word(name_, pack, None, None) if name_ else hit
         return hit if isinstance(got, str) else got
     sec, e = hit
     when = f" at {_fmt(s[0])}" if (s := _span(sec, e)) else ""
@@ -389,7 +432,7 @@ def _back(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
     hit = _index(pack).get(selected) if selected else None
     if hit is not None and hit[0] == "removed":
         found = [hit[1]]
-    elif selected and at is None:
+    elif selected or w[0] == "it":
         return "only a sentence the cut left out can be put back: select it under Removed"
     elif at is not None:
         found = _removed_at(pack, at)
@@ -583,6 +626,11 @@ def describe(entry: dict, pack: dict) -> str:
     if act == "reject":
         return f"Put back {what}" if sec == "removed" else _say("remove", what)
     parts = []
+    if "sid" in entry and sec == "cuts":
+        rows = notes.sentences_in(pack)
+        for n, row in enumerate(rows, 1):
+            if row["id"] == entry["sid"]:
+                return f"Remove “{row['text']}”" if row["text"] else f"Remove sentence {n}"
     if "text" in entry:
         parts.append(f"change {what} to “{entry['text']}”")
     if "title" in entry:
@@ -644,13 +692,28 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
+    clean, question = _words(text)
+    removal = not question and notes._REMOVE.fullmatch(clean)
+    sp = run / "work/sentences.json"
+    sentences = read_artifact(sp, "sentences") if removal and sp.is_file() else None
+    r = parse(
+        text,
+        pack,
+        at=at,
+        selected=selected,
+        sentences=sentences,
+        scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera),
+    )
+    if removal and not r["understood"] and not r.get("unavailable") and notes.intent(text) in ("cut_this", None):
+        r = _sentences(clean, pack, selected, at, sentences) or r
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
                 c["stage"] = stage_of("sound", _index(pack).get(c["decision"]["id"], ("", {}))[1], ctx)
         return {**r, "via": "rules", "text": text}
     why = r["message"]
+    if r.get("picks"):
+        return {**r, "via": "rules", "text": text}
     if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
         return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}
     if not llm:

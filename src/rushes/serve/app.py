@@ -919,10 +919,10 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, body.get("request_id"))
 
         touches = await anyio.to_thread.run_sync(look)
-        item = pickup.add(live, "chat", str(words or text), touches, write)
+        item = pickup.add(live, "chat", str(words or text), touches, write, body.get("request_id"))
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
         )
@@ -937,7 +937,21 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         unknown = sorted(
             set(body)
-            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
+            - {
+                "profile",
+                "text",
+                "at",
+                "id",
+                "propose",
+                "signoff",
+                "no_signoff",
+                "run",
+                "mode",
+                "undo",
+                "words",
+                "during",
+                "request_id",
+            }
         )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
@@ -979,7 +993,14 @@ def build_app(cfg: Config) -> Starlette:
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
                     return turn(
-                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
+                        ctx,
+                        body["mode"],
+                        body["text"],
+                        body.get("at"),
+                        body.get("id"),
+                        body.get("undo"),
+                        body.get("words"),
+                        body.get("request_id"),
                     )
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))

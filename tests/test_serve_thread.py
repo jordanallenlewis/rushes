@@ -86,11 +86,12 @@ def test_conversation_undo_after_restart(root, monkeypatch):
     monkeypatch.setenv("RUSHES_SETTINGS", str(root.parent / "settings.toml"))
     c = make_client(root)
     endpoint = "/api/takes/take1/thread"
-    body = {"text": "remove this", "id": _graphic(c), "mode": "change", "run": False}
+    body = {"text": "remove this", "id": _graphic(c), "mode": "change", "run": False, "request_id": "once"}
     first = c.post(endpoint, json=body, headers=AUTH)
     assert first.status_code == 200, first.text
     c = make_client(root)
-    reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"][-1]
+    assert c.post(endpoint, json=body, headers=AUTH).json()["data"]["next"] is None
+    _, reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"]
     assert reply["undoable"]
     undone = c.post(endpoint, json={"mode": "undo", "undo": reply["id"], "text": "Undo"}, headers=AUTH)
     assert undone.status_code == 200, undone.text

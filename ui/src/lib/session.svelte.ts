@@ -52,7 +52,7 @@ export class Session {
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
   point = $state<import('./conversation').Point | null>(null);
   board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
-  review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  review = $state.raw<{ list: import('./reviewModel').Decision[]; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
   hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
@@ -83,8 +83,8 @@ export class Session {
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
   fbAvailable = $state<boolean | null>(null);
-  private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
-  private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private undoStack: { id?: string; fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private redoStack: { id?: string; fb: FeedbackState; changes: Session['changes'] }[] = [];
   canUndo = $state(false);
   canRedo = $state(false);
   /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
@@ -310,8 +310,8 @@ export class Session {
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
   }
 
-  edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+  edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }, id?: string): void {
+    this.undoStack.push({ id, fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
@@ -323,16 +323,18 @@ export class Session {
   undo(): void {
     const prev = this.undoStack.pop();
     if (!prev) return;
-    this.redoStack.push({ fb: this.fb, changes: this.changes });
+    this.redoStack.push({ id: prev.id, fb: this.fb, changes: this.changes });
     this.settle(prev.fb, prev.changes);
+    if (prev.id) this.review?.pick(prev.id);
     this.canUndo = this.undoStack.length > 0;
     this.canRedo = true;
   }
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+    this.undoStack.push({ id: next.id, fb: this.fb, changes: this.changes });
     this.settle(next.fb, next.changes);
+    if (next.id) this.review?.pick(next.id);
     this.canUndo = true;
     this.canRedo = this.redoStack.length > 0;
   }
@@ -380,8 +382,14 @@ export class Session {
           else delete votes[changedId];
           return { ...fb, votes };
         };
-        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
-        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
+        const replace = (draft: Session['changes']) => [
+          ...draft.filter(c => c.id !== changedId), ...changes.filter(c => c.id === changedId),
+        ];
+        for (const step of [...this.undoStack, ...this.redoStack]) {
+          step.fb = sync(step.fb);
+          step.changes = replace(step.changes);
+        }
+        if (this.fb.dirty) this.settle(sync(this.fb), replace(this.changes));
         else this.settle(saved, changes);
       } else {
         const draft = this.draftOf(this.savedKey);

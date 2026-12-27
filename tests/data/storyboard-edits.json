@@ -591,7 +591,7 @@
    "entries": {},
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 14.18,
+    "seconds": 14.95,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -600,11 +600,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -618,11 +618,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -637,15 +637,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -656,19 +656,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "dissolve"
      },
@@ -679,15 +679,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 10.82,
+      "from": 11.05,
       "n": 4,
       "join": "end"
      }
@@ -704,7 +704,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 10.42,
+    "seconds": 11.28,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -713,11 +713,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -731,11 +731,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.9,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -749,11 +749,11 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.7,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 4.02,
       "rank": 7.0,
       "moved": false,
       "cut": false,
@@ -768,19 +768,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 4.02,
       "n": 2,
       "join": "dissolve"
      },
@@ -791,15 +791,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 7.06,
+      "from": 7.38,
       "n": 3,
       "join": "end"
      }
@@ -816,7 +816,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 15.91,
+    "seconds": 16.75,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -825,11 +825,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.0,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.85,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -844,15 +844,15 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.9,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 2.0,
       "moved": false,
       "cut": false,
-      "from": 1.73,
+      "from": 1.85,
       "n": 2,
       "join": "dissolve"
      },
@@ -863,15 +863,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 5.49,
+      "from": 5.67,
       "n": 3,
       "join": "none"
      },
@@ -882,19 +882,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 9.25,
+      "from": 9.49,
       "n": 4,
       "join": "dissolve"
      },
@@ -905,15 +905,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 12.55,
+      "from": 12.85,
       "n": 5,
       "join": "end"
      }
@@ -930,7 +930,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 13.25,
+    "seconds": 13.98,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -939,11 +939,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -957,11 +957,11 @@
       "t1": 4.7,
       "spans": [
        [
-        1.92,
+        1.85,
         4.75
        ]
       ],
-      "s": 2.83,
+      "s": 2.9,
       "rank": 2.0,
       "moved": false,
       "cut": true,
@@ -976,15 +976,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 2.83,
+      "from": 2.9,
       "n": 2,
       "join": "none"
      },
@@ -995,19 +995,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 6.59,
+      "from": 6.72,
       "n": 3,
       "join": "dissolve"
      },
@@ -1018,15 +1018,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 9.89,
+      "from": 10.08,
       "n": 4,
       "join": "end"
      }
@@ -1043,7 +1043,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 12.95,
+    "seconds": 13.7,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1052,11 +1052,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1070,11 +1070,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1090,14 +1090,14 @@
       "spans": [
        [
         8.15,
-        10.68
+        10.72
        ]
       ],
-      "s": 2.53,
+      "s": 2.57,
       "rank": 7.0,
       "moved": false,
       "cut": true,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -1108,19 +1108,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 6.29,
+      "from": 6.44,
       "n": 3,
       "join": "dissolve"
      },
@@ -1131,15 +1131,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 9.59,
+      "from": 9.8,
       "n": 4,
       "join": "end"
      }
@@ -1156,7 +1156,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 14.18,
+    "seconds": 15.1,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1165,11 +1165,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1183,11 +1183,11 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.7,
+        20.32
        ]
       ],
-      "s": 3.36,
+      "s": 3.62,
       "rank": 1,
       "moved": true,
       "cut": false,
@@ -1202,15 +1202,15 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.9,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 2.0,
       "moved": false,
       "cut": false,
-      "from": 3.36,
+      "from": 3.62,
       "n": 2,
       "join": "dissolve"
      },
@@ -1221,15 +1221,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 7.12,
+      "from": 7.44,
       "n": 3,
       "join": "none"
      },
@@ -1240,19 +1240,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.8
        ]
       ],
-      "s": 3.3,
+      "s": 3.84,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 10.88,
+      "from": 11.26,
       "n": 4,
       "join": "end"
      }
@@ -1272,7 +1272,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 14.18,
+    "seconds": 14.95,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1281,11 +1281,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1299,11 +1299,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1318,15 +1318,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -1337,19 +1337,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 7.0,
       "moved": true,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "dissolve"
      },
@@ -1360,15 +1360,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 7.0,
       "moved": true,
       "cut": false,
-      "from": 10.82,
+      "from": 11.05,
       "n": 4,
       "join": "end"
      }
@@ -1385,7 +1385,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 10.88,
+    "seconds": 11.59,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1394,11 +1394,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1412,11 +1412,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1431,15 +1431,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "cut"
      },
@@ -1450,19 +1450,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": null
      },
      {
@@ -1472,15 +1472,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "end"
      }
@@ -1500,7 +1500,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 14.18,
+    "seconds": 14.95,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1509,11 +1509,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1527,11 +1527,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1546,15 +1546,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -1565,19 +1565,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "dissolve"
      },
@@ -1588,15 +1588,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 10.82,
+      "from": 11.05,
       "n": 4,
       "join": "end"
      }
@@ -1614,7 +1614,7 @@
    },
    "expected": {
     "title": "One dry night",
-    "seconds": 14.18,
+    "seconds": 14.95,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1623,11 +1623,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1641,11 +1641,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1660,15 +1660,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -1679,19 +1679,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "dissolve"
      },
@@ -1702,15 +1702,15 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
-      "from": 10.82,
+      "from": 11.05,
       "n": 4,
       "join": "end"
      }
@@ -1747,11 +1747,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1765,11 +1765,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.9,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1783,11 +1783,11 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
@@ -1801,15 +1801,15 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
@@ -1823,11 +1823,11 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.32
        ]
       ],
-      "s": 3.36,
+      "s": 3.42,
       "rank": 17.0,
       "moved": false,
       "cut": false,
@@ -1851,7 +1851,7 @@
    },
    "expected": {
     "title": "The boat under the harbour",
-    "seconds": 14.18,
+    "seconds": 14.95,
     "parts": [
      {
       "id": "beat:eeeeeeeeee",
@@ -1860,11 +1860,11 @@
       "t1": 1.7,
       "spans": [
        [
-        0.12,
+        0.1,
         1.85
        ]
       ],
-      "s": 1.73,
+      "s": 1.75,
       "rank": 0.2,
       "moved": false,
       "cut": false,
@@ -1878,11 +1878,11 @@
       "t1": 5.5,
       "spans": [
        [
-        1.92,
-        5.68
+        1.85,
+        5.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.87,
       "rank": 2.0,
       "moved": false,
       "cut": false,
@@ -1897,15 +1897,15 @@
       "t1": 10.5,
       "spans": [
        [
-        6.92,
-        10.68
+        6.9,
+        10.72
        ]
       ],
-      "s": 3.76,
+      "s": 3.82,
       "rank": 7.0,
       "moved": false,
       "cut": false,
-      "from": 3.76,
+      "from": 3.87,
       "n": 2,
       "join": "none"
      },
@@ -1916,19 +1916,19 @@
       "t1": 15.1,
       "spans": [
        [
-        11.92,
+        11.9,
         13.52
        ],
        [
         13.58,
-        15.28
+        15.32
        ]
       ],
-      "s": 3.3,
+      "s": 3.36,
       "rank": 12.0,
       "moved": false,
       "cut": false,
-      "from": 7.52,
+      "from": 7.69,
       "n": 3,
       "join": "dissolve"
      },
@@ -1939,16 +1939,16 @@
       "t1": 20.1,
       "spans": [
        [
-        16.92,
-        20.28
+        16.9,
+        20.8
        ]
       ],
-      "s": 3.36,
+      "s": 3.9,
       "rank": 17.0,
       "moved": false,
       "cut": false,
       "camera": "still",
-      "from": 10.82,
+      "from": 11.05,
       "n": 4,
       "join": "end"
      }

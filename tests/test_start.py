@@ -523,12 +523,14 @@ def test_styles_come_with_what_their_cards_are_drawn_from(beach):
 
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_what_was_chosen_is_what_the_finished_video_is(tmp_path):
+@pytest.mark.parametrize("upright", [False, True])
+def test_what_was_chosen_is_what_the_finished_video_is(tmp_path, upright):
     """Upright and about 15 seconds on the start page: the storyboard and the finished file are that, without any model."""
     take = tmp_path / "take"
     shutil.copytree(Path(__file__).parents[1] / "examples" / "sample-take", take, ignore=shutil.ignore_patterns("_rushes"))
-    start.save(take, {"shape": "upright", "length": 15, "about": "How long silences are tightened"})
-    start.apply(take, prof())
+    if upright:
+        start.save(take, {"shape": "upright", "length": 15, "about": "How long silences are tightened"})
+        start.apply(take, prof())
 
     def rushes(*args):
         return subprocess.run(
@@ -538,15 +540,22 @@ def test_what_was_chosen_is_what_the_finished_video_is(tmp_path):
     assert rushes("storyboard", "make", str(take), "--sketch").returncode == 0
     board = json.loads((take / "_rushes/talking-head/work/storyboard/proposal.json").read_text())
     seconds = sum(b["plays"]["s"] for b in board["beats"])
-    assert 12.5 <= seconds <= 17.5
-    assert "silences" in " ".join(b["heard"]["text"] for b in board["beats"]).lower()  # what the words were about
+    if upright:
+        assert 12.5 <= seconds <= 17.5
+        assert "silences" in " ".join(b["heard"]["text"] for b in board["beats"]).lower()  # what the words were about
     assert rushes("storyboard", "approve", str(take)).returncode == 0
     rushes("run", str(take))  # the picture of the sample is a flat colour in this crop, which the final check refuses
     seen = probe(take / "_rushes/talking-head/out/master.mp4")
     size = next(s for s in seen["streams"] if s["codec_type"] == "video")
-    assert int(size["height"]) > 1.7 * int(size["width"])
-    # the pauses at the joins make it longer than the storyboard says (issue 1147): never by half
-    assert seconds * 0.9 <= float(seen["format"]["duration"]) <= seconds * 1.5
+    assert (int(size["height"]) > 1.7 * int(size["width"])) == upright
+    approved = json.loads((take / "_rushes/talking-head/storyboard.json").read_text())
+    shown = sum(p["seconds"] for p in approved["parts"])
+    assert seconds == pytest.approx(shown, abs=0.02)
+    duration = float(seen["format"]["duration"])
+    assert duration == pytest.approx(shown, abs=0.5)
+    qa = json.loads((take / "_rushes/talking-head/out/qa.json").read_text())
+    length = qa["info"]["storyboard_match"]["length"]
+    assert length == pytest.approx({"approved": shown, "finished": duration, "difference": duration - shown}, abs=0.01)
 
 
 def test_typed_and_automatic_names_share_one_list(beach):

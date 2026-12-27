@@ -128,7 +128,7 @@
     | { key: string; time: number; kind: 'note'; text: string; notice: NoticeEntry }
     | { key: string; time: number; kind: 'op'; text?: string; undo: boolean; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
-    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
+    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|sound$|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
   const rows = $derived<Row[]>([
     ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
@@ -147,11 +147,10 @@
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
     if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['Why this order?', 'Which part is weakest?'];
-    if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
-    if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
-    if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
-    if (r.stages.cut) return ['What did you leave out?', 'Make the opening shorter'];
+    if (s.board) return ['Why this order?', 'Make it shorter'];
+    if (a.decisions.some(d => d.stage === 'moves')) return ['Fewer zooms', 'No music'];
+    if (r.stages.captions) return ['Bigger captions', 'No music'];
+    if (r.stages.cut) return ['Remove the last sentence', 'Tighter pauses'];
     return [];
   });
   function choices(q: Uncertain) {
@@ -187,8 +186,12 @@
     const previous = ask.default ? ', instead of ' + lower(ask.default) : '';
     request(ask.id, subject + ': ' + lower(value) + previous, words);
   }
+  // Only an alternate recording of a script line has a stable target before the stage finishes.
+  function canPick(c: Considering, cand: Candidate) {
+    return canWrite && !!app.caps.thread && !cand.recommended && /^Script line [1-9]\d*$/i.test(c.question) && /^take [1-9]\d*$/i.test(cand.label);
+  }
   function pick(c: Considering, cand: Candidate, words = 'Use ' + lower(candidateLabel(cand.label))) {
-    if (cand.recommended) return close(c.id, 'Kept: ' + lower(cand.label), false);
+    if (!canPick(c, cand)) return;
     request(c.id, c.question + ': use ' + lower(candidateLabel(cand.label)), words);
   }
   function matchTake(text: string) {
@@ -196,7 +199,7 @@
     if (choices.length !== 1) return false;
     const c = choices[0];
     const cand = c.candidates.find(x => option(text, [candidateLabel(x.label), 'Use ' + candidateLabel(x.label)]));
-    if (!cand || closed[c.id]) return false;
+    if (!cand || closed[c.id] || !canPick(c, cand)) return false;
     pick(c, cand, text);
     return true;
   }
@@ -213,6 +216,7 @@
   }
   /** Change: the box gets the moment as its reference and the caret, so the person says what it should be instead. */
   function change(d: Decided) {
+    if (d.decision) s.review?.pick(d.decision);
     s.point = { at: d.video_t ?? 0, ...(d.decision ? { id: d.decision } : {}), label: decisionQuestion(d).label };
     thread?.focus();
   }
@@ -241,7 +245,7 @@
       if (!strategy?.again) app.toast('info', 'Noted. An AI service is needed to rewrite the storyboard from your own words.');
     } else {
       s.board.reopened = null;
-      request(d.id, d.ask + ' ' + value, words, { at: 0, id: 'board:' });
+      request(d.id, value, words, { at: 0, id: 'board:' });
     }
   }
   const YES = 'Put it in my profile', NO = 'No, keep asking';
@@ -462,7 +466,7 @@
           {#if cand.recommended}<small>Recommended</small>{/if}
           {#if cand.evidence}<small>{plain(cand.evidence)}</small>{/if}
         </div>
-        {#if canWrite}<button class="btn sm" onclick={() => pick(c, cand)}>Use {lower(name)}</button>{/if}
+        {#if canPick(c, cand)}<button class="btn sm" onclick={() => pick(c, cand)}>Use {lower(name)}</button>{/if}
         {#if cand.source && cand.start != null && cand.start >= 0 && cand.duration != null && cand.duration > 0 && app.caps.source_media}
           {@const start = cand.start}
           {@const end = start + cand.duration}
