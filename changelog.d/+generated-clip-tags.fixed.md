@@ -1,0 +1,1 @@
+Generated clips keep their comment and the languages of their sound, but not the title, owner or timecode their maker wrote into them. A clip with a timecode track or a very long comment is marked as generated too.

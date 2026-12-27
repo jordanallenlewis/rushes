@@ -607,6 +607,11 @@ C2PA = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")  # the box in an MP4 th
 XMP = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")  # Adobe's XMP metadata box
 
 
+def _escaped(text: str) -> str:
+    """A value of ffmpeg's metadata file."""
+    return re.sub(r"([=;#\\\n])", r"\\\1", text)
+
+
 def _labelled(path: Path) -> bool:
     """Whether an MP4 brings content credentials or an XMP label that a remux would lose."""
     with path.open("rb") as f:
@@ -624,31 +629,45 @@ def _labelled(path: Path) -> bool:
 
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
     """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
-    mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). A clip
-    with signed content credentials or XMP stays as it is."""
+    mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). Of what the
+    maker wrote into a clip only its comment and the languages stay. A clip with signed content credentials or XMP stays
+    as it is."""
     from ..media import probe  # noqa: PLC0415
+    from ..source_tags import DROP  # noqa: PLC0415
 
     output.parent.mkdir(parents=True, exist_ok=True)
     comment = f"rushes.generate: {MEDIA_MARK[capability]}"
     if capability is Capability.VIDEO_CLIP:
         try:
-            tags = {k.lower(): v for k, v in probe(source)["format"].get("tags", {}).items()}
+            pr = probe(source)
         except (OSError, ValueError, subprocess.CalledProcessError):
-            tags = {}
+            pr = {}
+        tags = {k.lower(): v for k, v in pr.get("format", {}).get("tags", {}).items()}
         if source.suffix.lower() == ".mp4" and ("xmp" in tags or _labelled(source)):
             with atomic_write(output) as kept:
                 shutil.copyfile(source, kept)
             return
         if tags.get("comment"):
             comment += "\n" + tags["comment"]
-        codec = ["-map", "0", "-c", "copy", "-movflags", "+faststart"]
+        # a timecode track, or subtitles of another kind, cannot be copied into an MP4
+        streams = [s for s in pr.get("streams", []) if s["codec_type"] in ("video", "audio") or s.get("codec_name") == "mov_text"]
+        codec = ["-c", "copy", "-movflags", "+faststart", *DROP]
+        for i, s in enumerate(streams):
+            codec += ["-map", f"0:{s['index']}"]
+            if lang := s.get("tags", {}).get("language"):
+                codec += [f"-metadata:s:{i}", f"language={lang}"]
+        codec += ["-map_metadata", "1"]  # the comment
     else:
-        codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le", "-metadata", f"comment={comment}"]
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec += ["-metadata", f"comment={comment}"]
+        inputs = ["-i", str(source)]
+        if capability is Capability.VIDEO_CLIP:  # in a file: a maker's comment can be longer than a command may be
+            note = Path(temp_dir) / "comment.txt"
+            note.write_text(f";FFMETADATA1\ncomment={_escaped(comment)}\n", encoding="utf-8", newline="\n")
+            inputs += ["-f", "ffmetadata", "-i", str(note)]
         done = subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
+            ["ffmpeg", "-v", "error", "-y", *inputs, *codec, str(temp)],
             capture_output=True,
             text=True,
             encoding="utf-8",

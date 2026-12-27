@@ -1022,6 +1022,46 @@ def test_a_generated_mp4_keeps_every_track_and_the_index_at_the_front(tmp_path):
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("ext", [".mp4", ".mov"])
+def test_a_generated_clip_leaves_its_makers_tags_and_timecode_behind(tmp_path, ext):
+    """The comment, which often holds the prompt, and the languages stay. MP4 cannot take a copied timecode track."""
+    from rushes import generate as G
+    from rushes.media import probe
+    from tests.test_generate_wangp import _ff
+
+    source, out = tmp_path / f"in{ext}", tmp_path / "out.mp4"
+    _ff("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000", "-map", "0", "-map", "1",
+        "-map", "1", "-metadata", "title=Invented Title", "-metadata", "artist=Invented Owner", "-metadata", "comment=a prompt",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa", "-timecode", "01:00:00:00", source)  # fmt: skip
+    said = {s["codec_type"]: s["tags"].get("language") for s in probe(source)["streams"]}
+    assert "data" in said and said["audio"] == "spa"
+    G._normalise_media(source, out, G.Capability.VIDEO_CLIP)
+    made = probe(out)
+    assert [s["codec_type"] for s in made["streams"]] == ["video", "audio", "audio"]
+    assert [s["tags"].get("language") for s in made["streams"][1:]] == ["eng", "spa"]
+    assert made["format"]["tags"]["comment"].splitlines() == ["rushes.generate: clip", "a prompt"]
+    assert b"Invented" not in out.read_bytes() and "timecode" not in json.dumps(made)
+    assert F.look(out).found == {"out.mp4": "clip"}
+
+
+@ffmpeg_only
+def test_a_long_comment_of_a_generated_clip_is_kept_whole(tmp_path):
+    """Some makers write their whole recipe into it, more than a command line can take."""
+    from rushes import generate as G
+    from rushes.media import probe
+    from tests.test_generate_wangp import _ff
+
+    recipe = json.dumps({"text": "a=b; #c \\ d\nnext", "steps": ["ä" * 200] * 1000})
+    note = tmp_path / "note.txt"
+    note.write_text(";FFMETADATA1\ncomment=" + G._escaped(recipe) + "\n", encoding="utf-8")
+    _ff("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-i", note, "-map_metadata", "1", tmp_path / "in.mp4")
+    assert probe(tmp_path / "in.mp4")["format"]["tags"]["comment"] == recipe
+    G._normalise_media(tmp_path / "in.mp4", tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
+    assert probe(tmp_path / "out.mp4")["format"]["tags"]["comment"] == f"rushes.generate: clip\n{recipe}"
+    assert F.look(tmp_path / "out.mp4").found == {"out.mp4": "clip"}
+
+
+@ffmpeg_only
 def test_a_file_with_an_unlisted_ending_is_known_by_what_is_inside(tmp_path):
     """An intro or a music file may have any ending that ffmpeg reads."""
     from tests.test_generate_wangp import _ff
