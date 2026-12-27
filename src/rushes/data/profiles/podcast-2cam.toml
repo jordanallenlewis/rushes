@@ -1,6 +1,6 @@
 # podcast-2cam: two people who talk, filmed by one wide camera, with a sound recorder if there is one. The whole video
 # shows the wide camera (the file with "wide" in its name); pictures of other cameras are not used (docs/stages/cut.md).
-description = "Two people talking: the wide camera for the whole video, the sound of a separate recorder, the pauses of a real conversation"
+description = "Two people talking: the wide camera for the whole video, the sound of a separate recorder if there is one, the pauses of a real conversation"
 extends = "base"
 changelog = ["0.1: first version, on the wide camera"]
 

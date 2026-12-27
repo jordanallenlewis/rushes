@@ -7,7 +7,7 @@
 // With `capabilities.storyboard_approval` it also says who approves the storyboard before anything heavy starts
 // (`storyboard: ask | auto`, review.storyboard): the profile when hands-off, else the person.
 // Per-gate overrides (sign a group automatically) are kept here for the R4/R6 auto-sign endpoint; until it exists
-// they are shown as coming soon.
+// they cannot be chosen.
 import { readPref, writePref } from './prefs';
 import type { CopilotLevel, RunRequest } from './types';
 

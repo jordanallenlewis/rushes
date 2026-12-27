@@ -55,6 +55,14 @@ NAMED = [
     ("Could you remove the last sentence?", 4),
     ("take the last sentence out", 4),
     ("take out the last sentence please", 4),
+    ("remove last sentence", 4),
+    ("remove the last sentence\u2026", 4),
+    ("ok, remove the last sentence", 4),
+    ("remove the last sentence now please :)", 4),
+    ("we don't need the last sentence", 4),
+    ("remove the sentence before the last", 5),
+    ("erase the last sentence", 4),
+    ("I want you to remove the last sentence", 4),
     ("get rid of the very last sentence of the video", 4),
     ("remove the first sentence", 0),
     ("cut the second sentence", 1),
@@ -116,7 +124,7 @@ UNCLEAR = [
     ("remove “you know”", "Do you mean sentence 5"),  # only a part of what is said
     ("remove the sentence “good night”", "No sentence in the video says “good night”"),
     ("cut the sentence about the dog", "Do you mean sentence 3"),
-    ("remove the last two sentences", "one sentence at a time"),
+    ("remove the last two sentences", "One sentence at a time"),
     ("remove the first and last sentence", "sentence 1"),
     ("remove the last sentence and the first one", "sentence 1"),
     ("remove the last sentence of the intro", "Do you mean sentence 5"),
@@ -126,6 +134,27 @@ UNCLEAR = [
     ("cut the boring sentence", "Which sentence do you mean?"),
     ("the last sentence is unnecessary", "Do you mean sentence 5"),
     ("remove all sentences", "Which sentence do you mean?"),
+    ("remove the last sentence and make the captions bigger", "Do you mean sentence 5"),
+    ("cut the last sentence, the music is too loud", "Do you mean sentence 5"),
+    ("make the captions bigger and remove the last sentence", "Do you mean sentence 5"),
+    ("trim the last sentence", "Do you mean sentence 5"),
+    ("the last sentence should go", "Do you mean sentence 5"),
+    ("remove the last one", "Do you mean sentence 5"),
+    ("remove sentence 1 and remove sentence 2", "One"),
+    ("remove the sentence at 12 seconds", "Which sentence do you mean?"),
+    ("remove the sentence, hello and welcome", "Do you mean sentence 1"),
+    ("remove the sentence at 9s", "Which sentence do you mean?"),
+    ("remove the sentence hello and welcome", "Do you mean sentence 1"),
+    ("remove the sentence: hello and welcome", "Do you mean sentence 1"),
+    ("delete the line that is the whole idea", "sentence 4"),
+    ("cut the line it is a repeat", "Do you mean sentence 5"),
+    ("remove the sentence near the end", "Which sentence do you mean?"),
+    ("cut the part I repeat myself", "Do you mean sentence 5"),
+    ("drop the sentence we end on", "Which sentence do you mean?"),
+    ("delete everything after the second sentence", "One sentence at a time"),
+    ("remove the last 2 sentences", "One sentence at a time"),
+    ("remove sentence 1.5", "Which sentence do you mean?"),
+    ("don't remove the last sentence", "Nothing is cut"),
 ]
 
 
@@ -135,7 +164,7 @@ def test_unclear_is_a_question_and_names_nothing(text, asked):
         got = directions.parse(text, PACK, at=at, sentences=SENTENCES)
         assert not got["understood"] and got["refused"] and got["changes"] == [] and asked in got["ask"], got
         note = notes.resolve({"t": at, "text": text}, PACK, SENTENCES, lambda k: None)
-        assert note["status"] in ("needs_pick", "applied") and "cut" not in note, note
+        assert note["status"] in ("needs_pick", "applied", "not_understood") and "cut" not in note, note
 
 
 def test_a_question_can_be_answered_as_it_says():
@@ -145,17 +174,61 @@ def test_a_question_can_be_answered_as_it_says():
 
 
 @pytest.mark.parametrize(
-    "text", ["remove this", "cut it", "cut this bit please", "remove the sentence", "we don't need that", "cut here"]
+    "text",
+    [
+        *(
+            "remove this",
+            "cut it",
+            "cut this bit please",
+            "remove the sentence",
+            "we don't need that",
+            "cut here",
+            "cut that out",
+        ),
+        *(
+            "cut this, we say it later",
+            "cut this, I said it before",
+            "cut this, it is all wrong",
+            "cut all this",
+            "cut this first",
+        ),
+        *(
+            "remove this sentence, I repeat it later",
+            "cut this bit, it is a repeat of the first one",
+            "I think we should cut this",
+        ),
+        *("cut that boring sentence", "this is unnecessary", "ok, cut this", "remove this because both takes are bad"),
+    ],
 )
 def test_this_still_means_what_is_on_screen(text):
     note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
     assert note["status"] == "applied" and note["cut"] == [1]
 
 
-@pytest.mark.parametrize("text", ["remove the intro", "cut to the chase", "remove the map"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("remove the intro", "cut to the chase", "remove the map", "cut it at the end", "the map is unnecessary"),
+        *("remove the pause before the last sentence", "remove the last word of the last sentence", "I need this"),
+    ],
+)
 def test_something_else_is_never_the_sentence_on_screen(text):
     note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
     assert note["status"] == "not_understood" and "cut" not in note
+
+
+@pytest.mark.parametrize(
+    ("text", "intent"),
+    [
+        ("cut the music in the second part", "no_music"),
+        ("remove the zoom on the last sentence", "no_zoom"),
+        ("no captions in the first part, they are too big", "captions_smaller"),
+        ("the pauses are too long in the last part", "tighter"),
+    ],
+)
+def test_a_request_about_something_else_there_is_not_about_the_sentence(text, intent):
+    note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, {"cut.max_pause": 0.6, "captions.size": 0.05}.get)
+    assert note.get("intent") == intent and "cut" not in note and "Do you mean" not in note.get("why", "")
 
 
 def test_a_sentence_to_put_back_is_not_guessed_from_the_playhead():
@@ -272,7 +345,14 @@ def test_this_without_a_playhead_is_a_question(ctx):
     assert _cut(ctx) == [] and "Move the playhead" in turn["reply"]["text"]
 
 
-def test_two_sentences_of_one_piece_go_one_after_the_other_and_come_back(ctx):
+def test_this_sentence_without_a_playhead_is_the_one_of_the_selected_piece():
+    one, three = PACK["cuts"][1]["id"], PACK["cuts"][0]["id"]
+    (change,) = directions.parse("cut this sentence", PACK, selected=one, sentences=SENTENCES)["changes"]
+    assert change["decision"]["sid"] == 5
+    assert "sentence 1" in directions.parse("cut this sentence", PACK, selected=three, sentences=SENTENCES)["ask"]
+
+
+def test_two_sentences_go_one_after_the_other_and_come_back(ctx):
     """The first video is still the one that is watched: the numbers stay until the next one is made."""
     first = conversation.turn(ctx, "change", "remove sentence 1", 0.0, None, None)
     conversation.turn(ctx, "change", "remove sentence 2", 0.0, None, None)
@@ -306,6 +386,10 @@ def test_one_said_while_a_run_works_is_the_one_it_was_then(ctx):
     assert _cut(ctx) == [2]
     gone = conversation.turn(ctx, "change", "remove sentence 2", 0.0, None, None, meant=[1])
     assert _cut(ctx) == [2] and "not in the video any more" in gone["reply"]["text"]
+    asked = conversation.turn(ctx, "change", "remove sentence 1", 0.0, None, None, meant=[])  # it was a question then
+    assert _cut(ctx) == [2] and "made again" in asked["reply"]["text"]
+    conversation.turn(ctx, "change", "remove sentence 5", 0.0, None, None, meant=[5])  # the video has four by now
+    assert _cut(ctx) == [2, 5]
 
 
 def test_a_decision_names_only_a_sentence_of_its_piece():

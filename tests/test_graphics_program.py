@@ -86,6 +86,9 @@ def test_what_a_graphics_program_answers_is_checked(tmp_path):
         ({**good, "clip": str(job)}, "must be a file in the job folder"),
         ({**good, "clip": None}, "must be a file in the job folder"),
         ({**good, "frames": "30"}, "must be an integer"),
+        ({**good, "clip": "a\0b"}, "must be a file in the job folder"),
+        ({**good, "clip": "x" * 5000}, "must be a file in the job folder"),
+        ({**good, "network": 5}, "must be text"),
         ([good], "must be an object"),
     ):
         with pytest.raises(EngineError) as e:

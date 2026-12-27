@@ -25,7 +25,7 @@ SHOWN_CHARS = 60  # characters of each
 
 _NTH = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
 _COUNT = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-_VERB = r"(?:remove|delete|drop|cut(?: out)?|lose|get rid of|(?:take|leave|throw) out)"
+_VERB = r"(?:remove|delete|erase|omit|skip|drop|cut(?: out)?|lose|get rid of|(?:take|leave|throw) out)"
 _APART = r"(?:cut|take|leave|throw)"  # "take the last sentence out"
 _NOUN = r"(?:sentence|line|phrase)"  # one thing somebody says
 _VAGUE = r"(?:part|bit)"  # a sentence, a piece or a chapter: always asked about
@@ -33,38 +33,63 @@ _ORD = rf"(?:\d+(?:st|nd|rd|th)|{'|'.join(_NTH)})"
 _LAST = r"(?:very )?(?:last|final)"
 _VIDEO = r"(?: (?:of|in|from) (?:the|this|my) (?:(?:whole|finished|final|entire) )?(?:video|film|movie|edit))?"
 _WHICH = (
-    ("back", rf"the (?P<n>{_ORD})[ -](?:(?:to|from)(?: the)?[ -])?last {_NOUN}{_VIDEO}"),
-    ("back", rf"the (?P<n>next)[ -]to(?: the)?[ -]last {_NOUN}{_VIDEO}|the penultimate {_NOUN}{_VIDEO}"),
-    ("last", rf"the {_LAST} {_NOUN}{_VIDEO}"),
-    ("nth", rf"the (?:very )?(?P<n>{_ORD}) {_NOUN}{_VIDEO}"),
+    ("back", rf"(?:the )?(?P<n>{_ORD})[ -](?:(?:to|from)(?: the)?[ -])?last {_NOUN}{_VIDEO}"),
+    ("back", rf"(?:the )?(?P<n>next)[ -]to(?: the)?[ -]last {_NOUN}{_VIDEO}|(?:the )?penultimate {_NOUN}{_VIDEO}"),
+    ("back", rf"the {_NOUN} before (?:the )?last(?: one| {_NOUN})?{_VIDEO}"),
+    ("last", rf"(?:the )?{_LAST} {_NOUN}{_VIDEO}"),
+    ("nth", rf"(?:the )?(?:very )?(?P<n>{_ORD}) {_NOUN}{_VIDEO}"),
     ("nth", rf"(?:the )?{_NOUN} (?:number |no\.? ?|#)?(?P<n>\d+|{'|'.join(_COUNT)}){_VIDEO}"),
-    ("previous", rf"the (?:previous|prior|preceding) {_NOUN}|the {_NOUN} before(?: (?:this|that|it)(?: one)?)?"),
-    ("next", rf"the (?:next|following) {_NOUN}|the {_NOUN} after(?: (?:this|that|it)(?: one)?)?"),
+    ("previous", rf"(?:the )?(?:previous|prior|preceding) {_NOUN}|the {_NOUN} before(?: (?:this|that|it)(?: one)?)?"),
+    ("next", rf"(?:the )?(?:next|following) {_NOUN}|the {_NOUN} after(?: (?:this|that|it)(?: one)?)?"),
     ("words", rf"(?:the )?{_NOUN}(?: (?:that (?:says|goes|reads)|which says|saying|with))?:? [\"“](?P<said>[^\"“”]+)[\"”]"),
     ("whole", r"[\"“](?P<said>[^\"“”]*\s[^\"“”]*)[\"”]"),  # words alone: only when they are the whole sentence
 )
-_ASK = r"(?:(?:please|kindly),? )?(?:(?:can|could|would|will) you (?:please )?)?"
-_WAYS = (rf"{_ASK}{_VERB} (?:{{0}})", rf"{_ASK}{_APART} (?:{{0}}) out")
+_ASK = (
+    r"(?:(?:ok|okay|now|also|then|and|so|alright|please|kindly),? )*"
+    r"(?:(?:can|could|would|will) you (?:please )?|(?:i(?:'d like| want| would like)(?: you)? to|let's|we should|i would|i'd) )?(?:just )?"
+)
+_WAYS = (
+    rf"{_ASK}{_VERB} (?:{{0}})",
+    rf"{_ASK}{_APART} (?:{{0}}) out",
+    r"(?:(?:we|i|you) )?(?:don't|do not) (?:really )?need (?:{0})(?: any ?more)?",
+)
 _NAMED = [(kind, re.compile(way.format(which))) for kind, which in _WHICH for way in _WAYS]
 
-# "this" and its kind: what the playhead stands for
+# A request is about what is on screen only when a whole part of it says so: "this" and its kind, with nothing after it
+# that says another place ("the sentence at 12 seconds", "it at the end").
+_ORDINAL = rf"(?:{_ORD}|{_LAST}|previous|prior|preceding|next|following|other|opening|closing|middle|penultimate)"
+_THERE = r"(?:in|on|at|of|from|for|during|under|over|before|after|between|around|with|to)"
+_KIND = rf"(?:{_NOUN}|{_VAGUE}|piece|one|thing|moment|section|clip|shot|scene|mistake|stumble|joke|story|remark|comment)"
+_THIS = (
+    rf"(?:here|it|all (?:of )?(?:this|that)|(?:this|that)(?: (?:(?!{_ORDINAL}\b|{_THERE}\b)[\w'-]+ ){{0,3}}?{_KIND})?"
+    rf"|the (?:whole |entire )?(?:{_NOUN}|{_VAGUE}))"
+)
+_TRAIL = (
+    r"(?: (?:out|here|right here|now|please|too|again|first|away|entirely|completely|from (?:the|this|my) (?:video|film|edit)))*"
+)
 _HERE = re.compile(
-    rf"\b(?:{_VERB}|{_APART}|need) (?:this|that|it|here|the (?:whole |entire )?(?:{_NOUN}|{_VAGUE}))\b"
-    rf"|^{_VERB}$|(?:^|\b(?:this|that|it|{_NOUN}|{_VAGUE})\b.*)\bunnecessary\b"
+    rf"(?:(?!not\b|don't\b|never\b|{_NOUN}\b|{_VAGUE}\b)[\w']+ ){{0,6}}?(?:{_VERB}|{_APART}) {_THIS}{_TRAIL}"
+    rf"|{_VERB}{_TRAIL}"
+    rf"|(?:[\w']+ ){{0,2}}?(?:don't|do not) (?:really )?need {_THIS}{_TRAIL}(?: any ?more)?"
+    rf"|(?:{_THIS}(?:'s| is| seems| looks| feels)? )?(?:[\w']+ )?unnecessary(?: here)?"
 )
-# a word that says which one, so the request is not (only) about the one on screen
-_PLACE = re.compile(
-    rf"\b(?:first|{_LAST}|previous|prior|preceding|next|following|opening|closing|middle|penultimate|other|both|all|every|each"
-    rf"|before|after|above|below|earlier|later|{'|'.join(_NTH[2:])}|\d+(?:st|nd|rd|th))\b"
-    rf"|\bsecond (?:{_NOUN}|{_VAGUE}|one|to|last)|\b(?:{_NOUN}|{_VAGUE})s\b"
-    rf"|\b(?:{_NOUN}|{_VAGUE}) (?:(?:number |no\.? ?|#)?(?:\d+|{'|'.join(_COUNT)})|about|on|where|when|which|who|with|without"
-    rf"|containing|saying|mentioning|starting|ending|between|until|at \d|that (?:says|starts|begins|ends|goes|reads))\b"
-    rf"|\b(?:this|that) about\b"
+_CLAUSE = re.compile(r"\s*[,;.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|-)\s+")
+
+# A part of a request that is about cutting a sentence it says something about. "Cut the music in the second part" and
+# "remove the pause before the last sentence" are about something else.
+_ONE = rf"(?:{_NOUN}s?|{_VAGUE}s?|{_ORDINAL} (?:one|two|three|\d+))"
+_OBJECT = re.compile(
+    rf"{_ASK}(?:(?:{_VERB}|{_APART}|trim)|(?:(?:we|i|you) )?(?:don't|do not) (?:really )?need)"
+    rf" (?:(?:(?!{_THERE}\b)[\w'\"“”-]+ ){{0,6}}?{_ONE}\b|(?:everything|anything|all|the rest)\b.*\b{_ONE}\b|[\"“][^\"“”]*\s)"
+    rf"|(?:(?!{_THERE}\b)[\w'-]+ ){{0,4}}?{_ONE} (?:.*\b)?(?:(?:should|can|could|must|has to|needs? to)"
+    r" (?:go|be (?:removed|deleted|cut|dropped|left out|taken out))|unnecessary|not needed)\b"
 )
-_QUOTE = re.compile(r"[\"“]([^\"“”]*\s[^\"“”]*)[\"”]")
+_AND = re.compile(r",? (?:and then|and|then|but) ")
+_NOT = re.compile(rf"\b(?:don't|do not|never|not)\b.*\b(?:{_VERB}|{_APART})\b")
 _THING = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s?\b")
-_CUTS = re.compile(rf"\b{_VERB}\b|\b{_APART}\b.* out\b|\bunnecessary\b|\bneed\b")
-_STARTS = re.compile(rf"{_ASK}(?:{_VERB}|{_APART})\b")
+_PLACE = re.compile(rf"\b{_ORDINAL}\b|\b(?:{_NOUN}|{_VAGUE}) (?:about|where|that|with|\d)")
+_QUOTE = re.compile(r"[\"“]([^\"“”]*\s[^\"“”]*)[\"”]")
+_MANY = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s\b|\b(?:everything|anything|all|rest|both|two|three)\b| and ")
 _LITTLE = frozenset(
     "a an the this that it of in on at to and or is are was i you we my me please about where when which who with says said saying"
     " sentence sentences line lines phrase part parts bit bits one video remove delete drop cut lose get rid take leave throw out"
@@ -97,8 +122,9 @@ def normal(text: str) -> str:
     """Lower case, one space, plain apostrophes and quotation marks, without end punctuation outside of them."""
     s = " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
     s = re.sub(r"(?<![\w])'([^']+\s[^']+)'(?![\w])", r'"\1"', s)  # 'the whole idea' in single marks
-    s = re.sub(r"[.!?]+$", "", s).strip()
-    return re.sub(r",? (?:please|thanks|thank you|now)$", "", s)
+    while (t := re.sub(r"(?:[^\w\"“”]+|[\s,]+(?:please|thanks|thank you|now))$", "", s)) != s:
+        s = t
+    return s
 
 
 def played(pack: dict, sentences: list[dict] | None = None) -> list[Said]:
@@ -123,23 +149,37 @@ def played(pack: dict, sentences: list[dict] | None = None) -> list[Said]:
     return [Said(n=n, **row) for n, row in enumerate(rows.values(), 1)]
 
 
+def asks_to_cut(text: str) -> bool:
+    """Whether the request, or a part of it, is to cut a sentence it says something about: "cut the last line, the music
+    is too loud", "the first one should go"."""
+    s = normal(text)
+    parts = [part for clause in [s, *_CLAUSE.split(s)] for part in [clause, *_AND.split(clause)]]
+    return not all(_HERE.fullmatch(p) or not _OBJECT.match(p) for p in parts) and not _plainly_here(s)
+
+
+def _plainly_here(s: str) -> bool:
+    """ "Cut this, we say it later": one part points at the screen and no other one asks to cut anything."""
+    clauses = _CLAUSE.split(s)
+    if len(clauses) > 1 and re.search(rf"^{_ASK}\w+(?: \w+)? the (?:{_NOUN}|{_VAGUE})\b", s):
+        return False  # "remove the sentence, hello and welcome": what follows may be its words
+    return any(_HERE.fullmatch(c) for c in clauses) and not any(_OBJECT.match(c) and not _HERE.fullmatch(c) for c in clauses)
+
+
 def points_here(text: str) -> bool:
     """Whether a request to cut is about what is on screen: "cut this", "remove the sentence", "we don't need that"."""
+    return _plainly_here(normal(text))
+
+
+def says_not_to_cut(text: str) -> bool:
+    """ "Don't remove the last sentence"."""
     s = normal(text)
-    return bool(_HERE.search(s)) and not _PLACE.search(s) and not _QUOTE.search(s)
+    return bool(_NOT.search(s) and _THING.search(s))
 
 
 def names_one(text: str) -> bool:
-    """Whether a request to cut or to put back says which sentence it means: not the one on screen."""
+    """Whether a request to put something back says which sentence it means: not the one at the playhead."""
     s = normal(text)
-    if _QUOTE.search(s) or (_THING.search(s) and _PLACE.search(s)):
-        return True
-    return bool(_THING.search(s) and _CUTS.search(s)) and not points_here(s)  # "cut the boring sentence"
-
-
-def asks_to_cut(text: str) -> bool:
-    """Whether the request opens as one to cut something ("could you take out ...")."""
-    return bool(_STARTS.match(normal(text)))
+    return bool(_QUOTE.search(s) or (_THING.search(s) and _PLACE.search(s)))
 
 
 def find(text: str, pack: dict, sentences: list[dict] | None = None, *, at: float | None = None) -> Found | None:
@@ -156,10 +196,18 @@ def find(text: str, pack: dict, sentences: list[dict] | None = None, *, at: floa
 def unclear(text: str, pack: dict, sentences: list[dict] | None = None) -> Found:
     """The question for a request that names a sentence, but not in words that say exactly one."""
     rows, s = played(pack, sentences), normal(text)
-    q = _question(rows, _hints(s, rows))
-    if rows and re.search(rf"\b(?:{_NOUN}|{_VAGUE})s\b| and ", _QUOTE.sub("", s)):
-        return Found(ask=f"Say it for one sentence at a time. {q.ask}", options=q.options)
-    return q
+    if says_not_to_cut(s):
+        return Found(ask="Nothing is cut. To cut a sentence, say for example “remove the last sentence”.")
+    if rows and _MANY.search(_QUOTE.sub("", s)):
+        hints = _hints(s, rows) if " and " in s and not re.search(r"s\b", " ".join(_THING.findall(s))) else []
+        q = _question(rows, hints)
+        return Found(ask=f"One sentence at a time, please. {q.ask}", options=q.options)
+    return _question(rows, _hints(s, rows))
+
+
+def ask_among(rows: list[Said]) -> str:
+    """The question for a piece that is selected and says more than one sentence."""
+    return _question(rows, rows).ask
 
 
 def _named(kind: str, m: dict, rows: list[Said], at: float | None, ahead: set[int]) -> Found:
@@ -225,7 +273,7 @@ def _hints(s: str, rows: list[Said]) -> list[Said]:
     """The sentences an unclear request may be about: the ones at the places it names, else the ones that say its words."""
     last = len(rows)
     at = [i for i, w in enumerate(_NTH, 1) if re.search(rf"\b{w}\b", s) and i <= last]
-    at += [int(x) for x in re.findall(r"\b(\d{1,6})(?:st|nd|rd|th)?\b", s) if 1 <= int(x) <= last]
+    at += [int(x) for x in re.findall(r"(?<![\d.])(\d{1,6})(?:st|nd|rd|th)?\b(?!\.\d)", s) if 1 <= int(x) <= last]
     if re.search(rf"\b{_LAST}\b", s) and last:
         at.append(last)
     if at:

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
-from . import notes, sentence_ref
+from . import sentence_ref
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -243,34 +243,52 @@ class _Question(str):
 
 
 def _sentence(
-    text: str, pack: dict, at: float | None, selected: str | None, sentences: list[dict] | None, meant: list[int]
+    text: str, pack: dict, at: float | None, selected: str | None, sentences: list[dict] | None, meant: list[int] | None
 ) -> list[dict] | _Question | None:
     """The one sentence of the finished video that a request to remove names; None when it names none like that.
-    ``meant``: which one it was when it was said, when the video may have been cut again since (taken from the list)."""
+    ``meant``: which one it was when it was said, when the video may have been cut again since (taken from the list;
+    None: it is said now)."""
+    asked_at = at
     if at is None and selected and (hit := _index(pack).get(selected)) and (span := _span(*hit)):
         at = span[0]  # "the next sentence" after the one that is selected
     found = sentence_ref.find(text, pack, sentences, at=at)
+    row = found.row if found else None
     if found is None:
-        return None
-    if found.row is None:
-        return _Question(found.ask)
-    row = found.row
-    if meant:
+        row = _selected_sentence(text, pack, asked_at, selected, sentences)
+        if row is None or isinstance(row, _Question):
+            return row
+    elif meant is not None:
+        if not meant:
+            return _Question("The video was made again since you said that. Say once more which sentence you mean.")
         was = meant.pop(0)
-        now = next((r for r in sentence_ref.played(pack, sentences) if r.sid == was), None)
-        if now is None:
+        row = next((r for r in sentence_ref.played(pack, sentences) if r.sid == was), None)
+        if row is None:
             return _Question("That sentence is not in the video any more.")
-        row = now
+    elif row is None:
+        return _Question(found.ask)
     say = f"Remove sentence {row.n}" + (f", “{row.text}”" if row.text else "") + f", at {_fmt(row.out0)}"
     entry = {"id": row.piece["id"], "rev": row.piece["rev"], "action": "change", "sid": row.sid, "note": say}
     return [_change(entry, "cuts", say, row.out0, row.piece)]
 
 
+def _selected_sentence(
+    text: str, pack: dict, at: float | None, selected: str | None, sentences: list[dict] | None
+) -> sentence_ref.Said | _Question | None:
+    """What "this sentence" is without a playhead: the one of the piece that is selected."""
+    if (
+        at is not None
+        or not selected
+        or not sentence_ref.points_here(text)
+        or not re.search(r"\b(?:sentence|line)\b", text.lower())
+    ):
+        return None
+    own = [r for r in sentence_ref.played(pack, sentences) if r.piece["id"] == selected]
+    return own[0] if len(own) == 1 else _Question(sentence_ref.ask_among(own)) if own else None
+
+
 def _which(text: str, pack: dict, at: float | None, sentences: list[dict] | None) -> _Question | None:
     """The question for a request to cut that says which sentence, but not clearly, or that has no "this" to point at."""
-    if not notes.cuts(text):
-        return None
-    if sentence_ref.names_one(text):
+    if sentence_ref.asks_to_cut(text) or sentence_ref.says_not_to_cut(text):
         return _Question(sentence_ref.unclear(text, pack, sentences).ask)
     if at is None and sentence_ref.points_here(text):
         return _Question("Which one? Move the playhead onto it or select it, then say it again.")
@@ -299,7 +317,7 @@ def parse(
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     asks = lambda q: {**no(str(q)), "refused": True, "ask": str(q)}  # noqa: E731
     s, question = _words(text)
-    ids = list(meant or [])
+    ids = None if meant is None else list(meant)
     # as a whole first: "could you remove the last sentence?", and quoted words may hold an "and"
     if got := _sentence(text, pack, at, selected, sentences, ids):
         return asks(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
@@ -336,6 +354,8 @@ def parse(
             return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
         changes += got
     keys = [c["decision"]["id"] if "decision" in c else next(iter(c["profile"])) for c in changes]
+    if len(set(keys)) < len(keys) and len(named_in({"changes": changes})) > 1:
+        return asks(_Question("One sentence at a time, please: name the first one, then the other."))
     if len(set(keys)) < len(keys):
         return no("two parts of this direction change the same thing; say them one at a time")
     moves_camera = any("camoverlay.corner" in c.get("profile", {}) for c in changes)

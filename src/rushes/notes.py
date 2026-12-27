@@ -116,12 +116,6 @@ def intent(text: str) -> str | None:
     return next((i for i, p in _COMPILED if p.search(t)), None)
 
 
-def cuts(text: str) -> bool:
-    """Whether a text asks to cut something, also when another phrase in it matches first ("cut the last one, it drags")."""
-    i = intent(text)
-    return i == "cut_this" or (i in (None, "tighter", "looser") and sentence_ref.asks_to_cut(text))
-
-
 def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float | None, float | None] = (None, None)) -> Any:
     """The new value of ``key`` for a style intent, from the profile's ``base`` value, clamped to ``bounds``."""
     if op == "set":
@@ -206,10 +200,10 @@ def resolve(
     out: dict = {"t": t, "text": note["text"], "scope": scope}
     i = intent(note["text"])
     named = sentence_ref.find(note["text"], pack, sentences, at=t)
-    if named is None and sentence_ref.names_one(note["text"]):
-        if cuts(note["text"]):
+    if named is None:
+        if sentence_ref.asks_to_cut(note["text"]):
             named = sentence_ref.unclear(note["text"], pack, sentences)
-        elif i == "keep_this":
+        elif i == "keep_this" and sentence_ref.names_one(note["text"]):
             named = sentence_ref.Found(ask="Say “put it back” at the cut where the sentence was, or select it under Removed.")
     if named is not None:  # the words say which sentence: never the one at ``t`` instead
         out["intent"] = i = "keep_this" if i == "keep_this" else "cut_this"

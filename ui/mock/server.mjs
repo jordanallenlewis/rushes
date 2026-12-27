@@ -571,7 +571,7 @@ route('GET', '/api/profiles', (req, res) => {
   const descriptions = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
-    'podcast-2cam': 'Two people talking: the wide camera for the whole video, the sound of a separate recorder, the pauses of a real conversation',
+    'podcast-2cam': 'Two people talking: the wide camera for the whole video, the sound of a separate recorder if there is one, the pauses of a real conversation',
     vlog: 'Tightens a personal, camera-led story.',
     gameplay: 'A recorded game with your voice: silent stretches taken out, captions, and your camera in a corner if you filmed it',
     'short-vertical': 'Creates a vertical edit for short-form video.',

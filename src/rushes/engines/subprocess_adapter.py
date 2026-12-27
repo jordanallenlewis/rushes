@@ -291,12 +291,18 @@ def typed_result(family: str, res: Any, scratch: Path, name: str = "plugin") -> 
             continue
         v = res[k]
         if Path in (hints.get(k), *typing.get_args(hints.get(k))) and (v is not None or hints.get(k) is Path):
-            p = (root / str(v or "")).resolve()  # an absolute path stays as it is; none at all is the folder, no file
-            if not p.is_relative_to(root) or not p.is_file():
+            try:  # an absolute path stays as it is; none at all is the folder, no file
+                p = (root / str(v or "")).resolve()
+                inside = p.is_relative_to(root) and p.is_file()
+            except (OSError, ValueError):  # no name a file can have
+                inside = False
+            if not inside:
                 raise EngineError("protocol", f"{name}: result {k} must be a file in the job folder, got {v!r}")
             v = p
         elif hints.get(k) is int and not (isinstance(v, int) and not isinstance(v, bool)):
             raise EngineError("protocol", f"{name}: result {k} must be an integer, got {v!r}")
+        elif hints.get(k) is str and not isinstance(v, str):
+            raise EngineError("protocol", f"{name}: result {k} must be text, got {v!r}")
         kw[k] = v
     return rt(**kw)
 
