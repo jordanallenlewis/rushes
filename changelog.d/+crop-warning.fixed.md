@@ -1,0 +1,1 @@
+Rushes warns before editing when the style crops at least a quarter of the picture. It says how much is cut off, which edges are affected and how to keep the whole picture. The final check records the same notice.
