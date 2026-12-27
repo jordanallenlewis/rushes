@@ -548,6 +548,19 @@ def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
     assert models.model_path(MODEL).read_bytes() == CONTENT and not list(models.models_dir().rglob("*.part"))
 
 
+def test_an_old_model_that_is_replaced_on_a_full_disk_says_so(parts, upstream, monkeypatch):
+    """A file of the right size with other content counts as there, until it is read."""
+    old = models._files(models._entry(MODEL, None))[0]
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * len(CONTENT))
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    monkeypatch.setattr(readiness, "available", lambda: 0)
+    parts.request([MODEL])
+    assert "the disk is full" in until(parts, "paused", "failed")["message"]
+    parts.cancel()
+    until(parts, "failed")
+
+
 def test_disk_fills_at_the_end_of_the_first_model(parts, monkeypatch):
     ids = [MODEL, "mediapipe-face-landmarker"]
     reg = models.load()
