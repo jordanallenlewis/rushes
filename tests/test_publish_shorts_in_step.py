@@ -176,7 +176,7 @@ def test_shorts_that_are_switched_off_now(publish, project, off):  # noqa: F811
         publish("--short", "1", "--set", off),
         "are from a different edit than the finished video, and Shorts are switched off now",
     )
-    assert error["fix"].rstrip("'").endswith("stages.skip=[]" if "skip" in off else "shorts.enabled=true")
+    assert error["fix"].rstrip("'\"").endswith("stages.skip=[]" if "skip" in off else "shorts.enabled=true")
 
 
 @pytest.mark.parametrize("number", ["0", "-1", "3"])
