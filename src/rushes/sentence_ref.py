@@ -90,7 +90,7 @@ _NOT_NEEDED = re.compile(
     rf"{_LEAD}(?:(?:we|i|you) )?(?:really )?(?:don't|do not) (?:really )?need (?:this|that|it)(?: (?:{_SHOWN}|one|piece))?(?: here)?(?: any ?more)?"
 )
 _KEEPS = re.compile(r"\b(?:leave|keep) (?:it|this|that)\b|\bwait\b|\bisn't\b|\bnever\b")
-_CLAUSE = re.compile(r"\s*\(|\s*[,;.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|-)\s+")
+_CLAUSE = re.compile(r"\s*\(|\s*[,;:.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|so|-)\s+")
 
 # A part of a request that is about cutting a sentence it says something about. "Cut the music in the second part" and
 # "remove the pause before the last sentence" are about something else.
@@ -104,7 +104,8 @@ _OBJECT = re.compile(
 )
 # a sentence that is told apart from the others: "the last sentence is bad, cut it" is about that one, not the screen
 _REFERS = re.compile(
-    rf"\b{_ORDINAL} (?:{_NOUN}|{_VAGUE}|one)\b|\b(?:{_NOUN}|{_VAGUE}) (?:number |no\.? ?|#)?(?:\d+|{'|'.join(_COUNT)})\b"
+    rf"(?:\bnumber |\bno\.? |(?<!\w)#)(?:\d+|{'|'.join(_COUNT)})\b|^\d+ (?:is|was|sounds|looks|feels|drags)\b"
+    rf"|\b{_ORDINAL} (?:{_NOUN}|{_VAGUE}|one)\b|\b(?:{_NOUN}|{_VAGUE}) (?:number |no\.? ?|#)?(?:\d+|{'|'.join(_COUNT)})\b"
     rf"|\b(?:{_NOUN}|{_VAGUE}) (?:about|at|near|where|that|with|saying)\b|[\"“][^\"“”]*\s"
 )
 # "the intro is boring, cut it", "at 12 seconds, cut the sentence": what "it" is was said before, and it is not on screen
@@ -113,7 +114,7 @@ _ELSEWHERE = re.compile(
 )
 _CAPTION = re.compile(rf"\b{_SHOWN}s? of (?:the|this|that) (?:captions?|subtitles?)\b|\b(?:captions?|subtitles?) {_SHOWN}s?\b")
 _AND = re.compile(r",? (?:and then|and|then|but) ")
-_NOT = re.compile(rf"\b(?:don't|do not|never|not)\b.*\b(?:{_VERB}|{_APART})\b")
+_NOT = re.compile(rf"\b(?:don't|do not|never|not)\b(?! (?:really )?need).*\b(?:{_VERB}|{_APART})\b")
 _THING = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s?\b")
 _PLACE = re.compile(rf"\b{_ORDINAL}\b|\b(?:{_NOUN}|{_VAGUE}) (?:about|where|that|with|\d)")
 _QUOTE = re.compile(r"[\"“]([^\"“”]*\s[^\"“”]*)[\"”]")
@@ -183,7 +184,8 @@ def asks_to_cut(text: str) -> bool:
     s = normal(text)
     if _CAPTION.search(s):
         return False
-    if _elsewhere(_CLAUSE.split(s)):
+    clauses = _CLAUSE.split(s)
+    if _elsewhere(clauses) or _elsewhere([part for c in clauses for part in _AND.split(c)]):
         return True
     parts = [part for clause in [s, *_CLAUSE.split(s)] for part in [clause, *_AND.split(clause)]]
     return not all(_HERE.fullmatch(p) or not _OBJECT.match(p) for p in parts) and not _plainly_here(s)

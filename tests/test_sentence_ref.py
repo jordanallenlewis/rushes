@@ -176,6 +176,13 @@ UNCLEAR = [
     ("cut this, then the last sentence", "Do you mean sentence 5"),
     ("cut that hello sentence", "Do you mean sentence 1"),
     ("I say hello twice, cut it", "Do you mean sentence 1"),
+    ("number 3 is bad, cut it", "Do you mean sentence 3"),
+    ("#3 is bad, cut it", "Do you mean sentence 3"),
+    ("3 is wrong, cut it", "Do you mean sentence 3"),
+    ("I don't need the first sentence, cut it", "Do you mean sentence 1"),
+    ("the last sentence sounds off so cut it", "Do you mean sentence 5"),
+    ("last sentence: cut it", "Do you mean sentence 5"),
+    ("go to the last sentence and cut it", "sentence 5"),
     ("that is the whole idea, cut that sentence", "Do you mean sentence 4"),
     ("cut that dog thing", "Do you mean sentence 3"),
     ("cut it, the dog one", "Do you mean sentence 3"),
@@ -287,7 +294,8 @@ def test_this_still_means_what_is_on_screen(text):
 )
 def test_something_else_is_never_the_sentence_on_screen(text):
     note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
-    assert note["status"] in ("not_understood", "needs_pick") and "cut" not in note
+    keeps = any(w in text for w in (" not ", "n't", "never"))  # it speaks of cutting, and says not to
+    assert note["status"] == ("needs_pick" if keeps else "not_understood") and "cut" not in note
 
 
 @pytest.mark.parametrize(
