@@ -113,3 +113,7 @@ def test_progress_holds_only_steps_and_numbers(tmp_path):
     got = _steps(path)
     assert got == {"steps_done": 1, "steps": 3, "now": [{"step": "transcribe", "part_done": 0.25, "seconds_left": 12.34}]}
     assert _steps(tmp_path / "gone") == {}
+    path.write_text(
+        json.dumps({"type": "storyboard", "step": "picture", "versions": 3, "now": 2, "share": 0.5, "request": "private"})
+    )
+    assert _steps(path) == {"steps_done": 1, "steps": 3, "now": [{"step": "picture", "part_done": 0.5}]}

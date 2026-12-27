@@ -1,5 +1,15 @@
 {
  "writers": {
+  "canvas.py::crop_notice": [
+   {
+    "message": "This style crops about 68% of the picture from the top and bottom (360x640 to 1138x640). Use --set picture.fit=blur to keep the whole picture. For an upright video, try --profile short-vertical.",
+    "say": "This style cuts off about 68% of your picture at the top and bottom. Choose a blurred border to keep the whole picture, or make the video upright."
+   },
+   {
+    "message": "This style crops about 50% of the picture from the left and right (1280x360 to 1280x720). Use --set picture.fit=blur to keep the whole picture.",
+    "say": "This style cuts off about 50% of your picture at the left and right. Choose a blurred border to keep the whole picture."
+   }
+  ],
   "copilot.py::prepare": [
    {
     "message": "co-pilot: Cannot read bundled skill video-use (RULES.md)",
@@ -926,6 +936,9 @@
   "engines/select.py::ledger.notice": [
    "engines/remote.py::Ledger.could",
    "engines/remote.py::Ledger.idle"
+  ],
+  "pipeline.py::_run": [
+   "canvas.py::crop_notice"
   ],
   "pipeline.py::_run_stage": [
    "toolreport.py::preflight",

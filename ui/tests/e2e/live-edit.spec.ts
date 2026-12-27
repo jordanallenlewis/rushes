@@ -37,7 +37,7 @@ const plan = (now: Turn) => ({
 });
 
 /** The mock as a server that has `live_edit`; the returned turn is what /live answers from now on. */
-async function live(page: Page): Promise<Turn> {
+async function live(page: Page, extra: object = {}): Promise<Turn> {
   const now: Turn = { waiting: [] };
   await page.route('**/api/contract*', async (route) => {
     const got = await (await route.fetch()).json();
@@ -46,7 +46,7 @@ async function live(page: Page): Promise<Turn> {
   });
   await page.route('**/api/takes/sample-take/live*', (route) => {
     const rev = new URL(route.request().url()).searchParams.get('rev');
-    const doc = plan(now);
+    const doc = { ...plan(now), ...extra };
     return route.fulfill({ json: { ok: true, command: 'live', data: rev === doc.rev ? { state: 'ready', same: true, rev, making: 0, waiting: now.waiting } : doc } });
   });
   await page.route('**/@light/k/light/000.mp4', (route) => {
@@ -94,6 +94,30 @@ test('the planned edit is what Review shows, it plays, and it says what is still
   await page.keyboard.press('Space');
   await expect.poll(at).toBeGreaterThan(from + 0.4);
   await page.keyboard.press('Space');
+});
+
+test('Bring it back plays the sentence in close framing with its captions and scene colour before Apply', async ({ page }) => {
+  const { captions } = plan({ waiting: [] });
+  const { f0, f1 } = pack.cuts[1];
+  const { src0, src1 } = pack.removed[0];
+  await live(page, {
+    moves: [{ f0, f1, s0: 1, s1: 1.25, c0: [0.5, 0.5], c1: [0.5, 0.5], ease: 'ease-in-out' }],
+    source_captions: { ...captions, events: [{ t0: src0, t1: src1, style: 'cap', layer: 1, spans: [{ text: 'THE FIRST THING', tags: { pos: [960, 980] } }] }] },
+    source_shades: [[Math.round(src0 * FPS), Math.round(src1 * FPS), { curves: [[0, 1], [0, 0.9], [0, 0.8]] }]],
+    stand_ins: ['matte', 'skin', 'bokeh'].map((id) => ({ id, ready: true, say: id })),
+  });
+  await open(page);
+  await page.getByRole('button', { name: 'Source time' }).click();
+  await page.getByTestId('overview').locator('.blk.gone[data-reason="retake"]').first().click();
+  await page.getByRole('button', { name: 'Bring it back' }).click();
+  await expect(page.getByTestId('stand-ins')).toContainText(/update.*cut-out.*skin.*background blur/);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const player = page.getByTestId('live-player');
+  await expect(player.locator('[data-letters]')).toHaveText('THE FIRST THING');
+  const video = player.locator('[data-layer][style*="opacity: 1;"] video');
+  await expect(video).toHaveCSS('transform', /matrix\(1\.25, 0, 0, 1\.25,/);
+  await expect(video).toHaveCSS('filter', /url\(.*live/);
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
 });
 
 test('a caption or a card that is turned off is gone from the picture at once, and undo brings it back', async ({ page }) => {

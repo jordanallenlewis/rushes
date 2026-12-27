@@ -112,7 +112,7 @@ test('a left-out part in source time says why it is out and can be brought back'
   };
   const note = page.getByRole('dialog', { name: 'Left out of the video' });
   await press('retake');
-  await expect(note).toContainText('Left out because you said it again in another take.');
+  await expect(note).toContainText('Cut: you said it again later');
   await expect(note).toContainText('“The first thing you need to kn');
   await expect(page.getByTestId('source-picture')).toContainText('not in the video');
   await page.keyboard.press('Escape');

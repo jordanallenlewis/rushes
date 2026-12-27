@@ -9,6 +9,7 @@
   import { headline } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { EditDifference } from '../lib/types';
+  import CutReasons from './CutReasons.svelte';
   import Icon from './Icon.svelte';
 
   let { s, readOnly = false, onupdate, onclose }: { s: Session; readOnly?: boolean; onupdate?: () => void; onclose?: () => void } = $props();
@@ -124,6 +125,7 @@
       </section>
     {/if}
 
+    {#if s.review}<CutReasons review={s.review} {onclose} />{/if}
     {#if changes.length}
       <section aria-label="Changes">
         <h3>Changes</h3>

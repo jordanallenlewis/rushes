@@ -164,6 +164,20 @@ def _feedback(a: dict) -> str:
     return json.dumps({"schema": "rushes.feedback/1", **doc})
 
 
+def _made_picture(a: dict) -> list[str]:
+    do = a["action"]
+    if do in ("plan", "make", "suggest"):
+        if "part" not in a:
+            raise RushesError("usage", f"{do} needs `part`", fix="its number or id, as rushes_storyboard shows it")
+        own = ("part", "kind", "request", "like", "versions", "seconds", "service") if do == "make" else ("part", "seconds")
+        return ["picture", a["take"], *_options(a, *own), *([f"--{do}"] if do != "make" else [])]
+    if do in ("delete", "restore"):
+        if "file" not in a:
+            raise RushesError("usage", f"{do} needs `file`", fix="a name from the action list")
+        return ["pictures", a["take"], f"--{do}={a['file']}"]
+    return ["pictures", a["take"], *(["--stop", *_options(a, "job")] if do == "stop" else _options(a, "part"))]
+
+
 def _change_style(a: dict) -> list[str]:
     if "restore" in a:
         return ["restore", f"{a['name']}@{a['restore']}"]
@@ -258,22 +272,46 @@ _ALL = [
     ),
     StudioTool(
         "rushes_footage",
-        "Free footage for a part of the storyboard, from public libraries, with its source and terms kept. words: what to search "
-        "with, asks nobody. find: sends only the search words. preview: saves a small picture and gives its link. "
-        "use: brings one in and shows it on the part. list: "
-        "what was found and where it is from. Only when the person wants footage of others; refused in a private project.",
+        "Find free footage for a storyboard part only when the person asks. Get search words offline with words. Only find "
+        "sends them to public libraries. Save a picture or video with preview. Choose save to keep the file and see suggested "
+        "stretches before editing, use to place it and list to review files and terms. Private projects stay offline.",
         "footage",
         {
-            "action": _pick("What to do.", "words", "find", "preview", "use", "list"),
+            "action": _pick("What to do.", "words", "find", "preview", "save", "use", "list"),
             "part": _text("The part's number or id.", pattern="^[^-]"),
             "words": _text("find: one to three words that name what is seen (default: from the part).", 80, pattern="^[^-]"),
             "kind": _pick("find: what to look for.", "video", "photo", default="video"),
-            "id": _text("preview or use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
+            "id": _text("The search result to preview, save or use.", 16, pattern="^[0-9a-f]{16}$"),
+            "video": _flag("Save a playable MP4 with preview (defaults to a small JPEG)."),
             "start": {"type": "number", "minimum": 0, "description": "use: second of the clip (default: the best stretch)."},
-            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "use: how long it shows."},
-            "word": _text("use: the word of the part it starts on.", pattern="^[^-]"),
+            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "Limit the length with save or use."},
+            "word": _text("Start the picture on this word of the part with save or use.", pattern="^[^-]"),
         },
-        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "start", "seconds", "word")],
+        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "video", "start", "seconds", "word")],
+        ("action",),
+    ),
+    StudioTool(
+        "rushes_storyboard_picture",
+        "Make a clip, a still or a drawn picture for a part of the storyboard, a few versions to choose from. plan first: it says "
+        "which service on which computer and about how long. make: takes minutes, use background. You can use only a free service "
+        "on the person's own computers that they allowed for agents in the settings; plan says why another one is not ready, and "
+        "then the person makes the picture in the studio. Use suggest for a request. After make use rushes_look on each file, check its doubts and show one with "
+        "rushes_storyboard_edit (do picture). list, stop, delete, and restore, which brings a deleted one back.",
+        "storyboard",
+        {
+            "action": _pick("What to do.", "plan", "suggest", "make", "list", "stop", "delete", "restore"),
+            "job": _text("stop: just this request from list.", pattern="^[0-9a-f]{12}$"),
+            "part": _text("plan, suggest, make, list: the part's number or id.", pattern="^[^-]"),
+            "kind": _pick("make: what to make.", "clip", "still", "drawing", default="clip"),
+            "request": _text("make: what is to be seen, in plain words. Default: from what is said there.", 600),
+            "like": _text("make: a made picture whose look the new ones share.", pattern="^[^-]"),
+            "versions": {"type": "integer", "minimum": 2, "maximum": 4, "default": 3, "description": "make: how many."},
+            "seconds": {"type": "number", "minimum": 2, "maximum": 10, "description": "make: the length of a clip."},
+            "service": _text("make: a service id from plan.", pattern="^[^-]"),
+            "file": _text("delete, restore: the name of a made picture.", pattern="^[^-]"),
+            "background": BACKGROUND,
+        },
+        _made_picture,
         ("action",),
     ),
     StudioTool(
@@ -364,9 +402,21 @@ _ALL = [
         stdin=lambda a: _feedback(a) if a.get("action", "save") == "save" else None,
     ),
     StudioTool(
+        "rushes_export_timeline",
+        "Continue an edit in Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive. Check first for missing files "
+        "and limits. Export saves a local zip with the timeline and media, and returns its size and opening steps.",
+        "export",
+        {
+            "format": _pick("Which editor to open it in.", "premiere", "resolve", "fcp", "kdenlive"),
+            "check": _flag("Only check the project and explain what will transfer, without making the zip."),
+        },
+        lambda a: [a["take"], *_options(a, "format", "check")],
+        ("format",),
+    ),
+    StudioTool(
         "rushes_look",
         "Look at the video. Without `at` one sheet of evenly spaced frames; with it those moments. of: video (default), draft, "
-        "storyboard (its pictures, or all of one part), recording (a `file` of the project), thumbnails, or vertical (a "
+        "storyboard (its pictures, or all of one part), recording (a `file` of the project or a made version), thumbnails, or vertical (a "
         "vertical cut, by `part`). version: an older video. The "
         "pictures come with the answer when the person allowed it (rushes mcp --pictures); else it only says where they are.",
         "look",
@@ -578,6 +628,8 @@ COVERS: dict[str, str] = {
     "POST /api/takes/{take}/footage/get": "rushes_footage",
     "GET /media/{take}/@found/{id}/{what}": _PAGE,
     "POST /api/takes/{take}/private": "only the person says whether a project may ask the internet",
+    "GET /api/takes/{take}/storyboard/pictures": "rushes_storyboard_picture",
+    "POST /api/takes/{take}/storyboard/pictures": "rushes_storyboard_picture",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
     "GET /api/takes/{take}/edits/compare": "rushes_edits",
@@ -602,6 +654,8 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/qa": "rushes_qa_result",
     "GET /api/takes/{take}/data/{name}": _PAGE,
     "GET /api/takes/{take}/outputs": "rushes_project",
+    "GET /api/takes/{take}/export": "rushes_export_timeline",
+    "POST /api/takes/{take}/export": "rushes_export_timeline",
     "GET /api/takes/{take}/frames": "pictures a step shows while it works, for the page; rushes_look shows what it made",
     "GET /api/takes/{take}/compare": "one step before and after, for the page to slide between; rushes_look shows both videos",
     "GET /api/profiles": "rushes_styles",
@@ -660,6 +714,11 @@ _ASKS_ITSELF = "a language model would read the words a second time; the agent i
 # Per action a tool does: every field of its request (docs/reference/serve-api.yaml) -> the argument, as ``tool:argument``,
 # or why an agent has none. ``profile`` is the argument of the same name everywhere.
 FIELDS: dict[str, dict[str, str]] = {
+    "POST /api/takes/{take}/storyboard/pictures": {
+        **{k: f"rushes_storyboard_picture:{k}" for k in ("part", "kind", "request", "like", "versions", "seconds", "service", "job", "file")},
+        "do": "rushes_storyboard_picture:action",
+    },
+    "POST /api/takes/{take}/export": {"format": "rushes_export_timeline:format"},
     "POST /api/profile/draft": {"answers": "rushes_style_change:text", "set": "rushes_style_change:settings"},
     "POST /api/profile/save": {
         "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",
@@ -759,7 +818,7 @@ BOARD: dict[str, tuple[str, ...]] = {
 
 # What a person has to do themselves, one by one: a new action beside them needs its own reason.
 COVERS |= {
-    **dict.fromkeys(("GET /api/ai", "POST /api/ai/signin", "POST /api/ai/test", "POST /api/ai/choose"), _SIGN_IN),
+    **dict.fromkeys(("GET /api/ai", "POST /api/ai/signin", "POST /api/ai/test", "POST /api/ai/choose", "GET /api/ai/agents", "POST /api/ai/agents"), _SIGN_IN),
     **dict.fromkeys(
         (
             "POST /api/workers", "POST /api/workers/search", "GET /api/workers/{worker}/readiness",

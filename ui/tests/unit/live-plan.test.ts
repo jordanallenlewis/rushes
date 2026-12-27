@@ -153,6 +153,67 @@ describe('a change on the planned edit', () => {
   });
 });
 
+describe('a part brought back on Live', () => {
+  // Python builds these word captions from the transcript and checks the same crop and scene boundaries.
+  const { events, move, at, shades } = shared.restore;
+  const source_captions = { ...letters, styles: { Cap: { ...style, size: 54 } }, events };
+  const take: LivePlan = {
+    ...plan, moves: [move], source_captions,
+    source_shades: shades.map(([a, b]: number[], i: number) => [a, b, { colour: i + 1 }]),
+    stand_ins: ['matte', 'skin', 'bokeh'].map((id) => ({ id, ready: true, say: id })),
+  };
+  const shown = (p: LivePlan, frame: number) => p.captions?.events.filter((e) => onFrame(e, frameMs(frame, 30)))
+    .map((e) => e.spans.map((s) => s.text).join(''));
+
+  it('holds the last crop, plays the words with their own style, and changes colour inside the sentence', () => {
+    const now = changed(take, pack, [], no('removed:x'));
+    expect(clock(take, now).toPlay(4)).toBe(4);
+    expect(clock(take, now).toPlay(4.012)).toBe(4);
+    for (let f = at[0]; f < 150; f++) moveAt(now.moves, f).forEach((x, i) => expect(x).toBeCloseTo(at[1][i], 6));
+    expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
+    expect([119, 120, 131, 132, 149, 150].map((f) => shown(now, f))).toEqual([[], ['BACK'], ['BACK'], ['AGAIN.'], ['AGAIN.'], ['three']]);
+    expect(now.captions!.styles.Cap.size).toBe(54);
+    expect(now.shades).toEqual([[120, 135, { colour: 1 }], [135, 150, { colour: 2 }]]);
+    expect(now.stand_ins.filter((s) => !s.ready).map((s) => s.say)).toEqual(['The update adds the cut-out, skin retouch and background blur to the part you brought back.']);
+    expect(changed(take, pack, [], {})).toEqual(take);
+  });
+
+  it('fills a pulled end without stretching the old cue, colour, or an eased move across the cut', () => {
+    const original = { ...take, moves: [{ ...move, f1: 180 }], shades: [[60, 180, { colour: 0.5 }]] as LivePlan['shades'],
+      framing: [{ f0: 60, f1: 180, scene0: 60, scene1: 180, lead: 80, tail: 10, x: -0.1, y: 0, s: 1.1 }],
+      captions: { ...letters, events: [said('kept', 3, 5)] }, pieces: take.pieces.map((p, i) => ({ ...p, finished: `piece${i}` })) };
+    const now = changed(original, pack, [change('cut:b', { edges: { src1: 15 } })], {});
+    const after = now.pieces[2].at;
+    expect([119, 120, 180, 202, after].map((f) => shown(now, f))).toEqual([['kept'], [], ['BACK'], ['AGAIN.'], ['kept']]);
+    for (let f = 60; f < now.frames; f++) {
+      const was = f < 120 ? f : f < after ? 119 : 120 + f - after;
+      moveAt(now.moves, f).forEach((x, i) => expect(x).toBeCloseTo(moveAt(original.moves, was)[i], 6));
+      framingAt(now.framing, f).forEach((x, i) => expect(x).toBeCloseTo(framingAt(original.framing, was)[i], 6));
+    }
+    expect(now.shades.filter(([a, b]) => a <= 120 && b > 120)).toEqual([]);
+    expect(liveBoard(now, urls).shots.map((s) => s.picture.source)).toEqual(['piece0', 'piece1', 'main', 'piece2']);
+  });
+
+  it('follows a moved caption band and a rejected zoom, without repeating a pending effect', () => {
+    const waiting = { ...take, stand_ins: [{ id: 'skin', ready: false, say: 'Still working on skin.' }] };
+    const band = { id: 'profile:captions', label: '', profile: { 'captions.position': 0.9 } };
+    const now = changed(waiting, pack, [band, { id: 'removed:x', label: '', action: 'reject' }], no('move:1'));
+    expect(moveAt(now.moves, 125)).toEqual([0, 0, 1]);
+    const first = now.captions!.events.find((e) => onFrame(e, frameMs(125, 30)));
+    expect(first!.spans[0].tags!.pos).toEqual([960, 972]);
+    expect(now.stand_ins).toEqual(waiting.stand_ins);
+  });
+
+  it('uses the first frame of the piece when its start is pulled back, including at the start of the film', () => {
+    const head = { ...take, pieces: [piece(0, 20)], moves: [{ ...move, f0: 0, f1: 60, s0: 1.4 }], captions: null, source_captions: null };
+    const first = { ...pack, cuts: [{ ...pack.cuts[2], f0: 0, sentences: [] }] };
+    const now = changed(head, first, [change('cut:c', { edges: { src0: 14 } })], {});
+    expect(clock(head, now).toPlay(0)).toBe(0);
+    expect(now.captions).toBeNull();
+    for (const f of [0, 179, 180]) expect(moveAt(now.moves, f)).toEqual(moveAt(head.moves, 0));
+  });
+});
+
 describe('what the player gets', () => {
   it('has every piece on its frame, both sides of a dissolve, and the layers in their order', () => {
     const board = liveBoard(plan, urls);

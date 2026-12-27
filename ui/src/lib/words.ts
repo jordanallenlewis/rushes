@@ -1,6 +1,7 @@
 // The words of a piece or a caption, one by one (#1061): which play, which are out and why, and the change that takes one
 // out or puts it back. The review pack lists them per cut (`words`); a change goes into the cut's `change` decision as
 // `words: {out, back}`, beside a dragged edge (`edges`) when there is one. Pure.
+import { plainReasons, plainTrim } from './decisionText';
 import type { Change } from './changes';
 import type { ChangeFields, CutEntry, PackWord, ReviewPack } from './types';
 
@@ -103,13 +104,17 @@ export function setWords(changes: Change[], words: ShownWord[], out: boolean, cl
 }
 
 /** Why a word is out, or what to know about its cut, in one sentence. */
-export function about(x: ShownWord): string {
+export function about(x: ShownWord, pack?: ReviewPack | null): string {
   const said = `“${x.w.text.replace(/[,;:.]+$/, '')}”`;
   if (x.waits && x.out && x.w.tight) return `${said} runs into the word beside it, so you may hear the cut.`;
   if (x.waits) return x.out ? `${said} goes out when you apply the change.` : `${said} comes back when you apply the change.`;
+  if (x.w.out === 'trim' && x.w.trim) {
+    const tr = pack?.trims?.find(t => t.ref === x.w.trim);
+    if (tr) return plainTrim(tr) + (x.w.rest ? '. A part of it may still be heard.' : '');
+  }
   if (x.w.out === 'hand') {
-    if (x.w.join === 'silent') return `You took ${said} out. It has no sound of its own, so only the captions changed.`;
-    return `You took ${said} out.${x.w.join === 'close' ? ' It ran into the word beside it: listen to the cut.' : ''}`;
+    if (x.w.join === 'silent') return `${plainReasons(['edits.json'])} · ${said}. It has no sound of its own, so only the captions changed.`;
+    return `${plainReasons(['edits.json'])} · ${said}.${x.w.join === 'close' ? ' It ran into the word beside it: listen to the cut.' : ''}`;
   }
   if (x.w.out) return `${x.w.out === 'trim' ? `The cut left ${said} out.` : `${said} is not in the approved edit.`}${x.w.rest ? ' A part of it may still be heard.' : ''}`;
   return `${said} is in the video.`;

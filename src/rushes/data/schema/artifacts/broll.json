@@ -201,7 +201,7 @@
           "made": {"enum": ["picture", "clip", "none", "unknown"], "description": "Whether the file the person put in was itself generated (rushes.made_facts)."},
           "generated": {
             "type": "object",
-            "description": "only when the span shows generated media (an insert with a generate prompt, rushes#259): provider, model, prompt, asset; such a span keeps the speaker on screen (layout screen+cam)"
+            "description": "Generation details for an insert or a chosen storyboard version, including its service, request and seed when available."
           },
           "picture": {
             "type": "object",

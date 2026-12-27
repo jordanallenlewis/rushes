@@ -21,6 +21,7 @@ from functools import partial
 import numpy as np
 
 from . import edges
+from .cut_reasons import cut_reason
 from .decision_id import decision_key, digest, ms
 
 KINDS = ("filler", "repeat", "false_start")
@@ -977,8 +978,8 @@ def annotate(
     kinds: set[str] | None = None,
     previous: list[dict] | None = None,
 ) -> list[str]:
-    """Add ``rush``, ``anchor``, ``id``, ``action`` and ``why`` (``veto`` from edits.json, ``profile`` for a kind the
-    profile keeps) -> the ``keep`` entries that name no candidate (``unmatched_vetoes``).
+    """Add the rush, anchor, id, action and why. Cuts get a sentence, kept words a code (``veto`` from edits.json, ``profile`` for a kind
+    the profile keeps) -> the ``keep`` entries that name no candidate (``unmatched_vetoes``).
 
     A veto names a trim by its anchor or pack id. When the words moved (a new transcription), it falls back to a
     candidate of the same reason, with words in common, whose ends moved by at most ``VETO_SLACK`` from the old item
@@ -992,7 +993,7 @@ def annotate(
         if t.get("why") == "parallel_list":
             t["action"] = "keep"
             continue
-        t["action"], t["why"] = "cut", None
+        t["action"], t["why"] = "cut", cut_reason(t["reason"])
         if kinds is not None and t["reason"] not in kinds:
             t["action"], t["why"] = "keep", "profile"
     unmatched = []
@@ -1457,11 +1458,6 @@ def apply(
             unmatched[:] = missing
         found.insert(found.index(restart), opener)
         if opener["action"] == "cut":
-            opener["explanation"] = (
-                "isolated connector under one second before a removed restart"
-                if restart["reason"] == "false_start"
-                else "connector too short to stand alone before a removed filler"
-            )
             opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
     while True:
         # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing

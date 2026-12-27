@@ -56,9 +56,11 @@ class Facts:
 
     found: dict[str, str] = field(default_factory=dict)
     unsure: list[str] = field(default_factory=list)
+    pictures: list[dict] = field(default_factory=list)
 
     def __iadd__(self, other: Facts) -> Facts:
         self.found |= other.found
+        self.pictures.extend(row for row in other.pictures if row not in self.pictures)
         self.unsure += [why for why in other.unsure if why not in self.unsure]
         return self
 
@@ -69,7 +71,10 @@ class Facts:
 
     def record(self, file: Path) -> dict[str, Any]:
         """What the finished ``file`` keeps of it; its size tells later whether it is still this file."""
-        return {"found": list(self.found.values()), "unsure": self.unsure, "bytes": Path(file).stat().st_size}
+        result = {"found": list(self.found.values()), "unsure": self.unsure, "bytes": Path(file).stat().st_size}
+        if self.pictures:
+            result["pictures"] = self.pictures
+        return result
 
 
 def sha256_of(path: Path) -> str:
@@ -325,6 +330,8 @@ def from_record(doc: Any, file: Path | None) -> Facts:
         return Facts(unsure=[f"{name} was changed after Rushes made it"])
     odd = [k for k in doc["found"] if k not in KINDS]
     out = Facts({f"{file}#{n}": k for n, k in enumerate(doc["found"]) if k in KINDS}, [str(why) for why in doc["unsure"]])
+    if isinstance(doc.get("pictures"), list):
+        out.pictures = [row for row in doc["pictures"] if isinstance(row, dict) and "file" in row and "service" in row]
     if odd:
         out += Facts(unsure=[f"the notes on {name} cannot be read"])
     return out
@@ -431,7 +438,19 @@ def of_span(span: dict, take: Path) -> Facts:
     """A B-roll span: what its stage noted, or the file itself for a span from before it did."""
     name = file_name(span.get("file")) or str(span.get("insert") or span.get("id") or "a clip")
     if isinstance(span.get("generated"), dict):
-        return Facts({name: _kind_of(span["generated"], Path("clip.mp4"))})
+        mark = span["generated"]
+        out = Facts({name: _kind_of(mark, Path("clip.mp4"))})
+        if mark.get("file") and "request" in mark:
+            out.pictures.append(
+                {
+                    "file": mark["file"],
+                    "kind": mark["kind"],
+                    "service": mark["provider"],
+                    "request": mark["request"],
+                    "seed": mark.get("seed"),
+                }
+            )
+        return out
     file, own = Path(str(span.get("file") or name)), Path(take) / str(span.get("insert") or "")
     if "made" in span:
         if span["made"] == UNKNOWN and file.is_file() and (why := look(file, take)).generated is None:

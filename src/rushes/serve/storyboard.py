@@ -9,6 +9,8 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- A late picture is prepared once. Test: tests/test_storyboard_offers.py::test_a_clip_that_came_later_gets_its_light_copy_once
+- A shared preview that disappeared can be made again. Test: tests/test_storyboard_made.py::test_a_light_copy_that_is_missing_is_made_again
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -37,7 +39,7 @@ from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, made, numbers, offers, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -65,8 +67,8 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
-        self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
-        self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
+        self._todo: dict[tuple[str, str], list[tuple[Path, set[int], tuple]]] = {}
+        self._tried: dict[tuple, Path | None] = {}  # completion file, or None while working or after a failure
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
         self.large = large_type.Maker()
@@ -146,7 +148,7 @@ class Boards:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
         brought = sources.files(take)
-        found = [*read.material(take), *brought]
+        found = [*read.material(take), *brought, *(made.folder(take) / r["file"] for r in made.records(take, deleted=True))]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
@@ -235,6 +237,8 @@ class Boards:
         for p in sources.files(take):
             if sources.read(p) is not None:
                 out.setdefault(p.name, (p, FOUND))
+        for r in made.records(take, deleted=True):
+            out.setdefault(r["file"], (made.folder(take) / r["file"], "deleted" if r.get("deleted") else "made here"))
         if prof is not None:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
@@ -253,7 +257,7 @@ class Boards:
         ]
         known = {r["file"] for r in out}
         for name, (path, whose) in there.items():
-            if name in known:
+            if name in known or whose == "deleted":  # it is only there for an undo
                 continue
             still = path.suffix.lower() in read.STILL_EXT
             doc = sources.read(path) if whose == FOUND else None
@@ -287,7 +291,7 @@ class Boards:
         shown, so it gets a light copy of each half minute."""
         found = {p.name for p in sources.files(take)}
         missing: dict[str, set[int]] = {}
-        for n in wanted:
+        for n in wanted | {n for n, r in files.items() if made.NAME.fullmatch(n) and r["light"][:1] == [False]}:
             need = set(range(FOUND_PIECES)) if n in found else (plays or {}).get(n) or {0}
             light = files.get(n, {}).get("light")
             if n not in files:
@@ -299,11 +303,23 @@ class Boards:
         there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [(there[n][0], ks) for n, ks in sorted(missing.items()) if n in there]
-            todo = [(p, left) for p, ks in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
+            todo = []
+            for n, ks in sorted(missing.items()):
+                if n not in there:
+                    continue
+                p = there[n][0]
+                ident, left = _ident(p), set()
+                for k in ks:
+                    key = (spot, ident, k)
+                    # A poll can still see the old file list. Retry only if a completed preview has since gone.
+                    mark = self._tried.get(key)
+                    if key not in self._tried or (mark is not None and not mark.is_file()):
+                        self._tried[key] = None
+                        left.add(k)
+                if left:
+                    todo.append((p, left, ident))
             if not todo:
                 return
-            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
             row = self._todo.setdefault(spot, [])
             row += todo
             row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
@@ -319,7 +335,7 @@ class Boards:
                 if not self._todo.get(spot):
                     self._busy.discard(spot)
                     return
-                p, wanted = self._todo[spot].pop(0)
+                p, wanted, ident = self._todo[spot].pop(0)
             try:
                 if p.parent == take / pages.FOLDER:
                     shot = pages.shot_of(p)
@@ -328,7 +344,7 @@ class Boards:
                     left, top, right, bottom = pages.crop_box(shot["area"], shot["width"], shot["height"])
                     key = f"{digest([_ident(p), shot['area']])[:20]}-r{read.RECIPE}"
                     folder = rushes / read.LOOK_DIR / key
-                    row = {
+                    row: dict = {
                         "name": p.name,
                         "kind": "still",
                         "duration": 0.0,
@@ -340,13 +356,22 @@ class Boards:
                     read._store(folder / "file.json", row)
                 else:
                     row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+                if row["kind"] not in ("video", "still") or not row.get("dir"):
+                    continue
+                folder = Path(row["dir"])
                 if row["kind"] == "video":
+                    marks = {}
                     pieces = read.pieces_of(row)
                     for k in sorted(k for k in wanted if 0 <= k < len(pieces)):
                         read.light_copy(row, pieces[k], 2)
-                    in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
-                if p.parent not in (take, sources.folder(take)) and row["kind"] in ("video", "still"):
-                    self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                        marks[k] = folder / "light" / f"{k:03d}.json"
+                    in_time.counter(p, folder, float(row["duration"]))  # does it run through years?
+                else:
+                    marks = dict.fromkeys(wanted, folder / "file.json")
+                if p.parent not in (take, sources.folder(take)):
+                    self._library.setdefault(spot, {})[p.name] = folder.name
+                with self._lock:
+                    self._tried.update({(spot, ident, k): mark for k, mark in marks.items()})
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
 
@@ -651,6 +676,9 @@ def edit(
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
+                for name in made._files_of({change["entry"]: change.get("to") or {}}):  # noqa: SLF001
+                    if made.record_of(take, name) and not (take / name).is_file() and made.file_of(take, name) is None:
+                        raise RushesError("usage", "This picture was deleted a moment ago.", fix="Choose another one.")
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         for row in touch:
@@ -841,6 +869,8 @@ def still(take: Path, key: str, at: float) -> bytes:
             if row.get("page")
             else next((p for p in [*read.material(take), *sources.files(take)] if p.name == row["name"]), None)
         )
+        if src is None and not row.get("page"):
+            src = made.file_of(take, row["name"])
         if src is None and row["kind"] == "still":
             src = pages.file_of(take, row["name"])
             if src is None or not (shot := pages.shot_of(src)):

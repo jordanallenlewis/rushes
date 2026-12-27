@@ -7,7 +7,7 @@
   centre of its strip except within ``WINDOW_S`` of either end of the master and is drawn as a thin red line across the
   frames and the waveform (``review.json`` has the exact window);
 - ``gates.md`` / ``gates.json``: every qa gate with its status (pass, fail, warn) and the measurement behind it;
-- ``transcript.md``: each sentence with kept/cut and its retake flags;
+- ``transcript.md``: each sentence with kept/cut and the reason for each cut;
 - ``contact.jpg``: the qa contact sheet (one frame every few seconds of the whole master).
 
 Reads only what the run already wrote; it never re-runs a stage.
@@ -21,6 +21,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import review_pack
 from .artifacts import read_artifact
 from .contract import RushesError
 from .media import probe
@@ -127,18 +128,17 @@ def gates_markdown(t: dict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _transcript_md(outdir: Path, edl: dict) -> str:
-    w = outdir / "work"
-    sents = read_artifact(w / "sentences.json", "sentences") if (w / "sentences.json").exists() else []
-    flags = read_artifact(w / "flags.json", "flags") if (w / "flags.json").exists() else {}
-    cut = {int(i) for i in edl.get("cut_sentences") or []}
+def _transcript_md(sents: list[dict], pack: dict, offset: float) -> str:
+    removed = {r["sid"]: r for r in pack["removed"] if "sid" in r}
+    trims = [t for t in pack["trims"] if t["action"] == "cut"]
     lines = ["# Transcript (source time)", ""]
     for s in sents:
-        fl = flags.get(str(s["id"])) or []
-        tag = "cut " if s["id"] in cut else "kept"
-        lines.append(
-            f"- [{s['id']}] {tag} {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" + (f"  (flag: {'; '.join(fl)})" if fl else "")
-        )
+        cut = removed.get(s["id"])
+        inside = [t for t in trims if s["t0"] <= t["src0"] < s["t1"]]
+        tag = "Trimmed" if inside else "Kept"
+        text = review_pack.cut_line(cut, offset) if cut else f"{tag} · {s['text']}"
+        lines.append(f"- [{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {text}")
+        lines.extend(f"  - {review_pack.cut_line(t, offset)}" for t in inside)
     return "\n".join(lines) + "\n"
 
 
@@ -190,7 +190,7 @@ def strip(
     return None if cut_t is None else mark_cut(dst, (cut_t - t0) / max(t1 - t0, 1e-6))
 
 
-def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP_FRAMES) -> dict:
+def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP_FRAMES, *, take: Path | None = None) -> dict:
     """Write ``out/review/`` for the run folder ``outdir`` and return its index (``review.json``)."""
     master = outdir / "out" / "master.mp4"
     edl_p = outdir / "work" / "edl.json"
@@ -214,8 +214,12 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
     wo_p = outdir / "work" / "words_out.json"
     words_out = read_artifact(wo_p, "words_out") if wo_p.exists() else []
     words = _words_file(words_out, intro_frames / fps, dest / ".words.json") if words_out else None
+    inputs = review_pack.cut_inputs(outdir / "work", take, [], [])
+    pack = review_pack.pack(edl, **inputs)
     cuts = cut_times(edl, intro_frames)
     for i, c in enumerate(cuts, 1):
+        if why := pack["cuts"][c["after_piece"]].get("why_before"):
+            c["why"] = why
         # the last frame starts one frame before the end: a seek past it decodes nothing
         t0, t1 = max(0.0, c["t"] - WINDOW_S), min(dur - 1.0 / fps, c["t"] + WINDOW_S)
         c |= {"n": i, "window": [round(t0, 3), round(t1, 3)], "file": f"cut_{i:03d}.png"}
@@ -229,10 +233,11 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         from .stages.qa import contact_sheet  # noqa: PLC0415
 
         contact_sheet(str(master), str(dest / "contact.jpg"), dur)
-    table = gate_table(qa, set(warn_only or ()), offset=master_offset_s(edl, mj))
+    offset = master_offset_s(edl, mj)
+    table = gate_table(qa, set(warn_only or ()), offset=offset)
     (dest / "gates.json").write_text(json.dumps(table, indent=1, default=str) + "\n", encoding="utf-8")
     (dest / "gates.md").write_text(gates_markdown(table), encoding="utf-8")
-    (dest / "transcript.md").write_text(_transcript_md(outdir, edl), encoding="utf-8")
+    (dest / "transcript.md").write_text(_transcript_md(inputs["sentences"] or [], pack, offset), encoding="utf-8")
     summary = {
         "pieces": sum(1 for p in from_dicts(edl["pieces"], fps) if p.frames > 0),
         "runtime": edl.get("runtime"),
@@ -249,6 +254,7 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         "pass": table["pass"],
         "edl": summary,
         "cuts": cuts,
+        "cut_reasons": review_pack.cut_lines(pack, offset),
         "contact": "contact.jpg",
         "gates": "gates.json",
         "transcript": "transcript.md",
@@ -271,7 +277,7 @@ def _review_md(ix: dict, table: dict) -> str:
         f"{e['kept_sentences']} sentences kept, {e['cut_sentences']} cut.",
         *(f"- EDL warning: {w}" for w in e["warnings"]),
         "",
-        "Files: `contact.jpg` (whole master), `transcript.md` (kept/cut with retake flags), `gates.md`, one strip per cut.",
+        "Files: `contact.jpg` (whole master), `transcript.md` (kept/cut with reasons), `gates.md`, one strip per cut.",
         "",
         f"## Cuts ({len(ix['cuts'])})",
         "",
@@ -279,13 +285,19 @@ def _review_md(ix: dict, table: dict) -> str:
         "below, pauses of 400 ms or more shaded. The red line is the cut (at the centre unless the window is clipped "
         "at an end).",
         "",
-        "| cut | time (s) | window (s) | pieces | strip |",
-        "|---|---|---|---|---|",
+        "| cut | time (s) | window (s) | pieces | strip | why |",
+        "|---|---|---|---|---|---|",
         *(
             f"| {c['n']} | {c['t']:.3f} | {c['window'][0]:.2f}-{c['window'][1]:.2f} | {c['before_piece']} -> "
-            f"{c['after_piece']} | `{c['file']}` |"
+            f"{c['after_piece']} | `{c['file']}` | {c.get('why', '')} |"
             for c in ix["cuts"]
         ),
+        "",
+        "## What was cut (source time)",
+        "",
+        "Times for the words that stayed refer to the finished video.",
+        "",
+        *(f"- {line}" for line in ix["cut_reasons"]),
         "",
         gates_markdown(table).replace("# QA gates", "## QA gates", 1).rstrip(),
         "",

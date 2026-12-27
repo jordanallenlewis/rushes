@@ -160,7 +160,7 @@ def test_a_result_is_put_in(take, run, prof, tmp_path, monkeypatch):  # noqa: F8
 def test_the_command_line(take, tmp_path, monkeypatch, capsys):  # noqa: F811
     from rushes.cli import main
 
-    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+    web = stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
 
     def rushes(*args):
         with origin.acting(origin.PERSON):
@@ -176,7 +176,12 @@ def test_the_command_line(take, tmp_path, monkeypatch, capsys):  # noqa: F811
     assert rushes("list", str(take))[1]["data"]["files"][0]["file"] == used["data"]["file"]
     assert rushes("use", str(take))[0] == 2 and rushes("words", str(take))[0] == 2
     assert rushes("project", "private", str(take), "--profile", "talking-head")[1]["data"]["private"] is True
+    web.asked.clear()
+    other = found["data"]["results"][1]["id"]
+    assert rushes("preview", str(take), "--id", other, "--video")[0] == 2
+    assert rushes("save", str(take), "--id", other, "--part", "1")[0] == 2
     assert rushes("find", str(take), "--words", "glacier")[0] == 2
+    assert not web.asked
 
 
 def test_a_search_takes_twenty_seconds_at_most(take, run, prof, monkeypatch):  # noqa: F811
@@ -399,6 +404,77 @@ def test_preview_command_keeps_a_small_picture_and_link_without_an_edit(take, ru
     assert main(cmd) == 2
     assert main([*cmd, "--id", "0" * 16]) == 2
     assert not web.asked
+
+
+@needs_ffmpeg
+def test_preview_save_then_choose_a_stretch_from_the_command_line_or_mcp(take, run, prof, tmp_path, monkeypatch, capsys):  # noqa: F811
+    from rushes.agent.tools import call_tool
+    from rushes.artifacts import write_artifact
+    from rushes.cli import main
+    from rushes.media import probe, video_stream
+
+    from .footage_fake import ANSWERS
+
+    # Without a small video the original serves both purposes, including across processes.
+    monkeypatch.setitem(ANSWERS["nasa"], "files", [f for f in ANSWERS["nasa"]["files"] if "~mobile" not in f])
+    web = stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+    row = results(take, run, prof)["A glacier from the air"]
+    assert row["preview"]
+    web.asked.clear()
+    args = ["--id", row["id"], "--part", "1", "--json"]
+    assert main(["footage", "preview", str(take), "--video", *args]) == 0
+    look = json.loads(capsys.readouterr().out)["data"]
+    assert look["page"] == row["page"] and video_stream(probe(take / look["preview"]))
+    assert not sources.files(take) and len(web.asked) == 1
+    assert main(["footage", "save", str(take), "--seconds", "2", *args]) == 0
+    got = json.loads(capsys.readouterr().out)["data"]
+    assert got["stretches"][0]["seconds"] == 2 and len(got["stretches"]) > 1
+    assert sources.known(take / "found" / got["file"])["sha256"] == got["source"]["sha256"]
+    assert sum(url.endswith("~orig.mp4") for url in web.asked) == 1
+
+    write_artifact(run / "work/sentences.json", "sentences", [{"id": 0, "t0": 0, "t1": 3, "text": "Ice."}])
+    projects.set_private(take, prof.name, True)  # these calls must use only what is already here
+
+    def mcp(action, **more):
+        args = {"take": take.name, "action": action, "id": row["id"], "part": "1", **more}
+        response = call_tool("rushes_footage", args, root=take.parent)
+        assert response["ok"], response
+        return response["data"]
+
+    assert mcp("preview", video=True) == look
+    assert mcp("save", seconds=2) == got
+    assert not (take / "edits.json").exists() and not steer.view(take, run, prof)["parts"][0]["pictures"]
+    start = got["stretches"][1]["from"]
+    assert mcp("use", seconds=2, start=start)["file"] == got["file"]
+    picture = steer.view(take, run, prof)["parts"][0]["pictures"][0]
+    assert (picture["from"], picture["seconds"]) == (start, 2)
+
+
+def test_a_photo_keeps_the_original_size_and_the_credit(take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    from PIL import Image
+
+    from .footage_fake import ANSWERS
+
+    original = tmp_path / "ice.jpg"
+    Image.new("RGB", (1200, 800)).save(original)
+    web = stand_in(monkeypatch, original)
+    pages = ANSWERS["commons"]["query"]
+    info = pages["pages"][1]["videoinfo"][0]
+    url = "https://upload.wikimedia.org/ice.jpg"
+    page = "https://commons.wikimedia.org/wiki/File:Ice.jpg"
+    photo = dict(info, mime="image/jpeg", url=url, descriptionurl=page, sha1="", duration=None, derivatives=[], thumburl=url)
+    monkeypatch.setitem(pages, "pages", [{"title": "File:Ice.jpg", "videoinfo": [photo]}])
+    row = results(take, run, prof, kind="photo")["Ice"]
+    assert row["picture"] and not row["preview"]
+    web.asked.clear()
+    with Image.open(take / find.look(take, run, row["id"], "picture")) as preview:
+        assert preview.width == 640
+    got = find.use(take, run, prof, row["id"], 1)
+    assert got["kind"] == "still" and got["stretches"] == [] and web.asked == [url]
+    assert steer.view(take, run, prof)["parts"][0]["pictures"][0]["file"] == got["file"]
+    doc = sources.known(take / "found" / got["file"])
+    assert (doc["width"], doc["height"], doc["address"], doc["page"]) == (1200, 800, url, page)
+    assert "by Jane Doe, CC BY 4.0" in got["source"]["credit"]
 
 
 @needs_ffmpeg

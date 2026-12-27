@@ -49,7 +49,7 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 | Key | Entry | Fields |
 |---|---|---|
 | `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it), `words` (each word of its sentences: `ref`, `text`, `src0`, `src1`; one that does not play has `out`: `hand` a person took it out, `trim` the cut did, `left` the approved storyboard or the cut left it out; `rest` says that a piece ends right beside it, so a part of its sound can still be heard and `out` cuts it closer. `tight` on one that plays: it runs into the word beside it, so taking it out may be heard. Feedback `words` takes the `ref`); a piece without words has no `text` or `sentences` but a `reason`: why it is in the edit, in plain words |
-| `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons` |
+| `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons`, `why` |
 | `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
 | `chapters` | a chapter | `t`, `title`, `plan_sid` (the planned sentence, its anchor), `sid` (the kept sentence it opens on), `src` |
 | `captions` | a caption cue | `t0`, `t1`, `text` (one line per row), `src`, `placement` (`baseline`, `style`, `box`) when placed |
@@ -80,6 +80,11 @@ Where the entries come from:
   template, text and placement reason. The graphics stage records what each card is tied to (`anchor`: a sentence, with the card's
   ordinal there for an `edits.json` card; the take time of a spoken word; or the end). A card with nothing to tie it
   to has no `anchor` and is snapped (below).
+- **Cut reasons.** Each removed part and each cut trim has a plain sentence in `why`. Older trims get it from
+  `reason` when the pack is built. Kept trims retain their reason codes. A gap between pieces has a `why_before`
+  on the following piece, including when the cut only shortened a pause. For a restart or repeat, `kept` gives
+  the matching `text`, its recording time `src0` and the edit time `out0` to seek to, when the words still play.
+  Wording and these links do not change decision ids or revisions.
 - **Pieces without words** (`cut.engine` `highlights`, `silence` or `auto-editor`): the `reason` comes from
   `edl.json` (what the cut wrote on the piece), and stays away when no record says it. A
   stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`. In an edit by
@@ -106,7 +111,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 |---|---|
 | `cut:` | rush, source start and end in milliseconds |
 | `removed:` | the sentence's source start and end; for a stretch without words its rush too |
-| `trim:` | rush, and the removed words' source start and end (rev: action, why, cut points). `keep_trims` in `edits.json` takes this id or the `ref` anchor |
+| `trim:` | rush, and the removed words' source start and end (rev: action, reason for keeping, cut points). `keep_trims` in `edits.json` takes this id or the `ref` anchor |
 | `chapter:` | the plan's sentence: the take-time start of its first word (`["sid", <id>]` without `sentences.json`) |
 | `caption:` | the take-time start of the source word the cue starts on |
 | `graphic:<kind>:` | kind, and the take-time start of the word it is tied to (a sentence's first word, a spoken link's word), then for a card from `edits.json` its ordinal among the cards at that sentence; or `end` |

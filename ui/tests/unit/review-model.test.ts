@@ -24,7 +24,7 @@ describe('decision list', () => {
     const by = (id: string) => got.find((d) => d.id === id)!;
     expect(by(a.id)).toMatchObject({ text: 'Chosen for its movement: 84 of 100', votable: true, shot: { t0: a.src0, t1: a.src1 }, t0: a.out0 });
     expect(by(b.id).text).toBe('A piece without words');
-    expect(by(gone.id)).toMatchObject({ text: 'A part without words · you cut it', votable: true, shot: { t0: 1, t1: 2 } });
+    expect(by(gone.id)).toMatchObject({ text: 'Cut: you took this out · A part without words', votable: true, shot: { t0: 1, t1: 2 } });
     expect(list.every((d) => !d.shot)).toBe(true); // a piece with words needs no picture
   });
 
@@ -131,7 +131,7 @@ describe('trims and camera moves (W1, MV1)', () => {
     const tr = list.filter((d) => d.kind === 'trim');
     expect(tr.map((d) => d.id)).toEqual(['trim:0123456789', 'trim:9876543210']);
     expect(tr[0].t0).toBeCloseTo(0.7, 5); // the first piece starts at src 0.3, out 0
-    expect(tr[0].text).toBe('Cut “um”');
+    expect(tr[0].text).toBe('Cut: filler word · “um”');
     expect(tr[1].text).toBe('Kept repeated “the the”: too close to the next word to cut cleanly');
     expect(tr.every((d) => !d.votable)).toBe(true);
     const mv = list.find((d) => d.kind === 'move')!;

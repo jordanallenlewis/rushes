@@ -151,7 +151,7 @@ def sources(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     if not ctx.w("ingest.json").is_file():
         return []
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
-    if ing.get("clips"):
+    if ing.get("clips") and not ing.get("audio_file"):
         return [(Path(ctx.take) / c["file"], float(c["t0"]), float(c["t1"])) for c in ing["clips"]]
     main = ing.get("audio_file") or ing.get("main")
     return [(Path(main), 0.0, None)] if main else []

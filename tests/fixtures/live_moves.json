@@ -1,5 +1,15 @@
 {
  "about": "rushes.render.camera Seg.at + rect: [frame, [x, y, width]]; run by tests/test_live_plan.py and ui/tests/unit/live-plan.test.ts",
+ "restore": {
+  "move": {"f0": 60, "f1": 120, "s0": 1, "s1": 1.25, "c0": [0.5, 0.5], "c1": [0.55, 0.45], "ease": "ease-in-out"},
+  "at": [119, [0.15, 0.05, 0.8]],
+  "words": [{"w": "Back", "t0": 14, "t1": 14.4}, {"w": "again.", "t0": 14.4, "t1": 15}],
+  "events": [
+   {"t0": 13.99, "t1": 14.39, "layer": 1, "style": "Cap", "spans": [{"text": "BACK", "tags": {"an": 2, "pos": [960, 864]}}]},
+   {"t0": 14.39, "t1": 15.16, "layer": 1, "style": "Cap", "spans": [{"text": "AGAIN.", "tags": {"an": 2, "pos": [960, 864]}}]}
+  ],
+  "shades": [[420, 435], [435, 450]]
+ },
  "cases": [
   {
    "move": {

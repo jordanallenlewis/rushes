@@ -1,0 +1,1 @@
+Continue an edit from Studio Outputs or MCP in Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive. Check for missing files before saving a project with layered media, speech-based music levels and editable and styled captions.

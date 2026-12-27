@@ -30,7 +30,7 @@
   let gone = false;
   const names = $derived((panel?.asked ?? []).filter((a) => a.kinds.includes(kind)).map((a) => a.name));
   const hold = $derived(brought ? holdOf(length, from, brought.kind === 'clip' ? brought.seconds : null) : 0);
-  const last = $derived(brought?.kind === 'clip' ? Math.max(0, (brought.seconds ?? 0) - Math.min(length, brought.seconds ?? 0)) : 0);
+  const last = $derived(Math.max(0, (brought?.seconds ?? 0) - 0.5));
   const said = (e: unknown) => (e instanceof Error ? e.message : 'Rushes is not reachable.');
 
   onMount(() => {
@@ -118,13 +118,15 @@
         <div class="view">
           {#if brought.kind === 'clip' && taking?.preview}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={video} src="{b.client.footageLook(b.take, b.profile, brought.id, 'preview.mp4')}#t={from}" muted autoplay loop playsinline ontimeupdate={loop} onloadedmetadata={() => { if (video) video.currentTime = from; }}></video>
+            <video bind:this={video} src={b.client.footageLook(b.take, b.profile, brought.id, 'preview.mp4')} muted autoplay loop playsinline
+              ontimeupdate={loop} onloadedmetadata={() => { if (video) video.currentTime = from; }}
+              onerror={() => (trouble = 'The preview could not play. The checked clip is in your project.')}></video>
           {:else}<img src={b.client.footageLook(b.take, b.profile, brought.id, 'picture.jpg')} alt={brought.source.title} />{/if}
         </div>
         <div class="choose">
           <h3>{brought.source.title}</h3>
           {#if brought.kind === 'clip'}
-            {#if brought.stretches.length > 1}
+            {#if brought.stretches.length && last > 0}
               <div class="best" role="radiogroup" aria-label="Which seconds">
                 {#each brought.stretches as s, n (s.from)}
                   <button class="btn" role="radio" aria-checked={Math.abs(from - s.from) < 0.01} class:on={Math.abs(from - s.from) < 0.01} onclick={() => (from = s.from)}><b class="num">{clock(s.from)}</b><span class="muted">{n ? s.why[0].toUpperCase() + s.why.slice(1) : `Best: ${s.why}`}</span></button>
@@ -134,7 +136,7 @@
             {#if last > 0}
               <label class="from"><span>Starts at <b class="num">{from.toFixed(1)} s</b>, shows {seconds(hold)}</span><input type="range" min="0" max={last} step="0.1" bind:value={from} /></label>
             {/if}
-            {#if hold < length - 0.05}<p class="muted">The clip is shorter than the part. After it you see the recording again.</p>{/if}
+            {#if hold < length - 0.05}<p class="muted">The recording returns when the clip ends.</p>{/if}
           {/if}
           {#if brought.source.credit}<p class="muted">Rushes puts this into the description: {brought.source.credit}</p>{/if}
           {#if taking?.people}<p class="note"><Icon name="person" size={14} /><span>People may be recognised here. Ask them before you advertise with it.</span></p>{/if}
@@ -169,7 +171,7 @@
                   <div class="pic">
                     {#if playing === f.id}
                       <!-- svelte-ignore a11y_media_has_caption -->
-                      <video src={b.client.footageLook(b.take, b.profile, f.id, 'preview.mp4')} poster={b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg')} controls muted autoplay playsinline onerror={() => { playing = null; trouble = 'There is no preview of this one. Look at it on its own page.'; }}></video>
+                      <video src={b.client.footageLook(b.take, b.profile, f.id, 'preview.mp4')} poster={f.picture ? b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg') : undefined} controls muted autoplay playsinline onerror={() => { playing = null; trouble = 'There is no preview of this one. Look at it on its own page.'; }}></video>
                     {:else}
                       {#if f.picture}<img src={b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg')} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />{/if}
                       {#if f.preview}<button class="play" aria-label="Play {f.title}" onclick={() => (playing = f.id)}><Icon name="play" size={20} /></button>{/if}
@@ -240,7 +242,7 @@
     form .input { flex: 1 0 100%; }
     form .btn { flex: 1; }
     .link { min-height: var(--h-touch); }
-    ul { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s-6) var(--s-5); }
+    ul { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-6) var(--s-5); }
     li { height: 100%; }
     .foot { flex: 1; flex-direction: column; align-items: stretch; margin-top: 0; }
     .foot .btn { margin-top: auto; }

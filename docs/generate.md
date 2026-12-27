@@ -1,5 +1,8 @@
 # Media generation
 
+To make a clip, still or drawing for a part and choose between versions, see
+[Make a picture on the storyboard](how-to/make-pictures.md).
+
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
 answer. Implemented: `image` (with a deterministic fallback) and `sfx` (sound effects), and
 `video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see

@@ -7,6 +7,7 @@ the tools from their table, so a new command is never passed on as if the agent 
 
 Invariants:
 - No fix in the code reaches an agent with a command it cannot run. Test: tests/test_agent_next.py::test_every_fix_of_the_code_is_said_in_tools
+- Planning a picture never becomes a request to make it. Test: tests/test_agent_next.py::test_storyboard_picture_commands_keep_their_action
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("stages", None): ("rushes_stages", {}),
     ("doctor", None): ("rushes_doctor", {}),
     ("run", None): ("rushes_run", {}),
+    ("export", None): ("rushes_export_timeline", {}),
     ("status", None): ("rushes_status", {}),
     ("qa", None): ("rushes_qa_result", {}),
     ("review", None): ("rushes_review", {}),
@@ -41,9 +43,11 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("storyboard", "make"): ("rushes_storyboard_make", {}),
     ("storyboard", "edit"): ("rushes_storyboard_edit", {}),
     ("storyboard", "page"): ("rushes_storyboard_page", {}),
+    ("storyboard", "picture"): ("rushes_storyboard_picture", {"action": "make"}),
+    ("storyboard", "pictures"): ("rushes_storyboard_picture", {"action": "list"}),
     ("storyboard", "approve"): ("rushes_storyboard_approve", {}),
     ("storyboard", "withdraw"): ("rushes_storyboard_approve", {"action": "withdraw"}),
-    **{("footage", a): ("rushes_footage", {"action": a}) for a in ("words", "find", "use", "list")},
+    **{("footage", a): ("rushes_footage", {"action": a}) for a in ("words", "find", "preview", "save", "use", "list")},
     **{("signoff", a): ("rushes_signoff", {"action": a}) for a in ("status", "cut", "look", "package")},
     **{("edits", a): ("rushes_edits", {"action": a}) for a in ("list", "undo", "redo", "back", "name", "compare", "forget")},
     **{("version", a): ("rushes_versions", {"action": a}) for a in ("list", "compare", "revert")},
@@ -156,6 +160,15 @@ def _call(words: list[str], own: dict) -> tuple[str, dict] | None:
             continue
         name, eq, value = w.lstrip("-").partition("=")
         name = ({"p": "profile"} | _NAMES).get(name, name).replace("-", "_")
+        if tool == "rushes_storyboard_picture":
+            if action == "picture" and name in ("plan", "suggest"):
+                args["action"] = name
+                continue
+            if action == "pictures" and name in ("stop", "delete", "restore"):
+                args["action"] = name
+                if name == "stop":
+                    continue
+                name = "file"
         prop = props.get(name)
         if prop is None:
             if not eq and k < len(rest) and not rest[k].startswith("-"):

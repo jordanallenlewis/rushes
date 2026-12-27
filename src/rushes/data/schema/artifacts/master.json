@@ -35,6 +35,21 @@
       "required": ["found", "unsure", "bytes"],
       "properties": {
         "found": {"type": "array", "items": {"enum": ["picture", "clip", "voice"]}},
+        "pictures": {
+          "type": "array",
+          "description": "Generated storyboard versions shown in this file, once each.",
+          "items": {
+            "type": "object",
+            "required": ["file", "kind", "service", "request", "seed"],
+            "properties": {
+              "file": {"type": "string"},
+              "kind": {"enum": ["clip", "still", "drawing"]},
+              "service": {"type": "string"},
+              "request": {"type": "string"},
+              "seed": {"type": ["integer", "null"]}
+            }
+          }
+        },
         "unsure": {"type": "array", "items": {"type": "string"}, "description": "Why it cannot be said that nothing was."},
         "bytes": {"type": "integer", "minimum": 0, "description": "The file's size then: another size is another file."}
       },

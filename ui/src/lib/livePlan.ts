@@ -5,14 +5,15 @@
 // Invariants:
 // - `moveAt` is `Seg.at` + `rect` of src/rushes/render/camera.py; both run the cases of tests/fixtures/live_moves.json.
 // - What a change does to the length moves everything after it, and what belongs to a removed piece goes with it.
+// - Over restored frames the camera waits at the join. The words and colour follow the recording.
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import type { Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
-import { mountLetters, retext, type Letters } from './letters';
+import { mountLetters, retext, type Letter, type Letters } from './letters';
 import { captionWithout, stretches } from './words';
 import type { Box, CutEntry, ReviewPack } from './types';
 
-export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string }
+export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string; path?: [number, number] }
 export interface Colour { curves?: number[][]; colour?: number }
 /** `runs`: [offset in the piece, first frame of the recording, frames, held]. `cam_runs`: the same for the camera file, only where a part of it is held. */
 export interface LivePiece {
@@ -36,6 +37,8 @@ export interface LivePlan {
   sources: Record<string, { key: string; files: (string | null)[]; chunk: number; fps: number }>;
   pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
   captions: Letters | null; sound: { mix: string | null; voice: string | null; offset: number; stamp: string };
+  /** The parts left out, in take seconds (captions) and take frames (colours). */
+  source_captions?: Letters | null; source_shades?: [number, number, Colour][];
   fade_in: number; fade_out: number; intro: [number, number] | null;
   pip: { corner: string; size: number; margin: number; offset: number; aspect: number } | null;
   /** Beats of the music under the edit, seconds of the plan. */
@@ -62,7 +65,8 @@ function ease(name: string, x: number): number {
 export function moveAt(moves: LiveMove[], f: number): [number, number, number] {
   const m = moves.filter((x) => x.f0 <= f && f < x.f1).at(-1);
   if (!m) return [0, 0, 1];
-  const e = ease(m.ease, (f - m.f0) / Math.max(1, m.f1 - 1 - m.f0));
+  const [start, end] = m.path ?? [m.f0, m.f1]; // the whole move, even when a return interrupts it
+  const e = ease(m.ease, (f - start) / Math.max(1, end - 1 - start));
   const s = m.s0 + (m.s1 - m.s0) * e;
   const d = 1 / m.s0 - 1 / m.s1;
   const v = Math.abs(d) < 1e-12 ? e : (1 / m.s0 - 1 / s) / d;
@@ -122,7 +126,7 @@ function stretch(p: LivePiece, src0: number, src1: number, fps: number): LivePie
     if (end > tail) out.push([tail - head, start + tail, end - tail, false]);
     return out;
   }
-  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined,
+  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head,
     cam_runs: p.cam_runs && trimmed(p.cam_runs), runs: trimmed(p.runs) };
 }
 
@@ -162,6 +166,88 @@ const partAt = (pieces: LivePiece[], was: number, f: number) => {
   const own = pieces.filter((p) => p.was === was);
   return own.filter((p) => (p.off ?? 0) <= f).at(-1) ?? own[0];
 };
+
+/** Which frames of this piece already had picture and sound in the plan. */
+function keptRange(p: LivePiece): [number, number] {
+  if (p.was === null) return [0, 0];
+  const at = (f: number) => Math.min(p.frames, Math.max(0, f - (p.off ?? 0)));
+  return [at(0), at(p.kept ?? p.frames)];
+}
+
+function moveLine(e: Letter, dy: number): Letter {
+  const down = (y: number[]) => y.map((v, i) => (i === 1 || i === 3 ? v + dy : v));
+  return { ...e, spans: e.spans.map((s) => {
+    if (s.tags?.pos) return { ...s, tags: { ...s.tags, pos: down(s.tags.pos) as [number, number] } };
+    if (s.tags?.move) return { ...s, tags: { ...s.tags, move: down(s.tags.move) } };
+    return s;
+  }) };
+}
+
+/** Fill only the newly exposed frames, after changes to the neighbouring captions and moves. */
+function restore(plan: LivePlan, line?: number): LivePlan {
+  const fps = rate(plan);
+  const back = plan.pieces.flatMap((p) => {
+    const [a, b] = keptRange(p);
+    const range = (lo: number, hi: number, join: number) =>
+      ({ f0: p.at + lo, f1: p.at + hi, src: Math.round(p.src0 * fps) + lo, join });
+    return [...(a ? [range(0, a, p.at + a)] : []), ...(b < p.frames ? [range(b, p.frames, p.at + b - 1)] : [])];
+  });
+  if (!back.length) return plan;
+
+  // A cue or a move can cross a cut. Split it there so it doesn't run through the new words.
+  const kept = (a: number, b: number) => {
+    const parts: [number, number][] = [];
+    for (const { f0, f1 } of back) {
+      if (f0 >= b) break;
+      if (f0 > a) parts.push([a, f0]);
+      a = Math.max(a, f1);
+    }
+    if (a < b) parts.push([a, b]);
+    return parts;
+  };
+  // The motion clock stops for each insertion. Each remaining section follows the original easing curve.
+  const compact = (f: number) => f - back.reduce((n, r) => n + Math.max(0, Math.min(f, r.f1) - r.f0), 0);
+  const moves = plan.moves.flatMap((m): LiveMove[] => kept(m.f0, m.f1).map(([f0, f1]) => {
+    if (f0 === m.f0 && f1 === m.f1) return m;
+    const shift = f0 - compact(f0);
+    return { ...m, f0, f1, path: [compact(m.f0) + shift, compact(m.f1) + shift] };
+  }));
+  const framing = plan.framing?.flatMap((g) => kept(g.f0, g.f1).map(([f0, f1]) => {
+    const shift = f0 - compact(f0);
+    return { ...g, f0, f1, scene0: compact(g.scene0) + shift, scene1: compact(g.scene1) + shift };
+  }));
+  const shades = plan.shades.flatMap(([a, b, c]) => kept(a, b).map(([x, y]): [number, number, Colour] => [x, y, c]));
+  const timed = (e: Letter, a: number, b: number) => ({ ...e, t0: (a - 0.2) / fps, t1: (b - 0.2) / fps });
+  const events = plan.captions?.events.flatMap((e) => kept(Math.round(e.t0 * fps), Math.round(e.t1 * fps)).map(([a, b]) => timed(e, a, b))) ?? [];
+  const source = plan.source_captions ?? null;
+  for (const { f0, f1, src, join } of back) {
+    // A separate sentence joins the piece on its left, or the first kept frame if it opens the edit.
+    const at = join < 0 ? kept(0, plan.frames)[0]?.[0] ?? 0 : join;
+    const [x, y, w] = moveAt(moves, at);
+    const centre: [number, number] = [x + w / 2, y + w / 2];
+    if (w !== 1) moves.push({ f0, f1, s0: 1 / w, s1: 1 / w, c0: centre, c1: centre, ease: 'hold' });
+    const [ax, ay, aw] = framingAt(framing, at);
+    if (ax || ay || aw !== 1) framing?.push({ f0, f1, scene0: f0, scene1: f1, lead: 0, tail: 0, x: ax, y: ay, s: 1 / aw });
+    const to = (f: number) => Math.min(f1, Math.max(f0, f0 + f - src));
+    for (const [a, b, c] of plan.source_shades ?? []) if (to(b) > to(a)) shades.push([to(a), to(b), c]);
+    if (!source) continue;
+    for (const e of source.events) {
+      const [a, b] = [to(Math.ceil(e.t0 * fps)), to(Math.ceil(e.t1 * fps))];
+      if (b <= a) continue;
+      const tags = e.spans[0]?.tags;
+      const y = tags?.pos?.[1] ?? tags?.move?.[3];
+      events.push(timed(line !== undefined && y !== undefined ? moveLine(e, line * source.h - y) : e, a, b));
+    }
+  }
+  const letters = plan.captions ?? source;
+  const captions = letters && { ...letters, styles: { ...source?.styles, ...letters.styles }, events };
+  const effects: Record<string, string> = { matte: 'the cut-out', skin: 'skin retouch', bokeh: 'background blur' };
+  const missing = (plan.stand_ins ?? []).filter((s) => s.ready && effects[s.id]).map((s) => effects[s.id]);
+  const stand_ins = missing.length ? [...plan.stand_ins, {
+    id: 'restored', ready: false, say: `The update adds ${new Intl.ListFormat('en-GB').format(missing)} to the part you brought back.`,
+  }] : plan.stand_ins;
+  return { ...plan, moves, framing, shades, captions, stand_ins };
+}
 
 export interface Votes { [id: string]: { action: string } | undefined }
 interface Listed { id: string; out0: number; out1: number }
@@ -286,6 +372,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const removedCovers = (pack.moves ?? []).filter((m) => m.id.startsWith('cover:') && gone(m.id));
   const dissolves = out.dissolves.filter(([f]) => !removedCovers.some((m) => Math.round(m.out0 * fps) <= f && f <= Math.round(m.out1 * fps)));
 
+  const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
   let captions = out.captions;
   if (captions) {
     let events = captions.events;
@@ -296,7 +383,6 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       const q = p < 0 ? undefined : partAt(out.pieces, p, f - plan.pieces[p].at);
       return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
     };
-    const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
     for (const c of pack.captions) {
       const [t0, t1] = [shift(c.t0), shift(c.t1)];
       if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
@@ -309,11 +395,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
         const c = pack.captions.find((x) => shift(x.t0) <= (t0 + t1) / 2 && (t0 + t1) / 2 < shift(x.t1));
         return (line - (c?.placement?.baseline ?? line)) * captions!.h;
       };
-      events = events.map((e) => {
-        const dy = by(e.t0, e.t1);
-        const down = (y: number[]) => y.map((v, i) => (i === 1 || i === 3 ? v + dy : v));
-        return { ...e, spans: e.spans.map((s) => (s.tags?.pos ? { ...s, tags: { ...s.tags, pos: down(s.tags.pos) as [number, number] } } : s.tags?.move ? { ...s, tags: { ...s.tags, move: down(s.tags.move) } } : s)) };
-      });
+      events = events.map((e) => moveLine(e, by(e.t0, e.t1)));
     }
     if (events !== captions.events) captions = { ...captions, events };
   }
@@ -323,7 +405,8 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   if (mix === 'mix_sfx.wav' && hits.length && hits.every((x) => gone(x.id))) mix = 'mix.wav';
   if (mix && beds.length && beds.every((x) => gone(x.id))) mix = 'voice_bus.wav';
   const layers = out.layers.map((l) => now.get(l.id)).filter((l): l is LiveLayer => !!l);
-  return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix } };
+  const nowPlaying = { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix } };
+  return out.pieces === plan.pieces ? nowPlaying : restore(nowPlaying, line);
 }
 
 /** What a change does that is only heard or seen after the update, in one sentence; null when the player shows it all. */
@@ -350,9 +433,12 @@ export function clock(plan: LivePlan, now: LivePlan): { toPlay(t: number): numbe
   return {
     toPlay(t) {
       const f = t * fps;
-      const k = Math.max(0, plan.pieces.findIndex((p) => f < p.at + p.frames - 1e-6));
-      const p = partAt(now.pieces, k, f - plan.pieces[k].at);
-      if (p) return (p.at + Math.min(p.frames, Math.max(0, f - plan.pieces[k].at - (p.off ?? 0)))) / fps;
+      // Source time parks on the join in seconds, up to half a frame from the edge that opened.
+      if (f === 0) return 0;
+      const k = Math.max(0, plan.pieces.findIndex((p) => f <= p.at + p.frames + 0.5));
+      const local = Math.min(plan.pieces[k].frames, f - plan.pieces[k].at);
+      const p = partAt(now.pieces, k, local);
+      if (p) return (p.at + Math.min(p.frames, Math.max(0, local - (p.off ?? 0)))) / fps;
       return (now.pieces.find((x) => (x.was ?? -1) > k)?.at ?? now.frames) / fps;
     },
     toPlan(t) {
@@ -416,8 +502,12 @@ export function liveBoard(plan: LivePlan, urls: LiveUrls): PlayBoard {
   };
   const held: Draw = { ...base, held: true };
   const still = (from: number) => urls.still(plan.sources.main.key, Math.max(0, Math.round((from / fps) * 10) / 10));
-  const picture = (p: LivePiece, from: number): Shot['picture'] =>
-    p.finished ? { kind: 'video', source: p.finished, from: Math.max(0, from - p.start) / fps, still: still(from) } : { kind: 'video', source: 'main', from: from / fps, still: still(from) };
+  const picture = (p: LivePiece, from: number): Shot['picture'] => {
+    const local = from - p.start + (p.off ?? 0);
+    return p.finished && local >= 0 && local < (p.kept ?? p.frames)
+      ? { kind: 'video', source: p.finished, from: local / fps, still: still(from) }
+      : { kind: 'video', source: 'main', from: from / fps, still: still(from) };
+  };
 
   const shots: Shot[] = plan.pieces.flatMap((p) => p.runs.map(([k, from, n, h]) => ({ at: (p.at + k) / fps, dur: n / fps, picture: picture(p, from), draw: h ? held : base })));
   const inserts: Insert[] = [];
@@ -518,8 +608,7 @@ export function soundOf(plan: LivePlan, urls: LiveUrls): SoundPiece[] {
     }
     const url = urls.sound(mix.replace('.wav', ''), stamp);
     const off = p.off ?? 0;
-    const kept = p.kept ?? p.frames;
-    const [a, b] = [Math.min(p.frames, Math.max(0, -off)), Math.min(p.frames, Math.max(0, kept - off))];
+    const [a, b] = keptRange(p);
     recorded(p, 0, a);
     if (b > a) add(url, (p.at + a) / fps, (b - a) / fps, (at + off + a) / fps);
     recorded(p, Math.max(a, b), p.frames - Math.max(a, b));
