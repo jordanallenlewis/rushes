@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
+from PIL import Image
 
 from rushes.thumbs import manner as M
 from rushes.thumbs.band import contrast_ratio
@@ -29,10 +33,36 @@ def _px(result) -> np.ndarray:  # noqa: ANN001
     return np.asarray(result.image, np.int16)
 
 
-def test_nothing_set_changes_no_pixel():
-    plain = render_poster(_frame(), (1280, 720), WORDS, set(), ocr=False)
-    assert np.array_equal(_px(plain), _px(_made())) and M.Manner.of({}) == M.Manner()
-    assert np.array_equal(M.toned(_frame(), M.Manner()), _frame())
+# posters of `_ruled`, 32 x 18 in grey, as the code made them before there was a manner (commit 159e07b17)
+BEFORE = json.loads((Path(__file__).parent / "fixtures" / "poster_before_manner.json").read_text())
+CASES = {
+    "bold": {"accent_index": {1}},
+    "outline": {"accent_index": {1}, "look": "outline", "accent": "#ff7814"},
+    "thin": {"accent_index": set(), "look": "thin", "position": "top"},
+    "beside": {"accent_index": {0}, "position": "side", "faces": [[420.0, 60.0, 120.0, 160.0]], "number": "3"},
+}
+
+
+def _ruled() -> np.ndarray:
+    yy, xx = np.mgrid[0:360, 0:640]
+    return np.dstack([xx * 200 // 640 + 20, yy * 180 // 360 + 40, (xx // 40 + yy // 40) % 2 * 60 + 70]).astype(np.uint8)
+
+
+def _off(case: str, **more) -> float:  # noqa: ANN003
+    made = render_poster(_ruled(), (1280, 720), WORDS, ocr=False, **CASES[case], **more).image
+    small = np.asarray(made.convert("L").resize((32, 18), Image.Resampling.BOX), np.int16)
+    return float(np.abs(small - np.array(BEFORE[case], np.int16)).max())
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_nothing_set_changes_no_pixel(case):
+    assert _off(case) <= 3  # another version of the font library may move an edge by a hair
+    assert M.Manner.of({}) == M.Manner() and np.array_equal(M.toned(_frame(), M.Manner()), _frame())
+
+
+def test_the_stored_posters_notice_every_setting():
+    for change in ({"behind": "stroke"}, {"behind": "box"}, {"text_color": "#ffe000"}, {"letters": 0.12}, {"light": "dark"}):
+        assert _off("bold", manner=M.Manner(**change)) > 10, change
 
 
 @pytest.mark.parametrize("change", [
@@ -85,8 +115,29 @@ def test_a_close_view_puts_the_person_away_from_the_words():
 def test_words_as_the_title_writes_them():
     assert M.as_written(["NASA", "AND", "THE", "TIDE"], ["The NASA story"]) == ["NASA", "and", "The", "tide"]
     assert M.as_written(["PAPER", "BOATS"], ["HOW TO FOLD PAPER BOATS"]) == ["Paper", "boats"]
+    for apostrophe in "’'":  # signs inside a word belong to it, those round it do not
+        assert M.as_written([f"DON{apostrophe}T", "PANIC"], ["Please don’t Panic!"]) == ["Don’t", "Panic"]
+        assert M.as_written([f"“DON{apostrophe}T”", "PANIC!"], ["Please don't Panic"]) == ["“Don't”", "Panic!"]
+    assert M.as_written(["20%", "OF", "C++"], ["Save 20% of C++"]) == ["20%", "of", "C++"]
     assert _made(words=["Paper", "boats"], case="as_written").brief["text"]["words"] == ["Paper", "boats"]
     assert _made(words=["Paper", "boats"]).brief["text"]["words"] == ["PAPER", "BOATS"]
+
+
+def test_hollow_words_are_solid_on_a_box():
+    """In the look "outline" accent words are hollow and drawn in the accent colour, which on a box is the box."""
+    box = render_poster(
+        _frame(), (1280, 720), WORDS, {1}, look="outline", accent="#101010", ocr=False, manner=M.Manner(behind="box")
+    )
+    x = np.asarray(box.image, np.int16)[:, 640:]  # the right word is the accent word
+    assert (x.min(axis=2) > 230).sum() > 5000
+
+
+def test_nobody_stands_aside_for_words_that_do_not_come():
+    face = [[560.0, 240.0, 120.0, 150.0]]
+    assert (
+        _made("right", words=[], faces=face, crop="face").metrics["crop"]
+        == _made("auto", words=[], faces=face, crop="face").metrics["crop"]
+    )
 
 
 def test_the_other_side_of_a_place():

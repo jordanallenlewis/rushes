@@ -57,6 +57,11 @@ class Manner:
     def dark_words(self) -> bool:
         return contrast_ratio(self.ink, WHITE) > contrast_ratio(self.ink, BLACK)
 
+    @property
+    def edge(self) -> Rgb:
+        """The colour of the edge that ``behind = "stroke"`` draws."""
+        return WHITE if self.dark_words else (12, 12, 12)
+
 
 def across(position: str) -> str:
     """The same place on the other side: top-right for top-left. '' for a place that has no other side."""
@@ -70,9 +75,14 @@ def side_of(position: str) -> str:
     return position.split("-")[1] if position in CORNERS else position
 
 
+def ground_for(colour: Rgb) -> Rgb:
+    """White or black, whichever ``colour`` stands out from most."""
+    return WHITE if contrast_ratio(WHITE, colour) >= contrast_ratio(BLACK, colour) else BLACK
+
+
 def readable(colour: Rgb, ground: Rgb, least: float) -> Rgb:
     """``colour`` mixed towards white or black, whichever stands out from ``ground``, just enough to be read on it."""
-    end = np.asarray(WHITE if contrast_ratio(WHITE, ground) >= contrast_ratio(BLACK, ground) else BLACK, np.float64)
+    end = np.asarray(ground_for(ground), np.float64)
     base = np.asarray(colour, np.float64)
     for step in range(101):
         r, g, b = (round(v) for v in (base + (end - base) * step / 100).tolist())
@@ -144,17 +154,24 @@ def face_crop(size: tuple[int, int], canvas: tuple[int, int], face: list[float],
 def as_written(words: list[str], sources: Iterable[str]) -> list[str]:
     """``words``, which come in capitals, as the title or the talk writes them; small letters where nobody wrote them, and a
     capital to begin with."""
-    bare = lambda w: re.sub(r"[^\w%°+\-'/&]", "", w)  # noqa: E731
+
+    def bare(w: str) -> str:
+        """Without the signs round it. Those inside belong to the word, as in don't."""
+        return re.sub(r"^[^\w%°+\-/&]+|[^\w%°+\-/&]+$", "", w)
+
+    def key(w: str) -> str:
+        return bare(w).replace("’", "'").upper()
+
     known: dict[str, str] = {}
     for source in sources:
         if source.upper() == source:
             continue  # all in capitals: it does not say how the words are written
         for raw in source.split():
-            known.setdefault(bare(raw).upper(), bare(raw))
+            known.setdefault(key(raw), bare(raw))
     out = []
     for word in words:
-        found = known.get(bare(word).upper())
+        found = known.get(key(word))
         out.append(word.replace(bare(word), found) if found and bare(word) else word.lower())
     if out and out[0] == out[0].lower():
-        out[0] = out[0][:1].upper() + out[0][1:]
+        out[0] = re.sub(r"^\W*\w", lambda m: m[0].upper(), out[0])
     return out

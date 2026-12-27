@@ -990,9 +990,8 @@ def _cover_words(ctx: Ctx, style: str, text: str, title: str, canvas: tuple[int,
         return (series or title).replace("*", "").split(), BAND_INSET + BAND_HEIGHT + 0.03
     fixed = text or str(poster.get("text") or "")
     if not fixed:
-        return title.split(), 0.47
-    if (most := _most_words(poster)) == 0:
-        return [], 0.0
+        return ([], 0.0) if _most_words(poster) == 0 else (title.split(), 0.47)
+    most = max(1, _most_words(poster))  # a fixed line is written also in a style without words
     look = str(poster.get("look") or "bold")
     look = look if look in LOOKS else "bold"
     words, _accent = headline_words([], fixed, title, most)
@@ -1949,6 +1948,8 @@ def thumbnails(ctx: Ctx) -> None:
     position = table(settings, "poster" if style_setting == "poster" else "band").get("position") or "auto"
     if style_setting == "face":
         position = "side"
+    if style_setting == "poster" and not _cover_words(ctx, style_setting, fixed_text, title, (width, height))[0]:
+        position = "auto"  # nobody has to stand aside for words that do not come
     position = side_of(position)
     if style_setting == "poster" and position == "auto" and width >= 1.5 * height:
         position = "wide"  # room for the words beside the subject too

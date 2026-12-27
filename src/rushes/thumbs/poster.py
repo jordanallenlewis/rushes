@@ -305,7 +305,9 @@ def render_poster(
         frame, canvas, faces
     )
     if crop == "face" and faces:
-        x0, y0, crop_w, crop_h = face_crop((frame.shape[1], frame.shape[0]), canvas, max(faces, key=lambda b: b[3]), position)
+        x0, y0, crop_w, crop_h = face_crop(
+            (frame.shape[1], frame.shape[0]), canvas, max(faces, key=lambda b: b[3]), position if words else "auto"
+        )
     if box is not None:
         x0, y0, crop_w, crop_h = box
     corner = position if position in CORNERS else ""
@@ -428,7 +430,7 @@ def render_poster(
         worst = accent_rgb = picked or DEFAULT_ACCENT[look]
         ink = readable(ink, worst, MIN_CONTRAST)
     elif manner.behind == "stroke":
-        worst = (255, 255, 255) if manner.dark_words else (12, 12, 12)
+        worst = manner.edge
     if manner.behind != "box":
         lift = readable if manner.dark_words else lift_for_contrast
         accent_rgb = lift(picked or DEFAULT_ACCENT[look], worst, MIN_CONTRAST)
@@ -448,7 +450,7 @@ def render_poster(
             draw.rectangle([x - pad, y - pad, x + line_w + pad, y + bottom - top + pad], fill=(*accent_rgb, 255))
         for i in row:
             colour = accent_rgb if i in accent_index and manner.behind != "box" else ink
-            if look == "outline" and (i in accent_index or not accent_index):
+            if look == "outline" and manner.behind != "box" and (i in accent_index or not accent_index):
                 ring = Image.new("RGBA", canvas, (0, 0, 0, 0))
                 ImageDraw.Draw(ring).text(
                     (x, y - top), words[i], font=fnt, fill=(0, 0, 0, 0), stroke_width=stroke, stroke_fill=(*accent_rgb, 255)
