@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import json
 import os
@@ -44,7 +45,7 @@ def _one_math_thread(argv: list[str]) -> None:
     the torch tests more than five times slower. A run without workers, so the time budgets too, keeps them all. The
     libraries read this when they are loaded, so it is set before any of them is."""
     if any(a.startswith("-n") and a not in ("-n0", "-n=0") for a in argv) or os.environ.get("PYTEST_XDIST_WORKER"):
-        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):
             os.environ.setdefault(name, "1")
 
 
@@ -289,6 +290,16 @@ SAMPLE_ARGS = [
     "render.width=640",
     "--set",
     "render.height=360",
+    # Frame and redaction checks need the original 640x360 master. One thumbnail and one whole
+    # sentence in a Short exercise the derived outputs, including the agent's identical run.
+    "--set",
+    "thumbnails.count=1",
+    "--set",
+    "thumbnails.work_height=90",
+    "--set",
+    "shorts.min_s=3",
+    "--set",
+    "shorts.max_s=5",
     # The shared empty-model fixture exercises the classic fast path; presenter-finish stages have their own model tests.
     "--set",
     "matte.enabled=false",
@@ -311,6 +322,12 @@ class SampleRun:
     network: list[str]  # socket calls attempted during that run (must stay empty)
     seconds: float = 0.0  # wall time of that run
     base: Path | None = None  # the copy's root: session.json and access.json (what each stage read and wrote)
+
+    def cut_sentences(self, *, start: int = 0, stop: int | None = None) -> None:
+        """Leave out the indicated slice in the next render, reusing analysis of the whole source."""
+        rows = json.loads((self.out / "work/sentences.json").read_text())["sentences"]
+        edits = {"schema": "rushes.edits/2", "cut": [s["id"] for s in rows[start:stop]]}
+        (self.take / "edits.json").write_text(json.dumps(edits))
 
 
 def _blocked(calls: list[str]):
@@ -401,7 +418,22 @@ def _sample_run_base(tmp_path_factory) -> Path:
 
 
 @pytest.fixture
-def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
+def unchanged_code(monkeypatch, _stage_fingerprint):
+    """These edits change media and settings, never the stage source. Walk its imports once per worker."""
+    from rushes import cache
+
+    monkeypatch.setattr(cache, "code_fingerprint", _stage_fingerprint)
+
+
+@pytest.fixture(scope="session")
+def _stage_fingerprint():
+    from rushes import cache
+
+    return functools.cache(cache.code_fingerprint)
+
+
+@pytest.fixture
+def sample_run(_sample_run_base, tmp_path, monkeypatch, unchanged_code) -> SampleRun:
     """A private copy of the session's finished sample-take run (take folder + run folder, mtimes kept), with the same
     empty model store and user cache settings, so re-running a stage sees the engines the session run saw."""
     dst = tmp_path / "sample"
@@ -415,7 +447,7 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
 
 @pytest.fixture
 def share_run(tmp_path_factory):
-    """``share_run(name, run, make)``: what ``make()`` does to the private ``run`` (a `sample_run`) and returns (JSON),
+    """``share_run(name, run, make)``: what ``make()`` does to the private ``run`` (a `sample_run` or a project folder) and returns (JSON),
     done once per test session. Every other test that asks for ``name`` gets a copy of the result in its own ``run``, so
     it may change it freely, as with the sample run itself."""
     from rushes.cache import file_lock
@@ -424,20 +456,36 @@ def share_run(tmp_path_factory):
     if os.environ.get("PYTEST_XDIST_WORKER"):
         root = root.parent
 
-    def share(name: str, run: SampleRun, make):
+    def share(name: str, run: SampleRun | Path, make):
+        base = run.base if isinstance(run, SampleRun) else run
         kept = root / f"shared-{name}"
         with file_lock(root / f"shared-{name}.lock"):
             if not (kept / "said.json").exists():
                 shutil.rmtree(kept, ignore_errors=True)  # a copy that was cut short
                 said = make()
-                shutil.copytree(run.base, kept / "run", symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
+                shutil.copytree(base, kept / "run", symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
                 (kept / "said.json").write_text(json.dumps(said))
                 return said
-        shutil.rmtree(run.base)
-        shutil.copytree(kept / "run", run.base, symlinks=True)
+        if base.exists():
+            shutil.rmtree(base)
+        shutil.copytree(kept / "run", base, symlinks=True)
         return json.loads((kept / "said.json").read_text())
 
     return share
+
+
+def sketch(run, capsys):
+    from rushes.cli import main
+
+    assert main(["storyboard", "make", str(run.take), *SAMPLE_ARGS, "--out", str(run.out), "--sketch", "--json"]) == 0
+    capsys.readouterr()
+
+
+@pytest.fixture
+def sample_board(sample_run, capsys, share_run):
+    """The unchanged sample needs only one sketch. Approval and edits belong to each copy."""
+    share_run("sketch", sample_run, lambda: sketch(sample_run, capsys))
+    return sample_run
 
 
 # ------------------------------------------------------------------------------------- who reads outside the package

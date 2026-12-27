@@ -202,16 +202,19 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("name", [f"own-{n}" for n in BUILT_IN if n != "base"])
-def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, capsys, name):
-    """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py)."""
+def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_run, capsys, name):
+    """Apply each imported style to the finished edit. Reuse matching stages, but require its own verdict."""
     d, dest = _copies(tmp_path), tmp_path / "dest"
     f = tmp_path / f"{name}.rushes-profile.toml"
     assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(dest)]) == 0
     capsys.readouterr()
-    prof = P.load(name, [str(dest)], hardware="cpu", overrides=SAMPLE_SET)
-    ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
-    run(ctx)
+    small = [*SAMPLE_SET, "render.width=320", "render.height=180"]
+    prof = P.load(name, [str(dest)], hardware="cpu", overrides=small)
+    sample_run.cut_sentences(start=2)  # retain a real pause and a cut
+    ctx = Ctx(take=sample_run.take, outdir=sample_run.out, profile=prof)
+    ctx.o("qa.json").unlink()
+    assert run(ctx, stop="qa")
     qa = json.loads((ctx.outdir / "out" / "qa.json").read_text(encoding="utf-8"))
     assert qa["failed"] == [], qa["info"]["long_pauses"]
 

@@ -633,7 +633,7 @@ def test_sample_feedback_e2e(sample_run, capsys):
     d = _apply(sample_run, capsys)
     assert [x["id"] for x in d["applied"]] == [cut["id"], cap["id"]] and d["conflicts"] == []
     assert {c["source"] for c in d["changes"]} == {cut["id"], cap["id"]}
-    _run(sample_run, capsys)
+    _run(sample_run, capsys, "--only", "plan", "cut", "captions")
     b = _sample_pack(sample_run, capsys)
     assert cut["id"] not in ids(b, "cuts")
     gone = {r["sid"]: r for r in b["removed"]}

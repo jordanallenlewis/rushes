@@ -19,7 +19,7 @@ from rushes.pipeline import Ctx, mezzanine_writer
 from rushes.profiles import load
 from rushes.render.windows import Window, split_windows
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE_ARGS, has_ffmpeg
 
 FPS = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60]
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -413,22 +413,7 @@ def test_mezzanine_written_by_last_pixel_stage(ctx_factory):
 
 
 def _run(take: Path, out: Path, *extra: str) -> int:
-    return main(
-        ["run", str(take), "--profile", "talking-head", "--hardware", "cpu", "--out", str(out)]
-        + [
-            "--set",
-            "render.width=640",
-            "--set",
-            "render.height=360",
-            "--set",
-            "matte.enabled=false",
-            "--set",
-            "skin.enabled=false",
-            "--set",
-            "bokeh.enabled=false",
-            *extra,
-        ]
-    )
+    return main(["run", str(take), *SAMPLE_ARGS, "--out", str(out), *extra])
 
 
 @pytest.mark.e2e
@@ -460,25 +445,8 @@ def test_fast_path_unchanged_for_v01_profiles(sample_take, sample_run, tmp_path,
 @ffmpeg_only
 def test_failed_gate_keeps_master_and_publish_refuses(sample_run, capsys):
     out, sample_take = sample_run.out, sample_run.take
-    rc = main(
-        ["run", str(sample_take), "--profile", "talking-head", "--hardware", "cpu", "--out", str(out), "--json"]
-        + [
-            "--set",
-            "render.width=640",
-            "--set",
-            "render.height=360",
-            "--set",
-            "matte.enabled=false",
-            "--set",
-            "skin.enabled=false",
-            "--set",
-            "bokeh.enabled=false",
-            "--set",
-            "qa.max_pause=0.01",
-            "--to",
-            "qa",
-        ]
-    )  # only qa re-runs (it reads qa.max_pause)
+    # Keep the session profile identical except for the gate, so only QA runs.
+    rc = _run(sample_take, out, "--json", "--set", "qa.max_pause=0.01", "--to", "qa")
     env = json.loads(capsys.readouterr().out)
     assert rc == 1 and env["error"]["kind"] == "gate_failed"
     assert (out / "out" / "master.mp4").exists()  # kept for inspection

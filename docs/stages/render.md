@@ -38,12 +38,15 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
 
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
-memory that is free when the next one is about to start. When an NVIDIA card
-decodes, its memory limits the number too. One always runs, with fewer threads when memory is short. A long part is split
-first, unless the plan has a filter that remembers earlier pictures (denoising) or the recording has few keyframes or is
-always read from its start (below). The frames, the order of the parts and the live picture are the same as one after
-another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
-software decode byte for byte.
+memory that is free when the next one is about to start. Each part counts both recordings it needs at a dissolve.
+Spare threads go to the decoders only when their extra pictures fit. One part always runs, even when memory is short.
+Rushes splits long parts near existing cuts to avoid reading the same pictures twice. It keeps a part whole when a
+filter needs earlier pictures (denoising), or when reading from an earlier keyframe would cost too much.
+The frames, the order of the parts and the live picture stay the same.
+
+For H.264 and HEVC, Rushes compares three frames at the start and three in the middle of each recording. It uses
+CUDA or VA-API only when both samples match the software decode byte for byte. If a hardware decode fails, the part is
+retried in software. With CUDA, available graphics memory also limits how many parts can run together.
 
 **Uneven frame times.** A screen recorder writes a picture only when something changes. Every read starts from a
 keyframe that is shown before the piece begins, so a piece that begins while nothing changes shows the picture that stood

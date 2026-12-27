@@ -9,7 +9,7 @@ import pytest
 from rushes.artifacts import SCHEMA_DIR, artifact_names, read_artifact, write_artifact
 from rushes.contract import RushesError
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE_SET, has_ffmpeg
 
 
 def test_schema_files_cover_the_design_table():
@@ -157,11 +157,11 @@ def test_corrupt_cache_artifact_reruns_stage(sample_run):
     from rushes.profiles import load
 
     out, take = sample_run.out, sample_run.take
-    prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360"])
+    prof = load("talking-head", hardware="cpu", overrides=SAMPLE_SET)
     ctx = Ctx(take=take, outdir=out, profile=prof)
     before = load_state(ctx)["stages"]
     (out / "work" / "plan.json").write_text("{not json")
-    assert run(Ctx(take=take, outdir=out, profile=prof))
+    assert run(Ctx(take=take, outdir=out, profile=prof), stop="plan")
     st = load_state(ctx)
     assert st["stages"]["plan"]["at"] != before["plan"]["at"]
     assert any("plan" in n for n in st["notes"])

@@ -339,10 +339,11 @@ def compose_window(
     n, card = w.frames, sources.hwdec
     asked, held = sources, []
     # the count is right too without the other half of a dissolve, and without the camera in the corner
-    if _read_span(w, sources, "base") != (w.f0, w.f1) or (sources.cam and sources.pip):
+    if read_span(w, sources, "base") != (w.f0, w.f1) or (sources.cam and sources.pip):
         sources, held = _held_to_the_end(w, asked)
     r, got = _write_window(w, sources, ass, enc, dst, threads=threads, hwdec=card)
-    if (r.returncode != 0 or got != n) and card:  # this window asked the card, whatever one beside it found out meanwhile
+    # At -v error, stderr can flag a damaged decode even when ffmpeg writes the expected count and exits successfully.
+    if card and (r.returncode != 0 or got != n or r.stderr.strip()):
         log(f"render: window {w.f0}-{w.f1} did not come out with the GPU's decoder; the rest is decoded in software")
         asked.hwdec = {}
         r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
@@ -379,7 +380,7 @@ class _Held:
     f1: int
 
 
-def _read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]:
+def read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]:
     """The output frames window ``w`` reads of the ``base`` or ``cam`` runs. A window that intersects a crossfade reads the
     whole crossfade; it is trimmed back after the mix. This also makes a many-frame dissolve identical whether an overlay
     split put its cut on a window boundary or inside it."""
@@ -406,7 +407,7 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
     longer: dict[str, list[tuple[int, Source]] | None] = {"base": sources.base, "cam": sources.cam}
     for which, runs in longer.items():
         new = []
-        lo, hi = _read_span(w, sources, which)
+        lo, hi = read_span(w, sources, which)
         for at, s in runs or []:
             a, b = max(lo, at), min(hi, at + s.frames)  # the part of the run this window reads
             first, last = (s.start, s.start + 1) if s.hold else (s.start + a - at, s.start + b - at)
@@ -491,7 +492,7 @@ def _write_window(
         return len(inputs) - 1
 
     def picture(which: str, per_run: str | Callable[[int, int], str]) -> str:
-        lo, hi = _read_span(w, S, which)
+        lo, hi = read_span(w, S, which)
         runs = S.runs(which, lo, hi)
         if sum(r.frames for r in runs) != hi - lo:
             raise StageFailed(f"window {w.f0}-{w.f1}: the {which} runs cover {sum(r.frames for r in runs)} of {hi - lo} frames")

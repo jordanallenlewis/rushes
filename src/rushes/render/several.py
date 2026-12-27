@@ -12,6 +12,8 @@ in the edit, so a split changes none; where a filter remembers earlier pictures 
 Invariants:
 - The same edit gives the same frames, however many windows run at once. Test: tests/test_render_several.py::test_the_same_edit_gives_the_same_frames
 - No window starts into memory that is not there. Test: tests/test_render_several.py::test_no_piece_starts_into_memory_that_is_not_there
+- Extra decoder threads fit beside all the planned windows. Test: tests/test_render_several.py::test_extra_decoder_threads_do_not_cost_a_window
+- Both sides of a dissolve count towards memory. Test: tests/test_render_several.py::test_a_dissolve_opens_both_recordings_on_each_side_of_a_split
 - Finished windows are reported in the order of the edit. Test: tests/test_render_several.py::test_progress_and_the_live_picture_go_forward
 - A failed window stops the others and its own error is the one reported. Test: tests/test_render_several.py::test_a_failed_piece_stops_the_others
 """
@@ -32,7 +34,7 @@ from typing import TYPE_CHECKING
 from .. import procs
 from ..hardware import EncoderChoice, free_memory_bytes, gpu_memory_mib, rss_mb, total_ram_gb
 from ..util import log
-from .compose import WindowSources, compose_window
+from .compose import WindowSources, compose_window, read_span
 from .windows import Window
 
 if TYPE_CHECKING:
@@ -70,23 +72,31 @@ def picture_mb(width: int, height: int, pix_fmt: str) -> float:
     return width * height * samples * (2 if re.search(r"p?(9|1[0-6])(le|be)$", pix_fmt) else 1) / 1e6
 
 
+def _recordings(w: Window, sources: WindowSources) -> list[str]:
+    """One entry per decoder, including the other side of a dissolve that straddles a window boundary."""
+    files = [r.path for r in sources.runs("base", *read_span(w, sources, "base"))]
+    if sources.cam and sources.pip:
+        files.extend(r.path for r in sources.runs("cam", w.f0, w.f1))
+    return files
+
+
 def window_mb(w: Window, sources: WindowSources, read_mb: ReadMb, threads: int) -> float:
     """The most memory one window is reckoned to take, in MB. ``read_mb``: one picture of the recordings, by
     file where they differ (a 4K camera beside a small screen recording)."""
     S = sources
-    files = [*S.runs("base", w.f0, w.f1), *(S.runs("cam", w.f0, w.f1) if S.cam and S.pip else [])]
+    files = _recordings(w, S)
     layers = sum(1 for i in w.overlays if i not in S.redact)
     out = picture_mb(S.width, S.height, S.pix_fmt)
     return (
         PROGRAM_MB
         + OUT_PICTURES * out
-        + (READ_PICTURES + THREAD_PICTURES * threads) * sum(_read_mb(read_mb, f.path) for f in files)
+        + (READ_PICTURES + THREAD_PICTURES * threads) * sum(_read_mb(read_mb, f) for f in files)
         + layers * LAYER_PICTURES * S.width * S.height * 4 / 1e6
     )
 
 
 def _on_the_card(w: Window, sources: WindowSources, read_mb: ReadMb) -> float:
-    files = [s.path for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1) if s.path in sources.hwdec]
+    files = [path for path in _recordings(w, sources) if path in sources.hwdec]
     return CARD_MB + CARD_PICTURES * sum(_read_mb(read_mb, f) for f in files) if files else 0.0
 
 
@@ -97,16 +107,27 @@ def splittable(sources: WindowSources) -> bool:
 
 def _alone(chain: str) -> bool:
     name = re.match(r"\s*([a-z0-9_]+)(?:=|$)", chain)
-    return name is not None and name[1] in ALONE and not re.search(r"eval=|[\[\];]", chain)
+    # A comma inside a quoted LUT expression is an argument separator. Outside it can start another filter.
+    options = re.sub(r"'[^']*'", "", chain)
+    return name is not None and name[1] in ALONE and not re.search(r"(?:eval|enable)\s*=|[,\[\];']", options)
 
 
-def split_long(windows: list[Window], fps: float, most: int) -> list[Window]:
-    """Windows of more than ``most`` frames in equal parts."""
+def split_long(windows: list[Window], fps: float, most: int, *, least: int = 1, edges: tuple[int, ...] = ()) -> list[Window]:
+    """Divide long windows evenly, preferring a nearby cut so two decoders need not read from the same keyframe."""
     out = []
     for w in windows:
-        k = max(1, ceil(w.frames / max(1, most)))
-        cuts = [w.f0 + w.frames * i // k for i in range(k + 1)]
-        out += [Window(a / fps, b / fps, a, b, w.overlays) for a, b in zip(cuts, cuts[1:])] if k > 1 else [w]
+        k = min(ceil(w.frames / max(1, most)), w.frames // least)
+        if k < 2:
+            out.append(w)
+            continue
+        cuts = [w.f0]
+        slack = w.frames // (4 * k)  # move at most a quarter of a part either way
+        for i in range(1, k):
+            aim = w.f0 + w.frames * i // k
+            lo, hi = max(cuts[-1] + least, aim - slack), min(w.f1 - (k - i) * least, aim + slack)
+            cuts.append(min((e for e in edges if lo <= e <= hi), key=lambda e: abs(e - aim), default=max(lo, aim)))
+        cuts.append(w.f1)
+        out += [Window(a / fps, b / fps, a, b, w.overlays) for a, b in zip(cuts, cuts[1:])]
     return out
 
 
@@ -129,19 +150,29 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadM
     jobs = min(share, MOST)
     parts = windows
     if jobs > 1 and splittable(sources):
-        least = max(SPLIT_S, KEYFRAMES_EACH * gap_s) * sources.fps
-        parts = split_long(windows, sources.fps, ceil(min(frames, max(least, frames / (jobs * PARTS_EACH)))))
+        least = max(1, ceil(min(frames, max(SPLIT_S, KEYFRAMES_EACH * gap_s) * sources.fps)))
+        target = max(least, ceil(frames / (jobs * PARTS_EACH)))
+        edges = tuple(at for at, _ in sources.base if at not in sources.dissolves)
+        parts = split_long(windows, sources.fps, target, least=least, edges=edges)
     if not parts:
         return Plan(windows)
     need = max(window_mb(w, sources, read_mb, THREADS) for w in parts)
-    jobs = max(1, min(jobs, len(parts), int(ctx.memory_room_gb() * 1000 // need)))
-    if sources.hwdec and (memory := gpu_memory_mib("cuda")) and (most := max(_on_the_card(w, sources, read_mb) for w in parts)):
+    budget = ctx.memory_room_gb() * 1000
+    jobs = max(1, min(jobs, len(parts), int(budget // need)))
+    cuda = any(args[:2] == ["-hwaccel", "cuda"] for args, _ in sources.hwdec.values())
+    if cuda and (memory := gpu_memory_mib("cuda")) and (most := max(_on_the_card(w, sources, read_mb) for w in parts)):
         jobs = max(1, min(jobs, int(CARD_SHARE * memory[0] * 1.048576 // most)))
     if jobs == 1:
         # as it always was, unless that many decoder threads would not fit: then fewer pictures are held
         free = max(window_mb(w, sources, read_mb, share + 1) for w in windows) <= _Room(ctx).limit()
         return Plan(windows, 1, None if free else 1, read_mb)
-    return Plan(parts, jobs, max(THREADS, ceil(share / jobs)), read_mb)
+    # Spending spare threads on each decoder also spends memory. Keep the windows running side by side first.
+    threads = max(THREADS, share // jobs)
+    if threads > THREADS:
+        per_job = min(budget, _Room(ctx).unused()) / jobs
+        while threads > THREADS and any(window_mb(w, sources, read_mb, threads) > per_job for w in parts):
+            threads -= 1
+    return Plan(parts, jobs, threads, read_mb)
 
 
 @dataclass
