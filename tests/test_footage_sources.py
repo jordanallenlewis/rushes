@@ -30,12 +30,12 @@ def test_another_file_under_the_name_is_unknown(tmp_path):
 
 def test_a_note_that_is_not_whole_is_no_source(tmp_path):
     p = found(tmp_path)
-    good = json.loads(sources.beside(p).read_text())
+    good = json.loads(sources.beside(p).read_text(encoding="utf-8"))
     for bad in ({"maker": ""}, {"page": "http://x"}, {"licence": {"id": "CC-BY-NC-4.0"}}, {"schema": "x"}, {"sha256": 3}):
-        sources.beside(p).write_text(json.dumps({**good, **bad}))
+        sources.beside(p).write_text(json.dumps({**good, **bad}), encoding="utf-8")
         assert sources.known(p) is None
     for text in ("[]", "{", ""):
-        sources.beside(p).write_text(text)
+        sources.beside(p).write_text(text, encoding="utf-8")
         assert sources.known(p) is None
     sources.beside(p).unlink()
     assert sources.shown({"x": p}) == {"x": None}
@@ -76,10 +76,10 @@ def test_the_credit_line():
 
 def test_an_edited_source_file_keeps_the_credit(tmp_path):
     p = found(tmp_path)
-    good = json.loads(sources.beside(p).read_text())
+    good = json.loads(sources.beside(p).read_text(encoding="utf-8"))
     said = sources.line(sources.known(p))
     for licence in ({"id": "CC-BY-4.0"}, {**good["licence"], "credit": False}, {"id": "CC-BY-4.0", "label": "", "url": 7}):
-        sources.beside(p).write_text(json.dumps({**good, "licence": licence}))
+        sources.beside(p).write_text(json.dumps({**good, "licence": licence}), encoding="utf-8")
         assert sources.credits(sources.shown({"x": p})) == [said]
 
 

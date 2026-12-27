@@ -32,7 +32,7 @@ def film(tmp_path_factory):
 
 def frames(path):
     cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v", "-f", "framemd5", "-"]
-    text = subprocess.run(cmd, capture_output=True, check=True, text=True).stdout
+    text = subprocess.run(cmd, capture_output=True, check=True, encoding="utf-8").stdout
     return [line.split(",")[-1] for line in text.splitlines() if not line.startswith("#")]
 
 
@@ -63,11 +63,11 @@ def test_a_file_comes_once(film, tmp_path, monkeypatch):
 def test_what_is_not_media_is_refused(what, film, tmp_path, monkeypatch):
     bad = tmp_path / "bad"
     if what == "page":
-        bad.write_text("<html>not a film</html>")
+        bad.write_text("<html>not a film</html>", encoding="utf-8")
     elif what == "list":
-        bad.write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{film}\n#EXT-X-ENDLIST\n")
+        bad.write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{film}\n#EXT-X-ENDLIST\n", encoding="utf-8")
     elif what == "list in a tag":
-        bad.write_text(f"ffconcat version 1.0\nfile '{film}'\n")
+        bad.write_text(f"ffconcat version 1.0\nfile '{film}'\n", encoding="utf-8")
     elif what == "sound":
         cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-f", "ogg", str(bad)]
         subprocess.run(cmd, check=True)
@@ -160,7 +160,7 @@ def test_the_preview_is_checked_too(film, tmp_path, monkeypatch):
     dst = tmp_path / "looks" / "preview.mp4"
     assert fetch.look(row(), LIB, "preview", dst) == dst == fetch.look(row(), LIB, "preview", dst) and len(web.asked) == 1
     assert video_stream(probe(dst))
-    Path(tmp_path / "x").write_text("<script>")
+    Path(tmp_path / "x").write_text("<script>", encoding="utf-8")
     web.film = tmp_path / "x"
     with pytest.raises(net.Refused):
         fetch.look(row(), LIB, "picture", tmp_path / "looks" / "picture.jpg")
@@ -217,6 +217,28 @@ def test_a_program_ends_with_the_stop(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         run(endless, 0.5)
     assert time.monotonic() - begun < 10
+
+
+def test_stopping_a_launcher_ends_the_program_holding_its_output_pipe(tmp_path, monkeypatch):
+    """Chocolatey's ffmpeg can be a launcher. The program behind it inherits stdout."""
+    import sys
+
+    from rushes.footage.work import run
+
+    from .programs import gone
+
+    monkeypatch.chdir(tmp_path)
+    pid = Path("pid")
+    child = (
+        "import os, pathlib, time\n"
+        "pathlib.Path('pid').write_text(str(os.getpid()), encoding='utf-8')\n"
+        "time.sleep(30)\n"
+        "pathlib.Path('survived').touch()\n"
+    )
+    launcher = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]])"
+    with pytest.raises(net.Stopped):
+        run([sys.executable, "-c", launcher, child], 15, lambda: pid.exists() and pid.stat().st_size > 0)
+    assert gone(int(pid.read_text(encoding="utf-8"))) and not Path("survived").exists()
 
 
 def test_what_a_killed_download_left_goes(film, tmp_path, monkeypatch):

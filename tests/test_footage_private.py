@@ -81,7 +81,7 @@ def test_a_recording_that_lies_in_a_private_take_counts_too(take, web, tmp_path)
 def test_a_damaged_project_file_is_a_private_one(text, profile, take, web):  # noqa: F811
     private(take, False)
     file_of(take, profile).parent.mkdir(exist_ok=True)
-    file_of(take, profile).write_text(text)
+    file_of(take, profile).write_text(text, encoding="utf-8")
     for way in ((take,), (take, "-p", "base"), (take, "--out", take / "x")):
         assert ask(*way) == 2
     assert not web.asked
@@ -100,7 +100,7 @@ def test_a_project_file_nobody_can_read_is_a_private_one(take, web, tmp_path):  
     assert ask(take) == 2
     f.unlink()
     if os.name == "posix" and os.geteuid():
-        f.write_text("{}")
+        f.write_text("{}", encoding="utf-8")
         f.chmod(0)
         assert ask(take) == 2
         f.unlink()
@@ -111,10 +111,10 @@ def test_no_change_of_the_project_loses_the_mark(take, web):  # noqa: F811
     private(take)
     projects.rename(take, MARK, "Harbour")
     assert ask(take) == 2
-    file_of(take).write_text("{ damaged")
+    file_of(take).write_text("{ damaged", encoding="utf-8")
     projects.rename(take, MARK, "Harbour")  # writes a whole file again
     assert ask(take) == 2
-    file_of(take).write_text("{ damaged")
+    file_of(take).write_text("{ damaged", encoding="utf-8")
     agent_rights._save(take / "_rushes" / MARK, {"started_by": origin.AGENT})
     assert ask(take) == 2
     file_of(take).unlink()  # the file of the project is gone, the mark is not
@@ -131,7 +131,7 @@ def test_deleting_the_project_does_not_open_its_recordings(take, web, monkeypatc
 def test_only_the_person_opens_it_again_and_then_for_all(take, web, monkeypatch):  # noqa: F811
     private(take)
     file_of(take, "base").parent.mkdir(exist_ok=True)
-    file_of(take, "base").write_text('{"private": true, "name": "B"}')
+    file_of(take, "base").write_text('{"private": true, "name": "B"}', encoding="utf-8")
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     with pytest.raises(RushesError, match="Only the person"):
         projects.set_private(take, MARK, False)
@@ -139,14 +139,14 @@ def test_only_the_person_opens_it_again_and_then_for_all(take, web, monkeypatch)
     assert ask(take) == 2 and not web.asked
     assert private(take, False)["private"] is False
     assert ask(take) == 0 and ask(take, "-p", "base") == 0 and web.asked
-    assert json.loads(file_of(take, "base").read_text())["name"] == "B"
+    assert json.loads(file_of(take, "base").read_text(encoding="utf-8"))["name"] == "B"
 
 
 def test_opening_it_repairs_a_damaged_file_and_keeps_a_copy(take, web):  # noqa: F811
-    file_of(take).write_text("{ my name")
+    file_of(take).write_text("{ my name", encoding="utf-8")
     private(take, False)
     assert ask(take) == 0
-    assert [p.read_text() for p in file_of(take).parent.glob("project.json.damaged*")] == ["{ my name"]
+    assert [p.read_text(encoding="utf-8") for p in file_of(take).parent.glob("project.json.damaged*")] == ["{ my name"]
 
 
 def test_a_project_without_a_run_can_be_marked(tmp_path, web):

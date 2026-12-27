@@ -996,12 +996,12 @@ def test_an_output_of_the_run_itself_as_its_opener_keeps_its_credits(name, tmp_p
     run = tmp_path / "run"
     video = _run_with(run, walk=_doc("walk.mkv"))
     item = {"id": "s", "file": str(run / "out" / "short_1.mp4"), "t0": 0.0, "t1": 1.0, "shown": {"walk": _doc("walk.mkv")}}
-    (run / "out" / "shorts.json").write_text(json.dumps([item]))
+    (run / "out" / "shorts.json").write_text(json.dumps([item]), encoding="utf-8")
     write_artifact(run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}})
     opener = video.with_name(name)
     opener.write_bytes(b"x")
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(owed, "read_artifact", lambda p, kind: json.loads(Path(p).read_text()))
+    monkeypatch.setattr(owed, "read_artifact", lambda p, kind: json.loads(Path(p).read_text(encoding="utf-8")))
     try:
         assert owed.of_run(run, {"render.intro": str(opener)}.get) == {"walk": _doc("walk.mkv")}
     finally:
@@ -1094,15 +1094,18 @@ def test_two_reels_written_at_once_to_one_place_do_not_mix(tmp_path, monkeypatch
             order.append(name)
             begun.set()
             threading.Event().wait(0.5 if name == "walk.mkv" else 0)  # the first one is the slow one
-            video.write_text(name)
+            video.write_text(name, encoding="utf-8")
 
     one = threading.Thread(target=write, args=("walk.mkv",))
     one.start()
     begun.wait(5)
     write("boat.mkv")
     one.join()
-    assert order == ["walk.mkv", "boat.mkv"] and video.read_text() == "boat.mkv"
-    assert list(owed.of_file(video)) == ["boat.mkv"] and "Max Muster" in owed.beside(video).read_text()
+    assert order == ["walk.mkv", "boat.mkv"] and video.read_text(encoding="utf-8") == "boat.mkv"
+    assert list(owed.of_file(video)) == ["boat.mkv"]
+    text = owed.beside(video).read_text(encoding="utf-8")
+    _names_all(text, ["boat.mkv"])
+    assert "“The boat”" in text and "Jane Doe" not in text
 
 
 @needs_ffmpeg

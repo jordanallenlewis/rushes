@@ -478,7 +478,7 @@ def test_a_stop_by_hand_leaves_a_reel_its_credits(stops, tmp_path):
             with owed.goes_along(reel, shown, {"file": str(reel), "sources_shown": shown}):
                 if name == "boat.mkv" and stops == "before":
                     raise KeyboardInterrupt
-                (tmp_path / "new").write_text(name)
+                (tmp_path / "new").write_text(name, encoding="utf-8")
                 (tmp_path / "new").replace(reel)
                 if name == "boat.mkv":
                     raise KeyboardInterrupt
@@ -486,7 +486,7 @@ def test_a_stop_by_hand_leaves_a_reel_its_credits(stops, tmp_path):
             pass
     makers = {d["maker"] for d in owed.of_file(reel).values()}
     text = owed.beside(reel).read_text(encoding="utf-8")
-    assert reel.read_text() == ("walk.mkv" if stops == "before" else "boat.mkv")
+    assert reel.read_text(encoding="utf-8") == ("walk.mkv" if stops == "before" else "boat.mkv")
     assert makers == ({"Jane Doe"} if stops == "before" else set(NAMES.values())) and all(m in text for m in makers)
 
 

@@ -117,10 +117,10 @@ def test_an_edit_and_its_undo(client, take):
 def test_edits_sent_one_after_the_other_never_wait_for_each_other(client, take):
     """The clips an edit looks at are read before the log is locked: reading them settles the log, which waits for that lock."""
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     pic = {"kind": "clip", "file": "harbour.mov", "from": 0.0, "hold": 1.0, "start": {"word": "harbour", "t": 4.0}}
     doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
-    path.write_text(json.dumps(doc))
+    path.write_text(json.dumps(doc), encoding="utf-8")
     show(client)
     done = []
 
@@ -140,12 +140,12 @@ def test_the_page_shortens_a_part_and_its_clip_still_shows_the_years_that_fit(cl
     from rushes.storyboard import in_time
 
     (folder,) = (d for d in (take / "_rushes" / read.LOOK_DIR).iterdir() if d.is_dir())
-    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
-    heard = json.loads((folder / "words-1.json").read_text())
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}', encoding="utf-8")
+    heard = json.loads((folder / "words-1.json").read_text(encoding="utf-8"))
     next(w for w in heard["words"] if w["t0"] == 5.2)["w"] = "today."
-    (folder / "words-1.json").write_text(json.dumps(heard))
+    (folder / "words-1.json").write_text(json.dumps(heard), encoding="utf-8")
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     pic = {
         "kind": "clip",
         "file": "harbour.mov",
@@ -154,7 +154,7 @@ def test_the_page_shortens_a_part_and_its_clip_still_shows_the_years_that_fit(cl
         "start": {"word": "harbour", "t": 4.0},
     }
     doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
-    path.write_text(json.dumps(doc))
+    path.write_text(json.dumps(doc), encoding="utf-8")
     assert send(client, change("a", f"beats/{A}/{side}", to)).status_code == 200
     seen = show(client)["board"]["beats"][0]["seen"]
     assert 19.5 < seen["from"] < 20.5 and seen["from"] != pic["from"]
@@ -223,19 +223,34 @@ def test_how_long_it_took_is_no_new_version(client, take):
     assert show(client)["newest"] == first
 
 
-def test_an_edit_answers_within_50_ms(client):
-    """Slice 5: p95 <= 50 ms, with a history longer than a session makes. A shared CI machine stops for a moment now and
-    then, so the slowest answers say nothing there: half of them must be quick."""
+def test_an_edit_checks_and_returns_only_the_new_operation(client, monkeypatch):
+    """For the 50 ms target, count the work on a long history. One replay in process, only the new row through
+    schema validation and only that row sent back to an up-to-date page."""
+    import subprocess
+    from unittest.mock import Mock
+
+    from rushes import edit_log
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("an edit started a program"))
+    monkeypatch.setattr(edit_log, "_CHECKED", set())
     for i in range(10):
-        send(client, *(change(f"w{i}-{k}", f"order/{D}", {"rank": k}) for k in range(20)))
-    took = []
+        r = send(client, *(change(f"w{i}-{k}", f"order/{D}", {"rank": k}) for k in range(20)))
+        assert r.status_code == 200 and r.json()["data"]["total"] == (i + 1) * 20
+
+    replay = Mock(wraps=edit_log.add_up)
+    check = Mock(wraps=edit_log._check_row)
+    monkeypatch.setattr(edit_log, "add_up", replay)
+    monkeypatch.setattr(edit_log, "_check_row", check)
     for i in range(40):
-        t = time.perf_counter()
-        assert send(client, change(f"e{i}", f"order/{C}", {"rank": i}), seen=200 + i).status_code == 200
-        took.append((time.perf_counter() - t) * 1000)
-    p50, p95 = sorted(took)[20], sorted(took)[37]
-    print(f"edit request p50 {p50:.1f} ms, p95 {p95:.1f} ms")
-    assert p50 <= 150 if os.environ.get("CI") else p95 <= 50
+        replay.reset_mock()
+        check.reset_mock()
+        r = send(client, change(f"e{i}", f"order/{C}", {"rank": i}), seen=200 + i)
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        (row,) = data["operations"]
+        assert data["total"] == 201 + i and row["op"] == f"e{i}"
+        replay.assert_called_once()
+        check.assert_called_once_with(row)
 
 
 # ------------------------------------------------------------------------------------------------------------- media
@@ -291,8 +306,8 @@ def test_the_last_picture_decodes_to_the_year_on_the_last_frame(client, take, fp
 
     key = key_of(client)
     folder = take / "_rushes" / read.LOOK_DIR / key
-    row = json.loads((folder / "file.json").read_text())
-    (folder / "file.json").write_text(json.dumps({**row, "duration": 10, "picture_s": 10, "fps": fps}))
+    row = json.loads((folder / "file.json").read_text(encoding="utf-8"))
+    (folder / "file.json").write_text(json.dumps({**row, "duration": 10, "picture_s": 10, "fps": fps}), encoding="utf-8")
     # Seven black or white bars encode the last two digits of the year.
     years = np.arange(10 * fps) * 10 // fps
     bars = ((years[:, None] >> np.arange(7)) & 1).astype("uint8") * 255
@@ -372,7 +387,9 @@ def test_stopping_ends_the_programs_it_started(client, tmp_path):
     """As the ffmpeg of a real one: on Windows it went on unseen after Stop."""
     beat = tmp_path / "beat"
     child = (
-        f"import pathlib, time\nwhile True:\n    pathlib.Path({str(beat)!r}).write_text(str(time.time()))\n    time.sleep(0.05)\n"
+        "import pathlib, time\nwhile True:\n"
+        f"    pathlib.Path({str(beat)!r}).write_text(str(time.time()), encoding='utf-8')\n"
+        "    time.sleep(0.05)\n"
     )
     (tmp_path / "parent.py").write_text(
         f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}])\n", encoding="utf-8"

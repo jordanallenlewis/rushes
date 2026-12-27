@@ -284,7 +284,7 @@ def test_a_source_file_with_less_in_it_breaks_no_list(take, run, prof, tmp_path,
     stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
     row = results(take, run, prof)["A glacier from the air"]
     path = take / "found" / find.get(take, run, prof, row["id"], 1)["file"]
-    good = json.loads(sources.beside(path).read_text())
+    good = json.loads(sources.beside(path).read_text(encoding="utf-8"))
     for gone, odd in (
         ("kind", None),
         ("kind", 7),
@@ -294,7 +294,7 @@ def test_a_source_file_with_less_in_it_breaks_no_list(take, run, prof, tmp_path,
         ("height", "x"),
     ):
         doc = {k: v for k, v in good.items() if k != gone} | ({gone: odd} if odd is not None else {})
-        sources.beside(path).write_text(json.dumps(doc))
+        sources.beside(path).write_text(json.dumps(doc), encoding="utf-8")
         (clip,) = [p for p in steer.Table(take, run, prof).pictures() if p["file"] == path.name]
         assert clip["kind"] == "clip" and clip["seconds"] == pytest.approx(8, abs=0.1)
         json.dumps(clip, allow_nan=False)
