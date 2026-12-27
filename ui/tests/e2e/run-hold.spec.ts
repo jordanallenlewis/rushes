@@ -1,5 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './mock';
 import { phoneBarDistinct } from './util';
+
+test.use({ mock: ['--speed', '30', '--signoff', '--cam-corner', '--scenario', 'hold', '--board'] });
 
 test('a held render signs the requested group before continuing', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -14,9 +16,14 @@ test('a held render signs the requested group before continuing', async ({ page 
   await expect(page.getByTestId('agent-question')).toHaveCount(0);
   await expect(page.getByText(/the run stopped/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Questions for you/ })).toHaveCount(0);
-  // #236: on a phone the bar's slot signs off, and no item repeats another's name
+  for (const view of ['storyboard', 'outputs', 'review']) {
+    await page.locator('[data-command="view.' + view + '"]:visible').click();
+    await expect(page.locator('.status-strip h1')).toHaveText('Waiting for you to sign off the look');
+    await expect(page.getByRole('button', { name: 'Sign off the look' })).toHaveCount(1);
+  }
+  // On a phone the same line still offers the action.
   await page.setViewportSize({ width: 393, height: 852 });
-  expect(await phoneBarDistinct(page)).toBe('');
+  expect(await phoneBarDistinct(page, true)).toBe('');
   await expect(page.locator('.status-strip button')).toHaveText('Sign off the look');
   await page.setViewportSize({ width: 1600, height: 1000 });
   const sign = page.waitForRequest((r) => r.method() === 'POST' && /\/signoff\/look/.test(r.url()));

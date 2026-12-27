@@ -10,10 +10,11 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
+  import Loading from '../components/Loading.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
@@ -29,7 +30,20 @@
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
+  const qa = $derived.by(() => {
+    if (!s.qa) return null;
+    const gates = Object.entries(s.qa.gates ?? {});
+    return { gates, skills: jobSkills(s.qa.ai_jobs), ok: s.qa.pass ?? gates.every(([, pass]) => pass) };
+  });
+  let checks = $state<HTMLDetailsElement>();
+  $effect(() => {
+    if (s.openChecks && checks) {
+      s.openChecks = false;
+      checks.open = true;
+      checks.querySelector('summary')?.focus();
+      checks.scrollIntoView({ block: 'nearest' });
+    }
+  });
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
@@ -67,14 +81,6 @@
     for (const f of out.files) {
       if (turn !== listing) return;
       if (wanted(f)) await read(f, turn);
-    }
-    try {
-      // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
-      const gates = Object.entries(q.gates ?? {});
-      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
-    } catch {
-      qa = null;
     }
   }
 
@@ -131,7 +137,7 @@
   const natural = $derived(dims[file?.path ?? current?.id ?? ''] ?? null);
   const sized = (e: Event, key: string) => { const el = e.currentTarget as HTMLImageElement; dims[key] = { w: el.naturalWidth, h: el.naturalHeight }; };
   const videoUrl = $derived(
-    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
+    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master', { run: s.video || undefined }) : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
   $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
   // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
@@ -254,9 +260,9 @@
     void tick().then(() => document.querySelector<HTMLElement>('.grid3 [aria-pressed="true"]')?.focus());
   }
 
+  $effect(() => { void s.video; void load(); });
+  $effect(() => { shell.slots = out ? { item } : {}; });
   onMount(() => {
-    void load();
-    shell.slots = { item };
     // A run still going: look again every few seconds; a finished one is read once.
     const timer = setInterval(() => {
       if (out?.running || s.active) void load();
@@ -313,7 +319,9 @@
       <button class="btn" onclick={load}>Try again</button>
     </EmptyState>
   </div>
-{:else if out && !out.files.length && !live}
+{:else if !out}
+  <Loading onretry={load} />
+{:else if !out.files.length && !live}
   <div class="fill">
     <EmptyState icon="film" title="Nothing made yet">
       <p>The master, thumbnails, Shorts, captions and the rest show here as the run writes them.</p>
@@ -359,7 +367,7 @@
             <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
           </details>
         {/if}
-        <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
+        <details bind:this={checks} class="checks" class:bad={!qa.ok} open={!qa.ok}>
           <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
         </details>

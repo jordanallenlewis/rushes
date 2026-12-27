@@ -1,3 +1,4 @@
+import { readDraft, writeDraft } from './drafts';
 import { STEPS, stepInSentence, stepName } from './stepNames';
 import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
@@ -364,13 +365,12 @@ export function plain(text: string) {
     .replace(/\{[\s\S]*\}|\[\s*["{][\s\S]*\]/g, 'See details');
 }
 
-// Messages that wait in line are kept in the tab's own storage, so a reload keeps them and a second tab never sends
-// them too. Not in a cookie: other local servers can read those (lib/prefs.ts).
+// A queued turn keeps its request id across tabs. The server deduplicates deliveries by that id.
 export interface Waiting { queue: Pending[]; undecided: { text: string; point: Point | null } | null }
 const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${profile}`;
 export function readWaiting(take: string, profile: string): Waiting {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
+    const saved = readDraft<Partial<Waiting>>(waitingKey(take, profile));
     const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
     return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
   } catch {
@@ -378,12 +378,7 @@ export function readWaiting(take: string, profile: string): Waiting {
   }
 }
 export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting): void {
-  try {
-    if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile), JSON.stringify({ queue, undecided }));
-    else sessionStorage.removeItem(waitingKey(take, profile));
-  } catch {
-    /* private mode: they last until the page closes */
-  }
+  writeDraft(waitingKey(take, profile), queue.length || undecided ? { queue, undecided } : null);
 }
 /** Whether a message that was on its way when the page closed is in the conversation now. */
 export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {

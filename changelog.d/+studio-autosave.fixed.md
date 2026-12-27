@@ -1,0 +1,1 @@
+Studio saves review choices and notes automatically and restores unfinished messages. Every project page shows the same progress, questions and result. After Apply the player returns to the same moment in the new video.

@@ -7,17 +7,17 @@
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { headline, withSchedStatus } from '../lib/runModel';
-  import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
+  import type { ComputerNames, RunSummary } from '../lib/runState';
   import RunPhases from '../components/RunPhases.svelte';
   import LiveFrame from '../components/LiveFrame.svelte';
   import LiveScrub from '../components/LiveScrub.svelte';
   import SourceList from '../components/SourceList.svelte';
-  import StatusStrip from '../components/StatusStrip.svelte';
+  import { notices } from '../lib/notices.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
+  let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
@@ -30,14 +30,11 @@
   let following = $state(!reducedMotion);
   let pinned = $state<KeptFrame | null>(null);
   let holdStage = $state<string | null>(null);
-  let busy = $state(false);
 
   const runId = $derived(r.run);
-  let failureOpen = $state(false);
   $effect(() => {
     void runId;
     following = !reducedMotion;
-    failureOpen = false;
     pinned = null;
     holdStage = null;
     selected = null; // an open step stays open: the new run's id comes a moment after its start
@@ -85,13 +82,12 @@
       when: () => !document.activeElement?.closest('button, summary, a[href]'), run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
-    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
     { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected && !readOnly, run: () => void rerun() },
   ]));
 
   // The finished video has its own player: one set of controls, not two.
   const playing = $derived(!s.active && s.run.ended && s.run.ok && master && !pinned);
-  const neverRan = $derived(!s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun'));
+  const neverRan = $derived(s.dataLoaded && !s.active && !r.run && !s.status && s.conn === 'norun');
   let preview = $state<HTMLDivElement>();
   function togglePreview() {
     const video = playing ? preview?.querySelector<HTMLVideoElement>('video.master') : null;
@@ -100,27 +96,7 @@
     else { following = true; pinned = null; }
   }
 
-  async function remedy(action: RemedyAction) {
-    busy = true;
-    try {
-      await startRun({ from: action.from, set: action.set });
-      app.toast('ok', action.label);
-    } catch (error) { app.error(error, 'Could not start the fix'); }
-    finally { busy = false; }
-  }
-  async function signOff() {
-    const group = summary.needsYou?.group;
-    if (!group) return;
-    busy = true;
-    try {
-      s.signoff = await app.client.sign(s.take, s.profile, group, '');
-      app.toast('ok', `Signed off the ${group}`);
-      await startRun();
-    } catch (error) { app.error(error, `Could not sign off the ${group}`); }
-    finally { busy = false; }
-  }
-  // from the first step on: finished steps are skipped when nothing about them changed, also after an update
-  const resume = () => startRun();
+  const offer = $derived(notices.find('model'));
   async function rerun() {
     if (!selected) return;
     try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
@@ -129,19 +105,20 @@
 </script>
 
 <div class="run-view">
-  <div class="top" class:open={!!summary.failure && failureOpen}>
+  <div class="top">
     {#if neverRan}
       <h1>This project has not run yet</h1>
       {#if !readOnly}<p class="next">The picture, the progress and your choices appear here while it runs.</p>{/if}
       {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
-    {:else}
-      <StatusStrip {oncontrol}
-        {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
-        {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
-        allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
-        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
-        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
-      />
+    {:else if summary.kind === 'done'}
+      <p class="next">{summary.headline}</p>
+      {#if offer?.topic === 'models' && offer.main && !offer.answered}
+        <p class="next offer">
+          {offer.title} · {offer.fix}
+          <button class="btn sm" onclick={() => notices.answer(offer.id)}>Download</button>
+          <button class="btn sm ghost" onclick={() => { offer.later?.run(); notices.withdraw('model'); }}>Not now</button>
+        </p>
+      {/if}
     {/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
     {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
@@ -168,7 +145,5 @@
   /* it scrolls, so it clips what is outside it: the focus ring of a button at its edge is drawn inside the button */
   .top :global(.btn:focus-visible) { outline-offset: -2px; }
   .top :global(.btn.primary:focus-visible) { outline-offset: -4px; outline-color: var(--c-accent-text); }
-  /* what went wrong comes before the picture: it gets the room it needs */
-  .top.open { max-height: 72cqh; }
   .preview { min-height: 0; }
 </style>

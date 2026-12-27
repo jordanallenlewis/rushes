@@ -14,12 +14,12 @@
   import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
-  import { fmtTime, headline } from '../lib/runModel';
-  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import { fmtTime } from '../lib/runModel';
+  import type { DraftFinding, Box, ChangeFields, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest } from '../lib/types';
+  import Loading from '../components/Loading.svelte';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
-  import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
@@ -68,8 +68,8 @@
   let pack = $state<ReviewPack | null>(null);
 
   let packError = $state<{ title: string; text: string } | null>(null);
+  let reload = $state(0);
   let packOf = ''; // which video `pack` belongs to
-  let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'live' | 'draft' | 'master' | 'ba'>('master');
   let chose = false; // somebody picked a picture: nothing here changes it any more
   let draftOk = $state(false);
@@ -117,7 +117,7 @@
   let toolsOpen = $state(false);
   const toolOn = $derived(arrange || editCuts || source === 'ba');
   $effect(() => { if (toolOn) toolsOpen = true; });
-  let saving = $state(false);
+  const saving = $derived(s.applyingNow);
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
 
@@ -145,7 +145,7 @@
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
   const off = $derived(source === 'live' ? 0 : pack?.master_offset_s ?? 0);
-  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master'));
+  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master', { run: s.video || undefined }));
   const boxes = $derived(
     pack
       ? [
@@ -207,10 +207,18 @@
     resume = t; // every version of the edit opens at the moment the last one was on
     source = to;
   }
+  $effect(() => {
+    if (s.compare && pack) { s.compare = false; untrack(() => show('ba', true)); }
+  });
   let resume = 0;
+  // Switch from the draft or live plan only once the new master has actually been made.
+  $effect.pre(() => {
+    if (s.ready === null || !s.video) return;
+    untrack(() => { resume = t; show('master', true); });
+  });
   function opened() {
     videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined;
-    if (element && resume > 0) element.currentTime = resume + off;
+    if (element && resume > 0) element.currentTime = Math.min(resume + off, element.duration);
     resume = 0;
   }
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
@@ -251,14 +259,13 @@
     app.client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
     return () => { current = false; };
   });
-  const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
     void s.edl;
     void runId;
     void ended;
     void activeId;
-    void draftN;
+    void draftN; void reload;
     let current = true;
     dismissed = [];
     // the list stays while it is read again: emptied, it would lose the focus and the keys pressed meanwhile
@@ -271,11 +278,6 @@
       (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
-  });
-
-  // asked once the server has said that it has sign-off
-  $effect(() => {
-    if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
   });
 
   function load() {
@@ -316,8 +318,7 @@
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
-        { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !blocked, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -352,7 +353,7 @@
     s.review = { list, seek: x => { picked = null; seek(x); }, saving, src, off, pick: pickById };
     return () => { s.review = null; };
   });
-  onDestroy(() => { s.point = null; });
+  onDestroy(() => { s.point = null; s.preview = ''; });
   // Until somebody plays or moves, a video that fades up from black shows its first frame that can be seen.
   let untouched = $state(true);
   $effect(() => { void src; untouched = true; loaded = false; });
@@ -476,7 +477,7 @@
     if (video && !playing && skimT === null && Math.abs(video.currentTime - (x + off)) > 0.05 && performance.now() - lastSet > 30) video.currentTime = x + off;
   });
   function ontime() {
-    if (!video || skimT !== null) return;
+    if (!video || skimT !== null || resume > 0) return;
     lastSet = performance.now();
     t = Math.max(0, video.currentTime - off);
   }
@@ -485,16 +486,10 @@
     if (picked !== d.id) pick(d);
     s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }), d.id);
   }
-  async function save() {
-    if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
-    saving = true;
-    if (await s.saveFeedback()) app.toast('ok', 'Feedback saved');
-    saving = false;
-  }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
-  const rejectCount = $derived(openRejects(s.fb, list));
+  const rejectCount = $derived(openRejects(s.fb, list, s.applied));
   // sent to the run already: the button does not ask for them again
   let sent = $state('');
   const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
@@ -510,28 +505,35 @@
   );
   // Before Apply: what it makes again and about how long, asked for once the hand rests (#850). Only what can be read
   // changes here; without an answer (a run is going, an older server) the line is not there.
-  let remakes = $state<EditEffect | null>(null);
+  const blocked = $derived(!s.fbAvailable || saving || !pending || waits || !!s.profileMissing || s.starting || s.conflict || (!!s.active && (!app.caps.live_edit || !!s.applying)));
+  const label = $derived.by(() => {
+    if (waits) return 'Sent to the run';
+    if (s.active && pending && (s.applying || !app.caps.live_edit)) return `Apply ${pending} more after this run`;
+    const count = s.applying && (s.active || s.starting) ? s.applying : pending;
+    return count ? `${saving || s.starting || (s.active && s.applying) ? 'Applying' : 'Apply'} ${count} change${count === 1 ? '' : 's'}` : 'Apply';
+  });
   let asking: Promise<unknown> = Promise.resolve();
   $effect(() => {
     void s.changes;
     void s.fb;
     void s.edits.view;
-    if (!app.caps.edits || !pending || activeId || saving) return void (remakes = null); // otherwise the line stays until the new answer
+    if (!app.caps.edits || !pending || activeId || saving) return void (s.preview = ''); // otherwise the line stays until the new answer
     let dead = false;
     const timer = setTimeout(() => {
-      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
+      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) s.preview = r.effect?.say ?? ''; }, () => undefined);
     }, 600);
     return () => { dead = true; clearTimeout(timer); };
   });
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
-    if (!app.caps.feedback || !pending) return;
-    saving = true;
+    if (blocked) return;
+    s.applyingNow = true;
     try {
       await asking; // it reads the same files
       s.sent = s.changes;
+      s.sentVotes = s.fb.votes;
       const as = now; // what is changed from here on is not sent
-      if (s.fb.dirty && !(await s.saveFeedback())) return;
+      if (!(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
@@ -552,18 +554,22 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
+        s.starting = true;
+        s.ready = null;
         await autonomy.ready(app.client);
         // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
+        s.active = await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
+        void shell.refresh();
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
       void s.edits.refresh();
     } catch (e) {
-      app.error(e, 'Could not apply the feedback');
+      if (s.starting && s.applying) s.renderError = plainError(e).text;
+      else app.error(e, 'Could not apply the feedback');
     } finally {
-      saving = false;
+      s.starting = s.applyingNow = false;
     }
   }
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
@@ -911,12 +917,9 @@
 </script>
 
 {#snippet actions()}
-  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
-    <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
-  {:else}
-    <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
+    <span class="save-state" role="status">{s.saveState}</span>
+    <button class="btn apply" class:primary={!blocked} aria-disabled={blocked} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}>{label}</button>
   {/if}
 {/snippet}
 
@@ -949,11 +952,14 @@
 
 <div class="review">
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
-  {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
       <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
+  {:else if s.feedbackFailed}
+    <div class="fill"><EmptyState icon="warn" title="Could not read your choices"><button class="btn" onclick={() => s.loadFeedback()}>Try again</button></EmptyState></div>
+  {:else if !pack || !app.capsLoaded || (app.caps.feedback && s.fbAvailable === null)}
+    <Loading onretry={() => { reload++; void s.loadFeedback(); }} />
   {:else}
     <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
@@ -970,7 +976,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+      <DecisionList applied={s.applied} next={s.nextVideo} {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -1093,7 +1099,7 @@
     </div>
   {/if}
 
-  {#if pack || !packError}<Timeline
+  {#if pack && s.dataLoaded}<Timeline
     {duration}
     bind:time={() => t, (value) => { picked = null; t = value; }}
     bind:span
@@ -1129,10 +1135,11 @@
   .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
-  .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .save-state { width: 80px; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; }
+  .apply { width: 150px; flex: none; white-space: normal; line-height: var(--lh-sm); }
+  .apply[aria-disabled=true] { color: var(--c-muted); cursor: default; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }
@@ -1200,7 +1207,6 @@
   @media (max-width: 1399px) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }
     /* the toolbar is short of room: "Save" says enough (its full name stays for assistive technology) */
-    .save .rest { display: none; }
   }
   @media (pointer: coarse) {
     .zoom { gap: var(--s-4); }

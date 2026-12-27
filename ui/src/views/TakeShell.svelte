@@ -22,6 +22,8 @@
   import FinalCheck from '../components/FinalCheck.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import { runClock } from '../lib/tasks.svelte';
+  import StatusStrip from '../components/StatusStrip.svelte';
   import RunNotice from '../components/RunNotice.svelte';
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import Toolbar from '../components/Toolbar.svelte';
@@ -179,24 +181,33 @@
   const paused = $derived(s.active?.state === 'paused');
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
-  const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
+  const starting = $derived(asked || s.starting || (!!s.active && run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity)));
+  const timing = $derived(s.active ? runClock.measure(s.active, starting || !s.dataLoaded ? undefined : run, s.lastSecs, now) : undefined);
+  const checks = $derived(Object.entries(s.qa?.gates ?? {}).filter(([, ok]) => !ok).map(([name]) => name));
+  const endedRun = $derived(run.ended ? run.run : run.run ? null : '');
+  let failureOpen = $state(false);
+  $effect(() => {
+    void endedRun;
+    failureOpen = false;
+    if (endedRun === null) return;
+    let current = true;
+    app.client.qa(take, profile).then((q) => { if (current) s.qa = q; }, () => { if (current) s.qa = null; });
+    return () => { current = false; };
+  });
+  const summary = $derived(summarize({ r: run, timing, checks, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
-  const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
+  const answerFirst = $derived(offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou?.group);
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
-  // A direct link mounts the take before the server has reported its capabilities.
-  $effect(() => {
-    if (app.caps.feedback) untrack(() => void s.loadFeedback());
-  });
   onMount(() => {
     s.open(); runs.open();
-    const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
+    if (app.caps.feedback) void s.loadFeedback();
+    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
     const unbind = commands.register([
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
@@ -207,13 +218,14 @@
       { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canUndoAny, run: () => void s.undoAny() },
       { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canRedoAny, run: () => void s.redoAny() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Make the video'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void makeVideo() },
+      { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active && canPause, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
       { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
       { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
       { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
     ], 'project');
-    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); shell.status = null; };
+    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
   // a part that would make the next edit better, while none is going, and never over the storyboard
@@ -221,6 +233,7 @@
 
   async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean }) {
     busy = asked = true;
+    s.ready = null;
     try {
       await autonomy.ready(app.client);
       startedMode = autonomy.level;
@@ -256,7 +269,7 @@
     await startRun();
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
-    if (!s.active) return;
+    if (!s.active || busy) return;
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
@@ -303,21 +316,25 @@
   }
   function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
-  // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
-  async function phoneAction() {
-    if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
-    (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
+  async function signOff() {
+    const group = summary.needsYou?.group;
+    if (!group || busy || readOnly) return;
+    busy = true;
+    try {
+      s.signoff = await app.client.sign(take, profile, group, '');
+      await startRun();
+    } catch (error) { app.error(error, `Could not sign off the ${group}`); }
+    finally { busy = false; }
+  }
+  function answer() {
+    if (shell.phone) openSheet();
+    else {
+      shell.setInspector(true);
+      shell.setTab('agent');
+      void tick().then(() => panel?.reveal(true));
+    }
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
-  // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
-  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
-  const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
-  $effect(() => {
-    const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
-    if (s.loadError) { shell.status = null; return; }
-    shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
-  });
 </script>
 
 <svelte:window onpointerdown={outside} />
@@ -333,12 +350,10 @@
     </div>
   {/snippet}
   {#snippet trailing()}
-    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
-    <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
-    {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
-    {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-    {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>{/if}{/if}
+    {#if viewActions}{@render viewActions()}
+    {:else if summary.kind === 'idle' && s.runKnown && !s.loadError && !readOnly && !onBoard && !live}
+      <button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>
+    {/if}
     {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
     {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
@@ -356,7 +371,7 @@
           {#if s.active && viewHasActions && canPause}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void makeVideo(); }}>Make the video</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
-          {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+          {#if hasRun && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
@@ -369,6 +384,16 @@
   {/snippet}
 </Toolbar>
 
+{#if !s.loadError}
+  <StatusStrip {s} {summary} {run} {busy} {readOnly} lastSecs={s.lastSecs}
+    master={!!row?.master} changed={s.status?.qa_inputs_changed === true} allSigned={accepted}
+    detailsOpen={failureOpen} ontoggle={() => (failureOpen = !failureOpen)}
+    oncontrol={live ? () => canPause ? control(paused ? 'resume' : 'pause') : cancelRun() : undefined}
+    oncancel={cancelRun} onretry={() => startRun()} onresume={() => startRun()}
+    onremedy={action => startRun({ from: action.from, set: action.set })} onsign={signOff}
+    onanswer={answerFirst ? answer : undefined} onboard={() => app.go({ view: 'storyboard' })}
+    onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} />
+{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 {#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
@@ -377,11 +402,11 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
+    {:else if onBoard}<StoryboardView videoTitle={row?.master ? named.name : undefined} {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
-      <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
@@ -413,21 +438,9 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->
-  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
-  {:else if answerFirst}
-    <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
-  {:else if summary.needsYou && !readOnly}
-    {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Build</button>
-    {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
-  {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-  {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
-  {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
-  {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>{/if}
+  {#if summary.kind === 'idle' && s.runKnown && !s.loadError && !readOnly && !onBoard}
+    <button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>
+  {/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
@@ -445,11 +458,6 @@
   dialog:focus { outline: none; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
-  /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */
-  .status-pill { display: none; align-items: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-4); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
-  .status-pill.running { background: var(--c-hover); color: var(--c-text); }
-  .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
-  .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
@@ -474,7 +482,7 @@
   @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
   @media (max-width: 1399px) {
     /* no room beside the view: the inspector opens over it, from the right */
-    .side.open { position: fixed; z-index: 30; top: var(--w-toolbar); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
+    .side.open { position: fixed; z-index: 30; top: calc(var(--w-toolbar) + var(--h-md)); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
   }
   @media (max-width: 1099px) {
     .body { display: block; overflow: auto; }
@@ -488,13 +496,11 @@
     .mode-row { margin: 0; }
   }
   @media (pointer: coarse) and (max-height: 900px) {
-    .status-pill { display: inline-flex; height: var(--h-sm); }
     .side.open { bottom: 0; }
   }
   @media (max-width: 600px) {
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
-    .status-pill { display: inline-flex; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
 

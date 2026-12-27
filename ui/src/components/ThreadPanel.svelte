@@ -75,7 +75,11 @@
   const willAsk = $derived(!target && !choice && intent(text) === 'ask');
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
-  $effect(() => keepWaiting(take, profile, { queue, undecided }));
+  const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  $effect(() => {
+    for (const turn of queue) turn.request_id ??= requestId();
+    keepWaiting(take, profile, { queue, undecided });
+  });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
   export function writeAnswer(id: string) {
@@ -88,7 +92,13 @@
     if (!enabled) return;
     phase = 'loading';
     try {
-      messages = (await app.client.thread(take)).messages;
+      const thread = await app.client.thread(take, profile);
+      messages = thread.messages;
+      // A different tab may already have handed this message to the running edit.
+      for (const w of thread.waiting ?? []) {
+        if (w.state !== 'waiting' || !w.say || queue.some(q => q.held === w.id)) continue;
+        queue.push({ text: w.say, held: w.id, point: null, mode: 'change' });
+      }
       if (!sending && !asking && !failed) {
         for (const turn of queue.filter(q => !q.held && arrived(q, messages))) done(turn);
         failed = queue.find(q => q.sent !== undefined && !q.held) ?? null;
@@ -280,7 +290,7 @@
           }
         }
       }
-      turn.request_id ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      turn.request_id ??= requestId();
       turn.sent = messages.length;
       const said = await app.client.say(take, { ...body, request_id: turn.request_id, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
       if (said.waiting) {

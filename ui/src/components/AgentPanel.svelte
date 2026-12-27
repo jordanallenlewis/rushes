@@ -207,7 +207,7 @@
     if (!canWrite) return app.toast('info', 'Choose a writable profile to reject decisions.');
     const changeId = `agent-group:${id}`;
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
-    app.toast('ok', `Marked ${name} for a change. Save feedback to send it.`);
+    app.toast('ok', `Marked ${name} for a change.`);
   }
   function show(t: number | undefined) {
     if (t == null) return;
@@ -614,7 +614,7 @@
     items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
-  <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
+  <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before applying." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
 {/if}
 
 <style>

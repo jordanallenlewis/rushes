@@ -16,6 +16,7 @@ test('a project is named after its video and a rename sticks everywhere', async 
   await dialog.getByRole('textbox').fill('  Team   demo ');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText('Team demo');
+  await expect(card.getByRole('button', { name: 'More for Team demo' })).toBeFocused();
   await page.reload();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText('Team demo');
   await page.goto('#/take/sample-take/talking-head/run');
@@ -51,6 +52,7 @@ test('delete one project from its menu, with the space it frees, and undo', asyn
   await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Deleted 2 projects' })).toBeVisible();
   await expect(page.locator('details.trash summary')).toContainText('Recently deleted');
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Restored 2 projects' })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);

@@ -872,7 +872,7 @@ export interface ThreadMessage {
   decisions?: string[];
   rerun_from?: string | null;
 }
-export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
+export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string; say?: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
   message: ThreadMessage;

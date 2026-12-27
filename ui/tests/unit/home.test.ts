@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
@@ -32,12 +32,12 @@ describe('home project state', () => {
   it('chooses the next useful action', () => {
     expect(projectState(0, undefined).action.id).toBe('add');
     expect(projectState(2, undefined).action.id).toBe('start');
-    const status = { schema: 's', take: 't', profile: 'p', stages: { a: { status: 'done' }, b: { status: 'skipped' }, c: { status: 'running' }, d: { status: 'pending' } } };
+    const status = { id: 'r', take: 't', profile: 'p', name: 't', phase: 'Cut', state: 'running' as const, progress: .5, left: 31, ended: null, elapsed: 28 };
     expect(projectState(1, row({ running: 'r', status: 'partial' }), status)).toMatchObject({ kind: 'running', progress: .5, action: { id: 'watch' } });
     expect(projectState(1, row({ status: 'partial', draft: true })).kind).toBe('review');
     expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');
-    expect(statusProgress(null)).toBeNull();
+    expect(projectState(1, row({ running: 'r' })).progress).toBeNull();
   });
 });
 describe('take name validation', () => {

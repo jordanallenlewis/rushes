@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { applyButton, resetFeedback } from './util';
+import { savedFeedback, applyButton, resetFeedback } from './util';
 
 // #20 direct manipulation (GUI3): the camera to any corner (camoverlay.corner, the mock runs with --cam-corner), the
 // captions band (captions.position, feedback `profile`), a punch-in's crop (a move: change with params centre /
@@ -29,10 +29,7 @@ async function open(page: Page, at?: number) {
 }
 
 async function savedBody(page: Page) {
-  const req = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback\?/.test(r.url()));
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  const body = (await req).postDataJSON() as { decisions: { id: string; action: string; params?: Record<string, unknown> }[]; profile?: Record<string, unknown> };
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const body = await savedFeedback(page) as { decisions: { id: string; action: string; params?: Record<string, unknown> }[]; profile?: Record<string, unknown> };
   return body;
 }
 

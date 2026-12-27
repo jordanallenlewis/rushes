@@ -22,7 +22,7 @@
   import { leftText } from '../lib/uploads.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
-  let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
+  let { s, take, profile, videoTitle, readOnly = false, onbuild }: { videoTitle?: string; s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
   const b = new BoardSession(app.client, take, profile);
   $effect(() => {
@@ -290,7 +290,7 @@
   {#if approval && deciding_}
     <div class="decide">
       <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
-      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : videoTitle ? 'Approve these parts to make a new version of the video.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
     <div class="decide">
@@ -333,7 +333,7 @@
   <div class="centre">
     <div class="start enter">
       <h1>{needsModel ? 'Rushes needs its speech model' : 'See your video before it is made'}</h1>
-      {#if !needsModel}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
+      {#if !needsModel}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. You can undo every change.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
       {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={() => make()}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       {#if needsModel && !readOnly && app.caps.start}<p class="ways">Or without it:{#if (b.answer?.recordings ?? 1) === 1}<OwnTranscript {take} onused={() => make()} />{/if}<button class="btn sm ghost" disabled={starting} onclick={() => make(true)}>Nobody speaks in it</button></p>{/if}
@@ -345,7 +345,7 @@
   <div class="board" class:phone={shell.phone}>
     <header class="top">
       <div class="promise">
-        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
+        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : videoTitle || 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
         {@render wish()}

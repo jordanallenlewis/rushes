@@ -3,13 +3,16 @@
   import { tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
-  import { overallProgress, leadStage, type RunView } from '../lib/runModel';
+  import { shell } from '../lib/shell.svelte';
+  import type { Session } from '../lib/session.svelte';
+  import { type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
 
   let {
-    oncontrol, summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
+    s, oncancel, onanswer, oncontrol, summary, detailsOpen = false, allSigned = false, busy = false,
     ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
+    s?: Session; oncancel?: () => void; onanswer?: () => void;
     oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
@@ -20,15 +23,20 @@
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
-  const cur = $derived(summary.kind === 'starting' ? null : leadStage(run, lastSecs));
-  const progress = $derived(summary.kind === 'starting' ? null : overallProgress(run, lastSecs));
+  const progress = $derived(summary.progress);
   const going = $derived(['running', 'paused', 'starting'].includes(summary.kind));
-  const eta = $derived.by(() => {
-    const text = summary.eta.text;
-    if (!text) return summary.kind === 'starting' ? { text: 'estimating…', known: false } : null;
-    if (/^estimating/i.test(text)) return { text: 'estimating…', known: false };
-    return { text: `${text.charAt(0).toLowerCase()}${text.slice(1)}${/left$/.test(text) ? '' : ' left'}`, known: true };
+  const unmade = $derived(summary.kind === 'done' && !!s?.applying && !s.applyingNow);
+  const fresh = $derived(summary.kind === 'done' && !unmade && s?.ready != null);
+  const title = $derived.by(() => {
+    if (going || summary.needsYou) return summary.headline;
+    if (unmade) return 'Your change is saved. The video was not made.';
+    if (summary.failure) return s?.applying ? 'Your change is saved. ' + summary.headline : summary.headline;
+    if (shell.doing && summary.kind === 'idle') return shell.doing;
+    if (fresh) return 'New video ready' + (s?.ready ? ` · ${s.ready} change${s.ready === 1 ? '' : 's'}` : '');
+    if (s && summary.kind === 'idle' && (!s.runKnown || (!s.run.run && s.conn !== 'norun'))) return 'Loading…';
+    return summary.kind === 'done' ? 'Ready' : summary.headline;
   });
+  const why = $derived(unmade ? s?.renderError : summary.needsYou?.covers ?? summary.failure?.why);
   let reportText = $state<HTMLPreElement>();
   let copyStatus = $state('');
   const report = $derived.by(() => {
@@ -74,13 +82,28 @@
 </script>
 
 <section class="status-strip {summary.kind}">
-  <div class="top">
-    <h1 role={summary.failure ? 'alert' : undefined} aria-live="polite">{summary.headline}</h1>
+  <div class="top" role="status">
+    <div class="line">
+      {#if summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'failed'}<span class="status-pill">{summary.pill.label}</span>{/if}
+      <h1 role={summary.failure ? 'alert' : undefined} title={title}>{title}{#if !unmade && summary.checks?.length}. <a
+        href={`#/take/${encodeURIComponent(s?.take ?? '')}/${encodeURIComponent(s?.profile ?? '')}/outputs`}
+        onclick={() => { if (s) s.openChecks = true; }}>{summary.pill.label.slice('Ready. '.length)}</a>{/if}</h1>
+      {#if why && !(detailsOpen && summary.failure)}<span class="why" title={why}>{why}</span>{/if}
+    </div>
+    {#if s?.preview && !going}<span class="effect" title={s.preview}>Apply: {s.preview.charAt(0).toLowerCase()}{s.preview.slice(1)}</span>{/if}
+    {#if s?.conflict}<button class="btn" onclick={() => s?.loadTheirs()}>Load theirs</button>{/if}
+    {#if onanswer}<button class="btn" onclick={onanswer}>Answer</button>{/if}
     {#if going}
-      {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
-      {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
-    {:else if summary.kind === 'done'}
+      {#if summary.eta.text}<span class="eta num">{summary.eta.text.charAt(0).toLowerCase()}{summary.eta.text.slice(1)}</span>{/if}
+      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} aria-disabled={busy} onclick={() => !busy && oncontrol?.()}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
+      {#if summary.kind === 'paused' && oncancel}<button class="btn ghost" aria-disabled={busy} onclick={() => !busy && oncancel?.()}>Cancel</button>{/if}
+    {:else if unmade && !readOnly}
+      <button class="btn primary" disabled={busy} onclick={onretry}>Try again</button>
+    {:else if fresh && s}
+      {#if s.ready}<button class="btn ghost" onclick={() => { if (s) s.compare = true; onreview(); }}>Compare with before</button>{/if}
+      <button class="btn" onclick={onoutputs}>Watch</button>
+      <button class="btn ghost icon" aria-label="Dismiss new video" onclick={() => { if (s) s.ready = null; }}><Icon name="x" /></button>
+    {:else if summary.kind === 'done' && (!s || app.route.view === 'run')}
       <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
@@ -103,8 +126,6 @@
   {#if going}
     <div class="meter" role="progressbar" aria-label="Edit progress" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)}><i style:width={(progress ?? 0) * 100 + '%'}></i></div>
   {/if}
-  {#if summary.failure && !detailsOpen}<p class="why">{summary.failure.why}</p>{/if}
-  {#if summary.kind === 'needs-you' && summary.needsYou}<p class="why">{summary.needsYou.group ? `This covers ${summary.needsYou.covers}.` : summary.needsYou.covers}</p>{/if}
   {#if detailsOpen && summary.kind === 'failed' && summary.failure}
     <div class="block">
     {#if summary.failure.groups?.length}
@@ -169,21 +190,31 @@
 </section>
 
 <style>
-  .status-strip { position: relative; min-width: 0; }
-  .top { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-md); }
-  h1 { flex: 1; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
-  .step, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
-  .meter { height: 3px; background: var(--c-line); margin-top: var(--s-4); }
+  .status-strip { flex: none; position: relative; min-width: 0; border-bottom: 1px solid var(--c-line); }
+  .top { display: flex; align-items: center; gap: var(--s-4); height: calc(var(--h-md) - 1px); padding-inline: var(--s-5); }
+  .line { flex: 1; display: flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .line a { color: var(--c-text); overflow: hidden; text-overflow: ellipsis; }
+  h1 { flex: none; max-width: 100%; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
+  .top .btn { flex: none; min-height: var(--h-sm); height: var(--h-sm); }
+  .top .btn:focus-visible { outline-offset: -3px; }
+  .status-pill, .effect, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
+  .status-pill { margin-right: var(--s-4); }
+  .line .why { margin-left: var(--s-4); margin-top: 0; }
+  h1, .line .why, .effect { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meter { position: absolute; inset: auto 0 0; height: 2px; background: var(--c-line); }
   .meter i { display: block; height: 100%; background: var(--c-text); }
-  @container (max-width: 600px) {
-    .step { display: none; }
-    .top { gap: var(--s-3); }
-    h1 { font-size: var(--fs-lg); min-width: 0; }
-    /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
-    .failed .top, .top:has(.eta, .going) { flex-wrap: wrap; }
-    .failed h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
-    .top .eta { flex: 1; text-align: left; }
-    .top .going { margin-left: auto; }
+  .block { max-height: 50dvh; overflow: auto; }
+  @media (pointer: coarse) {
+    .top { height: var(--h-touch); }
+    .top .btn { min-height: var(--h-touch); min-width: var(--h-touch); }
+  }
+  @media (max-width: 760px) {
+    .top { flex-wrap: wrap; height: 76px; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
+    .line { flex: 1 0 100%; height: var(--h-xs); align-items: center; }
+    .top .btn { padding-inline: var(--s-3); max-width: 60%; white-space: normal; }
+    .eta, .effect { flex: 1; min-width: 0; }
+    .effect { white-space: normal; }
+    .failed .status-pill { display: none; }
   }
   .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why, .meta { margin-top: var(--s-4); }

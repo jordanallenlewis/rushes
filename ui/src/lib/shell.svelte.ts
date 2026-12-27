@@ -17,16 +17,6 @@ export const RAIL_BELOW = 1280;
 export const INSPECTOR_FROM = 1400;
 export type InspectorTab = 'item' | 'agent' | 'history';
 
-export interface StatusLine {
-  /** The state in a word or two: "Running", "Done". */
-  text: string;
-  detail?: string;
-  tone?: 'neutral' | 'running' | 'success' | 'warning' | 'danger';
-  icon?: string;
-  /** A second, quieter remark ("Reconnecting"). */
-  note?: string;
-}
-
 const STORE = { sidebar: 'rushes.sidebar', inspector: 'rushes.inspector', width: 'rushes.inspector.width', tab: 'rushes.inspector.tab' };
 const read = readJsonPref;
 const write = writeJsonPref;
@@ -47,7 +37,6 @@ class Shell {
   private opened = $state<Partial<Record<View, boolean>>>(read(STORE.inspector, {}));
   private tabs = $state<Partial<Record<View, InspectorTab>>>(read(STORE.tab, {}));
   inspectorWidth = $state(clampWidth(read<number>(STORE.width, INSPECTOR.base)));
-  status = $state.raw<StatusLine | null>(null);
   /** What the open view itself is busy with (making the storyboard), when no run is. */
   doing = $state<string | null>(null);
   /** The last toast that has gone from the screen: the status bar keeps it readable. */

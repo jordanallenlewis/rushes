@@ -82,7 +82,8 @@ test('each editing job goes to the services you allow, and saved choices come ba
   await expect(jobs.getByLabel('Content plan').locator('option')).toHaveText(['Automatic', 'This computer only', 'Claude Code first', 'Off']);
   await expect(jobs.getByLabel('Draft review')).toHaveValue('off');
   await jobs.getByLabel('Titles and description').selectOption('This computer only');
-  await jobs.getByRole('button', { name: 'Save job choices' }).click();
+  await expect(jobs.getByRole('button', { name: 'Save job choices' })).toHaveCount(0);
+  await expect(jobs.getByRole('status')).toHaveText('Saved');
   await expect(page.getByText('Job choices are active')).toBeVisible();
   await page.reload();
   await expect(jobs.getByRole('radio', { name: 'This computer first' })).toBeChecked();

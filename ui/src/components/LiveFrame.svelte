@@ -50,7 +50,7 @@
 <figure class="frame" aria-label="Video preview">
   {#if playMaster}
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video class="master" aria-label="The finished video" src={app.client.media(s.take, s.profile, 'master')} poster={shown ?? poster ?? undefined} controls playsinline preload="metadata"></video>
+    <video class="master" aria-label="The finished video" src={app.client.media(s.take, s.profile, 'master', { run: s.video || undefined })} poster={shown ?? poster ?? undefined} controls playsinline preload="metadata"></video>
   {:else if shown}
     <img src={shown} alt={pinned ? 'Selected frame' : 'Latest preview'} />
   {:else if poster && failedPoster !== poster}

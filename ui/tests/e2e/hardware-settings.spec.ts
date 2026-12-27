@@ -701,7 +701,7 @@ test.describe('settings', () => {
     await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('keep dec');
     await expect(page.locator('[data-shortcut]')).toHaveCount(1);
     await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('ctrl+s');
-    await expect(row('review.save')).toBeVisible();
+    await expect(row('review.save')).toHaveCount(0);
     await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('');
     await expect(page.locator('[data-shortcut]')).toHaveCount(all);
 

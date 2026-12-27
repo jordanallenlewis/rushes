@@ -109,6 +109,7 @@
       if (current.id !== source.id) return;
       const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
       select(id);
+      requestAnimationFrame(() => list?.querySelector<HTMLElement>('.pick[aria-current=true]')?.focus({ preventScroll: true }));
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
     } catch (e) { app.error(e, 'Could not copy the profile'); }
   }

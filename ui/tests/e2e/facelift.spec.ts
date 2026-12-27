@@ -346,7 +346,7 @@ test.describe('app shell', () => {
     expect(toolbar).toMatchObject({ x: 232, y: 0, width: 1920 - 232, height: 44 });
     expect(inspector.width).toBe(320);
     expect(inspector.x + inspector.width).toBe(1920);
-    expect(inspector.y).toBe(44);
+    expect(inspector.y).toBe(44 + (await box(page, '.status-strip')).height);
     expect(status).toMatchObject({ x: 232, y: 1080 - 28, height: 28 });
     // one tonal step: the sidebar is the window's background, the content sits on the surface above it
     const fill = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -411,7 +411,7 @@ test.describe('app shell', () => {
     const recent = page.getByRole('list', { name: 'Recent projects' });
     await expect(recent.getByRole('link', { name: /obs-take/ })).toHaveCount(1); // other files add projects to the shared mock
     const sample = recent.getByRole('link', { name: /Welcome to the sample take/ });
-    await expect(sample).toHaveAccessibleName(/, (Done|Running|Needs review|Stopped|Part done)/);
+    await expect(sample).toHaveAccessibleName(/, (Ready|Running|Needs review|Stopped|Part done)/);
     await sample.click();
     await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/(run|review)$/);
     await expect(sample).toHaveAttribute('aria-current', 'page');
@@ -453,16 +453,16 @@ test.describe('app shell', () => {
     expect((await box(page, 'aside.inspector')).width).toBe(320);
   });
 
-  test('the status bar says what the project is doing and gives up to three shortcuts', async ({ page }) => {
+  test('the run line says what the project is doing and the footer gives up to three shortcuts', async ({ page }) => {
     await review(page);
     const bar = page.locator('footer.statusbar');
-    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Waiting for you|Paused/);
+    await expect(page.locator('.status-strip h1')).toHaveText(/Ready|Running|Stopped|Waiting for you|Paused/);
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem')).toHaveText(['SpacePlay', 'AKeep', 'RReject']);
     await page.keyboard.press('1');
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
     expect(await bar.getByRole('listitem').count()).toBeLessThanOrEqual(3);
     await home(page);
-    await expect(bar.getByRole('status')).toHaveCount(0); // no project open: nothing to report
+    await expect(bar).toHaveCount(0); // no shortcuts or message on this page
     // nothing in the status bar is the only way to do something: it has no controls at all
     await expect(bar.locator('button, a, input, select')).toHaveCount(0);
   });
@@ -752,7 +752,7 @@ test.describe('run', () => {
     await open(page);
     const strip = page.locator('.status-strip');
     await expect(strip.locator('h1')).toHaveText('Planning the picture');
-    await expect(strip.locator('.step')).toHaveText('Step 2 of 4');
+    await expect(strip.locator('.eta')).toBeVisible();
     await expect(strip.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
     await expect(strip.getByRole('button', { name: 'Pause' })).toBeVisible();
   });
@@ -845,7 +845,7 @@ test.describe('background tasks', () => {
     await expect.poll(async () => (await pop.boundingBox())!.width).toBe(360); // once it has come in
     expect((await row.boundingBox())!.height).toBe(48);
     await expect(row.locator('.meta')).toHaveText('Picture and sound · Planning the picture');
-    await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (~\d+ min|under 1 min) left)?$/);
+    await expect(row.locator('.time')).toHaveText(/^\d:\d\d · (about \d+ min|under 1 min) left$/);
     const bar = row.getByRole('progressbar');
     await expect(bar).toHaveAttribute('aria-valuenow', '40'); // 10 s of 100 done, and half of the 60 s step
     expect(await bar.evaluate((el) => el.getBoundingClientRect().height)).toBe(2);
@@ -931,7 +931,7 @@ test.describe('home', () => {
     await expect(rows).toHaveCount(18);
     const boxes = await rows.evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { h: b.height, bottom: b.bottom }; }));
     expect(new Set(boxes.map((b) => b.h))).toEqual(new Set([56]));
-    const floor = (await box(page, '.statusbar')).y;
+    const floor = page.viewportSize()!.height;
     expect(boxes.filter((b) => b.bottom <= floor).length).toBeGreaterThanOrEqual(14);
     const thumb = (await rows.first().locator('.thumb').boundingBox())!;
     expect([thumb.width, thumb.height]).toEqual([80, 45]);

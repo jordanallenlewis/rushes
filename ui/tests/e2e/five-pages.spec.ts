@@ -138,7 +138,7 @@ test('no page shows a step by the name the server uses', async ({ page }) => {
   await expect(page.locator('li.dec').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Before / after' }).click();
   await expect(page.getByLabel('Stage to compare').locator('option')).toHaveText([/^Skin/, 'Blur', 'Render']);
-  await page.getByRole('button', { name: /^Signed/ }).click();
+  await expect(page.getByRole('button', { name: /^Signed/ })).toHaveCount(0);
   await clean('Review');
   await page.goto(`${run}/outputs`);
   await expect(page.locator('.outputs video')).toBeVisible();

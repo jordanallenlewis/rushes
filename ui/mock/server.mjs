@@ -1501,7 +1501,7 @@ const RUN_KEYS = ['copilot', 'profile', 'from', 'to', 'only', 'set', 'force', 'n
 async function startFrom(req, res, p, filterFn) {
   const b = await body(req);
   if (!b) return fail(res, 400, 'serve run', 'usage', 'bad JSON', 'send a JSON body');
-  const allowed = new Set([...RUN_KEYS, ...(CAPS.signoff ? ['signoff'] : []), ...(filterFn.rerun ? ['stage'] : [])]);
+  const allowed = new Set([...RUN_KEYS, ...(CAPS.storyboard_approval ? ['storyboard'] : []), ...(CAPS.signoff ? ['signoff'] : []), ...(filterFn.rerun ? ['stage'] : [])]);
   const unknown = Object.keys(b).filter((k) => !allowed.has(k));
   if (unknown.length) return fail(res, 400, 'serve run', 'usage', `unknown key ${unknown.join(', ')}`, `the run body takes ${[...allowed].join(', ')}`);
   if ('signoff' in b && b.signoff !== true) return fail(res, 400, 'serve run', 'usage', `signoff ${JSON.stringify(b.signoff)}`, '"signoff": true, or "no_signoff": true to render without');
@@ -1643,7 +1643,10 @@ function feedbackErrors(b, pack = null) {
 route('GET', '/api/takes/{take}/feedback', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback show');
   if (!takeOk(res, p.take, prof(url))) return;
-  send(res, 200, env('feedback show', feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }));
+  const fb = feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] };
+  const log = appliedLog.get(fbKey(p));
+  const applied = fb.decisions.filter(d => log?.has(JSON.stringify(d))).map(d => d.id);
+  send(res, 200, env('feedback show', applied.length ? { ...fb, applied } : fb));
 });
 route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback save');

@@ -774,12 +774,31 @@ def build_app(cfg: Config) -> Starlette:
         from .. import feedback  # noqa: PLC0415
         from ..cli import call  # noqa: PLC0415
 
-        t = take_dir(request.path_params["take"])
-        argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        argv = ["feedback", "show", str(t), "--profile", prof, *profile_flags()]
         rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
-            env["data"]["rev"] = rev
+            data = env["data"]
+            data["rev"] = rev
+            # Keep votes in feedback.json. Only this exact entry, in this edit, counts as already applied.
+            if data.get("decisions"):
+                log = in_run(run, feedback.LOG_FILE)
+
+                def applied() -> list[str]:
+                    from .. import edit_history  # noqa: PLC0415
+                    from ..artifacts import read_artifact  # noqa: PLC0415
+
+                    if not log.is_file():
+                        return []
+                    undone = edit_history.undone(t)
+                    rows = read_artifact(log, "feedback_log").get("applied") or []
+                    done = {r["entry"] for r in rows if r.get("edit") not in undone}
+                    return [d["id"] for d in data["decisions"] if feedback.entry_fp(d) in done]
+
+                if ids := await anyio.to_thread.run_sync(applied):
+                    data["applied"] = ids
         return _json(env)
 
     @handle("feedback save")

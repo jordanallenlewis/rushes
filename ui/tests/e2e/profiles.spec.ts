@@ -59,6 +59,7 @@ test('the built-in profiles are listed and are never changed in place', async ({
   await expect(page).toHaveURL(/#\/profiles\/new%3A1$/);
   await expect(list(page).getByRole('list', { name: 'Yours' }).getByRole('button')).toHaveText(/^Vlog copy\s*Not saved$/);
   await expect(page.getByTestId('profile-crumb')).toHaveText('Vlog copy');
+  await expect(list(page).getByRole('button', { name: /Vlog copy/ })).toBeFocused();
   await expect(slider(page, 'Pacing')).toBeEnabled();
   await slider(page, 'Pacing').press('ArrowRight');
   await expect(word(page, 'pacing')).toHaveText('Tight');

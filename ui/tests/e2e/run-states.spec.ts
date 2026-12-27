@@ -89,7 +89,7 @@ test.describe('phone, finished run', () => {
       await route.fulfill({ response: res, json: { ...env, data: { ...env.data, groups } } });
     });
     await page.goto('#/take/sample-take/talking-head/run');
-    await expect(page.locator('.status-strip h1')).toContainText('Finished');
+    await expect(page.locator('.status-strip h1')).toContainText('Ready');
     expect(await phoneBarDistinct(page)).toBe('');
     await expect(page.getByRole('navigation', { name: 'Project controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
   });
@@ -130,7 +130,7 @@ test('a finished run whose profile is not installed shows read-only, with one no
 // #354: once the run has finished, the main picture is the master, not the low-resolution last live frame.
 test('a finished run shows the master as its main picture', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  await expect(page.locator('.status-strip h1')).toContainText('Ready');
   const picture = page.locator('.run-view .preview figure');
   const video = picture.locator('video');
   await expect(video).toBeVisible();
@@ -144,7 +144,7 @@ test('a finished run shows the master as its main picture', async ({ page }) => 
 test('the Details panel of a finished run fits its column at 1920x1080', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('#/take/sample-take/talking-head/run');
-  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  await expect(page.locator('.status-strip h1')).toContainText('Ready');
   await page.locator('.phases button').first().click();
   const panel = page.locator('.run-view > .top');
   await expect(panel).toBeVisible();
@@ -195,6 +195,7 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await page.getByRole('button', { name: 'Pause' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume' }).first()).toHaveClass(/primary/);
+  await expect(page.locator('.status-strip').getByRole('button', { name: 'Resume' })).toBeFocused();
   expect(await page.locator('.btn.primary:visible').count()).toBe(1);
 });
 

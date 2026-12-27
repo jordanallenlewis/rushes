@@ -163,7 +163,7 @@
 {:else if groups && data}
   {#if !setup}
     {#if data.routing && data.own === false}
-      {#key data}<JobChoice routing={data.routing} reload={load} />{/key}
+      <JobChoice routing={data.routing} reload={load} />
     {/if}
     <section class="current set-row" aria-labelledby="current-title">
       <div class="set-what">

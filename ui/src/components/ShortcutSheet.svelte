@@ -10,7 +10,14 @@
     return [...m.entries()].reverse();
   });
   let sheet = $state<HTMLDivElement>();
-  $effect(() => sheet?.focus());
+  const opener = document.activeElement;
+  $effect(() => {
+    sheet?.focus();
+    return () => {
+      const target = opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>('.dec.current button') ?? document.querySelector<HTMLElement>('.view');
+      target?.focus({ preventScroll: true });
+    };
+  });
 </script>
 
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>

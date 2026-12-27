@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -37,9 +37,12 @@
     onunfold?: () => void;
   } = $props();
 
-  let text = $state('');
-  let editing = $state(false);
-  let noteAt = $state(0);
+  const kept = untrack(() => s.note);
+  let text = $state(kept?.text ?? '');
+  let editing = $state(!!kept);
+  let noteAt = $state(kept?.at ?? 0);
+  let opener = $state<HTMLButtonElement>();
+  if (kept) untrack(() => onunfold?.());
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
@@ -57,6 +60,8 @@
   function closeNote() {
     editing = marking = false;
     text = '';
+    s.noteDraft('', noteAt);
+    void tick().then(() => opener?.focus({ preventScroll: true }));
   }
   function sendNote() {
     if (s.draft) return app.toast('info', 'Finish the message in the agent panel first. Your note is still here.');
@@ -103,15 +108,15 @@
 <section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
   <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
     {#if !editing}
-      <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
+      <button type="button" class="btn sm" bind:this={opener} data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
     {:else}
-      <span class="label-note"><Icon name="note" size={14} /></span>
+      <span class="label-note num"><Icon name="note" size={14} />{fmtTime(noteAt, true)}</span>
       <input
         bind:this={field}
-        bind:value={text} maxlength="2000"
+        bind:value={() => text, value => { text = value; s.noteDraft(value, noteAt); }} maxlength="2000"
         placeholder={`Note at ${fmtTime(noteAt, true)}…`}
         aria-label="Note at the playhead"
-        onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); if (!text) closeNote(); else field?.blur(); } }}
+        onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeNote(); } }}
       />
       <span class="kbd" aria-hidden="true">N</span>
       {#if takeMark}
@@ -120,9 +125,8 @@
       <button class="btn sm" disabled={!text.trim()}>Add</button>
       {#if text.trim() && app.caps.thread}
         <button type="button" class="btn sm" onclick={sendNote}><Icon name="bot" size={12} />Send to agent</button>
-      {:else if !text}
-        <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
       {/if}
+      <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
     {/if}
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
@@ -174,7 +178,7 @@
   .shape.bare { border-top: 0; }
   .bar[hidden] { display: none !important; }
   .bar { flex: none; display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; min-height: var(--h-md); padding: 0 var(--s-4); }
-  .label-note { display: grid; place-items: center; color: var(--c-faint); }
+  .label-note { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-faint); }
   .bar input { flex: 1 1 10em; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
   .bar input::placeholder { color: var(--c-faint); }
   .bar input:focus-visible { outline: none; }

@@ -2,12 +2,14 @@
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
   import { ApiError } from '../lib/api';
-  import { onMount } from 'svelte';
+  import ProjectMark from '../components/ProjectMark.svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { commands } from '../lib/commands.svelte';
   import { readPref, writePref } from '../lib/prefs';
-  import type { Status, Take, TrashEntry } from '../lib/types';
+  import { tasks } from '../lib/tasks.svelte';
+  import type { Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
@@ -33,11 +35,12 @@
   let { behind = false }: { behind?: boolean } = $props();
 
   let takes = $state<Take[] | null>(null); let failed = $state<false | 'away' | 'error'>(false); let starting = $state<string | null>(null); let trying = $state(false);
-  let live = $state<Record<string, Status>>({}); let times = $state<Record<string, Record<string, number | null>>>({});
+  onMount(() => tasks.watch());
+  $effect(() => { const running = shell.running; untrack(() => tasks.sync(running)); });
+  let times = $state<Record<string, Record<string, number | null>>>({});
   async function load() {
     try {
       takes = await app.client.takes(); failed = false;
-      for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes) app.error(e, 'Could not list the projects'); }
   }
   const recall = readPref;
@@ -69,7 +72,21 @@
   function toggle(take: string) { selected = selected.includes(take) ? selected.filter((x) => x !== take) : [...selected, take]; }
   function stopSelecting() { selecting = false; selected = []; }
   function selectAll() { selecting = true; selected = shown.filter((r) => r.t.runs.length).map((r) => r.t.take); }
-  async function confirmDelete(targets: DeleteTarget[], hide: boolean) { deleting = null; await deleteProjects(targets, refresh, hide); stopSelecting(); }
+  async function afterDelete(index: number) {
+    void loadTrash();
+    void shell.refresh();
+    await load();
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const buttons = document.querySelectorAll<HTMLButtonElement>('article[data-take] .actions > button:first-child');
+    (buttons[Math.min(index, buttons.length - 1)] ?? document.querySelector<HTMLElement>('.view'))?.focus();
+  }
+  async function confirmDelete(targets: DeleteTarget[], hide: boolean) {
+    const index = shown.findIndex(r => targets.some(t => t.take === r.t.take));
+    deleting = null;
+    await deleteProjects(targets, () => void afterDelete(index), hide);
+    stopSelecting();
+  }
   // Hidden filter (#268): a take removed from the list stays on disk and comes back from here.
   let showHidden = $state(false);
   const hiddenCount = $derived((takes ?? []).filter((t) => t.hidden).length);
@@ -89,10 +106,10 @@
   let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
   const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
     const run = leadRun(t.runs, times[t.take]);
-    return { t, run, state: arriving(t.take) ?? projectState(t.videos.length || (t.sources?.length ?? 0), run, live[t.take]), profile: t.making ?? run?.profile ?? 'talking-head', named: projectName(t.take, run, t), when: (run && runTime(run)) || t.updated || 0 };
+    return { t, run, state: arriving(t.take) ?? projectState(t.videos.length || (t.sources?.length ?? 0), run, run?.running ? tasks.rows.active.find(x => x.id === run.running) : undefined), profile: t.making ?? run?.profile ?? 'talking-head', named: projectName(t.take, run, t), when: (run && runTime(run)) || t.updated || 0 };
   }));
   const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
-  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
+  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(b.state.kind === 'review') - Number(a.state.kind === 'review') || Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
   const layout = $derived<HomeLayout>(homeLayout(chosenLayout, rows.length));
   function setLayout(next: HomeLayout) { chosenLayout = next; keep('rushes.home.layout', next); }
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
@@ -113,6 +130,7 @@
     return { kind: 'running', label: uploads.of(take).some((u) => u.state === 'paused') ? 'Paused' : `${Math.round(p * 100)}% here`, progress: p, action: { id: 'add', label: 'Open' } };
   }
   async function discard(t: Take, name: string) {
+    const index = shown.findIndex(r => r.t.take === t.take);
     try {
       const { name: called, named: by, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
       const files = await uploads.discard(t.take);
@@ -122,7 +140,7 @@
       };
       app.toast('ok', `Deleted ${name}`, undefined, { label: 'Undo', run: () => void back() });
     } catch (e) { app.error(e, `Could not delete ${name}`); }
-    refresh(); void shell.refresh();
+    await afterDelete(index);
   }
   const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
   /** The whole card opens the project; its own buttons and the marks of select mode keep what they do. */
@@ -185,7 +203,7 @@
   {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
 {/snippet}
 {#snippet status(state: ProjectState)}
-  <span class="state {stateTone(state.kind)}"><i class="dot" aria-hidden="true"></i><span data-testid="project-status">{state.label}</span></span>
+  <span class="state {stateTone(state.kind)}"><ProjectMark kind={state.kind} /><span data-testid="project-status">{state.label}</span></span>
 {/snippet}
 {#snippet title(r: Row, i: number)}
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
@@ -207,7 +225,7 @@
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
 <!-- the row is there while the list loads: the cards do not move down when it has come -->
-{#if takes?.length || (takes === null && !failed)}
+{#if takes?.length || (takes === null && (!failed || app.offline))}
   <div class="display">
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
@@ -226,7 +244,7 @@
   </div>
 {/if}
 <main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
-  {#if takes === null && !failed}
+  {#if takes === null && (!failed || app.offline)}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
     <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
@@ -343,12 +361,9 @@
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }
   /* the state: a dot and a word, not a pill */
   .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
-  .state .dot { width: 6px; height: 6px; }
-  .state.run { color: var(--c-text); }
-  .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
-  .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
-  .state.ask .dot { background: var(--c-text); }
+  .state.run, .state.ask { color: var(--c-text); }
+  .state.ask { font-weight: 600; }
+  .state.run { white-space: normal; flex-shrink: 1; }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
   .sources { margin-top: var(--s-4); }

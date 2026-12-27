@@ -1,14 +1,14 @@
 // Background tasks: every run that is going, in any project, with its phase, how far it is and how long it has left,
-// and the runs that ended in the last day. While the popover is open each run that is going is followed on its own
-// event stream, so the rows move as the runs do; closed, nothing is followed.
+// and the runs that ended in the last day. While the list or the popover is open each run has one event stream.
 import { app } from './app.svelte';
 import { projectName } from './projects';
-import { emptyRun, headline, leadStage, overallProgress, reduce, runEta, type RunView } from './runModel';
+import { emptyRun, headline, leadStage, reduce, RunClock, timeLeft, type RunView } from './runModel';
 import { PHASES, currentPhase, phaseOf, phases } from './runState';
 import type { RunRow } from './runs';
 import { shell } from './shell.svelte';
 import type { Run, RushesEvent, Take } from './types';
 
+export const runClock = new RunClock();
 /** A finished run stays in the list this long. */
 export const KEEP_FINISHED_S = 24 * 3600;
 const MAX_FINISHED = 6;
@@ -45,19 +45,19 @@ const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', can
 
 /** The popover's rows: the runs that are going (oldest first, so a row keeps its place), then the day's finished ones. */
 export function taskRows(
-  runs: Run[], takes: Take[], views: Record<string, RunView>, secs: Record<string, Record<string, number>>, now: number,
+  runs: Run[], takes: Take[], views: Record<string, RunView>, secs: Record<string, Record<string, number>>, now: number, clock = new RunClock(),
 ): { active: TaskRow[]; finished: TaskRow[] } {
   const name = (r: Run) => projectName(r.take, takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined, takes.find((t) => t.take === r.take)).name;
   const active = runs.filter(going).map((r): TaskRow => {
     const seen = views[taskKey(r)];
     // Only this run's own stream counts: the one before it in the same folder is over.
     const view = seen && !seen.ended && (!r.events_run || !seen.run || seen.run === r.events_run) ? seen : undefined;
-    const lastSecs = secs[taskKey(r)] ?? {};
+    const lastSecs = secs[taskKey(r)];
     return {
-      id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: phaseText(r, view, lastSecs),
-      progress: view?.order.length ? overallProgress(view, lastSecs) : null,
+      id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: phaseText(r, view, lastSecs ?? {}),
+      // The stream can beat the status request. Don't lock in a guess before the weights arrive.
+      ...clock.measure(r, lastSecs ? view : undefined, lastSecs ?? {}, now),
       elapsed: typeof r.started === 'number' ? Math.max(0, now - r.started) : null,
-      left: view && r.state === 'running' ? runEta({ ...view, lastT: now }, lastSecs) : null,
       ended: null,
     };
   }).sort((a, b) => (b.elapsed ?? 0) - (a.elapsed ?? 0) || a.id.localeCompare(b.id));
@@ -75,12 +75,12 @@ export function taskRows(
   return { active, finished };
 }
 
-/** "2:14 · ~3 min left": the time a row shows; the estimate only once there is one. */
-export function taskTime(elapsed: number | null, left: number | null): string {
+/** "2:14 · about 3 min left": the time a row shows; the estimate only once there is one. */
+export function taskTime(elapsed: number | null, left: number | null, running = false): string {
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const parts: string[] = [];
   if (elapsed != null) parts.push(clock(elapsed));
-  if (left != null) parts.push(left < 60 ? 'under 1 min left' : `~${Math.round(left / 60)} min left`);
+  if (left != null || running) parts.push(timeLeft(left).toLowerCase());
   return parts.join(' · ');
 }
 
@@ -94,15 +94,20 @@ class Tasks {
   private pending = new Map<string, RushesEvent[]>();
   private raf = 0;
 
-  /** While the popover is open: a clock for the elapsed times, and the list of runs asked for every second. */
+  private users = 0;
+  private timer?: ReturnType<typeof setInterval>;
+  readonly rows = $derived(taskRows(shell.runs, shell.takes, this.views, this.secs, this.now, runClock));
+
+  /** The list and Tasks share one subscription per active edit. */
   watch(): () => void {
-    void shell.refresh();
-    const timer = setInterval(() => {
+    if (!this.users++) {
       this.now = Date.now() / 1000;
       void shell.refresh();
-    }, 1000);
+      this.timer = setInterval(() => { this.now = Date.now() / 1000; }, 1000);
+    }
     return () => {
-      clearInterval(timer);
+      if (--this.users) return;
+      clearInterval(this.timer);
       this.sync([]);
     };
   }
@@ -128,6 +133,7 @@ class Tasks {
       return; // the row still shows its name, its time and the step of the last event
     }
     this.socks.set(key, sock);
+    sock.onclose = () => { if (this.socks.get(key) === sock) this.socks.delete(key); };
     sock.onmessage = (m) => {
       let ev: unknown;
       try { ev = JSON.parse(String(m.data)); } catch { return; }
@@ -144,7 +150,7 @@ class Tasks {
         const secs: Record<string, number> = {};
         for (const [stage, v] of Object.entries(status.stages ?? {})) if (typeof v.secs === 'number') secs[stage] = v.secs;
         this.secs = { ...this.secs, [key]: secs };
-      }, () => undefined);
+      }, () => { this.secs = { ...this.secs, [key]: {} }; });
     }
   }
 

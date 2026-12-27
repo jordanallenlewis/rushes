@@ -15,6 +15,8 @@
     list,
     current,
     fb,
+    applied = {},
+    next = [],
     filter = $bindable('all'),
     agent = new Map(),
     worth = new Set(),
@@ -26,6 +28,8 @@
     /** Index in `list` of the decision under the playhead; -1 for none. */
     current: number;
     fb: FeedbackState;
+    applied?: Record<string, string>;
+    next?: string[];
     filter?: FilterId;
     /** The agent's own account of a decision, by decision id (how sure it was). */
     agent?: Map<string, Decided>;
@@ -94,6 +98,8 @@
               {#if isUnsure(a)}<span class="unsure" title="The agent was unsure of this one ({Math.round((a?.confidence ?? 0) * 100)}%)"><Icon name="warn" size={12} /><span class="sr-only">unsure</span></span>{/if}
               {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
+              {#if next.includes(d.id)}<span class="tag">In the next video</span>
+              {:else if d.id in applied && (!v || (v.action === 'reject' && v.rev === applied[d.id]))}<span class="tag">In the video</span>{/if}
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
             <span class="text">{#if d.kind === 'cut' && d.reason?.endsWith('?')}{d.reason} {/if}{d.text}</span>
@@ -133,7 +139,7 @@
   .body:focus-visible { outline-offset: -2px; }
   .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
   .still + .body { padding-left: var(--s-4); }
-  .top { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+  .top { max-width: 100%; display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
   .kind { overflow: hidden; text-overflow: ellipsis; }
   .tc { color: var(--c-muted); }
   .unsure { display: inline-grid; color: var(--c-warning); }

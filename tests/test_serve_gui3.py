@@ -64,6 +64,11 @@ def test_feedback_show_save_apply(reviewed):
     ed = read_artifact(root / "take1" / "edits.json", "edits")
     assert ed["profile"] == {"captions.position": 0.8, "cut.max_pause": tight}
     assert ed["captions"] == [{"t": cap["src"], "text": "Hello there"}]
+    url = "/api/takes/take1/feedback"
+    assert c.get(url, headers=AUTH).json()["data"]["applied"] == [cap["id"]]
+    doc["decisions"][0]["text"] = "A later change"
+    assert c.post(url, json=doc, headers=AUTH).status_code == 200
+    assert "applied" not in c.get(url, headers=AUTH).json()["data"]
 
 
 def test_feedback_apply_409_while_a_run_holds_the_folder(reviewed):

@@ -164,7 +164,8 @@ it('shows job disclosures and saves the separate frame choice and pin', async ()
   expect(job).toHaveValue('off');
   await fireEvent.click(screen.getByRole('switch', { name: 'Allow frames' }));
   await fireEvent.change(job,{target:{value:'local'}});
-  await fireEvent.click(screen.getByText('Save job choices'));
+  expect(screen.queryByText('Save job choices')).toBeNull();
+  await screen.findByText('Saved');
   expect(choose).toHaveBeenCalledWith('jobs',undefined,{mode:'local',frames:true,services:[],pins:{review:'local'}});
   cleanup();
   vi.restoreAllMocks();
