@@ -1508,7 +1508,9 @@ def _under_review(ctx: Ctx, records: dict[str, dict]) -> bool:
     now_at = {n: records[n].get("status") for n in STAGE_NAMES if n in records}
     if "held" in now_at.values():
         return True
-    if "render" in now_at and all(s in ("done", "skipped") for s in now_at.values()):
+    # a run that ended with the render left no record of the steps after it: they are still to come
+    after = STAGE_NAMES[STAGE_NAMES.index("render") :]
+    if all(n in now_at for n in after) and all(s in ("done", "skipped") for s in now_at.values()):
         return False
     if (ctx.outdir / importlib.import_module("rushes.storyboard.approve").FILE).is_file():
         return True

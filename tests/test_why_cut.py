@@ -413,16 +413,20 @@ def test_words_that_are_cut_are_not_said_to_be_kept_as_well(tmp_path):
     assert said == [FALSE_START]
 
 
-def test_only_an_edit_that_keeps_a_sentence_is_cut_again_for_the_new_rule(tmp_path):
+def test_only_an_edit_that_can_lose_a_kept_sentence_is_cut_again_for_the_new_rule(tmp_path):
     """A trim leaves a sentence in that a person kept. An edit under review made before that has to be cut again."""
     from rushes.stages.cut import _cut_key_values
 
     words = _w("We went out. Um. The boat is red.", 1.0)
     spec = [(w["w"], w["t0"], w["t1"]) for w in words]
-    keys = [
-        _cut_key_values(_sidecar(tmp_path / str(n), spec, edits=e), {}) for n, e in enumerate((None, {"cut": [0]}, {"keep": [1]}))
-    ]
-    assert keys[0] == keys[1] == {k: v for k, v in keys[2].items() if k != "keeps_sentences"} and keys[2]["keeps_sentences"]
+
+    def marked(name, edits, fillers):
+        ctx = _sidecar(tmp_path / name, spec, edits=edits)
+        return "keeps_sentences" in _cut_key_values(ctx, {"cut.fillers": fillers})
+
+    assert marked("kept", {"keep": [1]}, "remove")
+    assert not marked("no-trims", {"keep": [1]}, "keep")
+    assert not marked("cut", {"cut": [0]}, "remove") and not marked("nothing", None, "remove")
 
 
 def test_every_place_says_the_same_sentence(tmp_path):

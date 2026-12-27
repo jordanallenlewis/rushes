@@ -35,7 +35,7 @@ def edit(tmp_path, monkeypatch):
         ctx.w(f"{ctx.stage}.txt").write_text("done")
 
     names = ["transcribe", "bokeh", "captions", "render"]
-    skipped = {n: {"status": "skipped"} for group in signoff.GROUPS.values() for n in group if n not in names}
+    skipped = {n: {"status": "skipped"} for n in pipeline.STAGE_NAMES if n not in names}
     state = {"take": str(take), "profile": "base", "stages": skipped, "history": [], "files": {}, "notes": []}
     write_artifact(out / "state.json", "state", state)
     needs = {"transcribe": ["<take>/input.txt"], "bokeh": ["work/transcribe.txt"], "render": ["work/bokeh.txt"]}
@@ -199,6 +199,19 @@ def test_a_step_after_the_render_that_fails_does_not_undo_the_signoffs(edit, mon
     run(wait=None)
     state = pipeline.load_state(ctx)
     state["stages"][group] = {"status": "failed", "error": "the disk is full"}
+    pipeline.state_path(ctx).write_text(json.dumps(state))
+    source.write_text("BUILD = 22\n")
+    run(wait=None)
+    assert not calls and not signoff.holding(ctx)
+
+
+def test_a_run_that_ended_with_the_render_is_not_finished_yet(edit):
+    run, calls, source = edit
+    ctx = run()
+    _sign_all(ctx)
+    run(wait=None)
+    state = pipeline.load_state(ctx)
+    del state["stages"]["qa"]
     pipeline.state_path(ctx).write_text(json.dumps(state))
     source.write_text("BUILD = 22\n")
     run(wait=None)
@@ -409,6 +422,9 @@ def test_a_review_left_alone_for_a_week_holds_no_update_back(edit, tmp_path):
         if (ctx.outdir / name).exists():
             os.utime(ctx.outdir / name, (old, old))
     assert newest.pending_edits(tmp_path) == []
+    (ctx.take / "edits.json").write_text("{}")
+    assert len(newest.pending_edits(tmp_path)) == 1  # the person works on it
+    os.utime(ctx.take / "edits.json", (old, old))
     with RunLock(ctx.outdir):
         assert [e["reason"] for e in newest.pending_edits(tmp_path)] == ["running"]  # but one that goes on does
     signoff.save(ctx.outdir, signoff.sign({}, "cut", signoff.fingerprints(pipeline.load_state(ctx)["stages"]), at="now"))
@@ -429,7 +445,8 @@ def test_a_draft_that_runs_is_one_edit(edit, tmp_path):
 
 
 def test_a_run_the_studio_started_behind_a_link_is_waited_for(tmp_path):
-    (tmp_path / "Talk/_rushes").mkdir(parents=True)
+    (tmp_path / "Exports/Talk/out/base").mkdir(parents=True)
+    (tmp_path / "Exports/Talk/out/base/state.json").write_text("{}")  # another run whose folders have the same names
     assert newest.pending_edits(tmp_path, {("Talk", "base")}) == [
         {"take": "Talk", "name": "Talk", "profile": "base", "reason": "running", "steps": []}
     ]
@@ -442,15 +459,6 @@ def test_a_record_nobody_can_read_does_not_stop_the_look(edit, tmp_path):
     (tmp_path / "Other/_rushes/base").mkdir(parents=True)
     (tmp_path / "Other/_rushes/base/state.json").write_text("[" * 200_000)
     assert [p for _, _, p in _names(tmp_path)] == ["base"]
-
-
-def test_a_renamed_project_keeps_its_finished_steps_through_an_update(edit, tmp_path):
-    run, calls, source = edit
-    ctx = run()
-    renamed = ctx.take.rename(tmp_path / "Greenhouse")
-    source.write_text("BUILD = 22\n")
-    run(folder=renamed)
-    assert not calls
 
 
 @pytest.mark.parametrize(

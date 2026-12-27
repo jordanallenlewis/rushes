@@ -228,11 +228,14 @@ def _begun(root: Path, run: Path) -> tuple[PurePosixPath, PurePosixPath] | None:
 
 
 def _touched(run: Path) -> float:
-    """When the edit last went on: a step, a sign-off, an approval or a new storyboard."""
+    """When the edit last went on: a step, a sign-off, an approval, a new storyboard, or what the person changed or said."""
+    files = [run / name for name in ("state.json", "signoff.json", "storyboard.json", "work/storyboard/proposal.json")]
+    if run.parent.name == "_rushes":
+        files += [run.parent.parent / name for name in ("edits.json", "feedback.json", "thread.json")]
     last = 0.0
-    for name in ("state.json", "signoff.json", "storyboard.json", "work/storyboard/proposal.json"):
+    for file in files:
         with contextlib.suppress(OSError):
-            last = max(last, (run / name).lstat().st_mtime)
+            last = max(last, file.lstat().st_mtime)
     return last
 
 
@@ -284,7 +287,8 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
     for run in _update_runs(root):
         standard = run.parent.name == "_rushes" and not name_problem(run.name)
         take, profile = run.parent.parent.name, run.name
-        seen.add((take, profile))
+        if standard:
+            seen.add((take, profile))
         active = (standard and (take, profile) in live) or (not (run / ".lock").is_symlink() and _lock_held(run))
         try:
             with open(open_beneath(root, (run / "state.json").relative_to(root).as_posix()), encoding="utf-8") as f:

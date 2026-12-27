@@ -355,8 +355,6 @@ def detect(
             candidate = _cand(words, "false_start", w0, w1)
             if w0 != original:
                 candidate["restart_t0"] = float(words[original]["t0"])
-            # the same words were listed as items of a list above, which they are not then
-            found = [t for t in found if t.get("why") != "parallel_list" or t["w1"] < w0 or t["w0"] > w1]
             found.append(candidate)
             covered.update(range(w0, w1 + 1))
     if fillers:
@@ -370,7 +368,10 @@ def detect(
                 k = e + 1
             else:
                 k += 1
-    found.sort(key=lambda t: t["w0"])
+    # words that go for a reason of their own are not the items of a list as well
+    goes = [t for t in found if t.get("why") != "parallel_list" and t["reason"] != "filler"]
+    listed = lambda t: t.get("why") == "parallel_list" and any(g["w0"] <= t["w0"] and t["w1"] <= g["w1"] for g in goes)  # noqa: E731
+    found = sorted((t for t in found if not listed(t)), key=lambda t: t["w0"])
     return found
 
 

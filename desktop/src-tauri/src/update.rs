@@ -719,11 +719,12 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
         return;
     }
     *told = version.clone();
+    let recovery = no_engine();
     let text = format!("Rushes {version} is downloaded. Restarting takes a moment.");
     if ask(app, "Update Rushes", &text, "Restart now", "Later") {
         let _one = lock(&updates.working);
         match still_offered(app) {
-            Still::There if no_engine() || may_restart(app) => install_found(app),
+            Still::There if (recovery && no_engine()) || may_restart(app) => install_found(app),
             Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
             Still::Gone => {}
         }
