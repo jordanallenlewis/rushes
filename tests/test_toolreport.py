@@ -709,6 +709,39 @@ def test_resuming_after_switching_off_the_last_use_of_a_cut_out(ctx_factory, con
 
 
 @pytest.mark.parametrize(
+    "camera",
+    [
+        None,
+        {"pieces": {"0000": {"skipped": "no face in the face track"}}},
+        {"groups": [{"corner": "hidden"}, {"corner": "hidden"}]},
+    ],
+)
+def test_resuming_with_no_camera_card_to_draw(ctx_factory, camera):
+    from rushes.artifacts import write_artifact
+    from rushes.stages import qa
+    from rushes.stages.camoverlay import camoverlay
+
+    ctx = ctx_factory(**{"matte.enabled": True, "camoverlay.enabled": True, "camoverlay.style": "cutout"})
+    ctx._shared["tool_ready"] = ALL
+    piece = {"frames": 90, "consumers": ["spokentype"]}
+    _put(ctx.outdir, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
+    if camera is None:
+        ingest = {"main": "take.mp4", "cam": None, "duration": 3, "width": 640, "height": 360, "fps": 30}
+        write_artifact(ctx.w("ingest.json"), "ingest", ingest)
+        camoverlay(ctx)
+    else:
+        _put(ctx.outdir, "work/camoverlay.json", {"overlays": [], **camera})
+    ctx.profile.values["graphics.type"] = {"where": "off"}
+    _put(ctx.outdir, "work/type.json", {"where": "off", "scenes": []})
+    _put(ctx.outdir, "out/master.json", {"overlay_ids": []})
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    row = next(row for row in r.info["tools"] if row["job"] == "speaker cut-out")
+    assert r.gates["first_choice"] and not r.notices
+    assert row["status"] == "idle" and row["used"] is None and row["why"] and not row["fix"]
+
+
+@pytest.mark.parametrize(
     "active, settings",
     [("bokeh", {"bokeh__enabled": True}), ("camoverlay", {"camoverlay__enabled": True, "camoverlay__style": "cutout"})],
 )
@@ -721,15 +754,17 @@ def test_a_missing_cut_out_names_the_effect_still_on(tmp_path, active, settings)
     assert active in row["fix"] and "spokentype" not in row["fix"]
 
 
-@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize("consumers", [["spokentype"], ["spokentype", "camoverlay"], ["bokeh"], ["camoverlay"]])
 @pytest.mark.parametrize(
     "scenes, shown, used",
     [
+        ([{"id": "words", "cut_out": True, "cut_out_frames": 90}], ["words"], True),
         ([{"id": "words", "cut_out": False, "cut_out_frames": 72}], ["words"], True),
         ([{"id": "words", "cut_out_frames": 1}], ["words"], True),
         ([{"id": "words", "cut_out": True}], ["words"], True),
         ([{"id": "words", "cut_out": False}], ["words"], False),
         ([], [], False),
+        ([None], ["words"], False),
         ([{"id": "words", "cut_out_frames": 0}], ["words"], False),
         ([{"id": "words", "cut_out_frames": 72}], [], False),
         ([{"id": "a", "cut_out_frames": 72}, {"id": "b", "cut_out_frames": 0}], ["b"], False),
@@ -737,12 +772,11 @@ def test_a_missing_cut_out_names_the_effect_still_on(tmp_path, active, settings)
         ([{"id": "words", "cut_out_frames": "0"}], ["words"], False),
     ],
 )
-def test_speaker_cut_out_needs_a_frame_in_a_shown_scene(ctx_factory, camera, scenes, shown, used):
+def test_speaker_cut_out_needs_a_frame_in_a_shown_scene(ctx_factory, consumers, scenes, shown, used):
     from rushes.stages import qa
 
     ctx = ctx_factory(**{"matte.enabled": True, "bokeh.enabled": False, "graphics.type": {"where": "all"}})
     ctx._shared["tool_ready"] = ALL
-    consumers = ["spokentype", "camoverlay"] if camera else ["spokentype"]
     piece = {"frames": 90, "consumers": consumers}
     _put(ctx.outdir, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
     _put(ctx.outdir, "work/camoverlay.json", {"overlays": []})
@@ -816,6 +850,10 @@ MORE_JOBS = [
             {"work/matte.json": {"engine": "matte/mediapipe", "pieces": {"0": {"frames": 3}}}},
             {"out/master.json": {"overlay_ids": []}},
             {"work/camoverlay.json": {"overlays": []}, "out/master.json": {"overlay_ids": []}},
+            {"work/camoverlay.json": {"overlays": [], "groups": [{"corner": "hidden"}, {"corner": "left"}]}},
+            {"work/camoverlay.json": {"overlays": [], "pieces": {"0": {"skipped": "no face"}, "1": {"style": "cutout"}}}},
+            {"work/camoverlay.json": {"overlays": [], "groups": [None]}},
+            {"work/camoverlay.json": {"overlays": [], "pieces": {"0": None}}},
             {"work/camoverlay.json": {"overlays": [{"id": "cam", "style": "rounded"}]}},
         ],
     ),

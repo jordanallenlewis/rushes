@@ -573,6 +573,16 @@ def _scene_used_cut_out(scene: dict) -> bool:
     return type(frames) is int and frames > 0
 
 
+def _camera_idle(camera: dict) -> bool:
+    if camera.get("overlays") != []:
+        return False
+    if groups := camera.get("groups"):
+        return isinstance(groups, list) and all(isinstance(g, dict) and g.get("corner") == "hidden" for g in groups)
+    if pieces := camera.get("pieces"):
+        return isinstance(pieces, dict) and all(isinstance(p, dict) and p.get("skipped") for p in pieces.values())
+    return str(camera.get("reason") or "").startswith("needs a camera rush")
+
+
 def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "speaker cut-out", "BiRefNet cut-out"
     if not cfg("matte.enabled", False):
@@ -591,22 +601,25 @@ def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     blurred = cfg("bokeh.enabled", False) and any(
         p.get("frames") and not p.get("skipped") for p in (bokeh.get("pieces") or {}).values()
     )
-    consumers = {name for p in made for name in p.get("consumers") or []}
-    words = "spokentype" in consumers and any(
-        scene.get("id") in shown and _scene_used_cut_out(scene) for scene in _load(outdir, "work/type.json").get("scenes") or []
+    scenes = _load(outdir, "work/type.json").get("scenes")
+    words = isinstance(scenes, list) and any(
+        isinstance(scene, dict) and scene.get("id") in shown and _scene_used_cut_out(scene) for scene in scenes
     )
     if not (camera_used or words or (blurred and _blur_delivered(outdir, bokeh))):
-        # A run resumed after matte can keep the previous edit's list of consumers.
         skipped = cfg("stages.skip", []) or []
         effects = {
             "spokentype": (cfg("graphics.type", {}) or {}).get("where", "off") != "off",
             "bokeh": cfg("bokeh.enabled", False),
-            "camoverlay": cfg("camoverlay.enabled", False) and cfg("camoverlay.style", "rounded") == "cutout",
+            "camoverlay": cfg("camoverlay.enabled", False)
+            and cfg("camoverlay.style", "rounded") == "cutout"
+            and not _camera_idle(camera),
         }
         active = [name for name, on in effects.items() if on and name not in skipped]
         if not active:
             return _row(job, best, None, "idle", "No effect in this edit needs the speaker's cut-out.")
         why = "The records do not show that the speaker's cut-out reached the finished video."
+        # After a resume, the old plan can suggest a step to retry but cannot prove which effects used the cut-out.
+        consumers = {name for p in made for name in p.get("consumers") or []}
         step = next((name for name in active if name in consumers), active[0])
         return _row(job, best, None, "fallback", why, f"re-run {step} and render")
     engine = doc.get("engine")
