@@ -14,6 +14,7 @@ and does not upload while the answer is not known.
 Invariants:
 - Not known is never sent as no. Test: tests/test_generated_media.py::test_unsure_is_never_no
 - The person's own choice comes first, also when only the run was told. Test: tests/test_generated_media.py::test_a_choice_by_hand_comes_first
+- An explicit auto also overrides the profile. Test: tests/test_generated_media.py::test_auto_given_to_the_run_still_overrides_the_profile_at_publish
 - An answer that a person wrote into out/meta.json is theirs. Test: tests/test_generated_media.py::test_an_answer_written_into_the_file_is_the_persons
 - Nothing that happens to the take or to ``work/`` after the file was made changes the answer. Test: tests/test_generated_media.py::test_the_answer_is_only_read_later
 """
@@ -69,7 +70,8 @@ def chosen(meta: dict, now: Choice) -> Choice:
     if isinstance(kept, dict):
         if (written := _written(meta.get("status"), kept)) is not None:
             return Choice(written, run=True)
-        then = Choice(kept["asked"], kept.get("by_run") is True) if isinstance(kept.get("asked"), bool) else Choice()
+        asked = kept.get("asked")
+        then = Choice(asked, kept.get("by_run") is True) if isinstance(asked, bool) or asked == AUTO else Choice()
     else:  # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
         then = Choice(True, run=True) if _mark(meta.get("status")) else Choice()
     return then if then.run or now.value == AUTO else now
@@ -200,7 +202,7 @@ def _by_hand(choice: Choice) -> tuple[str, str]:
 
 def _with(meta: dict, choice: Choice, generated: dict, unsure: Sequence[str] = ()) -> dict:
     status = {k: v for k, v in (meta.get("status") or {}).items() if k != FIELD}
-    generated |= {"asked": choice.value} | ({"by_run": True} if choice.run and choice.value != AUTO else {})
+    generated |= {"asked": choice.value} | ({"by_run": True} if choice.run else {})
     generated |= {"unsure": list(unsure)} if unsure else {}
     if generated["answer"] != NOT_KNOWN:
         status[FIELD] = generated["answer"] == YES
@@ -230,7 +232,7 @@ def _say_dropped(before: dict, now: Choice) -> None:
     except RushesError as e:
         log(f"package: {e}: it is made anew")
         return
-    if not now.run and then.value not in (AUTO, now.value) and (then.run or "generated" not in before):
+    if not now.run and then.run and then.value != now.value:
         log(f"package: {KEY} was {str(then.value).lower()} for the run before, not for this one: {str(now.value).lower()}")
 
 

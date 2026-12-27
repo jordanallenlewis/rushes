@@ -115,7 +115,8 @@ paths are relative to the run or cache directory. With a pipeline context, the s
 `work/decisions.json`. A metadata-write failure becomes a result notice rather than being silently ignored.
 
 A generated clip, music or voice file carries a short note inside too (`comment=rushes.generate: clip`, `music` or
-`voice`), except a clip that came with signed content credentials. From these records Rushes answers whether a video has
+`voice`). Rushes keeps the clip's original comment below the note. For an MP4 with signed content credentials or an
+XMP label, Rushes leaves the file untouched and uses the record beside it to identify
 [generated media](stages/package.md#generated-media).
 
 Every provider result, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and

@@ -604,16 +604,17 @@ MEDIA_MARK = {Capability.VIDEO_CLIP: "clip", Capability.MUSIC: "music", Capabili
 
 
 C2PA = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")  # the box in an MP4 that holds signed content credentials
+XMP = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")  # Adobe's XMP metadata box
 
 
-def _signed(path: Path) -> bool:
-    """Whether an MP4 brings content credentials: writing it anew would lose them."""
+def _labelled(path: Path) -> bool:
+    """Whether an MP4 brings content credentials or an XMP label that a remux would lose."""
     with path.open("rb") as f:
         while len(head := f.read(8)) == 8:
             size, start = int.from_bytes(head[:4], "big"), f.tell() - 8
             if size == 1:
                 size = int.from_bytes(f.read(8), "big")
-            if head[4:] == b"uuid" and f.read(16) == C2PA:
+            if head[4:] == b"uuid" and f.read(16) in (C2PA, XMP):
                 return True
             if size < 8:
                 return False
@@ -624,16 +625,28 @@ def _signed(path: Path) -> bool:
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
     """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
     mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). A clip
-    with signed content credentials stays as it is: they say it too, and would be lost."""
+    with signed content credentials or XMP stays as it is."""
+    from ..media import probe  # noqa: PLC0415
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4" and _signed(source):
-        with atomic_write(output) as kept:
-            shutil.copyfile(source, kept)
-        return
+    comment = f"rushes.generate: {MEDIA_MARK[capability]}"
+    if capability is Capability.VIDEO_CLIP:
+        try:
+            tags = {k.lower(): v for k, v in probe(source)["format"].get("tags", {}).items()}
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            tags = {}
+        if source.suffix.lower() == ".mp4" and ("xmp" in tags or _labelled(source)):
+            with atomic_write(output) as kept:
+                shutil.copyfile(source, kept)
+            return
+        if tags.get("comment"):
+            comment += "\n" + tags["comment"]
+        codec = ["-map", "0", "-c", "copy", "-movflags", "+faststart"]
+    else:
+        codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
-        codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
+        codec += ["-metadata", f"comment={comment}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
             capture_output=True,

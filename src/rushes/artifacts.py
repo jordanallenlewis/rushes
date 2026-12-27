@@ -217,7 +217,10 @@ def stale_reason(path: Path) -> str | None:
     if path.suffix != ".json" or path.stem not in artifact_names() or path.stem in USER_FILES:
         return None
     try:
-        read_artifact(path, path.stem)
+        doc = read_artifact(path, path.stem)
+        # Older masters can still be read, but a cached render must account for what went into the video.
+        if path.stem == "master" and (not isinstance(doc, dict) or "schema" not in doc or "generated" not in doc):
+            return "master.json has no verified record of generated media"
     except RushesError as e:
         return e.message
     except (OSError, ValueError) as e:

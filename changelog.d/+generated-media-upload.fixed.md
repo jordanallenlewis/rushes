@@ -1,0 +1,1 @@
+`rushes publish` honours `--set publish.synthetic_media=auto` from the run. Unrelated JSON files no longer mark or block uploads. Generated MP4 clips keep their comments, tracks and XMP labels, and a normal render rebuilds a damaged master record.

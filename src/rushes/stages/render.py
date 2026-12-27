@@ -11,6 +11,7 @@ Invariants:
 - Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
 - Record whether anything in the master was generated. Test: tests/test_generated_media.py::test_a_real_run_notes_it_in_the_finished_files
+- Rebuild a damaged master record with its video. Test: tests/test_generated_media.py::test_a_damaged_master_record_is_rebuilt_on_an_ordinary_render
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 """
 
@@ -778,7 +779,7 @@ def in_source_order(pieces: list[dict]) -> bool:
         *("cache.range_max_gb", *MEZZANINE_KEYS, "transitions.bumper"),
     ],
     inputs=_inputs,
-    outputs=["out/master.mp4"],
+    outputs=["out/master.mp4", "out/master.json"],
     tool="ffmpeg",
     needs=[
         *(f"work/{f}" for f in ("edl.json", "picture.json", "captions.ass", "mix.wav", "ingest.json", "redact.json")),
@@ -802,7 +803,6 @@ def in_source_order(pieces: list[dict]) -> bool:
         ),
     ],
     writes=[
-        "out/master.json",
         "out/master.part.mp4",
         "out/master.part.sound/**",
         "out/qa.json",

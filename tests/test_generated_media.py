@@ -456,6 +456,27 @@ def test_what_one_run_was_told_beats_the_profile_until_it_is_taken_back(tmp_path
     assert "was true for the run before, not for this one" in capsys.readouterr().err
 
 
+def test_auto_given_to_the_run_still_overrides_the_profile_at_publish(tmp_path, sent, monkeypatch, capsys):
+    mine = tmp_path / "mine.toml"
+    mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
+    run = Run(tmp_path)
+    run.ctx.profile = load(str(mine), hardware="cpu", overrides=["publish.synthetic_media=auto"])
+    run.broll(made="clip", file="a.mp4")
+    run.short_shows = set()
+    run.make()
+    profile = ["--profile", str(mine)]
+    assert sent(run, "by hand") == YES
+    assert sent(run, "publish", *profile) == sent(run, "dry run", *profile) == YES
+    assert sent(run, "short", *profile) == NO
+    assert sent(run, "publish", *profile, "--set", "publish.synthetic_media=false") == NO
+    run.ctx.profile = load(str(mine), hardware="cpu")
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == YES
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run.package()
+    assert "was auto for the run before, not for this one: false" in capsys.readouterr().err
+
+
 def test_the_profile_decides_for_a_run_that_was_told_nothing(tmp_path, sent):
     run = Run(tmp_path).make()
     for told in ("true", "false"):
@@ -634,10 +655,10 @@ UNSURE = {
     "the B-roll file is damaged": lambda r: (r.broll(made="none"), _broken("broll.json")(r)),
     "the B-roll file is gone": lambda r: (r.broll(made="none"), r.ctx.w("broll.json").unlink()),
     "the sound notes are damaged": lambda r: _broken("audio.json")(r),
-    "the record of a file is damaged": lambda r: (r.take / "talk.mp4.json").write_text("{"),
+    "the record of a file is damaged": lambda r: (r.take / "talk.mp4.json").write_text('{"schema":"rushes.generated-asset/1",'),
     "a file was edited after it was generated": lambda r: _changed_after(r, "a.mp4"),
     "a record is left whose file has another name now": lambda r: _record(r.take / "a.mp4", "video_clip").unlink(),
-    "the record of a file is empty": lambda r: (r.take / "talk.mp4.json").write_text("[]"),
+    "an older record is damaged": lambda r: (r.take / "talk.mp4.json").write_text('{"capability": "video-clip", "generated":'),
     "the record of a file lost its answer": lambda r: (r.take / "talk.mp4.json").write_text('{"capability": "video_clip"}'),
     "the record of a file lost its words": lambda r: (r.take / "talk.mp4.json").write_text(
         '{"schema": "rushes.generated-asset/1"}'
@@ -676,6 +697,22 @@ def test_damaged_notes_beside_the_finished_files_are_not_known(tmp_path, name, t
     assert run.meta()["generated"]["answer"] == (NO if name == "shorts.json" else NOT_KNOWN)
 
 
+@pytest.mark.parametrize("damage", ["{", "{}", '{"schema":"rushes.master/1","file":"master.mp4","runtime":5}'])
+def test_a_damaged_master_record_is_rebuilt_on_an_ordinary_render(tmp_path, monkeypatch, damage):
+    from rushes.pipeline import run_stage
+
+    run = Run(tmp_path).make()
+    render = load_stages()["render"]
+    monkeypatch.setattr(render, "fn", lambda _: run.render())
+    assert run_stage(run.ctx, render)
+    run.ctx.o("master.json").write_text(damage)
+    M.finish(run.ctx)
+    assert run.meta()["generated"]["answer"] == NOT_KNOWN
+    assert run_stage(run.ctx, render)
+    M.finish(run.ctx)
+    assert run.meta()["generated"]["answer"] == NO
+
+
 def test_a_damaged_file_never_ends_a_run(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("rushes.util.QUIET", False)
     run = Run(tmp_path)
@@ -691,10 +728,28 @@ def test_a_damaged_file_never_ends_a_run(tmp_path, capsys, monkeypatch):
     assert "WARNING: out/meta.json does not say" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "sidecar",
+    [
+        b"[]",
+        b'{"t": 1}\n{"t": 2}\n',
+        '{"lens":"35mm"}'.encode("utf-16"),
+        b'{"generated":true}',
+        b'{"schema":"another/1","generated":true}',
+        b'{"capability":"transcript","generated":true}',
+    ],
+)
+def test_another_programs_sidecar_does_not_mark_or_block_an_upload(tmp_path, sent, sidecar):
+    run = Run(tmp_path)
+    (run.take / "talk.mp4.json").write_bytes(sidecar)
+    assert sent(run.make(), "publish") == NO
+
+
 def test_files_that_are_not_records_say_nothing(tmp_path, sent):
     """The sidecars of other programs, the person's own notes and an unused made clip are no reason to ask."""
     run = Run(tmp_path)
     (run.take / "talk.mp4.json").write_text('{"lens": "35mm"}')
+    (run.take / "voiceover.json").write_text('{"language":"English"}')
     (run.take / "notes.json").write_text("not json")
     (run.take / "talk.json").write_text('{"t": 1}\n{"t": 2}\n')  # lines, from another program
     (run.take / "list.mp4.json").write_text("[1, 2]")
@@ -939,6 +994,7 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
             for f in (source, out)
         ]
         assert hashes[0] == hashes[1] and len(probe(out)["streams"]) == 2
+        assert "a prompt" in probe(out)["format"]["tags"]["comment"].splitlines()
     for ext in (".mp4", ".mov", ".mkv") if video else (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aiff"):
         alone = tmp_path / ext[1:]
         alone.mkdir()
@@ -946,6 +1002,23 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
         said = F.look(alone / f"cut{ext}", shown=video, heard=not video)
         want = {"video-clip": ({f"cut{ext}": "clip"}, []), "voice": ({f"cut{ext}": "voice"}, []), "music": ({}, [F.MUSIC])}
         assert (said.found, said.unsure) == want[capability]
+
+
+@ffmpeg_only
+def test_a_generated_mp4_keeps_every_track_and_the_index_at_the_front(tmp_path):
+    from rushes import generate as G
+    from rushes.media import probe
+    from tests.test_generate_wangp import _ff
+
+    source, out, subs = tmp_path / "in.mp4", tmp_path / "out.mp4", tmp_path / "words.srt"
+    subs.write_text("1\n00:00:00,000 --> 00:00:00,500\nHello\n")
+    _ff("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000", "-i", subs,
+        "-map", "0", "-map", "1", "-map", "1", "-map", "2", "-c:s", "mov_text", "-movflags", "+faststart", source)  # fmt: skip
+    G._normalise_media(source, out, G.Capability.VIDEO_CLIP)
+    assert [s["codec_type"] for s in probe(out)["streams"]] == ["video", "audio", "audio", "subtitle"]
+    data = out.read_bytes()
+    assert data.index(b"moov") < data.index(b"mdat")
+    assert F.look(out).found == {"out.mp4": "clip"}
 
 
 @ffmpeg_only
@@ -979,22 +1052,24 @@ def test_a_file_with_an_unlisted_ending_is_known_by_what_is_inside(tmp_path):
 
 
 @ffmpeg_only
-def test_signed_content_credentials_of_a_generated_clip_are_kept(tmp_path):
+@pytest.mark.parametrize("label", ["signed", "xmp"])
+def test_a_generated_clip_with_content_credentials_or_xmp_is_kept(tmp_path, label):
     from rushes import generate as G
     from tests.test_generate_wangp import _ff
 
     source = tmp_path / "in.mp4"
     box = lambda kind, data: (8 + len(data)).to_bytes(4, "big") + kind + data  # noqa: E731
     _ff("-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", source)
-    source.write_bytes(source.read_bytes() + box(b"uuid", G.C2PA + b"signed"))
-    assert G._signed(source)
+    xmp = bytes.fromhex("be7acfcb97a942e89c71999491e3afac") + b"<x:xmpmeta>generated</x:xmpmeta>"
+    source.write_bytes(source.read_bytes() + box(b"uuid", G.C2PA + b"signed" if label == "signed" else xmp))
+    assert G._labelled(source)
     large = tmp_path / "large.mp4"  # a box over 4 GB gives its size in 8 more bytes
     large.write_bytes((1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + b"x" * 8 + box(b"uuid", G.C2PA))
-    assert G._signed(large)
+    assert G._labelled(large)
     G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
     assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
     source.write_bytes(box(b"ftyp", b"isom") + box(b"uuid", b"another kind of box") + b"\0" * 9)
-    assert not G._signed(source)
+    assert not G._labelled(source)
 
 
 def test_a_picture_is_known_by_its_mark_under_any_name_and_size(tmp_path, monkeypatch):
@@ -1015,12 +1090,28 @@ def test_long_transcripts_are_read_once(tmp_path, monkeypatch):
     for n in range(4):
         (tmp_path / f"c{n}.mp4").write_bytes(b"%d" % n)
         (tmp_path / f"c{n}.json").write_text('{"words": []}')
+    note = tmp_path / "c0.mp4.json"
+    note.write_text('{"generated": true, "capability": "video-clip"}')
     read = []
     real = F.jload
     monkeypatch.setattr(F, "jload", lambda path: read.append(path) or real(path))
     for n in range(4):
         F.beside(tmp_path / f"c{n}.mp4")
-    assert len(read) == 4
+    assert len(read) == 5  # one read of each transcript and the sidecar for the whole folder
+    note.write_text('{"generated": false, "capability": "video-clip"}')
+    assert F.beside(tmp_path / "c0.mp4").generated is False  # changed in place, same directory
+
+
+def test_old_records_only_need_one_hash_of_the_recording(tmp_path, monkeypatch):
+    talk = tmp_path / "talk.mp4"
+    talk.write_bytes(b"filmed")
+    for i in range(4):
+        _record(tmp_path / f"c{i}.mp4", "video-clip", sha256="0" * 64, duration_s=1).unlink()
+    hashed = []
+    real = F.sha256_of
+    monkeypatch.setattr(F, "sha256_of", lambda path: hashed.append(path) or real(path))
+    assert F.look(talk, filmed=True).generated is False
+    assert hashed == [talk]
 
 
 @ffmpeg_only
@@ -1163,7 +1254,10 @@ def test_a_link_to_a_finished_video_and_a_montage_under_a_new_name(tmp_path):
     (folder / "opener.json").write_text('{"clip": "opener.mov", "steps": [], "gates": {}}')
     (folder / "opener.mov").write_bytes(b"own wall")
     assert F.look(folder / "intro.mp4").generated is False  # nothing was renamed
-    (folder / "opener.json").rename(folder / "intro.json").write_text("")
+    notes = (folder / "opener.json").rename(folder / "intro.json")
+    notes.write_text("")
+    assert F.look(folder / "intro.mp4").generated is False
+    notes.write_text('{"clip": "intro.mp4",')
     assert F.look(folder / "intro.mp4").generated is None
 
 
