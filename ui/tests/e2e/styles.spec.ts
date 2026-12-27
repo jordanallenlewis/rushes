@@ -1028,11 +1028,20 @@ test('on a phone the row of kinds shows that it goes on, and takes the chosen on
   await expect(row).toHaveClass(/more-right/); await expect(row).not.toHaveClass(/more-left/);
   expect(await row.evaluate((e) => getComputedStyle(e).maskImage)).toContain('gradient');
   const on = page.locator('.further'); await expect(on).toBeVisible();
-  await on.click(); await expect(row).toHaveClass(/more-left/);
-  await page.getByRole('radio', { name: 'Shorts' }).check({ force: true });
+  await on.tap(); await expect(row).toHaveClass(/more-left/);
+  // The left fade appears as soon as the row moves. Let the arrow reveal Shorts, then tap when it can receive the touch.
+  const shorts = row.getByRole('radio', { name: 'Shorts' });
+  await expect(shorts).toBeInViewport({ ratio: 1 });
+  await shorts.tap(); await expect(shorts).toBeChecked();
   await expect(row).not.toHaveClass(/more-right/); await expect(on).toHaveCount(0);
-  const inside = await row.evaluate((e) => { const r = e.querySelector('label.on')!.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
-  expect(inside).toBe(true);
+  const chosen = row.locator('label.on');
+  await expect(chosen).toHaveText('Shorts');
+  await expect(chosen).toBeInViewport({ ratio: 1 });
+  // Choosing a kind at the left edge moves the row back, even without the arrow.
+  await row.getByRole('radio', { name: 'Screen recording' }).tap();
+  await expect(row).toHaveClass(/more-right/); await expect(on).toBeVisible();
+  await expect(chosen).toHaveText('Screen recording');
+  await expect(chosen).toBeInViewport({ ratio: 1 });
   await c.close();
 });
 
