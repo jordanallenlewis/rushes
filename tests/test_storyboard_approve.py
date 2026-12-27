@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import pipeline
+from rushes import origin, pipeline
 from rushes.cli import main
 from rushes.contract import RushesError
 from rushes.events import check_sequence
@@ -27,7 +27,8 @@ def ctx_of(run, *sets, name=PROF):
 def go(run, capsys, *args, ask="ask"):
     sets = ["--set", f"review.storyboard={ask}"] if ask else []
     capsys.readouterr()
-    rc = main(["run", str(run.take), *SAMPLE_ARGS, *sets, "--out", str(run.out), "--json", *args])
+    with origin.acting(origin.PERSON):  # somebody at a terminal, unless the test says it is an agent session
+        rc = main(["run", str(run.take), *SAMPLE_ARGS, *sets, "--out", str(run.out), "--json", *args])
     return rc, json.loads(capsys.readouterr().out)
 
 
@@ -227,3 +228,37 @@ def test_steps_wait_for_all_light_ones(sample_run, capsys):
     assert all(set(approve.LIGHT) <= set(deps[n]) for n in HEAVY)
     assert not any(set(deps[n]) & set(HEAVY) for n in approve.LIGHT)
     assert Path(sample_run.out / "work/schedule.json").is_file()
+
+
+@pytest.mark.parametrize("value", ["off", "auto"])
+@pytest.mark.parametrize("who", ["an agent session", "a program", "the studio", "a person"])
+def test_only_the_person_takes_back_the_question(tmp_path, monkeypatch, capsys, who, value):
+    """`rushes run --set review.storyboard=...` after a person asked to see the storyboard first (#1119)."""
+    from rushes.lease import STUDIO_ENV
+
+    approve.remember(tmp_path, PROF, "ask")
+    monkeypatch.setattr("rushes.util.QUIET", False)  # a --json command before this one leaves it on
+    monkeypatch.delenv(STUDIO_ENV, raising=False)
+    monkeypatch.setattr("sys.stdin", None)  # no terminal, as in every command a program runs
+    if who == "an agent session":
+        monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    elif who == "the studio":
+        monkeypatch.setenv(STUDIO_ENV, "1")
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "_rushes" / PROF, profile=load(PROF, overrides=[f"review.storyboard={value}"]))
+    with origin.acting(origin.PERSON) if who == "a person" else origin.acting(None):
+        gate = approve.open_run(ctx)
+    if who in ("the studio", "a person"):
+        assert approve.asked_by_person(tmp_path, PROF) == (None if value == "off" else "auto")
+        assert (gate.mode if gate else "off") == value
+        return
+    assert approve.asked_by_person(tmp_path, PROF) == "ask" and gate.mode == "ask" and gate.closed
+    said = capsys.readouterr()
+    if ctx.profile.source["review.storyboard"] == "--set":  # an agent that asks for what the style says anyway said nothing
+        assert "only they can change that" in said.out + said.err
+
+
+def test_what_nobody_asked_is_set_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.stdin", None)
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "_rushes" / PROF, profile=load(PROF, overrides=["review.storyboard=auto"]))
+    assert approve.mode_of(ctx) == "auto" and approve.open_run(ctx).mode == "auto"
+    assert approve.asked_by_person(tmp_path, PROF) == "auto"
