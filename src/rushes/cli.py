@@ -2959,6 +2959,7 @@ def _look_answers(args: argparse.Namespace) -> dict[str, str]:
 def _profile_thumbnails(args: argparse.Namespace) -> int:
     """``profile suggest <picture>... --thumbnails``: what example thumbnails share, and with ``--as`` or ``--into`` a profile
     whose thumbnails are made that way."""
+    import mimetypes  # noqa: PLC0415
     import shlex  # noqa: PLC0415
 
     from .look import thumbnails as T  # noqa: PLC0415
@@ -2976,7 +2977,9 @@ def _profile_thumbnails(args: argparse.Namespace) -> int:
     T.enough(len(files))
     pictures = []
     for f in map(Path, files):
-        found = f if f.suffix.lower() in T.PICTURES or not f.is_file() else T.of_video(f)
+        kind = (mimetypes.guess_type(f.name)[0] or "").partition("/")[0]
+        # what it holds decides, not its ending; what is named as a picture and is none is said to be none
+        found = f if not f.is_file() or T.is_picture(f) or kind == "image" else T.of_video(f)
         if found is None:
             raise RushesError(
                 "usage", f"no thumbnail lies with {f.name}", fix=f"put its picture beside it as {f.stem}.jpg, or give the picture"
@@ -3009,6 +3012,10 @@ def _profile_thumbnails(args: argparse.Namespace) -> int:
         ):
             if saved[name]:
                 lines.append(f"{said}: {', '.join(saved[name])}")
+        if not saved["shows"]:
+            lines.append(
+                "nothing of this shows yet: the thumbnails of this profile are not made in the style poster (thumbnails.style)"
+            )
     else:
         lines += ["", "nothing was written: add --as NAME for a new profile, or --into NAME for one of your own"]
     _out(args, d, "\n".join(lines))

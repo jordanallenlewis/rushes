@@ -21,7 +21,7 @@ import json
 import subprocess
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +33,10 @@ from .. import profiles
 from ..contract import RushesError
 from ..profile_edit import toml_value
 from ..thumbs import manner as M
+from ..thumbs.band import contrast_ratio, parse_hex
 from . import letters as L
 from .propose import FACES, _c, chosen, named
-from .read import SURE, _around, apart, clusters, hexed, mean_colour, rgb_of
+from .read import SURE, _around, _faded, apart, clusters, hexed, mean_colour, rgb_of
 
 SCHEMA = "rushes.look-thumbnails/1"
 MOST = 12  # pictures
@@ -43,15 +44,24 @@ SIDE = 1280  # every picture is read at this width
 SMALLEST = 320  # px, the longer side: under that small words are a few pixels tall
 MAX_BYTES = 32 << 20
 MAX_PIXELS = 50_000_000
+LONGEST = 3.0  # the longer side, times the shorter one: no thumbnail is longer, and a sliver read at SIDE would fill the memory
 PICTURES = (".jpg", ".jpeg", ".png", ".webp")
+FORMATS = ("JPEG", "PNG", "WEBP")
 BIG = 1.5  # letters are looked for up to 1.5 times as large as in a video
 HEADLINE = 0.45  # rows this share of the largest row's height and more belong to the headline
 CAP = 0.04  # and are at least this tall, share of the picture's height
-FLAT = 8.0  # levels a drawn letter's inside differs from its own colour
+FLAT = 10.0  # levels a drawn letter's inside differs from the one colour, or the one slope of colours, of its row
+FEW = 5  # letters: shapes in a picture seldom make a row of so many
+FLAT_FEW = 6.0  # and what a shorter row may differ, times how far the picture was enlarged
+CRISP = 1.8  # px, the edge of a letter in a sharp picture; a soft copy may differ more, as far as its edges are wider
+SOFTEST = 4.0  # times
 NEARLY = 0.45  # of the way between two levels: a picture this close to the set's level counts
 STRIPS = 8  # lines read once more on their own
+MOST_WORDS = 6  # thumbnails.poster.max_words
+MIN_CONTRAST = 4.5  # as in `rushes.thumbs.poster`, which moves the words to another colour below it
 CLOSE = 0.3  # a face this share of the picture's height is a close view
 KEY = "thumbnails.poster."
+STYLE = "thumbnails.style"  # KEY's settings are read only when this is "poster"
 FONT = {"plain": "inter-regular", "bold": "inter", "narrow": "anton", "serif": "instrument-serif", "heavy-serif": "abril-fatface"}
 NOT_READ = [
     "What the words say, and who is in the picture",
@@ -72,25 +82,80 @@ PLACES = {
 
 
 # ------------------------------------------------------------------------------------------------------- one picture
-def open_picture(data: bytes | Path) -> np.ndarray:
-    """The picture as RGB at the width it is read at. Nothing is written."""
+@dataclass(frozen=True)
+class Picture:
+    """An example at the width it is read at."""
+
+    rgb: np.ndarray
+    enlarged: float = 1.0  # how many times its own width that is, 1 for a larger one
+    there: np.ndarray | None = None  # where a transparent picture has something; None: everywhere
+
+
+def is_picture(file: Path) -> bool:
+    """Whether a file holds a picture of a kind that is read, whatever its name ends in."""
+    try:
+        with Image.open(file, formats=FORMATS):
+            return True
+    except Image.DecompressionBombError:
+        return True  # `open_picture` says that it is too large
+    except (OSError, ValueError, SyntaxError):
+        return False
+
+
+def _filled(im: Image.Image) -> tuple[Image.Image, np.ndarray]:
+    """A transparent picture on the ground that it stands out from most, so that black words are not lost on black, and
+    where it has something."""
+    rgba = np.asarray(im.convert("RGBA"), np.uint8)
+    there = rgba[..., 3] >= 128
+    ground = 0
+    if not there.all() and there.any():
+        rim = there & (cv2.dilate((~there).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        light = cv2.cvtColor(rgba[..., :3], cv2.COLOR_RGB2GRAY).astype(np.float32)
+
+        def clear(g: int) -> tuple[float, float]:  # white words with a black edge need a ground that is neither
+            whole, edge = (float(np.percentile(np.abs(light[on] - g), 10)) for on in (there, rim))
+            return min(whole, edge), edge
+
+        ground = max((0, 255, 128), key=clear)
+    under = Image.new("RGBA", im.size, (ground, ground, ground, 255))
+    return Image.alpha_composite(under, Image.fromarray(rgba)).convert("RGB"), there
+
+
+def open_picture(data: bytes | Path) -> Picture:
+    """An example, ready to be read; of an animated one the first picture. Nothing is written."""
     wrong = "this is not a picture Rushes can read"
     if isinstance(data, Path) and (not data.is_file() or data.stat().st_size > MAX_BYTES):
         raise RushesError("usage", f"{wrong}: {data.name}", fix="give a JPEG, PNG or WebP file of up to 32 MB")
+    there = None
     try:
-        with Image.open(io.BytesIO(data) if isinstance(data, bytes) else data, formats=("JPEG", "PNG", "WEBP")) as im:
+        with Image.open(io.BytesIO(data) if isinstance(data, bytes) else data, formats=FORMATS) as im:
             if im.width * im.height > MAX_PIXELS:
                 raise RushesError("usage", "the picture is too large", fix="give a copy of up to 50 megapixels")
+            if max(im.size) < SMALLEST:
+                raise RushesError(
+                    "usage",
+                    "the picture is too small to be read",
+                    fix=f"give one whose longer side has at least {SMALLEST} pixels",
+                )
+            if max(im.size) > LONGEST * min(im.size):  # before anything is decoded or scaled
+                raise RushesError(
+                    "usage",
+                    f"the picture is too long and thin for a thumbnail ({im.width}x{im.height})",
+                    fix=f"give one whose longer side is at most {LONGEST:g} times the shorter one",
+                )
             im = ImageOps.exif_transpose(im)
-            if im.mode in ("RGBA", "LA", "P"):
-                im = Image.alpha_composite(Image.new("RGBA", im.size, (0, 0, 0, 255)), im.convert("RGBA"))
+            if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+                im, there = _filled(im)
+            elif im.mode.startswith("I"):  # 16 bits of grey: Pillow would cut them off at white
+                im = Image.fromarray((np.asarray(im) >> 8).clip(0, 255).astype(np.uint8))
             im = im.convert("RGB")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
         raise RushesError("usage", wrong, fix="give a JPEG, PNG or WebP file") from e
-    if max(im.size) < SMALLEST:
-        raise RushesError("usage", "the picture is too small to be read", fix=f"give one at least {SMALLEST} pixels wide")
-    k = SIDE / im.width
-    return np.asarray(im.resize((SIDE, max(1, round(im.height * k))), Image.Resampling.LANCZOS), np.uint8)
+    size = SIDE, max(1, round(im.height * SIDE / im.width))
+    rgb = np.asarray(im.resize(size, Image.Resampling.LANCZOS), np.uint8)
+    if there is not None:
+        there = None if there.all() else cv2.resize(there.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
+    return Picture(rgb, max(1.0, SIDE / im.width), there)
 
 
 def of_video(video: Path) -> Path | bytes | None:
@@ -145,15 +210,29 @@ def _rings(rgb: np.ndarray, r: L.Row) -> dict:
     return _around(cv2.copyMakeBorder(rgb, 0, 0, pad, pad, cv2.BORDER_REPLICATE), beside)
 
 
-def _drawn(rgb: np.ndarray, r: L.Row) -> bool:
-    """Whether its shapes are filled with one flat colour, as letters are and hands, leaves and shadows are not."""
-    spread = []
+def _drawn(rgb: np.ndarray, r: L.Row, enlarged: float) -> bool:
+    """Whether its shapes are filled as letters are, with one flat colour or one slope of colours for the whole row; hands,
+    leaves and shadows are not. A small copy smears its letters: what is allowed grows with it, and only the middle of the
+    strokes is looked at."""
+    soft = float(np.clip(r.cap / L.solid(rgb, r)[1] / CRISP, 1.0, SOFTEST))
+    inks, heights = [], []
     for c in r.letters:
-        core = cv2.erode(np.pad(c.mask, 1).astype(np.uint8), np.ones((3, 3), np.uint8))[1:-1, 1:-1] > 0
-        ink = rgb[c.y : c.y + c.h, c.x : c.x + c.w][core].astype(np.float32)
-        if len(ink) > 8:
-            spread.append(float(np.abs(ink - np.median(ink, axis=0)).max(axis=1).mean()))
-    return not spread or float(np.median(spread)) <= FLAT
+        deep = cv2.distanceTransform(np.pad(c.mask, 1).astype(np.uint8), cv2.DIST_L2, 3)[1:-1, 1:-1]
+        core = deep >= min(1.0 + soft, 0.6 * float(deep.max()))
+        if core.sum() > 8:
+            inks.append(rgb[c.y : c.y + c.h, c.x : c.x + c.w][core].astype(np.float32))
+            heights.append(np.nonzero(core)[0] + c.y)
+    if not inks:
+        return True
+    ink, at = np.concatenate(inks), np.concatenate(heights)
+    level = (at - at.min()) * 12 // (int(at.max() - at.min()) + 1)
+    off = np.zeros(len(ink), np.float32)
+    for i in range(12):
+        if (here := level == i).any():
+            off[here] = np.abs(ink[here] - np.median(ink[here], axis=0)).max(axis=1)
+    ends = np.cumsum([len(i) for i in inks])[:-1]
+    spread = float(np.median([float(part.mean()) for part in np.split(off, ends)]))
+    return spread <= (FLAT * soft if len(r.letters) >= FEW else FLAT_FEW * min(enlarged, SOFTEST))
 
 
 def _alone(rgb: np.ndarray, r: L.Row) -> L.Row | None:
@@ -175,12 +254,36 @@ def _alone(rgb: np.ndarray, r: L.Row) -> L.Row | None:
     return row
 
 
-def _headline(rgb: np.ndarray) -> list[L.Row]:
+def _gaps(rgb: np.ndarray, r: L.Row, main: L.Row) -> bool:
+    """Whether a row is the edge between the letters of a line, not its letters: right beside it lies the main row's colour,
+    and its own is the one round the main row."""
+    if r.light == main.light:
+        return False
+    mine, other = _rings(rgb, r), _rings(rgb, main)
+    beside = lambda a, b: any(apart(c, b["ink"]) < 20 for c in a["rings"][: max(3, len(a["rings"]) // 4)])  # noqa: E731
+    return beside(mine, other) and beside(other, mine)
+
+
+def _letters_there(rgb: np.ndarray, gaps: L.Row, light: bool, enlarged: float) -> L.Row | None:
+    """The letters of a line whose gaps, or whose letters and edges in one, were taken for the row."""
+    side = round(BIG * min(rgb.shape[:2]))
+    rows = [r for some in L._letters(rgb, light, side) for r in L._rows_of(rgb, some, light, L.LEAST) if L._over(r, gaps)]
+    rows = [r for r in (_alone(rgb, r) for r in rows) if r and L.share(r) >= 0.8 and _drawn(rgb, r, enlarged)]
+    return max(rows, key=L.worth, default=None)
+
+
+def _headline(rgb: np.ndarray, enlarged: float = 1.0) -> list[L.Row]:
     """The rows of the large words. Small print, a clock and shapes that only look like letters are left out."""
     height, side = rgb.shape[0], min(rgb.shape[:2])
     found = [r for r in _rows(rgb, round(BIG * side)) if r.cap >= CAP * height and L.share(r) >= 0.6]
     found = [r for r in (_alone(rgb, r) for r in found) if r and L.share(r) >= 0.8]
-    found = [r for r in found if L.worth(r) >= (1.3 if r.cap >= 0.09 * height else 3.0) and _drawn(rgb, r)]
+    # shapes far apart, each a word of its own, are no writing
+    good = [
+        L.worth(r) >= (1.3 if r.cap >= 0.09 * height else 3.0) and 2 * r.words <= len(r.letters) and _drawn(rgb, r, enlarged)
+        for r in found
+    ]
+    doubtful = [r for r, ok in zip(found, good) if not ok]
+    found = [r for r, ok in zip(found, good) if ok]
     # the holes in large letters stand in a row as well
     holes = lambda r, o: (
         r.light != o.light
@@ -194,6 +297,10 @@ def _headline(rgb: np.ndarray) -> list[L.Row]:
         return []
     main = max(found, key=lambda r: L.worth(r) * r.cap)
     ink = lambda r: mean_colour([c.rgb for c in r.letters])  # noqa: E731
+    found = [x for r in found if (x := r if not _gaps(rgb, r, main) else _letters_there(rgb, r, main.light, enlarged))]
+    for m in doubtful:  # the gaps of another line, or its letters cut out with the edge round them: they are in there
+        if not any(L._over(m, r) for r in found) and (apart(ink(m), ink(main)) < 20 or _gaps(rgb, m, main)):
+            found += [r for r in [_letters_there(rgb, m, main.light, enlarged)] if r]
 
     def near(r: L.Row) -> bool:
         beside = min(r.x1, main.x1) < max(r.x0, main.x0) and apart(ink(r), ink(main)) > 30 and L.worth(r) < 2.5
@@ -224,8 +331,9 @@ def _face_of_letters(gray: np.ndarray, rows: list[L.Row]) -> str:
     return "narrow" if s.pen >= 0.15 and s.wide <= 0.56 else "bold" if s.pen >= 0.15 else "plain"
 
 
-def _box(rgb: np.ndarray, r: L.Row) -> tuple | None:
-    """The colour of a box behind a row: the same all round the letters, and another one above and below."""
+def _box(rgb: np.ndarray, r: L.Row, rows: list[L.Row]) -> tuple | None:
+    """The colour of a box behind a row: the same all round the letters, and another one above or below, where no other of the
+    ``rows`` stands."""
     height, width = rgb.shape[:2]
     tall = _tall(r)
     y0, y1 = max(0, round(r.base - 1.06 * tall)), min(height, round(r.base + 0.06 * tall))
@@ -242,36 +350,59 @@ def _box(rgb: np.ndarray, r: L.Row) -> tuple | None:
     colour = np.median(free, axis=0)
     if float((np.abs(free - colour).max(axis=1) <= 22).mean()) < 0.85:
         return None
-    over, under = rgb[max(0, round(y0 - 0.8 * tall)) : max(0, round(y0 - 0.45 * tall)), x0:x1], rgb[round(y1 + 0.45 * tall) : round(y1 + 0.8 * tall), x0:x1]  # fmt: skip
-    beyond = [np.median(part.reshape(-1, 3), axis=0) for part in (over, under) if part.size]
+    # a wide edge fills the gaps of narrow letters too, but it ends right at them: a box goes on over or under the line
+    rims = rgb[max(0, round(y0 - 0.1 * tall)) : max(0, round(y0 - 0.05 * tall)), x0:x1], rgb[round(y1 + 0.05 * tall) : round(y1 + 0.1 * tall), x0:x1]  # fmt: skip
+    if not any(float((np.abs(rim - colour).max(axis=2) <= 30).mean()) > 0.7 for rim in rims if rim.size):
+        return None
     mine = (float(colour[0]), float(colour[1]), float(colour[2]))
-    return mine if any(apart((float(b[0]), float(b[1]), float(b[2])), mine) > 14 for b in beyond) else None
+    step = max(6, round(0.1 * tall))
+    for upwards, a, b in ((True, y0 - 0.8 * tall, y0), (False, y1, y1 + 0.8 * tall)):
+        there = rgb[max(0, round(a)) : max(0, round(b)), x0:x1]
+        if len(there) <= 0.5 * tall or any(o is not r and a < o.base and o.base - _tall(o) < b for o in rows):
+            continue
+        lines = np.median(there, axis=1)
+        far = np.median(there[: -round(0.45 * tall)] if upwards else there[round(0.45 * tall) :], axis=(0, 1))
+        # a box ends at once, a shade fades away
+        most = float(np.abs(lines[step:] - lines[:-step]).max(axis=1).max())
+        other = apart((float(far[0]), float(far[1]), float(far[2])), mine) > 14
+        if other and most >= 0.6 * float(np.abs(far - colour).max()):
+            return mine
+    return None
 
 
 def _behind(rgb: np.ndarray, rows: list[L.Row]) -> tuple[str, tuple | None, bool]:
-    """(what lifts the words off the picture, the colour of a box, whether that box is as wide as the picture)."""
+    """(what lifts the words off the picture, the colour of that box or edge, whether a box is as wide as the picture)."""
     votes: Counter[str] = Counter()
-    plates, wide = [], 0
+    plates, edges, wide = [], [], 0
     for r in rows:
-        if plate := _box(rgb, r):
+        if plate := _box(rgb, r, rows):
             votes["box"] += 1
             plates.append(plate)
             y0, y1 = max(0, round(r.base - r.cap)), min(rgb.shape[0], round(r.base))
             ends = np.concatenate([rgb[y0:y1, 2:14].reshape(-1, 3), rgb[y0:y1, -14:-2].reshape(-1, 3)]).astype(np.float32)
             wide += float((np.abs(ends - np.asarray(plate)).max(axis=1) < 24).mean()) > 0.9
             continue
-        # an edge: right at the letters black or white, and the picture further away
+        # an edge: right at the letters black, white or one steady colour, and the picture further away
         p = _rings(rgb, r)
         rings, ink = p["rings"], p["ink"]
         near, far = rings[: max(3, len(rings) // 4)], rings[len(rings) // 2 :]
         if near and far:
+            beyond = mean_colour(far)
             edge = max(near, key=lambda c: apart(c, ink))
-            plain = max(edge) < 70 or min(edge) > 190
-            votes["stroke" if plain and apart(edge, mean_colour(far)) > 22 and apart(edge, ink) > 60 else "shade"] += 1
+            plain = (max(edge) < 70 or min(edge) > 190) and apart(edge, ink) > 60
+            if not plain:  # a colour stays the same for a while, and is no mixture of the letter and the picture
+                steady = [
+                    a for a, b in zip(near, near[1:]) if apart(a, b) < 6 and apart(a, ink) > 40 and not _faded(a, ink, beyond)
+                ]
+                edge = steady[0] if steady else beyond
+            stands = apart(edge, beyond) > 22
+            votes["stroke" if stands else "shade"] += 1
+            edges += [edge] if stands else []
     if not votes:
         return "", None, False
     top = votes.most_common(1)[0][0]
-    return top, mean_colour(plates) if top == "box" else None, wide * 2 > len(plates) > 0
+    colours = {"box": plates, "stroke": edges}.get(top)
+    return top, mean_colour(colours) if colours else None, wide * 2 > len(plates) > 0
 
 
 def _place(box: tuple[float, float, float, float]) -> str:
@@ -295,13 +426,17 @@ def _ground(rgb: np.ndarray, off: np.ndarray) -> str:
     return "plain" if float((steep > 2).mean()) < 0.08 else "soft" if float((steep > 8).mean()) < 0.02 else "scene"
 
 
-def read_picture(rgb: np.ndarray, faces: Callable[[Image.Image], list | None] | None = None) -> dict:
+def read_picture(picture: Picture | np.ndarray, faces: Callable[[Image.Image], list | None] | None = None) -> dict:
     """The numbers of one example. ``faces``: the face engine, for tests."""
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
 
+    of = picture if isinstance(picture, Picture) else Picture(picture)
+    rgb = of.rgb
     height, width = rgb.shape[:2]
-    rows = _headline(rgb)
+    rows = _headline(rgb, of.enlarged)
     out: dict[str, Any] = {"aspect": round(width / height, 3), "words": sum(r.words for r in rows)}
+    # in a small picture words can be missed, and a few shapes be taken for some: that is no evidence
+    out["clear"] = of.enlarged <= 1 or sum(len(r.letters) for r in rows) >= FEW
     off = np.zeros((height, width), bool)
     if rows:
         tops, feet = [r.base - _tall(r) for r in rows], [r.base for r in rows]
@@ -326,11 +461,15 @@ def read_picture(rgb: np.ndarray, faces: Callable[[Image.Image], list | None] | 
             "ink": hexed(ink),
             "second": hexed(second) if second else "",
             "behind": behind,
-            "plate": hexed(plate) if plate else "",
+            "plate": hexed(plate) if plate and behind == "box" else "",
+            "edge": hexed(plate) if plate and behind == "stroke" else "",
             "band": wide,
         }
-    light, full, warm = M.measured(rgb, ~off)
-    out |= {"light": round(light, 1), "colours": round(full, 1), "warmth": round(warm, 1)}
+    if of.there is not None:  # what was filled in is nobody's light
+        off |= ~of.there
+    if of.there is None or (~off).mean() >= 0.2:
+        light, full, warm = M.measured(rgb, ~off)
+        out |= {"light": round(light, 1), "colours": round(full, 1), "warmth": round(warm, 1)}
     seen = (faces or detect_faces)(Image.fromarray(rgb))
     out["people"] = None if seen is None else len([f for f in seen if f[3] >= 0.08 and (len(f) < 5 or f[4] >= 0.6)])
     if out["people"]:
@@ -342,7 +481,7 @@ def read_picture(rgb: np.ndarray, faces: Callable[[Image.Image], list | None] | 
     return out
 
 
-def read(pictures: list[np.ndarray]) -> dict:
+def read(pictures: list[Picture]) -> dict:
     """The reading of a set: ``{schema, pictures: [numbers]}``."""
     enough(len(pictures))
     return {"schema": SCHEMA, "pictures": [read_picture(p) for p in pictures]}
@@ -369,7 +508,7 @@ def _shared(pictures: list[dict], name: str) -> tuple[Any, float, int, int]:
 def _level(pictures: list[dict], name: str) -> tuple[str, float, int, int]:
     """The level of the set, from its middle picture, and how many are there or nearly there."""
     table = {"light": M.LIGHT, "colours": M.COLOURS, "warmth": M.WARMTH}[name]
-    values = [p[name] for p in pictures]
+    values = [p[name] for p in pictures if name in p]
     top = M.level(float(np.median(values)), table)
     low, high = (t[0] for t in table.values())
     slack = NEARLY * (high - low)
@@ -420,20 +559,28 @@ def propose(reading: dict) -> dict:
     has = len(worded) * 2 > len(every)
     if has:
         counts = sorted(p["words"] for p in worded)
-        most = min(6, max(1, round(float(np.percentile(counts, 75)))))
+        real = max(1, round(float(np.percentile(counts, 75))))
+        most = min(MOST_WORDS, real)
         near = sum(abs(c - float(np.median(counts))) <= 1 for c in counts) / len(counts)
-        fewest = min(counts[0], most)
-        word = f"{most}" if fewest == most else f"{fewest} to {most}"
-        says = f"{word} large word{'' if most == 1 else 's'} on the picture."
-        sure = len(worded) / len(every) * few * (0.7 + 0.3 * near)
+        fewest = min(counts[0], real)
+        word = f"{real}" if fewest == real else f"{fewest} to {real}"
+        says = f"{word} large word{'' if real == 1 else 's'} on the picture."
+        sure = sum(p["clear"] for p in worded) / len(every) * few * (0.7 + 0.3 * near)
         pick, seen = "same", on(len(worded), len(every), "words")
     else:
         most, says, pick = 3, "No large words.", "none"
-        sure, seen = (1 - len(worded) / len(every)) * few, on(len(every) - len(worded), len(every), "none")
+        sure = sum(p["clear"] for p in every if not p["words"]) / len(every) * few
+        seen = on(len(every) - len(worded), len(every), "none")
+        if not all(p["clear"] for p in every):
+            cannot.append({"part": "words", "what": "Being sure that a small picture has no words",
+                           "instead": f"Give it at least {SIDE} pixels wide, if you have it."})  # fmt: skip
     add("words", "Words", "How many words", says, sure, seen, pick, [
         {"id": "same", "label": f"Up to {most}", "keys": {"thumbnails.style": "poster", KEY + "max_words": most}},
         {"id": "none", "label": "No words", "keys": {"thumbnails.style": "poster", KEY + "max_words": 0}},
     ])  # fmt: skip
+    if has and real > MOST_WORDS:
+        what, instead = f"{real} words on one picture", f"Rushes writes at most {MOST_WORDS}."
+        cannot.append({"part": "words", "what": what, "instead": instead})
     band = False
     if has:
         band = _words(worded, len(every), add, key, on, cannot)
@@ -508,13 +655,17 @@ def _words(worded: list[dict], n_all: int, add: Any, key: Any, on: Any, cannot: 
 
     behind, sure, n, of = _shared(worded, "behind")
     plate = _colour(worded, "plate")[0]
-    says = {"box": f"The words stand on {named(plate)}." if plate else "", "stroke": "The letters have an edge round them.",
+    edge = _colour([p for p in worded if p.get("edge")], "edge")[0]
+    says = {"box": f"The words stand on {named(plate)}." if plate else "", "stroke": f"The letters have an edge round them, {named(edge)}." if edge else "",
             "shade": "The words stand straight on the picture.", None: ""}[behind]  # fmt: skip
     if behind is not None:
         add("behind", "Colours", "What lifts them off the picture", says, sure, on(n, of), behind, [
             key("shade", "A soft shade", behind="shade"), key("stroke", "An edge round the letters", behind="stroke"),
             key("box", "A box", behind="box", **({"accent": plate} if plate else {})),
         ])  # fmt: skip
+    drawn = M.Manner(text_color=ink).edge
+    if behind == "stroke" and edge and apart(rgb_of(edge), drawn) > 40:
+        cannot.append({"part": "behind", "what": f"An edge in {named(edge)}", "instead": f"The edge is drawn {named(hexed(drawn)).split(' (')[0]}."})  # fmt: skip
     band = sum(p["band"] for p in worded) * 2 > len(worded)
     if band:
         cannot.append({"part": "behind", "what": "A band over the whole width", "instead": "The box is as wide as the words."})
@@ -578,6 +729,8 @@ def _picture(every: list[dict], add: Any, key: Any, on: Any, cannot: list[dict])
         "warmth": ("Warmth", {"cool": "Cool, towards blue.", "warm": "Warm, towards orange.", "as_shot": "Neither warm nor cool."}, ("Cool", "Warm")),
     }  # fmt: skip
     for id, (title, says, labels) in words.items():
+        if not any(id in p for p in every):  # transparent ones have no light of their own
+            continue
         top, sure, n, of = _level(every, id)
         low, high, _ = says
         add(id, "Picture", title, says[top], sure, on(n, of), top, [
@@ -606,18 +759,64 @@ def summary(doc: dict) -> str:
 WHENCE = "read from example thumbnails"
 
 
-def _proposed(doc: dict, answers: dict[str, Any] | None, now: Callable[[str], Any]) -> tuple[list[dict], list[str]]:
-    """The settings as proposal rows (`rushes.profile_proposal`), and the ids of the questions still open."""
+def _belong(doc: dict, answers: dict[str, Any], keys: dict[str, Any], ends_as: Callable[[str], Any]) -> set[str]:
+    """Make the settings fit each other once every answer is in, in place: the second colour and the colour of a box depend on
+    the colour of the words and on what lifts them. ``ends_as``: what a key will be in the profile, locks and all. Returns
+    the keys that were set here."""
+    was = dict(keys)
+    if not keys:
+        return set()
+    keys[STYLE] = "poster"
+    picks = {x["id"]: answers.get(x["id"], x["pick"]) for x in doc["rows"]}
+    ink, accent, behind = KEY + "text_color", KEY + "accent", KEY + "behind"
+    text = str(ends_as(ink) or "#ffffff").lower()
+    ours = behind in keys and ends_as(behind) == keys[behind]
+    if ends_as(behind) == "box":
+        if picks.get("accent") == "none":  # "none" speaks of the words; the box needs a colour of its own
+            keys.pop(accent, None)
+        box = str(ends_as(accent) if accent in keys or not ours else "").lower()
+        # words and box both as the examples have them: the painter keeps the box and moves the words
+        measured = "accent" not in picks and "ink" not in answers and ink in keys and ends_as(ink) == keys[ink]
+        named_by_person = str(answers.get("accent", "none")) not in ("none", "same")
+        known = parse_hex(box)
+        clash = known is not None and contrast_ratio(known, M.Manner(text_color=text).ink) < MIN_CONTRAST
+        if not named_by_person and (not box or (clash and not measured)):
+            keys[accent] = hexed(M.ground_for(M.Manner(text_color=text).ink))
+    elif picks.get("accent") == "none" or ("accent" not in picks and behind in keys):  # every word in the one colour
+        keys[accent] = text
+    return {k for k in keys if keys[k] != was.get(k)}
+
+
+def proposed(doc: dict, answers: dict[str, Any] | None, prof: Any) -> tuple[list[dict], list[dict], list[str]]:
+    """What the answers make of a profile: the settings as proposal rows (`rushes.profile_proposal`), the rows a lock of the
+    profile keeps from changing, and the ids of the questions still open. The preview and `save` both come from here."""
+    from .. import profile_proposal  # noqa: PLC0415
+
     keys, own, left = chosen(doc, answers)
     said = {o["id"] for o in own}
+
+    def ends_as(k: str) -> Any:
+        free = k in keys and profile_proposal.locked(prof, [{"key": k}])[0]
+        return keys[k] if free else prof.get(k)
+
     whose = {k: x for x in doc["rows"] for c in x["choices"] for k in c["keys"]}
     whose |= {k: x for x in doc["rows"] if x["id"] in said for k in x.get("sets", [])}
+    fitted = _belong(doc, dict(answers or {}), keys, ends_as)
     rows = []
     for k, v in keys.items():
         x = whose[k]
         why = "your answer" if x["id"] in said else f"{WHENCE}, {x['seen']}, {round(100 * x['sure'])} % sure"
-        rows.append({"key": k, "current": now(k), "proposed": v, "why": why, "row": x["id"]})
-    return rows, left
+        if k in fitted:
+            why = "the settings under thumbnails.poster need it" if k == STYLE else "goes with the other colours"
+        rows.append({"key": k, "current": prof.get(k), "proposed": v, "why": why, "row": x["id"], "title": x["title"]})
+    rows, held = profile_proposal.locked(prof, rows)
+    held = [r | {"title": "Kind of thumbnail"} if r["key"] == STYLE else r for r in held if r["proposed"] != r["current"]]
+    return rows, held, left
+
+
+def shows(rows: list[dict], prof: Any) -> bool:
+    """Whether the profile makes thumbnails that these settings change: a locked style of another kind does not."""
+    return next((r["proposed"] for r in rows if r["key"] == STYLE), prof.get(STYLE)) == "poster"
 
 
 def save(  # noqa: PLR0913
@@ -631,7 +830,8 @@ def save(  # noqa: PLR0913
     paths: list[str] | None = None,
 ) -> dict:
     """Write the style into a new profile ``name`` or into the existing own profile ``into``:
-    ``{name, path, open, settings, kept, locked}``. ``kept``: settings that were so already; ``locked``: rows a lock of the profile holds back."""
+    ``{name, path, open, settings, kept, locked, locked_titles, shows}``. ``kept``: settings that were so already; ``locked``: settings
+    a lock of the profile holds back, and what the rows call them; ``shows``: `shows`."""
     from .. import profile_proposal  # noqa: PLC0415
     from ..profile_builder import ProfileBuilderError, ProfileExistsError, profile_slug, publish_text, user_profiles_dir  # noqa: PLC0415
 
@@ -641,8 +841,8 @@ def save(  # noqa: PLR0913
     if into:
         prof = profiles.load(into, paths)
         profile_proposal.target(prof)
-        rows, left = _proposed(doc, answers, prof.get)
-        rows, held = profile_proposal.locked(prof, rows)
+        rows, held, left = proposed(doc, answers, prof)
+        seen = shows(rows, prof)
         fresh = [r for r in rows if r["proposed"] != r["current"]]
         path = profile_proposal.write(prof, fresh, provenance="{why}", reason="the style of example thumbnails")
         slug = prof.name
@@ -656,8 +856,8 @@ def save(  # noqa: PLR0913
         folder = (directory or user_profiles_dir()).expanduser()
         search = [*(paths or []), str(folder)]
         base = profiles.load(extends, search)
-        rows, left = _proposed(doc, answers, base.get)
-        rows, held = profile_proposal.locked(base, rows)
+        rows, held, left = proposed(doc, answers, base)
+        seen = shows(rows, base)
         fresh = rows  # also what the base has today: a later change there is not a change of this style
         try:
             path = publish_text(_text(slug, extends, base, rows), slug, directory=folder, search=paths)
@@ -668,6 +868,7 @@ def save(  # noqa: PLR0913
     return {
         "name": slug, "path": str(path), "open": left, "settings": {r["key"]: r["proposed"] for r in fresh},
         "kept": [r["key"] for r in rows if r not in fresh], "locked": [r["key"] for r in held],
+        "locked_titles": list(dict.fromkeys(r["title"] for r in held)), "shows": seen,
     }  # fmt: skip
 
 
@@ -692,8 +893,11 @@ def _text(name: str, extends: str, base: Any, rows: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------------------------------- a picture of it
-def sketch(still: Image.Image, get: Callable[[str], Any], words: str = "YOUR *TITLE* HERE") -> Image.Image:
-    """A still of the person's own recording as a thumbnail with the settings ``get`` gives."""
+def sketch(
+    still: Image.Image, get: Callable[[str], Any], words: str = "YOUR *TITLE* HERE", folder: Path | None = None
+) -> Image.Image:
+    """A still of the person's own recording as a thumbnail with the settings ``get`` gives. ``folder``: the profile's, where a
+    font file of its own lies."""
     from ..thumbs.band import headline_words  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
     from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
@@ -704,12 +908,14 @@ def sketch(still: Image.Image, get: Callable[[str], Any], words: str = "YOUR *TI
     most = 3 if poster["max_words"] is None else int(poster["max_words"])
     line, accent = headline_words([], words, "", max(1, most)) if most else ([], set())
     line = M.as_written(line, [words.title().replace("*", "")]) if m.case != "upper" else line
+    look = str(poster["look"] or "bold")
+    font = resolve_font(str(poster["font"] or get("brand_values.font") or ""), folder, look)[0]  # as the thumbnails stage does
     faces = [
         [f[0] * still.width, f[1] * still.height, f[2] * still.width, f[3] * still.height] for f in detect_faces(still) or []
     ]
     return render_poster(
-        np.asarray(still.convert("RGB"), np.uint8), (1280, 720), line, accent, faces=faces, look=str(poster["look"] or "bold"),
+        np.asarray(still.convert("RGB"), np.uint8), (1280, 720), line, accent, faces=faces, look=look,
         position=str(poster["position"] or "auto"), accent=str(poster["accent"] or "auto"),
-        font=resolve_font(str(poster["font"] or ""), None, str(poster["look"] or "bold"))[0], number=str(poster["number"] or ""),
+        font=font, number=str(poster["number"] or ""),
         crop=str(poster["crop"] or "frame"), max_words=max(most, len(line), 1), ocr=False, manner=m,
     ).image  # fmt: skip

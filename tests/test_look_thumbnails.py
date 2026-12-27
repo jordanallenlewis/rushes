@@ -26,6 +26,8 @@ from .programs import set_home
 from .test_thumbs import _stage_ctx, ffmpeg_only
 from .test_thumbs_without_face import _shots
 
+# a test picture without a clock: the reader would take its digits for letters
+NO_DIGITS = "mandelbrot=size=320x180:rate=10,trim=duration=12"
 WANT = {
     "loud": {
         "position": "bottom-left",
@@ -158,7 +160,7 @@ def test_only_pictures_come_in(tmp_path):
             T.open_picture(tmp_path / name)
     buf = io.BytesIO()
     Image.new("RGBA", (640, 360), (255, 255, 255, 0)).save(buf, "PNG")
-    assert T.open_picture(buf.getvalue()).shape == (720, 1280, 3)
+    assert T.open_picture(buf.getvalue()).rgb.shape == (720, 1280, 3)
     for n in (0, T.MOST + 1):
         with pytest.raises(RushesError):
             T.enough(n)
@@ -224,7 +226,7 @@ def test_the_thumbnails_of_a_run_are_made_in_the_learnt_style(readings, name, ct
     """The stage itself: settings read from examples, a real frame of a recording, and the file it writes."""
     keys = chosen(T.propose(readings[name]))[0]
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys, **{"thumbnails.poster.text": "OLD *BRIDGE*"})
-    _shots(ctx)
+    _shots(ctx, NO_DIGITS)
     monkeypatch.setattr("rushes.thumbs.poster._ocr_reads", lambda *_args: None)
     thumbnails(ctx)
     card = read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]
@@ -251,7 +253,7 @@ def test_a_corner_over_the_face_gives_way_to_the_one_across(ctx_factory, tmp_pat
     """The words keep their height, size and edge; only the side changes."""
     keys = {"thumbnails.style": "poster", "thumbnails.poster.position": "bottom-left", "thumbnails.poster.text": "OLD BRIDGE"}
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys, **{"thumbnails.poster.letters": 0.2, "thumbnails.count": 1})
-    _shots(ctx, flips=False)
+    _shots(ctx, NO_DIGITS, flips=False)
     monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _im, *_a, **_k: [[0.1, 0.5, 0.2, 0.4, 0.95]])
     thumbnails(ctx)
     card = read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]
@@ -266,7 +268,7 @@ def test_a_closer_view_gives_way_before_the_corner_does(ctx_factory, tmp_path, m
 
     keys = {"thumbnails.style": "poster", "thumbnails.poster.position": "bottom-right", "thumbnails.poster.text": "OLD BRIDGE"}
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys, **{"thumbnails.poster.letters": 0.2, "thumbnails.count": 1})
-    _shots(ctx, flips=False)
+    _shots(ctx, NO_DIGITS, flips=False)
     monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _im, *_a, **_k: [[0.2, 0.6, 0.18, 0.18, 0.95]])
     made, view = stage._band_thumbnails, {"view": [0.1, 0.4, 0.4, 0.4], "headline_position": "right"}
     monkeypatch.setattr(stage, "_band_thumbnails", lambda c, rows, **k: made(c, rows=[{**r, **view} for r in rows], **k))

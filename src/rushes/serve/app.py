@@ -637,7 +637,7 @@ def build_app(cfg: Config) -> Starlette:
                 raise _NotFound(e.message, e.fix, plain=True) from None
         async with heavy:
             got = await anyio.to_thread.run_sync(readings.picture, body.get("id"), extends, answers, profile_dirs(), still)
-        return _ok("profile suggest", {"picture": got})
+        return _ok("profile suggest", got)
 
     @handle("profile suggest")
     async def look_save_ep(request: Request) -> Response:

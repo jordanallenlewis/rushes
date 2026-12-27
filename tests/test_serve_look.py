@@ -253,7 +253,8 @@ def test_example_thumbnails_are_read_one_by_one_and_saved(root, tmp_path, monkey
     saved = c.post("/api/look/save", json=body | {"name": "Thumbs"}, headers=AUTH).json()["data"]
     assert saved["name"] == "thumbs" and saved["settings"]["thumbnails.poster.text_color"] == "#00ff00"
     into = c.post("/api/look/save", json=body | {"into": "thumbs", "answers": {"ink": "#ff0000"}}, headers=AUTH).json()["data"]
-    assert into["settings"] == {"thumbnails.poster.text_color": "#ff0000"}
+    # these examples have one colour for all words, so the second one goes along
+    assert into["settings"] == {"thumbnails.poster.text_color": "#ff0000", "thumbnails.poster.accent": "#ff0000"}
     assert not c.post("/api/look/save", json=body | {"into": "talking-head"}, headers=AUTH).json()["ok"]  # a built-in one
 
 

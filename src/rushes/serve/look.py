@@ -7,7 +7,8 @@ Invariants:
 - Nothing of the video is left when the answer comes, whatever went wrong. Test: tests/test_serve_look.py::test_the_video_is_gone_when_the_answer_comes
 - When the person goes away the reading stops, and the upload's place is free as soon as the file is here.
   Test: tests/test_serve_look.py::test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload
-- An example thumbnail is read from memory and never written, and what is kept of it is numbers.
+- An example thumbnail is read from memory; only the face reader needs a file, a temporary copy that is gone when the answer
+  comes. What is kept is numbers.
   Test: tests/test_serve_look.py::test_example_thumbnails_are_read_one_by_one_and_saved
 - The page names a reading by its id and sends answers; it never sends a reading. Test: tests/test_serve_look.py::test_a_look_is_read_answered_and_saved
 """
@@ -136,14 +137,20 @@ class Looks:
             raise RushesError("usage", "this look is not here any more", fix="choose it again")
         return got
 
-    def picture(self, key: object, extends: str, answers: dict[str, Any], paths: list[str], still: bytes | None = None) -> str:
-        """``still``, a picture of the person's own recording (else of the sample), with the words as chosen, as a data
-        address."""
+    def picture(self, key: object, extends: str, answers: dict[str, Any], paths: list[str], still: bytes | None = None) -> dict:
+        """``{picture}``: ``still``, a picture of the person's own recording (else of the sample), with the words as chosen, as
+        a data address. For a thumbnail style also ``locked``, what the profile's locks keep as it is, and ``shows``."""
         reading = self._of(key)
         small = reading["schema"] == thumbs.SCHEMA
         doc = thumbs.propose(reading) if small else propose.propose(reading)
-        keys = propose.merged(propose.chosen(doc, answers)[0])
         base = profiles.load(extends, paths)
+        more: dict[str, Any] = {}
+        if small:
+            rows, held, _left = thumbs.proposed(doc, answers, base)
+            keys = {r["key"]: r["proposed"] for r in rows}
+            more = {"locked": list(dict.fromkeys(r["title"] for r in held)), "shows": thumbs.shows(rows, base)}
+        else:
+            keys = propose.merged(propose.chosen(doc, answers)[0])
         wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
         file = spec.example_source() / "take.mp4"
         if still is None and file.is_file():
@@ -155,10 +162,14 @@ class Looks:
         pic = pic.crop((x, y, x + cut[0], y + cut[1]))
         k = 720 / min(pic.size)
         pic = pic.resize((round(pic.width * k), round(pic.height * k)))
-        out = (thumbs.sketch if small else sketch.words)(pic, lambda name: keys.get(name, base.get(name)))
+
+        def get(name: str) -> Any:
+            return keys.get(name, base.get(name))
+
+        out = thumbs.sketch(pic, get, folder=Path(base.path).parent) if small else sketch.words(pic, get)
         buf = io.BytesIO()
         out.save(buf, "JPEG", quality=88)
-        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        return {"picture": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), **more}
 
     def save(  # noqa: PLR0913
         self, key: object, name: str, extends: str, answers: dict[str, Any], into: str = "", paths: list[str] | None = None
