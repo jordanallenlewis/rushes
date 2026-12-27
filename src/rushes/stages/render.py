@@ -466,16 +466,20 @@ def window_path(
             detail="Choose a range that includes some of the recording.",
         )
     planned = len(windows)
-    sources.hwdec = hwdec.exact(ctx, [s.path for _, s in base if s.path == ing["main"]] + ([ing["cam"]] if cam else []))
-    read_mb = {"": _picture_mb(vs), ing["main"]: _picture_mb(vs)}
+    # When all base pieces come from the mezzanine, the original's keyframes do not limit how we split them.
+    main_mb = _picture_mb(vs)
+    recordings = {}
+    if any(s.path == ing["main"] for _, s in base):
+        recordings[ing["main"]] = main_mb
     if cam:
-        read_mb[ing["cam"]] = _picture_mb(video_stream(probe(ing["cam"])) or {})
-    gap_s = max(keyframe_gap_s(p) for p in read_mb if p) if any(s.path == ing["main"] for _, s in base) or cam else 0.0
-    for name in sorted({Path(p).name for p in read_mb if p and read_from_the_start(p)}):
+        recordings[ing["cam"]] = _picture_mb(video_stream(probe(ing["cam"])) or {})
+    sources.hwdec = hwdec.exact(ctx, list(recordings))
+    gap_s = max((keyframe_gap_s(p) for p in recordings), default=0.0)
+    for name in sorted({Path(p).name for p in recordings if read_from_the_start(p)}):
         text = f"{name} was cut without encoding it again, so it is read from its start for every piece, which takes longer"
         log(f"render: {text}")
         ctx.events.notice("notice", f"{text}. Converted once with a video program it is faster.")
-    todo = several.plan(ctx, windows, sources, read_mb, gap_s)
+    todo = several.plan(ctx, windows, sources, {"": main_mb, **recordings}, gap_s)
     windows = todo.windows  # the long ones in parts
     # windows are most of the work; the delivery encode is the last fifth
     parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
