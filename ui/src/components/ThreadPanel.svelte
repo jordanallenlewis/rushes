@@ -13,7 +13,7 @@
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { ProfileRow, ThreadMessage } from '../lib/types';
-  import { styleIn } from '../lib/styleMention';
+  import { storyboardTitle, styleIn } from '../lib/styleMention';
   import { upTo, place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
@@ -179,7 +179,7 @@
   function changeBoard(clean: string, turn: Pending): boolean {
     if (!board?.now || readOnly || board.busy) return false;
     const point = turn.point;
-    const title = clean.match(/^(?:change (?:the )?title to|title:|call it)\s+(.+)$/i)?.[1];
+    const title = storyboardTitle(clean);
     const part = board.now.parts.find(p => p.id === point?.part);
     const kept = board.now.parts.filter(p => p.keep);
     const name = point?.label || 'this part';

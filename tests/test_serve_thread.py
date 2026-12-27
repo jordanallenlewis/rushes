@@ -167,6 +167,48 @@ def test_style_on_one_request_uses_the_current_cut_and_keeps_undo(root):
     assert not json.loads(edits.read_text()).get("cut") and not json.loads(edits.read_text()).get("profile")
 
 
+@pytest.mark.parametrize(
+    "first, request_text",
+    [
+        ("Here is the intro.", "Cut the intro in #plain-spoken"),
+        ("Welcome to my greenhouse.", "Cut the intro in #plain-spoken, please."),
+        ("Here is the opening.", "Please, remove the opening with #plain-spoken!"),
+        ("Welcome to my greenhouse.", "#plain-spoken: Drop the opening, thanks."),
+        ("Here is the intro.", "Take the intro out using #plain-spoken."),
+        ("Here is the intro.", "Get rid of the intro in #plain-spoken."),
+    ],
+)
+def test_styled_opening_cuts_the_first_sentence_even_when_it_names_a_word(root, first, request_text):
+    words, sentences = [], []
+    for sid, line in enumerate([first, "Look at the leaves.", "Here are the roots."]):
+        start = len(words)
+        for i, word in enumerate(line.split()):
+            t = 2 * sid + 0.3 + 0.2 * i
+            words.append({"w": word, "i": len(words), "t0": t, "t1": t + 0.18})
+        sentences.append(
+            {"id": sid, "w0": start, "w1": len(words) - 1, "t0": words[start]["t0"], "t1": words[-1]["t1"], "text": line}
+        )
+    take = root / "take1"
+    run = take / "_rushes" / "talking-head"
+    edit = _write_run(run, (words, sentences, 6.0, 30.0, 30.0, [0, 1, 2], [], []))
+    (root / "profiles").mkdir()
+    (root / "profiles/plain-spoken.toml").write_text('extends = "talking-head"\n[cut]\nlead_in = 0.6\nmax_pause = 1.2\n')
+    body = {"mode": "change", "text": request_text, "at": edit["edl"]["pieces"][2]["out0"] + 0.2, "run": False}
+    result = make_client(root).post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "applied" and "#plain-spoken" in result["reply"]["text"]
+    edits = json.loads((take / "edits.json").read_text())
+    assert edits.get("cut") == [0]
+    assert edits["profile"] == {"cut.lead_in": 0.6}
+
+
+def test_unclear_styled_opening_leaves_the_playhead_alone(root):
+    body = {"mode": "change", "text": "Cut the intro or the ending in #vlog", "at": 0.8, "run": False}
+    result = make_client(root).post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "unchanged" and not result["next"]
+    assert not (root / "take1/edits.json").exists()
+    assert not (root / "take1/feedback.json").exists()
+
+
 def test_shared_style_uses_installed_name_and_a_relative_change_is_not_sticky(root, tmp_path):
     from .test_share_look import _stored, _style
 

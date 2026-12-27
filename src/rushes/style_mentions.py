@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from . import profiles, share
+from . import directions, profiles, share
 from .contract import RushesError
 from .setkeys import SAFE_SET_KEYS
 
@@ -22,7 +22,8 @@ _PROJECT = re.compile(
     r"(?:the |this |my )?(?:whole |entire )?(?:project|video|edit)(?: to)?)?[.!]*",
     re.I,
 )
-_OPENING = re.compile(r"(?:please )?(?:cut|remove|drop) (?:the )?(?:intro|opening)[.!]*", re.I)
+_OPENING = r"(?:the |my )?(?:intro|opening)\b"
+_CUT_OPENING = re.compile(rf"(?:(?:cut|remove|drop|delete|lose|get rid of|take out) {_OPENING}|take {_OPENING} out\b)")
 
 
 class Unavailable(ValueError):
@@ -47,9 +48,13 @@ class Mention:
         values["style.notes"] = "\n".join(dict.fromkeys(filter(None, rules)))
         return replace(current, name=self.name, values=values)
 
-    @property
-    def opening(self) -> bool:
-        return bool(_OPENING.fullmatch(self.text))
+    def cuts_opening(self) -> bool:
+        text, _ = directions._words(self.text)
+        if not _CUT_OPENING.match(text):
+            return False
+        if not _CUT_OPENING.fullmatch(text.rstrip(",")):
+            raise Unavailable("I’m not sure which part to cut, so I left the video unchanged.")
+        return True
 
     def confirmation(self, confirmed: str | None) -> dict | None:
         if self.whole and self.settings and confirmed != self.name:

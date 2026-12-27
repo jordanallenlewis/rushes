@@ -219,6 +219,7 @@ foot of the sidebar; click it to get there. **Copy** puts the versions and the s
 A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
 the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
 In a terminal, run `rushes update --root DIR` with the same projects folder as the studio, or a single take.
+If you used `--out`, choose that output folder or a folder that contains it.
 It checks the current folder if you omit `--root`. While edits are running or waiting for review, it lists them
 and their finished steps. Run it again once they finish for the installation instructions.
 

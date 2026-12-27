@@ -25,7 +25,8 @@ input files made of size plus the first and last MiB. Three gaps appear once pic
   for storyboard approval or sign-off, the next run checks the results already in place with their original source
   fingerprints. Their stage versions, engines, tools, settings and inputs must still match, and the usual output
   checks still apply. Bump the stage `version` when an old result is unsafe to finish an edit with. New work always
-  uses the current source. A record without a source fingerprint follows the ordinary cache rules.
+  uses the current source. For an older record without a separate source fingerprint, Rushes tries the fingerprints
+  from the last build that wrote those records. It keeps the result only if the full key matches.
 - **Input fingerprint**: Rushes in the **Take** are hashed in full once with BLAKE2b (stdlib) and memoised in
   `<run folder>/../hashes.json` by (path, size, mtime_ns, inode); intermediate artifacts keep the cheap
   size + head/tail fingerprint because Rushes wrote them and they change only through a stage.

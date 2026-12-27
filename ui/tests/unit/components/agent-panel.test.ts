@@ -123,6 +123,23 @@ it('asks once whether to do or explain a request phrased as a question', async (
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
 });
 
+it.each([
+  ['Title:', 'Episode #1'],
+  ['Call it', 'Spring #vlog'],
+  ['Change the title to', '#"My cuts" #2'],
+])('keeps hashes in the storyboard title for %s %s', async (prefix, title) => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name: 'vlog', description: '' }]);
+  s.board = board;
+  await send(prefix + ' ' + title);
+  await waitFor(() => expect(board.now!.title).toBe(title));
+  expect(app.client.say).not.toHaveBeenCalled();
+  expect(app.client.profiles).not.toHaveBeenCalled();
+});
+
 it('uses the selected storyboard part and the existing board undo log', async () => {
   const { s } = open();
   const board = new BoardSession(app.client, s.take, s.profile);

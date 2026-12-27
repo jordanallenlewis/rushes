@@ -691,6 +691,40 @@ def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
         return None
 
 
+# cache.code_fingerprint(stage.module) for load_stages() at 882f21a9c, the last build that
+# stored only the combined key. These are candidates: the entire key must still match.
+_LEGACY_REVIEW_CODE = {
+    "ingest": "05cd3a13eea07fbb",
+    "analyze": "11ea6aa78e37396a",
+    "transcribe": "f74da0ee4c10af6d",
+    "retakes": "6409392f0cf86546",
+    "plan": "5102c17102787282",
+    "cut": "750361ecf91e3742",
+    "scan": "750361ecf91e3742",
+    "picture": "372ba95df6aee1a8",
+    "broll": "f74da0ee4c10af6d",
+    "cards": "57a47f7e8f5796af",
+    "layout": "f74da0ee4c10af6d",
+    "audio": "e25dfcea68f0a3bd",
+    "moves": "f701c77dfd241b82",
+    "matte": "f74da0ee4c10af6d",
+    "skin": "f74da0ee4c10af6d",
+    "bokeh": "f74da0ee4c10af6d",
+    "camoverlay": "f74da0ee4c10af6d",
+    "graphics": "e7ef4f473b1b14ae",
+    "chapterstrip": "583ec1c0c34811db",
+    "scenes": "3cc5bc5c023d1a19",
+    "spokentype": "f74da0ee4c10af6d",
+    "captions": "f74da0ee4c10af6d",
+    "sfx": "ba6e44238140388c",
+    "render": "6410195395530449",
+    "qa": "e7ef4f473b1b14ae",
+    "package": "ef8ed7a666f31c5e",
+    "thumbnails": "de01327c10658a18",
+    "shorts": "1def2e5f6fbdcd09",
+}
+
+
 def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     """The recorded key of a finished stage while its result still stands, else None. The devices in front decide
     ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
@@ -701,7 +735,7 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         return None
     code = None
     if ctx._shared.get("review_keys", {}).get(st.name) == record["key"]:
-        code = record.get("code")
+        code = record.get("code", _LEGACY_REVIEW_CODE.get(st.name))
     chosen = record.get("chosen")
     if not chosen:
         if not code:

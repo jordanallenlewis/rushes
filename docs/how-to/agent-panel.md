@@ -37,8 +37,10 @@ your first message. An open question leaves the box free for ordinary conversati
 Type `#` to list the styles on this computer, including shared styles you added. Type part of a name,
 move with **↑** and **↓**, then press **Enter** or **Tab** to insert it. **Escape** closes the list.
 Names with spaces get quotes, as in `#"My cuts"`. Delete the name or use **Remove style** to take it out.
+In a storyboard title such as “Title: Episode #1”, the hash stays in the title.
 
-“Cut the intro in #plain-spoken” uses that style’s opening timing for this edit. “Tighter in #vlog”
+“Cut the intro in #plain-spoken” cuts the first sentence of the current edit and uses that style’s
+opening timing, wherever the playhead is. “Tighter in #vlog”
 shortens pauses relative to the vlog style. The reply names the style. Your next request uses the
 project’s usual profile with the edits you kept. If a name is missing, Rushes leaves the video alone.
 

@@ -107,24 +107,47 @@ def test_an_opening_or_closing_gap_is_never_half_see_through(tmp_path, stride, b
             assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * unsure.sum() + 40, i
 
 
-def _moving_gap(step=4, noise=1.0):
+def _moving_gap(step=4, noise=1.0, **colours):
     widths = [0] * 12 + [step * k for k in range(1, 6)] + [5 * step] * 13
-    pictures, mattes, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=noise)
+    pictures, mattes, gaps = _shot(widths, noise=noise, **(colours or {"sleeve": (98, 65, 42), "room": (15, 17, 19)}))
     model = [np.where(gaps[i], HALF[i - 12], m).astype(np.float32) if i in OPENING else m for i, m in enumerate(mattes)]
     return pictures, model, gaps
 
 
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
-@pytest.mark.parametrize("soft", [False, True])
-def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft):
+@pytest.mark.parametrize("soft, dark", [(False, False), (True, False), (True, True)])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark):
+    colours = {"sleeve": (60, 59, 58), "room": (16, 16, 16), "shirt": (70, 66, 63)} if dark else {}
+    pictures, model, gaps = _moving_gap(**colours)
+    if soft:
+        model = [ndi.gaussian_filter(a, 0.65) for a in model]
+    out, decoded = _render_gap(tmp_path, stride, pictures, model)
+    for i in OPENING:
+        assert _half(out[i]) == 0, i
+        assert out[i][gaps[i]].mean() < 0.2, i
+        assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+        assert interior_dips(out[i], decoded[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [1, 2, 3])
+def test_a_widening_gap_keeps_the_newly_visible_room(tmp_path, stride):
+    widths = [12] * 12 + [13, 14, 14, 15, 16] + [16] * 13
+    pictures, model, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=1)
+    for i in OPENING:
+        model[i][gaps[-1] & ~gaps[0]] = HALF[i - OPENING.start]
+    out, _ = _render_gap(tmp_path, stride, pictures, model)
+    assert out[OPENING[-1]][gaps[-1] & ~gaps[0]].mean() < 0.2
+    for i in OPENING:
+        assert out[i][gaps[0]].mean() < 0.05
+
+
+def _render_gap(tmp_path, stride, pictures, model):
     if stride > 1:
         pytest.importorskip("cv2")
     from rushes.engines import EngineCtx
 
-    pictures, model, gaps = _moving_gap()
-    if soft:  # Even when the chair is clearly visible, the gap has a soft rim.
-        model = [ndi.gaussian_filter(a, 0.65) for a in model]
     clip = tmp_path / "opening.mkv"
     write_rgb(clip, pictures, FPS)
     decoded = list(decode_range(clip, 0, N, FPS))
@@ -134,12 +157,7 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft):
 
     ctx = EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda _s: None)
     res = run_matte(MatteReq(clip, 0, N, FPS, stride=stride), ctx, infer, work_width=W)
-    out = list(read_alpha(res.alpha))
-    for i in OPENING:
-        assert _half(out[i]) == 0, i
-        assert out[i][gaps[i]].mean() < 0.2, i
-        assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
-        assert interior_dips(out[i], decoded[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+    return list(read_alpha(res.alpha)), decoded
 
 
 @pytest.mark.parametrize("backwards", [False, True])

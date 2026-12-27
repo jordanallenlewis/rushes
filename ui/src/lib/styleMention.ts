@@ -2,7 +2,12 @@
 // Match rushes.style_mentions: a separate #name, or #"My style" for a name with spaces.
 const PROJECT = /^(?:please )?(?:use|apply|switch to|change (?:the )?style to|(?:(?:use|apply|switch|make|cut|edit|style|restyle) )?(?:for |to |on )?(?:the |this |my )?(?:whole |entire )?(?:project|video|edit)(?: to)?)?[.!]*$/i;
 
+export function storyboardTitle(text: string) {
+  return text.trim().match(/^(?:change (?:the )?title to|title:|call it)\s+(.+)$/i)?.[1];
+}
+
 export function styleIn(text: string, caret?: number) {
+  if (storyboardTitle(text)) return null;
   for (const match of text.matchAll(/(?<!\S)#(?:"([^"\n]+)"|([^\s,!?;:()“”"。？！]*))/gu)) {
     const start = match.index;
     const end = start + match[0].replace(/\.+$/, '').length;

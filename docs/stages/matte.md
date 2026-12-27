@@ -99,7 +99,7 @@ or shrinks from one. At a soft edge between clear room and solid subject, a pixe
 to if it stays on that side of half alpha for at least 8 frames and the camera picture there matches.
 Both checks for lost parts skip uncertain patches inside the outline, so a hand can be put back without filling a gap.
 If the picture is unclear, the log says the patch was left unchanged and the final check can still report a fault.
-That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
+That is so when a doubt lasts longer than about 8 frames, or 15 at the end of a piece, when the model is not sure for long
 enough on both sides of a moving arm, when the gap is shut for two frames or more of the doubt while the sleeve still moves, when
 the arm turns or moves fast, at times (about one in five) when it is smeared by its movement, when it shows a side that was not seen or moves on
 by more than its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the doubt,
@@ -112,8 +112,8 @@ frame all of a gap that is almost shut; so is a thing with a pattern so fine tha
 The subject must enclose the patch and it must be thick on at least one frame. Hair, soft outlines and the soft rim
 of a real opening stay as the model made them. A frame without such a patch costs a fraction of a millisecond more,
 one with a patch up to about 0.3 s on one processor core, one with a patch over a quarter of the picture about 1.5 s
-for each of its frames. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
-4K, 90 MB at 1080p) beside the frame budget. The log names the settled frames.
+for each of its frames. Where a doubt begins, up to 15 later full-size frames are read (375 MB at
+4K, 94 MB at 1080p) beside the frame budget. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

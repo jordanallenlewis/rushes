@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from rushes import newest, pipeline, runplan, signoff
+from rushes import cache, newest, pipeline, runplan, signoff
 from rushes.artifacts import write_artifact
 from rushes.cache import RunLock
 from rushes.cli import main
@@ -90,6 +90,34 @@ def test_update_between_two_signoffs_runs_no_finished_step_again(edit):
     assert calls == done
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_first_update_while_waiting_for_look(edit, monkeypatch, changed):
+    run, calls, _ = edit
+    for name in ("transcribe", "bokeh", "captions"):
+        pipeline.REGISTRY[name].module = f"rushes.stages.{name}"
+    with monkeypatch.context() as old:
+        # These three stages shared an import graph in the last build before source fingerprints were saved.
+        old.setattr(cache, "code_fingerprint", lambda module: "f74da0ee4c10af6d")
+        ctx = run()
+        keys = signoff.fingerprints(pipeline.load_state(ctx)["stages"])
+        signoff.save(ctx.outdir, signoff.sign({}, "cut", keys, at="now"))
+        ctx = run()
+    assert signoff.holding(ctx)[0]["group"] == "look"
+    state = pipeline.load_state(ctx)
+    for record in state["stages"].values():
+        record.pop("code", None)
+        record.pop("waits_for", None)
+    pipeline.state_path(ctx).write_text(json.dumps(state))
+    signoff.save(ctx.outdir, signoff.sign(signoff.load(ctx.outdir), "look", keys, at="now"))
+    ctx = run(*(["captions.max_chars=17"] if changed else []))
+    assert calls == (["captions"] if changed else [])
+    if not changed:
+        assert signoff.holding(ctx)[0]["group"] == "package"
+        signoff.save(ctx.outdir, signoff.sign(signoff.load(ctx.outdir), "package", keys, at="now"))
+        run(wait=None)
+        assert calls == ["render"]
+
+
 def test_storyboard_stop_also_preserves_the_light_steps(edit):
     run, calls, source = edit
     ctx = run("review.storyboard=ask", wait="storyboard")
@@ -170,6 +198,34 @@ def test_update_waits_for_the_lock_then_the_signoff(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(newest, "check", lambda: newest.state() | {"newest": "9.0.0", "newer": True})
     assert main(args) == 0
     assert "pip install" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path", ["Talk/_rushes/base", "Export", "Talk/Custom edit", ".", "out/Talk"])
+def test_update_checks_both_levels_and_custom_outputs(tmp_path, capsys, monkeypatch, path):
+    (tmp_path / "_rushes").mkdir()
+    (tmp_path / "state.json").write_text("{}")
+    out = tmp_path / path
+    out.mkdir(parents=True, exist_ok=True)
+    stages = {"transcribe": {"status": "done"}, "render": {"status": "held", "waits_for": "signoff"}}
+    state = {"schema": pipeline.STATE_SCHEMA, "take": str(tmp_path / "Talk"), "profile": "base", "stages": stages}
+    (out / "state.json").write_text(json.dumps(state))
+    monkeypatch.setattr(newest, "check", lambda: newest.state() | {"newer": True, "command": "install"})
+    assert main(["update", "--root", str(tmp_path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert not data["command"]
+    assert data["edits"] == [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]
+
+
+def test_update_counts_parent_child_and_custom_lock_but_not_trash(tmp_path):
+    stages = {"render": {"status": "held", "waits_for": "signoff"}}
+    for path in ("_rushes/base", "Talk/_rushes/base", "Talk/_rushes/.trash/gone"):
+        out = tmp_path / path
+        out.mkdir(parents=True)
+        (out / "state.json").write_text(json.dumps({"schema": pipeline.STATE_SCHEMA, "stages": stages}))
+    with RunLock(tmp_path / "Exports/Talk draft"):
+        pending = newest.pending_edits(tmp_path)
+        assert sorted(e["reason"] for e in pending) == ["running", "signoff", "signoff"]
+    assert {e["take"] for e in newest.pending_edits(tmp_path)} == {tmp_path.name, "Talk"}
 
 
 def test_update_rechecks_after_looking_up_the_release(tmp_path, capsys, monkeypatch):

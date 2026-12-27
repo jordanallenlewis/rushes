@@ -76,8 +76,11 @@ def test_an_edit_also_when_it_is_paused(c):
         assert work(c) == {"edit": 1}
 
 
-def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root):  # noqa: F811
-    out = root / "take1" / "_rushes" / "base"
+@pytest.mark.parametrize("folder, parent", [("take1/_rushes/base", False), ("take1/_rushes/base", True), ("Other output", True)])
+def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root, folder, parent):  # noqa: F811
+    if parent:
+        (root / "_rushes").mkdir()
+    out = root / folder
     out.mkdir(parents=True)
     stages = {
         "transcribe": {"status": "done", "key": "words"},
@@ -86,7 +89,10 @@ def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root):
         "render": {"status": "held", "error": "review.signoff is on"},
     }
     state = out / "state.json"
-    state.write_text(json.dumps({"stages": stages}))
+    data = {"stages": stages}
+    if folder == "Other output":
+        data.update(schema="rushes.state/2", take=str(root / "take1"), profile="base")
+    state.write_text(json.dumps(data))
     client = make_client(root)
     path = "/api/going?update=1"
     edits = [{"take": "take1", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
@@ -103,7 +109,7 @@ def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root):
     assert closing["busy"] and closing["closed"] and closing["edits"] == edits
     close(client, False)  # the app opens it again so signing off can proceed
     stages["render"] = {"status": "done", "key": "master"}
-    state.write_text(json.dumps({"stages": stages}))
+    state.write_text(json.dumps(data))
     assert not client.post(path, headers=AUTH, json={"closed": True}).json()["data"]["busy"]
 
 

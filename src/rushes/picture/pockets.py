@@ -26,7 +26,7 @@ real thing looks like that: each point of the patch shows either the subject or 
 
 **On doubt nothing is done.** The patch stays as the model made it, to the last bit, and the final check reports it: a
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
-see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
+see-through: a doubt of more than eight frames (`AHEAD` less a lasting answer, more only at the end of the recording), one
 with no lasting answer beside it, something in front of a gap that the model never gets sure of, a sleeve that moves on
 under the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, at times one that is smeared
 by its movement, one that shows a side nobody saw or moves on by more than its own width (its first place was room before
@@ -45,6 +45,7 @@ Hair, soft outlines and the thin soft rim of a real opening are left to the mode
 
 Invariants:
 - A gap whose uncertain area grows with the opening stays open even beside a soft rim. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
+- A thick strip beside clear room can be part of a widening gap. Test: tests/test_matte_pockets.py::test_a_widening_gap_keeps_the_newly_visible_room
 - A narrow sliver is judged only as part of a thicker patch on another frame. Test: tests/test_matte_pockets.py::test_the_first_sliver_belongs_to_the_same_gap
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
 - A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
@@ -69,7 +70,7 @@ from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distan
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "enclosed", "half_open", "plan"]
 
-POCKET_VERSION = 7  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 8  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: half the minimum width of a patch
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
@@ -79,7 +80,7 @@ CUT_SHARE = 0.5  # more of the picture, or of the subject's place, than this dif
 BLIP = 2 * REACH - 1  # frames: the longest run `rushes.picture.dropout` can close, one part after the other
 ENOUGH = REACH + 1  # frames of a lasting answer that show the picture of the frame in doubt
 LEANS = 0.75  # no patch is opened above this mean alpha over the doubt, and none filled below 1 - this
-AHEAD = 7 + BLIP  # later frames read where a doubt begins: up to seven of doubt, then an answer that lasts
+AHEAD = 8 + BLIP  # at stride three, blending can stretch five uncertain frames to eight
 REST = 0.15  # a thin rest without an answer, up to this share of the patch, follows the pixels around it
 SPOT = 0.02  # ... unless more than this of the patch lies in a solid part of it: something else
 FAR = 80  # px on the measuring grid: how far an arm is followed between a sure frame and one in doubt
@@ -146,7 +147,7 @@ def half_open(alpha: np.ndarray) -> np.ndarray | None:
     half = (alpha >= CLEAR_ALPHA) & (alpha < SURE)
     # Keep the first and last sliver of a moving gap, but not the soft corners of an already clear opening.
     # Only once the whole run is known can `_decide` check that the patch gets thick.
-    core = _squares(half & _erode(alpha >= CLEAR_ALPHA, r + 1))
+    core = _squares(half & _erode(alpha >= CLEAR_ALPHA, r))
     if not core.any():
         return None
     margin = max(1.0, 0.015 * min(alpha.shape))  # the outline's own soft edge, as the final check leaves it out
@@ -389,7 +390,8 @@ def _decide(
         ):
             return None
         if moving and room.any() and not subject.any() and not solid.any():
-            out.append(np.zeros(patch.shape, np.float32))
+            edge = ~here & (raw[i + t] >= SURE)
+            out.append(ndi.gaussian_filter(edge.astype(np.float32), 0.35, mode="nearest")[inner])
             continue
         # One answer per area, not per pixel: a noisy pixel, and the thin rest, follow the ones around them.
         nearest = ndi.distance_transform_edt(~(room | subject), return_distances=False, return_indices=True)
@@ -434,15 +436,13 @@ def _answers(
     picture that frame ``i`` still shows there; those that showed the room before and look different now; and those that look
     like the room at each pixel but not over an area."""
     size = 2 * max(1, round(alphas[i].shape[1] / 320)) + 1
-    # At a moving edge a 3x3 average picks up the sleeve on just one frame.
-    # Average the same pixels of the patch in every picture.
-    weight = _smooth(here.astype(np.float32), 3) if moving else None
 
     def picture(k: int) -> np.ndarray:
-        if weight is None:
-            return _picture(rgbs[k], box)
-        rgb = rgbs[k][box].astype(np.float32) / np.float32(255)
-        return _smooth(rgb * here[..., None], 3) / np.maximum(weight[..., None], 1e-6)
+        # A moving patch can include a soft rim on the sleeve. Compare the same pixel
+        # before averaging differences, or the sleeve tints the room on just one frame.
+        if moving:
+            return rgbs[k][box].astype(np.float32) / np.float32(255)
+        return _picture(rgbs[k], box)
 
     now = picture(i)
     votes = np.zeros((2, *here.shape), np.int16)  # room / subject, on the better side
@@ -487,6 +487,8 @@ def _answers(
             off = np.where(times[n][..., None] > 0, now - was[n] / np.maximum(times[n], 1)[..., None], 0)
             limit = np.where(times[n] >= ENOUGH, CREEP, STILL_DIFF)
             far = np.max(np.abs(_smooth(off, size + 2)), axis=-1) > limit
+            if moving:
+                far &= np.max(np.abs(off), axis=-1) > limit
             unlike[n] |= far
             if side == 0 and n == 0:
                 other = far
