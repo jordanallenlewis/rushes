@@ -1565,6 +1565,7 @@ def test_ok_at_the_end_of_a_title_stays(it, text, title):
     "text, title",
     [
         ("Call it The World As We Know It", "The World As We Know It"),
+        ("Call it After All", "After All"),
         ("Call it “I Was Wondering If We Could Talk”", "I Was Wondering If We Could Talk"),
         ("Set the title to “Wait,  don’t!  Please?”", "Wait,  don’t!  Please?"),
         ("Name it Yes Please", "Yes Please"),

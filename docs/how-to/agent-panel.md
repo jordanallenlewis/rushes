@@ -116,15 +116,17 @@ Nothing is rendered: you still approve the storyboard.
 - “It” means the last part you named. “They” and “both” refer to several parts you named together.
   If Rushes cannot read the sentence before “Cut it”, it asks you to name the part. “Cut this” refers to the selected part.
   To take back an earlier message, press **Undo**.
-- “The city should stay, as should my father” keeps both parts. If Rushes cannot find every part you ask to keep,
-  the length waits. If you ask to remove a part and include words from it, Rushes leaves both alone and says why.
+- “The city should stay, along with my father” keeps both parts. If Rushes cannot find every part you ask to keep
+  or include, the length waits. A quote can span several parts. If you ask to remove a part and include words
+  from it, Rushes leaves both alone and says why.
 - Part numbers are those of the parts that play now. A part that is out has none: bring it back by what it is about.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
 - Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the
   exact words to bring them back. **Make again** repeats the cuts and restores in the order you asked for them.
-  A later trim by hand takes priority at that end of the part. Cuts in the next part still count.
-  If joining parts would bring back footage you removed or extend your trim into another part, Rushes keeps the current version.
+  A later trim by hand takes priority at that end of the part. Bringing a part back by hand leaves cuts in the next
+  part alone. If joining parts would undo a cut, remove words you brought back or extend your trim into another part,
+  Rushes keeps the current version.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.

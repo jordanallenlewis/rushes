@@ -19,6 +19,7 @@ Invariants:
 - A sentence and its opposite are never read as the same. Test: tests/test_storyboard_wish_words.py::test_the_grammar
 - A title keeps the letters of the request. Test: tests/test_storyboard_wish.py::test_a_title_is_copied_letter_for_letter
 - An unclear correction stops the whole message. Test: tests/test_storyboard_wish_rules.py::test_a_doubt_stops_the_whole_message
+- Asking to keep the title cancels a change of title. Test: tests/test_storyboard_wish_rules.py::test_asking_to_keep_the_title_cancels_a_new_title
 - A reason for a cut cannot cancel it. Test: tests/test_storyboard_wish_rules.py::test_a_reason_for_a_cut_does_not_keep_the_part
 """
 
@@ -209,6 +210,11 @@ def _length(c: str) -> dict | None:
 
 # ------------------------------------------------------------------------------------------------- what a wish is about
 CHANGED_MIND = re.compile(r"\bchang(?:e[ds]?|ing)\s+(?:my|our)\s+minds?\b", re.I)
+_KEEP_TITLE = re.compile(
+    r"(?:keep|leave|stick with|use)\s+(?:(?:the|its|my|our)\s+)?"
+    r"(?:(?:old|original|current|previous|existing|same)\s+)?(?:title|name)\b",
+    re.I,
+)
 CAUTION = re.compile(
     r"\b(?:not|never|no|nope|nor|neither|none|nobody|nothing|without|hardly|cannot|\w+n['’]t|"
     r"(?:do|does|did|is|are|was|were|wo|ca|could|should|would|must|has|have|had|need)nt|"
@@ -221,8 +227,9 @@ _WHEN = r"(?:any ?more|now|any longer)"
 _CUT_REASON = re.compile(
     rf"(?:(?:i|we|you) (?:really )?(?=no longer |.* (?:keep|include|{_WHEN})\b)"
     r"(?:do not|don['’]t|no longer) (?:really )?need (?:to (?:keep|include) )?(?:it|that|this|them)(?: in)?"
-    r"|(?:it|that|this|they) (?:really )?(?:(?:adds?|contributes?) nothing|(?:does not|doesn['’]t|do not|don['’]t) (?:add|contribute) anything)"
-    rf"(?: new| useful| of (?:value|use|interest|importance))?(?: to (?:it|the {_VIDEO}))?)"
+    r"|(?:it|that|this|they) (?:really )?(?:(?:adds?|contributes?) (?:nothing|no value)"
+    r"|(?:does not|doesn['’]t|do not|don['’]t) (?:really )?(?:add|contribute) (?:anything|(?:any )?value))"
+    rf"(?: new| useful| of (?:value|use|interest|importance))?(?: at all)?(?: to (?:it|the {_VIDEO}))?(?: at all)?)"
     rf"(?: {_WHEN})?",
     re.I,
 )
@@ -323,7 +330,7 @@ def _about(do: str, what: str, *, choice: bool = False) -> dict | None:
     if _BARE_NUMBERS.fullmatch(what):
         what = f"parts {what}"  # "leave out 11 and 12"
     each = _items(what, choice=choice)
-    if each is None and do == "keep" and _LIST.search(what):
+    if each is None and do in ("keep", "bring_back") and _LIST.search(what):
         return {"do": None, "why": KEEP_LIST}
     if each is None or (do != "leave_out" or len(each) == 1) and any(re.fullmatch(_ANY, x, re.I) for x in each):
         return None  # the music is no part, and there is only one kind of none
@@ -431,6 +438,8 @@ _MOODS = {"calm": "calm", "quiet": "calm", "soft": "calm", "warm": "warm", "frie
           "lively": "upbeat", "happy": "upbeat", "fast": "upbeat", "focus": "focus"}  # fmt: skip
 _ANY = r"(?:the |any |all |some )?(?:background )?music"
 _MODAL = r"(?:should|must|can|could|has to|have to|needs? to|ought to)"
+_STAYS = rf"(?:{_MODAL} )?stays?(?: in(?: it| the {_VIDEO})?)?"
+_WITH = r"(?:along with|as well as)"
 _PUT = r"(?:move|put|place|play|show|bring|have|tell)"
 
 _TITLE = (
@@ -477,7 +486,9 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
          lambda m: {"do": "open", "what": m[1], "point": True}),
         # what goes, what comes back, what stays; the turned-round ones first
         (r"i want (.+?) (?:out|gone)", lambda m: _about("leave_out", m[1])),
-        (rf"(.+?) (?:(?:{_MODAL} )?stays?(?: in)?,? (?:and so|as) (?:should|must|does|do)|(?:is|are) (?:essential|needed),? (?:and so|as) (?:is|are)) (.+)", lambda m: _about("keep", f"{m[1]} and {m[2]}")),
+        (rf"(.+?) (?:{_STAYS},? (?:(?:and so|as) (?:should|must|does|do)|{_WITH})|"
+         rf"(?:is|are) (?:essential|needed),? (?:(?:and so|as) (?:is|are)|{_WITH})) (.+)",
+         lambda m: _about("keep", f"{m[1]} and {m[2]}")),
         (r"(?:i|we) need (.+)|(.+?) (?:(?:is|are) (?:(?:both|all) )?(?:a must|needed|essential)|must be in it|has to be in it)|(?:i would like|i want) (.+?) to stay",
          lambda m: _about("keep", m[1] or m[2] or m[3])),
         (rf"{_NO}\s+(?:leave|keep)\s+(.+?)\s+in", lambda m: _about("leave_out", m[1], choice=True)),
@@ -490,11 +501,11 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (rf"(.+?)\s+{_MODAL}\s+(?:go|be (?:cut|removed|dropped|left out|taken out))|(?!{_PUT}|take|keep|leave)(.+?)\s+(?:gone|removed)", lambda m: _about("leave_out", m[1] or m[2])),
         (rf"(?:bring|put|add|have|i want)\s+(.+?)\s+back(?:\s+in(?:to (?:it|the video))?)?|(.+?)\s+{_MODAL}\s+come\s+back(?: in)?", lambda m: _about("bring_back", m[1] or m[2])),
         (r"(?:bring back|put back|add back|restore|include|add|put in)\s+(.+?)(?:\s+again)?", lambda m: _about("bring_back", m[1])),
-        (r"(?:leave|take|cut|throw)\s+(?!out\b|away\b)(.+?)\s+(?:out|away)(?:\s+(?:of|from)\s+(?:it|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
+        (r"(?:leave|take|cut|throw)\s+(?!out\b|away\b)(.+?)\s+(?:out|away)(?:\s+(?:of|from)\s+(?:it|the (?:video|film|story)))?(?: for now)?", lambda m: _about("leave_out", m[1])),
         (rf"(?:{_GO})\s+(.+)", lambda m: _about("leave_out", m[1])),
         (r"(?:(?:i|we) (?:can|could) )?do without\s+(.+)", lambda m: _about("leave_out", m[1])),
         (rf"(?:without|no|nothing (?:about|on))\s+(?!\w+ing\b|{_IDIOM})(.+)", lambda m: _about("leave_out", m[1], choice=True)),
-        (r"keep\s+(?!out\b)(.+?)\s+out(?:\s+of\s+(?:it|this|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
+        (r"keep\s+(?!out\b)(.+?)\s+out(?:\s+of\s+(?:it|this|the (?:video|film|story)))?(?: for now)?", lambda m: _about("leave_out", m[1])),
         (rf"{_NO}\s+(?:touch|change)\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
         (r"leave\s+(.+?)\s+(?:alone|as (?:it is|they are))", lambda m: _about("keep", m[1])),
         (r"leave\s+(.+?)\s+in(?:\s+(?:it|the video))?(?: for now)?", lambda m: _about("keep", m[1])),
@@ -568,6 +579,8 @@ def _line(x: str) -> str:
 
 def _form(piece: str, guarded: bool) -> dict | None:
     c = _POLITE.sub("", piece.strip())
+    if _KEEP_TITLE.match(c):
+        return None
     if c.lower() == "keep it all":
         return {"do": "keep", "what": "everything"}
     if re.fullmatch(rf"{_TITLE}{_MASK.pattern},? please", c, re.I):
@@ -586,6 +599,14 @@ def _form(piece: str, guarded: bool) -> dict | None:
     if got and got["do"] == "keep" and piece.lower().startswith("just keep "):
         got["only"] = True
     return got
+
+
+def changed_mind(s: str) -> bool:
+    if CHANGED_MIND.search(s) or _KEEP_TITLE.match(_POLITE.sub("", s)):
+        return True
+    if m := re.search(r"\bafter\s+all\b", s, re.I):
+        return bool(m.start() or _form(s[m.end() :].lstrip(" ,"), guarded=True))
+    return False
 
 
 def read(text: str) -> list[dict]:
@@ -675,7 +696,7 @@ def read(text: str) -> list[dict]:
             reason = rows and rows[-1]["do"] == "leave_out" and "?" not in stop and _CUT_REASON.fullmatch(" ".join(s.split()))
             if reason:
                 got[0]["remark"] = True
-            elif CAUTION.search(plain(s)):
+            elif CAUTION.search(plain(s)) or changed_mind(s):
                 got[0]["blocked"] = True
         rows.extend(w | {"sentence": no} for w in got)
     if any(w.get("blocked") for w in rows):

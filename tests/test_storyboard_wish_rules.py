@@ -93,6 +93,8 @@ def test_free_words_do_not_keep_or_remove_a_part(it, say, names):  # noqa: F811
         "The penguins cannot go.", "The penguins cannot be cut.", "The penguins can't be missing.",
         "Keep the city and also the penguins.", "Keep the penguins, and also my father.",
         "The city should stay, as should the penguins.",
+        "The city should stay, along with the penguins.",
+        "Include my dad.", "Put in the city and the penguins.",
         "Keep the city and the part with the polar bears.", "The city and the bit about the baby penguins must stay.",
     ],
 )  # fmt: skip
@@ -103,11 +105,22 @@ def test_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F8
     assert not got["ops"] and got["left"] and got["text"].count(".") == 1
 
 
+@pytest.mark.parametrize("include", ["also include my dad", "restore my dad", "bring back my dad and the city"])
+def test_a_length_waits_for_missing_footage_in_the_same_sentence(it, include):  # noqa: F811
+    before = it.view()["parts"]
+    got = it.ask(f"Make it a minute and {include}.")
+    assert not got["ops"] and got["left"] and it.view()["parts"] == before
+    assert "my dad" in got["text"] and "I changed nothing" in got["text"] and got["text"].count(".") == 1
+
+
 @pytest.mark.parametrize(
     "say",
     [
         "The city should stay and so should my father",
         "The city should stay, as should my father",
+        "The city should stay, along with my father",
+        "The city should stay in the video, along with my father",
+        "My father must stay as well as the city",
         "My father must stay, as must the city",
         "Keep the city and also my father",
         "My father and the city are both essential",
@@ -232,6 +245,14 @@ def test_an_unread_subject_does_not_mean_the_selection(it, subject, cut):  # noq
 def test_it_in_a_list_names_the_part_just_mentioned(it):  # noqa: F811
     it.ask("Leave out my father. Cut it and the snow.", selected=it.id(CITY))
     assert CITY in it.titles() and not {FATHER, SNOW} & set(it.titles())
+
+
+@pytest.mark.parametrize("cut", ["Cut it and the snow", "Remove the snow and that one", "Cut it"])
+def test_it_names_the_previous_request_even_with_a_selection(it, cut):  # noqa: F811
+    it.ask("Keep part 5.")
+    got = it.ask(f"{cut}.", selected=it.id(CITY))
+    assert not got["left"] and CITY in it.titles() and "Thousands of stations" not in it.titles()
+    assert (SNOW in it.titles()) == ("snow" not in cut)
 
 
 def test_this_names_the_selected_part(it):  # noqa: F811
@@ -552,6 +573,9 @@ def test_what_was_kept_and_left_out_at_once_is_held_on_a_new_version(it):  # noq
         "I no longer need that",
         "It adds nothing of value",
         "It doesn't contribute anything of value to the film",
+        "It doesn’t add any value",
+        "It adds nothing at all",
+        "They contribute nothing at all to the story",
         "It doesn’t add anything",
         "It adds nothing",
         "It does not add anything to the video",
@@ -566,6 +590,8 @@ def test_what_was_kept_and_left_out_at_once_is_held_on_a_new_version(it):  # noq
         "We prefer to keep it between us",
         "My sister would like to keep the original",
         "We want to keep their names private",
+        "We have to keep the name private",
+        "After all, it repeats the opening",
         "The kids keep asking about it",
         "I keep mixing up those numbers",
         "I keep getting that part wrong",
@@ -636,12 +662,39 @@ def test_a_refusal_cannot_restore_a_part(it, monkeypatch, refusal):  # noqa: F81
         "I changed my mind, keep it",
         "I've changed my mind",
         "Leave it in for now",
+        "Leave it in after all",
+        "Keep it after all",
     ],
 )
 def test_an_unclear_correction_stops_every_wish(it, correction):  # noqa: F811
     got = it.ask(f"No music. Leave out part 5. {correction}!")
     assert len(it.titles()) == 17 and correction in got["text"]
     assert not it.ops()
+
+
+def test_a_change_of_mind_in_a_separate_sentence_cancels_the_cut(it):  # noqa: F811
+    got = it.ask("Leave out part 5. Leave it in after all.")
+    assert not got["ops"] and got["left"] and "Thousands of stations" in it.titles()
+    assert got["text"] == "I changed nothing because you said “Leave it in after all”."
+
+
+@pytest.mark.parametrize(
+    "refusal", ["Leave it out for now", "Keep it out for now", "Leave that out after all", "Leave the stations out for now"]
+)
+def test_a_correction_cancels_the_restore(it, refusal):  # noqa: F811
+    it.ask("Leave out part 5.")
+    before = it.view()["parts"]
+    got = it.ask(f"Bring back the stations. {refusal}.")
+    assert not got["ops"] and got["left"] and it.view()["parts"] == before
+    assert refusal in got["text"] and "I changed nothing" in got["text"] and got["text"].count(".") == 1
+
+
+@pytest.mark.parametrize("keep", ["Keep the old title", "Keep the original name", "Leave the title as it is"])
+def test_asking_to_keep_the_title_cancels_a_new_title(it, keep):  # noqa: F811
+    it.by_hand("Title", title="Winter")
+    got = it.ask(f"Call it First Frost. {keep}.")
+    assert not got["ops"] and got["left"] and it.view()["title"] == "Winter"
+    assert keep in got["text"] and "I changed nothing" in got["text"] and got["text"].count(".") == 1
 
 
 @pytest.mark.parametrize("title", ["First Frost", "“First Frost”"])
@@ -824,6 +877,49 @@ def test_a_join_cannot_undo_a_manual_removal(it):  # noqa: F811
     assert it.view()["parts"] == before
 
 
+QUESTION_AND_ANSWER = "How would anyone know that a year is the hottest? You take the readings"
+
+
+@pytest.mark.parametrize("start", [None, "year"])
+def test_a_join_cannot_cut_a_part_restored_by_hand(it, start):  # noqa: F811
+    if start:
+        steer.change(it.take, it.run, it.prof, [{"do": "start_at", "part": it.id(QUESTION), "word": start}])
+    it.ask(f"Leave out ‘{QUESTION_AND_ANSWER}’.")
+    steer.change(it.take, it.run, it.prof, [{"do": "bring_back", "part": it.id(QUESTION)}])
+    before = it.view()["parts"]
+    with pytest.raises(wish.RushesError, match="words"):
+        over(it, "a", left=(), together=2)
+    assert it.view()["parts"] == before
+
+
+def test_a_manual_restore_keeps_the_word_cut_in_the_next_part(it):  # noqa: F811
+    it.ask(f"Leave out ‘{QUESTION_AND_ANSWER}’.")
+    steer.change(it.take, it.run, it.prof, [{"do": "bring_back", "part": it.id(QUESTION)}])
+    (cut,) = wish.asked(it.take, it.run, it.prof.name)
+    assert "How would" not in cut["text"] and "You take the readings" in cut["text"]
+    over(it, "a", left=())
+    spoken = {p["title"]: p["text"] for p in it.view()["parts"]}
+    assert spoken[QUESTION].startswith("How would anyone") and spoken["Thousands of stations"].startswith("of thousands")
+
+
+@pytest.mark.parametrize("word", ["thousands", "readings", "compare"])
+def test_a_manual_restore_and_trim_replace_both_ends_of_a_cut(it, word):  # noqa: F811
+    it.ask(f"Leave out ‘{QUESTION_AND_ANSWER}’.")
+    steer.change(
+        it.take,
+        it.run,
+        it.prof,
+        [
+            {"do": "start_at", "part": it.id("Thousands of stations"), "word": word},
+            {"do": "bring_back", "part": it.id(QUESTION)},
+        ],
+    )
+    over(it, "a", left=())
+    spoken = {p["title"]: p["text"] for p in it.view()["parts"]}
+    assert spoken[QUESTION].startswith("How would anyone") and spoken["Thousands of stations"].startswith(word)
+    assert not wish.asked(it.take, it.run, it.prof.name)
+
+
 def test_a_join_cannot_undo_a_manual_trim(it):  # noqa: F811
     it.ask("Leave out ‘of the first frost and I still write in the same book’")
     steer.change(it.take, it.run, it.prof, [{"do": "end_at", "part": it.id(FATHER), "word": "frost"}])
@@ -912,6 +1008,38 @@ def test_kept_words_cannot_be_cut_in_the_same_request(it, cut, keep):  # noqa: F
     got = it.ask(f"Leave out {cut}. {keep} ‘the readings of thousands of stations’.")
     assert not got["ops"] and got["left"] and it.view()["parts"] == before
     assert "I changed nothing" in got["text"] and got["text"].count(".") == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Keep part 4. Leave out ‘{QUESTION_AND_ANSWER}’.",
+        f"Leave out ‘{QUESTION_AND_ANSWER}’. Keep part 4.",
+        f"Leave out part 5. Include ‘{QUESTION_AND_ANSWER}’.",
+        f"Keep ‘{QUESTION_AND_ANSWER}’. Drop part 5.",
+    ],
+)
+def test_a_conflict_in_any_part_of_a_quote_leaves_it_whole(it, text):  # noqa: F811
+    before = it.view()["parts"]
+    got = it.ask(text)
+    assert not got["ops"] and got["left"] and it.view()["parts"] == before
+    assert "I changed nothing" in got["text"] and got["text"].count(".") == 1
+
+
+def test_a_cut_cannot_take_all_the_words_left_in_a_kept_part(it):  # noqa: F811
+    steer.change(it.take, it.run, it.prof, [{"do": "start_at", "part": it.id(QUESTION), "word": "year"}])
+    before = it.view()["parts"]
+    got = it.ask("Keep part 4. Leave out ‘year is the hottest? You take the readings’.")
+    assert not got["ops"] and got["left"] and it.view()["parts"] == before
+
+
+def test_bringing_back_a_quote_restores_the_words_in_both_parts(it):  # noqa: F811
+    before = [p["text"] for p in it.view()["parts"]]
+    it.ask(f"Leave out ‘{QUESTION_AND_ANSWER}’.")
+    got = it.ask(f"Include ‘{QUESTION_AND_ANSWER}’.")
+    assert not got["left"] and [p["text"] for p in it.view()["parts"]] == before
+    over(it, "a", left=())
+    assert QUESTION_AND_ANSWER in " ".join(p["text"] for p in it.view()["parts"])
 
 
 def test_bringing_back_words_cannot_fill_a_gap(it):  # noqa: F811
