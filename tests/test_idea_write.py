@@ -85,6 +85,27 @@ def test_by_rule_nothing_is_added(tmp_path, idea, lines):
     assert "only your own words" in doc["note"]
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Our summer sale starts today", "25% off every bicycle."),
+        ("The trail opens tomorrow", "12 miles of new paths."),
+        ("The gardens open next week", "Twenty new trees in bloom."),
+    ],
+)
+def test_a_dash_between_clauses_keeps_the_number(first, second):
+    doc = write.by_rule(f"{first} - {second}")
+    assert [ln["say"] for ln in doc["lines"]] == [first + ".", second]
+    assert not script.must(script.problems(doc))
+
+
+def test_a_spaced_minus_stays_with_its_temperature():
+    idea = "In winter the temperature reaches - 20 degrees by midnight."
+    doc = write.by_rule(idea)
+    assert [ln["say"] for ln in doc["lines"]] == [idea]
+    assert not script.must(script.problems(doc))
+
+
 def test_a_very_long_sentence_is_taken_apart():
     doc = write.by_rule(" ".join(["rain falls on the roof,"] * 20))
     assert len(doc["lines"]) > 2 and not [p for p in script.problems(doc) if p["must"]]

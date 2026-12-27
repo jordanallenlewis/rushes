@@ -3,6 +3,8 @@
 import type { BoardSession } from './boardSession.svelte';
 import type { IdeaScript, ScriptLine } from './types';
 
+export const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 export class IdeaSession {
   script = $state.raw<IdeaScript | null>(null);
   /** A change is on its way. */
@@ -14,6 +16,12 @@ export class IdeaSession {
   constructor(readonly b: BoardSession) {}
 
   readonly waits = $derived.by(() => this.sending || this.b.busy);
+  readonly unsaved = $derived(this.script?.lines.find((line) => this.changed(line)));
+
+  changed(line: ScriptLine): boolean {
+    const draft = this.drafts[line.n];
+    return !!draft && (flat(draft.say ?? line.say) !== line.say || flat(draft.source ?? line.source ?? '') !== (line.source ?? ''));
+  }
 
   async refresh(): Promise<void> {
     const mine = ++this.asked;

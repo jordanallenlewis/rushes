@@ -8,6 +8,7 @@ a sentence. It cannot tell whether a sentence is true, and a name at the very st
 Invariants:
 - The same number in another form is the same number. Test: tests/test_idea_facts.py::test_the_same_number_in_another_form
 - Opposite numbers need separate sources. Test: tests/test_idea_facts.py::test_opposite_numbers_need_a_source
+- The writer and the number check agree on a dash between clauses. Test: tests/test_idea_write.py::test_a_dash_between_clauses_keeps_the_number
 - A number that is ten times as much is another one. Test: tests/test_idea_facts.py::test_another_number_is_found
 """
 
@@ -24,12 +25,15 @@ _ONES: dict[str, int] = {w: n for n, w in enumerate(
 _TENS: dict[str, int] = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _SCALE = {"hundred": 100, "thousand": 1000, "million": 10**6, "billion": 10**9, "trillion": 10**12}
 _SMALL = (0, 1, 2, 3)  # "the two of them", "three reasons": counted, not claimed, unless a unit follows
+_BEFORE_VALUE = re.compile(r"(?:[:=(]|\b(?:at|by|of|to|is|was|are|were|reach(?:ed|es)?|reads?|equals?|weighs?))$", re.I)
+_TEMPERATURE = re.compile(r"(?:\d[\d.,]*|[a-z]+(?:[- ][a-z]+)?)\s*(?:°|degrees?\b|celsius\b|fahrenheit\b)", re.I)
 _LOOSE = re.compile(
     r"(dozens?|hundreds|thousands|millions|billions|trillions|half|halves|twice|double|triple|thirds?|quarters?|fifths?|tenths?|percent)"
 )
 _UNIT = re.compile(
-    r"(seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur|degrees?|met(er|re)s?|kilomet|miles?|kilos?|grams?|"
-    r"pounds?|tons?|tonnes?|feet|foot|inch|percent|lit(er|re)s?|gallons?|times|dollars?|euros?)"
+    r"(seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur(?:y|ies)|degrees?|celsius|fahrenheit|"
+    r"(?:kilo)?met(er|re)s?|miles?|kilos?|(?:kilo)?gram(?:me)?s?|pounds?|tons?|tonnes?|feet|foot|inch(?:es)?|"
+    r"percent(?:ages?)?|lit(er|re)s?|gallons?|times|dollars?|euros?)"
 )
 _CALENDAR = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october "
@@ -37,6 +41,7 @@ _CALENDAR = frozenset(
 )
 _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _PARTS = {
+    "°": " degrees ",
     "%": " percent ",
     "‰": " per thousand ",
     "½": " half ",
@@ -83,9 +88,22 @@ def _digits(word: str) -> float:
         return float("inf")
 
 
+def clause_dashes(text: str) -> str:
+    """Mark breaks like an em dash, keeping a possible minus with the value it introduces."""
+
+    def mark(m: re.Match) -> str:
+        if _BEFORE_VALUE.search(text, 0, m.start()) or _TEMPERATURE.match(text, m.end()):
+            return m[0]
+        return " — "
+
+    return re.sub(r"\s+[-–]\s+", mark, text)
+
+
 def numbers(text: str) -> dict[float | str, str]:
     """Numbers by signed value and loose amounts by name, each with its spelling in the text."""
     out: dict[float | str, str] = {}
+    text = clause_dashes(text.strip())
+    text = re.sub(r"(\d[%‰°])\s*[-–](?=\s*\d)", r"\1 ", text)  # ranges before expanding the symbols
     text = re.sub(r"([$€£]\s?\d[\d.,]*)m\b", r"\1M", text)  # "$3m" is money, "3m" a length
     text = re.sub(r"(\d)½", r"\1.5", text).replace("1/2", "½")
     for symbol, said in _PARTS.items():
@@ -96,8 +114,8 @@ def numbers(text: str) -> dict[float | str, str]:
     while k < len(words):
         w = words[k].lower()
         before = text[matches[k - 1].start() if k else 0 : matches[k].start()]
-        sign = re.search(r"(?<!\w)(?:[-−]|minus\b|negative\b)\s*(?:[$€£]\s*)?$", before, re.I)
-        if sign and sign[0].startswith("-") and re.search(r"\d\s+$", before[: sign.start()]):
+        sign = re.search(r"(?<!\w)(?:[-−–]|minus\b|negative\b)\s*(?:[$€£]\s*)?$", before, re.I)
+        if sign and sign[0][0] in "-–" and re.search(r"\d\s+$", before[: sign.start()]):
             sign = None  # a range such as 10 - 20
         prefix = sign[0] if sign else ""
         if w[0].isdecimal():  # not "²", which is no number of its own
@@ -109,8 +127,10 @@ def numbers(text: str) -> dict[float | str, str]:
             continue
         if w in _ONES or w in _TENS or (w == "a" and k + 1 < len(words) and words[k + 1].lower() in _SCALE):
             value, j = _spoken(words, k)
-            unit = j < len(words) and _UNIT.match(words[j].lower())
-            if sign or value not in _SMALL or (value > 1 and unit):
+            after = words[j].lower() if j < len(words) else ""
+            gap = text[matches[j - 1].end() : matches[j].start()] if after else ""
+            measured = _UNIT.fullmatch(after) and gap.strip() in ("", "-") and not (value == 1 and after == "day")
+            if sign or value not in _SMALL or measured:
                 out.setdefault(-value if sign else value, prefix + " ".join(words[k:j]))
             k = j
             continue

@@ -187,6 +187,8 @@
   const approval = $derived(app.caps.storyboard_approval ? b.answer?.approval : undefined);
   let deciding = $state(false);
   const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
+  const canMake = $derived(!readOnly && !starting && !idea.waits && !idea.unsaved);
+  const canApprove = $derived(deciding_ && !deciding && !s?.active && !idea.sending && !idea.unsaved);
   async function approve() {
     deciding = true;
     try { await b.approve(); await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
@@ -247,8 +249,8 @@
       { id: 'board.undo', title: 'Undo', group: 'Storyboard', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', hint: true, when: () => !!b.steps.undo || !!b.draft, run: () => undo() },
       { id: 'board.redo', title: 'Redo', group: 'Storyboard', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => !!b.steps.redo, run: redo },
       { id: 'board.history', title: 'Show or hide the history', group: 'Storyboard', keys: 'H', icon: 'clock', aliases: ['changes'], when: ready, run: () => (pane = pane === 'history' ? 'part' : 'history') },
-      { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => deciding_ && !deciding && !s?.active, run: () => void approve() },
-      { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => !b.busy && !readOnly, run: () => void make() },
+      { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => canApprove, run: () => void approve() },
+      { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => canMake, run: () => void make() },
     ], 'view');
     return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); b.close(); player?.destroy(); };
   });
@@ -270,11 +272,15 @@
     </ul>
   {:else}<p class="muted">Everything is in the video. What you remove waits here, and one press brings it back.</p>{/if}
 {/snippet}
+{#snippet saveFirst()}
+  {#if idea.unsaved}<p class="muted" role="status">Save line {idea.unsaved.line} with “Say this instead” or put back the original text.</p>{/if}
+{/snippet}
 {#snippet decision()}
   {#if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
-      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      <button class="btn primary" data-command="board.approve" disabled={!canApprove} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
+      {#if idea.unsaved}{@render saveFirst()}
+      {:else}<p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>{/if}
     </div>
   {:else if approval?.state === 'approved'}
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
@@ -312,7 +318,8 @@
       {:else}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
       {#if idea.script && !readOnly}<dl>{#each idea.script.lines as line (line.n)}<LineWords {idea} {line} title="Line {line.line}" />{/each}</dl>{/if}
-      {#if !readOnly}<button class="btn primary" disabled={starting || idea.sending} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {@render saveFirst()}
+      {#if !readOnly}<button class="btn primary" disabled={!canMake} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       {#if !fromIdea}<p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>{/if}
     </div>
   </div>
@@ -333,11 +340,12 @@
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
+        {#if !deciding_}{@render saveFirst()}{/if}
         {@render decision()}
         {#if b.busy}{@render progress()}
         {:else if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
-        {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={make}>Try again</button></div>
-        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={make}><Icon name="rerun" />Make again</button>{/if}
+        {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" disabled={!canMake} onclick={make}>Try again</button></div>
+        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={!canMake} onclick={make}><Icon name="rerun" />Make again</button>{/if}
       </div>
     </header>
 
@@ -387,7 +395,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && canMake}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
     {#if b.doc.made?.by === 'script' && b.doc.made.note}<p class="honest">{b.doc.made.note}</p>{/if}
   </div>
 {/if}

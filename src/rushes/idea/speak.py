@@ -7,6 +7,7 @@ The voice is any provider of ``[generate]``. Where there is none, every line is 
 words stand on the screen. A person's own recording (``script.record``) goes through the same steps, with its own picture.
 
 Invariants:
+- All imported recordings are present before speech starts. Test: tests/test_idea_speak.py::test_a_lost_recording_stops_the_other_lines_before_speech
 - A rejected batch imports no recordings. Test: tests/test_idea_film.py::test_a_rejected_batch_imports_no_recordings
 - Only a line that changed is spoken again; the files of the others stay as they are. Test: tests/test_idea_speak.py::test_only_the_changed_line_is_spoken_again
 - A line file that somebody put there by hand is never written over. Test: tests/test_idea_speak.py::test_a_file_of_the_person_stays
@@ -156,6 +157,11 @@ def still_by_hand(take: Path, numbers: list[int], wanted: list[dict]) -> list[st
     asked = {c.get("line") for c in wanted if c["do"] in ("record", "speak")}
     ledger, files = Ledger(take), [script.FILES.format(n) for k, n in enumerate(numbers, 1) if k in asked]
     return [f"{f} was put there by hand and goes on playing. Take it away first." for f in files if ledger.theirs(Path(take) / f)]
+
+
+def recording(take: Path, name: str) -> Path | None:
+    path = take / OWN / Path(name).name
+    return path if not path.is_symlink() and path.is_file() else None
 
 
 def own_recording(take: Path, line: dict, file: str, copies: dict[Path, Path] | None = None) -> str:
@@ -418,6 +424,15 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
     size = (int(ctx.p("render.width", 1920)), int(ctx.p("render.height", 1080)))
     ground = str(ctx.p("scenes.paper") or "#14130f")
     theirs = {ln["n"] for ln in doc["lines"] if ledger.theirs(take / script.file_of(ln))}
+    recordings = {}
+    for ln in doc["lines"]:
+        if ln.get("record") and ln["n"] not in theirs:
+            own = recording(take, ln["record"])
+            if own is None:
+                raise RushesError(
+                    "bad_input", f"Your recording {ln['record']} is missing.", fix="give it again with `rushes idea change`"
+                )
+            recordings[ln["n"]] = own
     ours = [ln for ln in doc["lines"] if not ln.get("record") and ln["n"] not in theirs]
     voices, voice, reasons = _voice(ctx, doc, ours, tell)
     if ours and not voice:
@@ -440,11 +455,7 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
                 ledger.drop(ln["n"])
             continue
         res = voices.get(ln["n"])
-        own = take / OWN / Path(ln["record"]).name if ln.get("record") else None
-        if own is not None and (own.is_symlink() or not own.is_file()):
-            raise RushesError(
-                "bad_input", f"Your recording {ln['record']} is gone.", fix="give it again with `rushes idea change`"
-            )
+        own = recordings.get(ln["n"])
         heard = own or (res.path if res else None)
         sound = sha256_of(heard) if heard else "silent"
         key = vhash([RECIPE, ln["say"], sound, size, ground if own is None else "", FPS])

@@ -58,6 +58,8 @@ def test_a_number_is_read_once():
         ("minus twenty", "twenty"),
         ("negative 20", "20"),
         ("- 20", "20"),
+        ("–20", "20"),
+        ("–2.5", "2.5"),
     ],
 )
 def test_opposite_numbers_need_a_source(negative, positive):
@@ -68,4 +70,22 @@ def test_opposite_numbers_need_a_source(negative, positive):
 def test_a_minus_is_different_from_a_hyphen():
     assert unsourced("minus twenty-five degrees", "−25 degrees") is None
     assert unsourced("20 to 25 degrees", "20-25 degrees") is None
+    assert unsourced("20 to 25 degrees", "20 – 25 degrees") is None
+    assert unsourced("20 to 25 degrees", "20°–25°C") is None
+    assert unsourced("10 to 20 percent", "10%–20%") is None
+    assert unsourced("It fell to 3%.", "It fell to - 3%.")
+    assert unsourced("The balance is 30.", "The balance: - 30.")
     assert unsourced("19", "COVID-19") is None
+
+
+@pytest.mark.parametrize("unit", ["degree", "°C", "metre", "percent"])
+def test_one_with_a_unit_is_a_measurement(unit):
+    assert unsourced(f"The reading is one {unit}.", f"It reached -1 {unit}.")
+    assert unsourced(f"It rose by 1 {unit}.", f"It rose by one {unit}.") is None
+
+
+def test_a_unit_has_to_be_the_next_word():
+    assert unsourced("One footpath leads to the beach.", "A walk.") is None
+    assert unsourced("Take one. Minutes later it melts.", "A sweet.") is None
+    assert unsourced("The bag weighs two kilograms.", "The bag.")
+    assert unsourced("It rose by three percentage points.", "It rose.")

@@ -258,7 +258,8 @@ def test_a_script_can_be_edited_before_it_is_spoken(client, take, tmp_path):
 
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg and ffprobe")
-def test_building_an_approved_idea_also_makes_the_still_and_vertical_cut(client, take):
+@pytest.mark.parametrize("hands_on", [False, True], ids=["guided", "hands-on"])
+def test_building_an_approved_idea_also_makes_the_still_and_vertical_cut(client, take, hands_on):
     from rushes.idea import film
     from rushes.profiles import load
     from rushes.storyboard import approve
@@ -276,8 +277,20 @@ def test_building_an_approved_idea_also_makes_the_still_and_vertical_cut(client,
     prof, run = load("boat", [str(styles)]), take / "_rushes" / "boat"
     film.board(take, run, prof)
     approve.approve(take, run, prof.name, profile=prof)
-    got = say(client.post("/api/takes/boat/run", json={"profile": "boat", "storyboard": "ask"}), 202)
-    done = _wait(client, got["run_id"], lambda v: v["state"] in ("done", "failed"), secs=180)
+
+    def build():
+        body = {"profile": "boat", "storyboard": "ask"}
+        if hands_on:
+            body["signoff"] = True
+        got = say(client.post("/api/takes/boat/run", json=body), 202)
+        return _wait(client, got["run_id"], lambda v: v["state"] in ("done", "failed"), secs=180)
+
+    if hands_on:
+        assert build()["state"] == "failed"
+        assert not (run / "out/master.mp4").exists() and not (run.parent / "boat-tall").exists()
+        for group in ("cut", "look", "package"):
+            say(client.post(f"/api/takes/boat/signoff/{group}", json={"profile": "boat"}), 200)
+    done = build()
     assert done["state"] == "done", done["stderr_tail"]
     assert done["events_run"] and (run / "out/master.mp4").is_file()
     assert (run / "out/still.png").is_file()

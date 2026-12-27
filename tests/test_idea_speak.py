@@ -141,6 +141,15 @@ def test_your_own_recording_of_a_line(made):
     assert made()[2]["lines"][2]["by"] == "voice"
 
 
+def test_a_lost_recording_stops_the_other_lines_before_speech(made, monkeypatch):
+    doc = script.new("Bread", lines=[{"say": text} for text in LINES])
+    doc["lines"][-1]["record"] = "own-0300-0123abcd.wav"
+    script.save(made.take, doc)
+    monkeypatch.setattr(speak.generate, "voice_ready", lambda ctx: pytest.fail("The voice was asked too soon"))
+    with pytest.raises(RushesError, match="own-0300-0123abcd.wav"):
+        made()
+
+
 def test_a_film_of_your_own_keeps_its_picture(made):
     from rushes.util import run
 

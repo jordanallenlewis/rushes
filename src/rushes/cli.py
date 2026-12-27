@@ -2449,11 +2449,15 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
 def _idea_styles(args: argparse.Namespace, name: str) -> tuple[Any, list[str]]:
     from .profiles import ProfileNotFound, load  # noqa: PLC0415
 
+    overrides = args.set
+    if args.cmd == "run":  # The studio asked for sign-offs on the main run. The vertical style keeps its own setting.
+        overrides = [o for o in overrides if o.partition("=")[0].strip() != "review.signoff"]
     try:
-        tall = load(f"{name}-tall", args.profile_path, args.hardware, args.set)
+        tall = load(f"{name}-tall", args.profile_path, args.hardware, overrides)
     except ProfileNotFound:
         tall = None
-    flags = [x for k in ("profile_path", "set") for v in getattr(args, k) for x in (f"--{k.replace('_', '-')}", v)]
+    flags = [x for path in args.profile_path for x in ("--profile-path", path)]
+    flags += [x for override in overrides for x in ("--set", override)]
     if args.hardware:
         flags += ["--hardware", args.hardware]
     return tall, flags

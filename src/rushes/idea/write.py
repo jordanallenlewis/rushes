@@ -21,6 +21,7 @@ from typing import Any
 from ..contract import RushesError
 from ..util import log
 from . import script
+from .facts import clause_dashes
 
 SYSTEM = (
     "You write the spoken words of a short video, from what one person asks for. There is no recording: a voice reads your lines, "
@@ -132,7 +133,7 @@ _ASKS = re.compile(
 _SHOW = re.compile(
     r"^(?:please\s+)?(?:show|explain|tell)\s+(?:me\s+|us\s+|people\s+)?(?=(?:how|why|what|when|where|that)\b)", re.I
 )
-_APART = re.compile(r"\s*(?:;|\s[–—-]\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
+_APART = re.compile(r"\s*(?:;|\s—\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
 _IF = re.compile(r"^(?:if|when|once|unless|as soon as|after|until|since|because)\b", re.I)  # its "then" belongs to it
 _STOPS = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*(?=[^\s」』”’）])|(?<=[。！？][」』”’）])\s*(?=\S)")
 _SHORT_FORM = re.compile(r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$")
@@ -173,7 +174,7 @@ def by_rule(idea: str, seconds: float | None = None) -> dict:
     rest = _SHOW.sub("", _ASKS.sub("", idea)) or idea
     lines: list[str] = []
     for sentence in sentences(rest):
-        parts = [sentence] if _IF.match(sentence) else [p.strip(" ,") for p in _APART.split(sentence)]
+        parts = [sentence] if _IF.match(sentence) else [p.strip(" ,") for p in _APART.split(clause_dashes(sentence))]
         if len(parts) > 1 and any(len(p.split()) < 4 for p in parts):
             parts = [sentence]
         lines += [p for part in parts for p in _short(part)]

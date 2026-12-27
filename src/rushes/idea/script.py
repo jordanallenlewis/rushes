@@ -6,6 +6,7 @@ A line's number never changes, because its recording (``line-0200.mov``) and so 
 ``problems`` looks a script over before anything is spoken. What *must* be mended stops every way on; the rest is said.
 
 Invariants:
+- A missing recording stops the script before any picture or voice is made. Test: tests/test_idea_pictures.py::test_a_missing_recording_stops_both_pictures_and_speech
 - A number or a name the person did not say needs a source. Test: tests/test_idea_script.py::test_a_fact_needs_a_source
 - A line keeps its number whatever happens to the others. Test: tests/test_idea_script.py::test_a_line_keeps_its_number
 - A new source keeps the drawing and writer. Test: tests/test_idea_script.py::test_a_new_source_keeps_the_drawing_and_the_writer
@@ -270,8 +271,13 @@ def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[
                 else "Say where it comes from (source), or take it out"
             )
             tell(k, f"{odd} is not in your idea. {ways}", must=not own)
-        if ln.get("record") and ln.get("recorded", ln["say"]) != ln["say"]:
-            tell(k, f"your recording says “{ln['recorded']}”. Record the line again, or let the voice speak it", must=False)
+        if name := ln.get("record"):
+            from . import speak  # noqa: PLC0415
+
+            if take is not None and speak.recording(take, name) is None and not speak.Ledger(take).theirs(take / file_of(ln)):
+                tell(k, f"your recording {name} is missing")
+            if ln.get("recorded", ln["say"]) != ln["say"]:
+                tell(k, f"your recording says “{ln['recorded']}”. Record the line again, or let the voice speak it", must=False)
         for why in _picture_problems(ln, take, language):
             tell(k, why)
     known = " ".join([doc["idea"], *(ln["say"] for ln in doc["lines"])])

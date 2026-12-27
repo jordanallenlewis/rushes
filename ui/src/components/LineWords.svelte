@@ -2,7 +2,7 @@
   // The words of one line of the script (#904), to say something else: the line is spoken again, the others stay.
   import Icon from './Icon.svelte';
   import { app } from '../lib/app.svelte';
-  import type { IdeaSession } from '../lib/ideaSession.svelte';
+  import { flat, type IdeaSession } from '../lib/ideaSession.svelte';
   import type { ScriptLine } from '../lib/types';
 
   let { idea, line, title = 'Says' }: { idea: IdeaSession; line: ScriptLine; title?: string } = $props();
@@ -10,8 +10,7 @@
   const draft = $derived(idea.drafts[line.n] ?? {});
   const words = $derived(draft.say ?? line.say);
   const source = $derived(draft.source ?? line.source ?? '');
-  const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const changed = $derived(flat(words) !== line.say || flat(source) !== (line.source ?? ''));
+  const changed = $derived(idea.changed(line));
   /** A number or a name the idea does not hold: only the person knows where it comes from. */
   const asks = $derived(draft.source !== undefined || !!line.source || line.problems.some((p) => p.includes('(source)')));
   const sentence = (p: string) => (p[0].toUpperCase() + p.slice(1)).replace(' (source)', '').replace(/[^.!?]$/, '$&.');

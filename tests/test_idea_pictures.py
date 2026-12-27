@@ -92,3 +92,18 @@ def test_missing_files_stop_the_script_before_any_picture_is_made(tmp_path, pain
     with pytest.raises(RushesError, match="sunset.jpg"):
         film.board(c.take, c.take / "_rushes" / "idea", c.profile)
     assert not painter.asked and not (c.take / pictures.made_file(doc["lines"][0])).exists()
+
+
+def test_a_missing_recording_stops_both_pictures_and_speech(tmp_path, painter):
+    from rushes.contract import RushesError
+    from rushes.idea import film
+    from tests.idea_help import said
+
+    c, doc = ctx(tmp_path), a_doc()
+    name = "own-0200-0123abcd.mp4"
+    doc["lines"][1]["record"] = name
+    script.save(c.take, doc)
+    with pytest.raises(RushesError, match=name):
+        film.board(c.take, c.take / "_rushes" / "idea", c.profile)
+    assert not painter.asked and not said(tmp_path)
+    assert not script.view(doc, c.take, "en")["ready"]
