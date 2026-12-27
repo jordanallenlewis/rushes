@@ -173,7 +173,7 @@
   const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
   const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
-  const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
+  const missing = $derived((planNow?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
   $effect(() => {
     if (!app.caps.live_edit) return;
     void s.edl; void activeId; void ended; void s.edits.view;

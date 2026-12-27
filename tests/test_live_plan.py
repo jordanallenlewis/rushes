@@ -167,6 +167,53 @@ def test_the_camera_cases_are_what_the_render_does():
             assert rect(*seg.at(f))[:3] == pytest.approx(want, abs=1e-6)
 
 
+def test_left_out_words_and_colours(sample_take, monkeypatch):
+    """The browser puts these same captions and colours back, holding the last frame of the move."""
+    from rushes.pipeline import Ctx
+    from rushes.render.camera import Seg, rect
+    from rushes.timeline import frame_pieces
+
+    case = MOVES["restore"]
+    f, crop = case["at"]
+    assert rect(*Seg(**case["move"]).at(f))[:3] == pytest.approx(crop)
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update({"captions.show": "word", "captions.case": "upper", "captions.position": 0.8, "captions.size": 0.05})
+    ctx = Ctx(take=sample_take, outdir=sample_take / "_rushes" / "talking-head", profile=prof)
+    pieces = frame_pieces([(0, 2), (10, 12), (20, 22)], 30)
+    words = [{"w": "kept", "t0": 11, "t1": 12}, {"w": "noise", "t0": 13, "t1": 13.5, "unheard": True}, *case["words"]]
+    stretches = []
+    for a, b, stops in [(0, 14, 0), (14, 14.5, -0.4), (14.5, 15, 0.4), (15, 22, 0)]:
+        params = [stops, 1, 0, 0]
+        stretches.append(dict(src0=a, src1=b, start=params, end=params))
+    main = {"matched": True, "offset": 0.5, "stretches": stretches}
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(sample_take / "take.mp4"), "duration": 22, "fps": 30}))
+    ctx.w("edl.json").write_text(json.dumps({"pieces": [vars(p) for p in pieces], "runtime": 6}))
+    ctx.w("picture.json").write_text(json.dumps({"width": 1920, "height": 1080, "exposure": {"roles": {"main": main}}}))
+    ctx.w("words.json").write_text(json.dumps(words))
+    monkeypatch.setattr(live_plan, "load_state", lambda _: {"stages": {"picture": {"status": "done"}}})
+    monkeypatch.setattr(live_plan.Copies, "want", lambda *_: None)  # no background copies or early captions
+    plan = Plans().build(ctx)
+    assert not plan["shades"] and plan["captions"] is None
+    assert [s[:2] for s in plan["source_shades"]] == case["shades"]
+    dark, light = [s[2]["curves"][0][8] for s in plan["source_shades"]]
+    assert dark < 0.5 < light
+    assert plan["source_captions"]["events"] == case["events"]
+    assert plan["source_captions"]["styles"]["Cap"]["size"] == 54
+    assert not ctx.w("captions.ass").exists()
+
+    # Even without punctuation, a phrase must not include the next left-out sentence.
+    ctx.profile.values["captions.show"] = "cue"
+    words[1] = {"w": "Earlier", "t0": 13, "t1": 13.95}
+    ctx.w("words.json").write_text(json.dumps(words))
+    ctx.w("sentences.json").write_text(json.dumps([dict(id=2, w0=2, t0=14, t1=15, text="Back again.")]))
+    events = Plans().build(ctx)["source_captions"]["events"]
+    assert {"".join(s["text"] for s in e["spans"]) for e in events} == {"EARLIER.", "BACK AGAIN."}
+    for key, value in [("captions.burn", False), ("captions.mode", "off")]:
+        with monkeypatch.context() as m:
+            m.setitem(ctx.profile.values, key, value)
+            assert Plans().build(ctx)["source_captions"] is None
+
+
 def test_the_framing_cases_are_what_the_render_does():
     """The speaker beside the large words (#1047), as `place` counts it; the studio runs the same cases."""
     from rushes.bigtype import place
