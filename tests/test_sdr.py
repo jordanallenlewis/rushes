@@ -242,6 +242,16 @@ def test_an_intro_in_hdr_has_ordinary_colours_in_the_video(tmp_path):
     assert ordinary(part) == PLAIN and np.abs(shown(part) - wanted("pq")).max() < 5
 
 
+def started_late(cam: Path, picture: list[str], speech: Path | str) -> None:
+    """A camera file whose sound track starts 1.5 s after its picture, with the words at their right times."""
+    words, cut = cam.parent.parent / "words.m4a", picture.index("-i") + 2
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    subprocess.run([*cmd, "-ss", "1.5", "-t", "6.5", "-i", str(speech), "-vn", "-c:a", "aac", str(words)], check=True)
+    both = [*picture[:cut], "-itsoffset", "1.5", "-i", str(words), "-map", "0:v", "-map", "1:a", *picture[cut:]]
+    subprocess.run([*cmd, *both, "-c:a", "copy", str(cam)], check=True)
+    assert float(media.audio_streams(media.probe(cam))[0]["start_time"]) > 1.4  # it really is late
+
+
 def test_a_second_camera_in_hdr_with_late_sound_is_converted_and_placed(take, capsys):
     """The camera started its sound 0.5 s after its picture; both files heard the same words."""
     speech = Path(__file__).resolve().parents[1] / "examples" / "sample-take" / "take.mp4"
@@ -249,8 +259,7 @@ def test_a_second_camera_in_hdr_with_late_sound_is_converted_and_placed(take, ca
     cmd = ["ffmpeg", "-v", "error", "-y"]
     screen = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8", "-t", "8", "-i", str(speech), "-pix_fmt", "yuv420p"]
     subprocess.run([*cmd, *screen, "-map", "0:v", "-map", "1:a", str(take / "screen.mp4")], check=True)
-    late = ["-i", str(quiet), "-itsoffset", "0.5", "-ss", "0.5", "-t", "7.5", "-i", str(speech), "-map", "0:v", "-map", "1:a"]
-    subprocess.run([*cmd, *late, "-c:v", "copy", "-c:a", "aac", str(take / "cam.mp4")], check=True)
+    started_late(take / "cam.mp4", ["-i", str(quiet), "-c:v", "copy"], speech)
     _env, ing = ingest(take, capsys, "--set", "ingest.cam=cam*")
     assert ing["main"] == str(take / "screen.mp4") and ing["originals"] == {"cam": "cam.mp4"}
     assert ordinary(ing["cam"]) == PLAIN and np.abs(shown(ing["cam"]) - wanted("hlg")).max() < 5
@@ -262,8 +271,7 @@ def test_an_ordinary_camera_whose_sound_starts_late_is_placed(take, capsys):
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8"]
     out = ["-pix_fmt", "yuv420p"]
     subprocess.run([*cmd, "-t", "8", "-i", speech, "-map", "0:v", "-map", "1:a", *out, str(take / "screen.mp4")], check=True)
-    late = ["-itsoffset", "0.5", "-ss", "0.5", "-t", "7.5", "-i", speech, "-map", "0:v", "-map", "1:a"]
-    subprocess.run([*cmd, *late, *out, str(take / "cam.mp4")], check=True)
+    started_late(take / "cam.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8", "-pix_fmt", "yuv420p"], speech)
     _env, ing = ingest(take, capsys, "--set", "ingest.cam=cam*", "--set", "ingest.main=screen*")
     assert ing["cam"] == str(take / "cam.mp4") and ing["offsets"]["cam"] == pytest.approx(0, abs=0.04)
 

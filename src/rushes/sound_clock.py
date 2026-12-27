@@ -4,7 +4,8 @@ A decoder hands the samples over back to back. Where a recorder lost some (a ful
 than the picture's), everything behind the hole comes too early. FFmpeg's filter for this (``aresample=async``) goes by each
 stamp alone: it lets holes under a tenth of a second add up, and set finer it cuts holes into good sound, because many
 recorders stamp unevenly (some milliseconds early, then late; three packets with one stamp). Here a step counts only when it
-lasts: when the middle of the stamps around it has moved.
+lasts: when the middle of the stamps around it has moved. The price: a hole in the first or last half second of a file, or
+two holes nearer than that to each other, are put in the right length at a place that can be half a second off.
 
 Invariants:
 - A hole that lasts is filled, however small the ones before it were. Test: tests/test_sound_clock.py::test_only_steps_that_last_are_corrected

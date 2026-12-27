@@ -843,7 +843,12 @@ def _sound_of(path: Path, track: int, wav: Path) -> None:
     """One audio stream as mono 48 kHz on the clock of its file (`sound_clock`)."""
     cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-y", "-i", path, "-map", f"0:a:{track}", "-af", "ashowinfo"]
     with sound_clock.messages() as said:
-        run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], stderr=said, env=sound_clock.quiet_env())
+        try:
+            run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], stderr=said, env=sound_clock.quiet_env())
+        except subprocess.CalledProcessError as e:
+            said.seek(max(0, said.seek(0, os.SEEK_END) - 4000))
+            e.stderr = said.read()  # why it stopped
+            raise
         plan = sound_clock.put_in_step(wav, said)
     if len(plan) > 1 or abs(plan[0][1]) >= SEEN_S / 10:
         moved = ", ".join(f"{by:+.2f} s from {t:.1f} s on" for t, by in plan[:4])
