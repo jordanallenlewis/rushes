@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("nightly", ROOT / "scripts" / "nightly.py")
@@ -103,3 +104,25 @@ def test_current_version_as_of_a_commit(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.4.0"\n')
     assert nt.current_version(tmp_path) == "0.4.0"
     assert nt.current_version(tmp_path, tree) == "0.3.0"
+
+
+# ------------------------------------------------------------------------------------------------ the workflow itself
+JOBS = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_every_slice_of_the_linux_suite_runs_and_gates_publishing():
+    matrix = JOBS["test"]["strategy"]["matrix"]
+    count = len(matrix["shard"])
+    assert matrix["shard"] == list(range(1, count + 1))
+    assert JOBS["test"]["name"].endswith(f"${{{{ matrix.shard }}}}/{count})")
+    step = next(s for s in JOBS["test"]["steps"] if s.get("name", "").startswith("Tests"))
+    assert step["env"]["RUSHES_TEST_SHARD"] == f"${{{{ matrix.shard }}}}/{count}"
+    for name in ("release", "image"):  # no `if` but the implicit success(): every slice passed
+        assert "test" in JOBS[name]["needs"] and "if" not in JOBS[name]
+
+
+def test_a_cancelled_job_is_reported_and_a_cancelled_run_is_not():
+    """A job past its limit ends as `cancelled`; cancelled() is about the whole run."""
+    job = JOBS["report-failure"]
+    assert job["if"] == "${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}"
+    assert set(job["needs"]) == {"check", "test", "build", "image", "release"}
