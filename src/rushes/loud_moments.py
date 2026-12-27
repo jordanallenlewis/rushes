@@ -32,7 +32,8 @@ RISE_DB = 6.0  # the sound has risen when it is this far over the quiet before i
 BLACK_S = 1.0  # a picture black for this long is no part of an event; a shorter fade in the footage may stay
 FLASH_S = 0.3  # a picture this short between two black stretches is nothing to look at
 RISE_S = 1.5  # the longest rise (and fall) looked for
-HOP = 0.05
+RMS_RATE = 20  # one level every 50 ms
+HOP = 1 / RMS_RATE
 
 WHY = "something much louder than the voice happens here"
 AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
@@ -49,10 +50,17 @@ class Moment(NamedTuple):
     rest: list[tuple[float, float, str]]  # what it leaves out, with why
 
 
-def _levels(y: np.ndarray, rate: int) -> np.ndarray:
+def rms(y: np.ndarray, rate: int) -> np.ndarray:
+    """The sound at RMS_RATE, keeping the energy of the whole frequency range in each frame."""
+    if rate == RMS_RATE:
+        return y
     n = max(1, int(rate * HOP))
     m = len(y) // n
-    return 20 * np.log10(np.sqrt((np.asarray(y[: m * n], np.float32).reshape(m, n) ** 2).mean(1)) + 1e-6)
+    return np.sqrt((np.asarray(y[: m * n], np.float32).reshape(m, n) ** 2).mean(1))
+
+
+def _levels(y: np.ndarray, rate: int) -> np.ndarray:
+    return 20 * np.log10(rms(y, rate) + 1e-6)
 
 
 def _edge(level: np.ndarray, k: int, stop: int, step: int) -> int:
@@ -161,6 +169,8 @@ def moments(
 ) -> list[Moment]:
     """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span with a black picture,
     however short."""
+    # The rise and the quietest ending use the same frames in the cut and in the storyboard.
+    y, rate = rms(y, rate), RMS_RATE
     out = []
     for span, gap in find(y, rate, words):
         dark: list[Span] = []
