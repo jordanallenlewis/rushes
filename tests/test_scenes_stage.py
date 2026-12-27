@@ -85,7 +85,19 @@ def test_a_slow_scene_is_left_out(take, monkeypatch):
     monkeypatch.setattr(stage, "START_S", -1000.0)
     stage.scenes(ctx)
     assert "longer than" in result(ctx)["skipped"][0]["why"]
-    assert not list(ctx.w("scenes").glob("*"))
+    left = list(ctx.w("scenes").glob("*"))
+    if sys.platform == "win32":  # the killed ffmpeg can still hold its half-written clip (cache.discard): the next run clears it
+        left = [p for p in left if not p.name.endswith(".part.mkv")]
+    assert not left
+
+
+def test_a_run_clears_what_a_killed_drawing_left(take):
+    ctx = take()
+    left = ctx.w("scenes") / "scene-77.part.mkv"
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_bytes(b"half")
+    stage.scenes(ctx)
+    assert not left.exists()
 
 
 @pytest.mark.parametrize("held", [2, 99])
