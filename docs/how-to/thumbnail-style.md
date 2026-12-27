@@ -8,10 +8,12 @@ It copies a manner. No picture, face, logo or word of an example goes into the p
 ## In the studio
 
 1. Open **Profiles** and choose **Use the style of thumbnails**.
-2. Choose the pictures (JPEG, PNG or WebP). They are read one by one on the computer Rushes runs on, and not stored.
+2. Choose the pictures (JPEG, PNG or WebP). They are read one by one on the computer Rushes runs on, and not kept: only to look
+   for faces does Rushes write a temporary copy, which it deletes at once.
 3. Compare. A thumbnail in this style stands above your examples; choose one of your projects under **Shown on** to see your own recording.
 4. Answer the questions at the top: here your examples differ, or Rushes is not sure. What you leave open stays as it is.
 5. Save it as a new profile, or choose one of yours under **Save in**. A profile of yours keeps everything else, and what you have locked.
+   The studio names the locked settings under the picture and again after saving.
 
 ## On the command line
 
@@ -24,6 +26,7 @@ rushes run my-take --profile my-look
 
 Each line says how many of the examples show it. A line that starts with `?` is a question. Answer it, or change anything else, with
 `--answer`, for example `--answer letters=serif --answer ink=#ffcc00 --answer light=leave`. `leave` keeps the setting of the profile.
+The colours are fitted to each other after your answers: a box always gets a colour the words stand out from.
 
 You can also name the example videos themselves when their thumbnail is at hand: a picture of the same name beside the video
 (`film.jpg` or `film-thumbnail.jpg` for `film.mp4`), or the cover picture inside the file.
@@ -32,7 +35,7 @@ You can also name the example videos themselves when their thumbnail is at hand:
 
 | Read | Setting |
 |---|---|
-| Number of large words | `thumbnails.poster.max_words` (0 = no words) |
+| Number of large words | `thumbnails.poster.max_words` (0 = no words, 6 at most) |
 | Where they stand: an edge, a side or a corner | `position` |
 | Letters: plain, bold, narrow and heavy, with serifs, heavy with serifs | `font`, one of the faces that come with Rushes |
 | Size, capitals or small letters, colour | `letters`, `case`, `text_color` |
@@ -52,6 +55,10 @@ All of these belong to `thumbnails.style = "poster"`. The words themselves still
   person's free side; which side the person was on in the examples is shown and not forced.
 - Where the words would cover a face, they take the same place on the other side, then the same place on the whole frame, and only then
   another place. The thumbnail says what changed.
+- **Give pictures at least 1280 pixels wide if you have them.** Smaller ones are read too, down to 320 pixels, but Rushes then asks before
+  it says that there are no words. A picture whose longer side is over 3 times the shorter one is refused. Of an animated picture the
+  first one is read.
+- Rushes says how many words it counted, and writes 6 at most. An edge in a colour becomes a black edge, or a white one round dark letters.
 - A band over the whole width becomes a box as wide as the words. Letters under 10 % of the height are set at 10 %, so that a phone shows them.
 - Your colour is moved towards black or white when the words could not be read otherwise.
 - The words are found by the shape of Latin letters. Three letters in a row are the least, so a lone "5" or "VS" is not seen. Other

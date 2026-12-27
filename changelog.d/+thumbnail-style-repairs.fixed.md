@@ -1,0 +1,1 @@
+Thumbnail styles read from examples: small pictures and letters with a slope of colours are read, too long or thin ones are refused, one changed answer keeps the colours fitting to each other, and the studio names what you locked.

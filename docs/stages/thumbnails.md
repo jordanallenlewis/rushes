@@ -282,7 +282,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
   frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height. When the canvas already cuts
   that much off the frame (an upright cover of wide footage), it does not zoom in further. `face`: a close-up on the person, on the
   side away from the words; without a person the whole frame.
-- **Place:** `position` = `auto` (where the words hide least), `top`, `bottom`, `left`, `right`, `side`, or a corner such as `top-left`.
+- **Place:** `position` = `auto` (where the words hide least), `top`, `bottom`, `left`, `right`, or a corner such as `top-left`.
 - **Manner:** `letters` (the tallest capitals, share of the height), `text_color`, `behind` (`shade`, `stroke` = an edge round the
   letters, `box` = a box in the accent colour as wide as the words), and for the picture `light` (`dark`, `bright`), `colours` (`muted`,
   `vivid`) and `warmth` (`cool`, `warm`). These move the picture to a measured level and leave one that is there already alone. The defaults
