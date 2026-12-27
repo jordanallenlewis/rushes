@@ -868,6 +868,14 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
+def style_values(ctx: Ctx, section: str) -> dict[str, Any]:
+    """The settings of ``section`` as the style has them: without those of this video (``still_asks`` compares them) and
+    without those given for one run with ``--set``, which a later command does not know."""
+    own = ("--set", "edits.json")
+    values = {k: v for k, v in ctx.profile.values.items() if k.startswith(section + ".")}
+    return {k: v for k, v in values.items() if ctx.profile.source.get(k) not in own}
+
+
 def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
     """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
     then, and not when what they say now comes to the same (a default repeated, a value the style has too). ``alone``:
@@ -1144,6 +1152,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         s.update(status=status, at=now(), **info)
         if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
             s["edits"] = edits_asked(ctx, REGISTRY[name])
+            if name == "shorts":
+                s["style"] = style_values(ctx, name)
         importlib.import_module(".agent_rights", __package__).note_settings(
             st, name, status, s.get("key"), before, ctx.profile.values
         )
@@ -1165,6 +1175,7 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
         if record.get("status") != "done":
             return
         new = {"edits": asked} | ({"made_for": _made_for(ctx, state["stages"])} if st.name == "render" else {})
+        new |= {"style": style_values(ctx, st.name)} if st.name == "shorts" else {}
         if any(record.get(k) != v for k, v in new.items()):
             record.update(new)
             write_artifact(state_path(ctx), "state", state)

@@ -91,18 +91,20 @@ def waits(ctx: Ctx, command: str) -> dict | None:
 
 
 def before_publishing(ctx: Ctx, command: str) -> dict[str, dict]:
-    """``outdated`` and ``waits`` for what only shows a project, by the name of their field; empty while there is no video
-    to publish."""
+    """``outdated``, the same for the Shorts, and ``waits`` for what only shows a project, by the name of their field;
+    empty while there is no video to publish."""
+    from . import shorts_in_step  # noqa: PLC0415
     from .gate import check_publishable  # noqa: PLC0415
 
     try:
         check_publishable(ctx.outdir)
-        old = outdated(ctx, command)
+        old, shorts = outdated(ctx, command), shorts_in_step.outdated(ctx, command)
     except (*DAMAGED, OSError, RushesError):
         return {}
     # a whole run makes what waits as well: then one thing to do is said, not two
     more = waits(ctx, command) if old is None or " --only " in old["fix"] else None
-    return ({"publish_outdated": old} if old else {}) | ({"publish_waits": more} if more else {})
+    said = {"publish_outdated": old, "shorts_outdated": shorts, "publish_waits": more}
+    return {name: about for name, about in said.items() if about}
 
 
 def _outdated(ctx: Ctx, command: str) -> dict | None:

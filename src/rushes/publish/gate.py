@@ -16,7 +16,8 @@ def check_publishable(outdir: Path, video=None, command: str = "", short: bool =
 
     ``video``: the run (`pipeline.Ctx`) whose finished video goes up with its title, description, chapters, captions and thumbnails. They must be
     made from the edit the video was made from (``in_step.outdated``); ``command`` is the `rushes run` of this project.
-    ``short``: a Short is to go, so the Shorts have to be finished as well."""
+    ``short``: a Short is to go, which brings its own words: then the Shorts have to be finished and belong to that video
+    (``shorts_in_step.outdated``)."""
     qa_p = Path(outdir) / "out" / "qa.json"
     if not qa_p.exists():
         raise RushesError(
@@ -50,9 +51,13 @@ def check_publishable(outdir: Path, video=None, command: str = "", short: bool =
         why = f"render is {r['status'] or 'not run'} and qa is {q['status'] or 'not run'} (both must be done)"
     elif str(q["at"] or "") < str(r["at"] or ""):
         why = "qa ran before the latest render: the master on disk was never gated"
-    elif short and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
+    elif short and video is None and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
         why = f"the Shorts were not finished (the step shorts is {s}), so what they show and whom they credit is not sure"
-    if not why and video is not None:
+    if not why and video is not None and short:
+        from .shorts_in_step import check  # noqa: PLC0415
+
+        check(video, command)
+    elif not why and video is not None:
         from .in_step import outdated  # noqa: PLC0415
 
         if old := outdated(video, command):

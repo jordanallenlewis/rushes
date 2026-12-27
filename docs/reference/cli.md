@@ -68,6 +68,7 @@ When the title, the description, the chapters, the captions or the thumbnails do
 and `status` have `publish_outdated`: `why`, `fix`, the command that brings them up to date, and `run`, the same as a body
 for the studio's run (not when a setting, the storyboard or a damaged file is in the way). `fix` then says first what to do
 before that command: approve the storyboard, or delete the damaged file. `publish` refuses until then.
+`shorts_outdated` says the same of the Shorts, in the same form: `publish --short` refuses until they are made again.
 When changes of the edits wait that no run has made yet, they have `publish_waits` in the same form, and `publish` has it
 as `waits`: it goes on, with the video as it was before them.
 
