@@ -4,10 +4,10 @@ A decoder hands the samples over back to back. Where a recorder lost some (a ful
 than the picture's), everything behind the hole comes too early. FFmpeg's filter for this (``aresample=async``) goes by each
 stamp alone: it lets holes under a tenth of a second add up, and set finer it cuts holes into good sound, because many
 recorders stamp unevenly (some milliseconds early, then late; three packets with one stamp). Here a step counts only when it
-lasts: when the middle of the stamps around it has moved. The price: a hole in the first or last half second of a file, or
-two holes nearer than that to each other, are put in the right length at a place that can be half a second off.
+lasts: a clear jump that the packets after it agree with, or a small one when the middle of the stamps around it has moved.
 
 Invariants:
+- Holes that follow each other closely, or lie near an end, are filled where they are. Test: tests/test_sound_clock.py::test_close_holes_and_holes_at_an_end_stay_where_they_are
 - A hole that lasts is filled, however small the ones before it were. Test: tests/test_sound_clock.py::test_only_steps_that_last_are_corrected
 - Uneven stamps change no sample. Test: tests/test_sound_clock.py::test_uneven_stamps_leave_good_sound_alone
 """
@@ -22,7 +22,8 @@ from typing import IO
 
 import numpy as np
 
-AROUND = 30  # packets on each side that say where the sound really is: about a second in all
+AROUND_S = 0.6  # how much sound on each side says where it really is, away from clear jumps
+JUMP_S = 0.08  # a jump of this size counts at once, when the packets after it agree: uneven stamps do not reach so far
 LASTS_S = 0.04  # a lasting error from this on is corrected: well under what can be seen, over what stamps are rounded by
 _FRAME = re.compile(rb"pts_time: ?(\S+) .*?rate: ?(\d+) .*?nb_samples: ?(\d+)")
 
@@ -47,26 +48,50 @@ def frames(said: bytes) -> tuple[np.ndarray, np.ndarray]:
     return np.array(at), np.array(late)
 
 
+def _jumps(late: np.ndarray) -> list[int]:
+    """Where a clear hole (or overlap) is, by the stamps before and after it."""
+    cuts, begin = [], 0
+    for i in np.flatnonzero(np.abs(np.diff(late)) >= JUMP_S / 2) + 1:
+        i = int(i)
+        was = float(np.median(late[max(begin, i - 9) : i]))
+        now = float(np.median(late[i : i + 3]))
+        if abs(late[i] - was) >= JUMP_S and abs(now - was) >= JUMP_S:
+            cuts.append(i)
+            begin = i
+    return cuts
+
+
 def steps(at: np.ndarray, late: np.ndarray, lasts_s: float = LASTS_S) -> list[tuple[float, float]]:
     """``[(second of the back-to-back sound, how much later it belongs from there on)]``, the first one at 0."""
     if not len(at):
         return [(0.0, 0.0)]
+    cuts = [0, *_jumps(late), len(late)]
+    around = max(5, round(AROUND_S / max(1e-3, float(np.median(np.diff(at))) if len(at) > 1 else 1.0)))
+    out: list[tuple[float, float]] = []
+    for a, b in zip(cuts, cuts[1:]):
+        out += _slow_steps(at[a:b], late[a:b], around, lasts_s, out[-1][1] if out else None)
+    return [(0.0, out[0][1]), *out[1:]]
+
+
+def _slow_steps(at: np.ndarray, late: np.ndarray, around: int, lasts_s: float, before: float | None) -> list[tuple[float, float]]:
+    """The same for a stretch without a clear jump: small holes that add up, and a clock that runs away. ``before``: how
+    late the stretch in front of it is; one that is as late as that is no step."""
     n = len(late)
     # at both ends only the packets that are there count: one stamp repeated would say too much
-    wide = np.lib.stride_tricks.sliding_window_view(np.pad(late, AROUND, constant_values=np.nan), 2 * AROUND + 1)
+    wide = np.lib.stride_tricks.sliding_window_view(np.pad(late, around, constant_values=np.nan), 2 * around + 1)
     middle = np.concatenate([np.nanmedian(wide[k : k + 4096], axis=1) for k in range(0, n, 4096)])
-    out, now = [(0.0, float(middle[0]))], float(middle[0])
-    k = 1
+    now, last, k = float(middle[0]), 0, 1
+    out = [(float(at[0]), now)]
+    if before is not None and abs(now - before) < lasts_s:
+        now, out = before, []
     while k < n:
         if abs(middle[k] - now) >= lasts_s:
-            a, b = max(1, k - AROUND), min(n, k + AROUND + 1)
-            jumps = np.abs(np.diff(late[a - 1 : b]))
-            j = a + int(np.argmax(jumps))  # where it happened; nowhere in particular when a clock only runs away
-            j = max(j, 1 + int(np.searchsorted(at, out[-1][0])))
-            settled = min(n - 1, max(j, k) + AROUND)
+            a, b = max(last + 1, k - around), min(n, k + around + 1)
+            j = a + int(np.argmax(np.abs(np.diff(late[a - 1 : b]))))  # where; nowhere in particular when a clock runs away
+            settled = min(n - 1, max(j, k) + around)
             now = float(middle[settled]) if abs(middle[settled] - now) >= lasts_s else float(middle[k])
-            out.append((float(at[min(j, n - 1)]), now))
-            k = settled
+            out.append((float(at[j]), now))
+            k, last = settled, j
         k += 1
     return out
 
