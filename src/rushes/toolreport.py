@@ -596,8 +596,18 @@ def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         scene.get("id") in shown and _scene_used_cut_out(scene) for scene in _load(outdir, "work/type.json").get("scenes") or []
     )
     if not (camera_used or words or (blurred and _blur_delivered(outdir, bokeh))):
+        # A run resumed after matte can keep the previous edit's list of consumers.
+        skipped = cfg("stages.skip", []) or []
+        effects = {
+            "spokentype": (cfg("graphics.type", {}) or {}).get("where", "off") != "off",
+            "bokeh": cfg("bokeh.enabled", False),
+            "camoverlay": cfg("camoverlay.enabled", False) and cfg("camoverlay.style", "rounded") == "cutout",
+        }
+        active = [name for name, on in effects.items() if on and name not in skipped]
+        if not active:
+            return _row(job, best, None, "idle", "No effect in this edit needs the speaker's cut-out.")
         why = "The records do not show that the speaker's cut-out reached the finished video."
-        step = "spokentype" if "spokentype" in consumers else "bokeh" if blurred or "bokeh" in consumers else "camoverlay"
+        step = next((name for name in active if name in consumers), active[0])
         return _row(job, best, None, "fallback", why, f"re-run {step} and render")
     engine = doc.get("engine")
     good = engine == "matte/birefnet"

@@ -5229,6 +5229,8 @@ def _uses_asr(ctx: Ctx) -> bool:
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
         *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
+        "camoverlay.enabled",
+        "camoverlay.style",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
         *("cut.max_restart_words", *VL.READS, "transcribe"),

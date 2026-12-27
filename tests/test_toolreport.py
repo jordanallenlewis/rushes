@@ -676,6 +676,51 @@ def test_discarded_camera_matte_needs_another_use(tmp_path, other, overlays):
     assert speaker()["status"] == "best"
 
 
+@pytest.mark.parametrize(
+    "consumer, on, off",
+    [
+        ("spokentype", {"graphics.type": {"where": "all"}}, {"graphics.type": {"where": "off"}}),
+        ("spokentype", {"graphics.type": {"where": "key"}}, {"stages.skip": ["spokentype"]}),
+        ("bokeh", {"bokeh.enabled": True}, {"bokeh.enabled": False}),
+        ("bokeh", {"bokeh.enabled": True}, {"stages.skip": ["bokeh"]}),
+        ("camoverlay", {"camoverlay.enabled": True, "camoverlay.style": "cutout"}, {"camoverlay.enabled": False}),
+        ("camoverlay", {"camoverlay.enabled": True, "camoverlay.style": "cutout"}, {"camoverlay.style": "rounded"}),
+        ("camoverlay", {"camoverlay.enabled": True, "camoverlay.style": "cutout"}, {"stages.skip": ["camoverlay"]}),
+    ],
+)
+def test_resuming_after_switching_off_the_last_use_of_a_cut_out(ctx_factory, consumer, on, off):
+    from rushes.pipeline import cache_key, load_stages
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"matte.enabled": True, **on})
+    ctx._shared["tool_ready"] = ALL
+    piece = {"frames": 90, "consumers": [consumer]}
+    _put(ctx.outdir, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
+    _put(ctx.outdir, "out/master.json", {"overlay_ids": []})
+    stage = load_stages()["qa"]
+    before = cache_key(ctx, stage)
+    ctx.profile.values.update(off)
+    assert cache_key(ctx, stage) != before
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    row = next(row for row in r.info["tools"] if row["job"] == "speaker cut-out")
+    assert r.gates["first_choice"] and not r.notices
+    assert row["status"] == "idle" and row["used"] is None and row["why"] and not row["fix"]
+
+
+@pytest.mark.parametrize(
+    "active, settings",
+    [("bokeh", {"bokeh__enabled": True}), ("camoverlay", {"camoverlay__enabled": True, "camoverlay__style": "cutout"})],
+)
+def test_a_missing_cut_out_names_the_effect_still_on(tmp_path, active, settings):
+    piece = {"frames": 90, "consumers": ["spokentype", active]}
+    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
+    _put(tmp_path, "out/master.json", {"overlay_ids": []})
+    row = _rows(tmp_path, ALL, matte__enabled=True, graphics__type={"where": "off"}, **settings)["speaker cut-out"]
+    assert row["status"] == "fallback" and row["used"] is None
+    assert active in row["fix"] and "spokentype" not in row["fix"]
+
+
 @pytest.mark.parametrize("camera", [False, True])
 @pytest.mark.parametrize(
     "scenes, shown, used",

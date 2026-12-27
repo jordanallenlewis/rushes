@@ -289,6 +289,8 @@ without a row has its reason in `rushes.toolreport`, and a test fails for a new 
 mix directly or through the effects mix. Blurred shots must match the master’s processed pieces or a visible
 full-frame camera overlay. The speaker's cut-out counts if it reaches the finished video through a camera card,
 background blur or at least one frame of a [large words scene](spoken-type.md). Planning to use it is not enough.
+If you turn off the last effect that needs the cut-out and resume after `matte`, QA marks the job as `idle`
+even if the previous cut-out is still in the run folder.
 
 Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
 
