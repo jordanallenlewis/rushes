@@ -6,6 +6,7 @@ Invariants:
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
 - No offered picture may be on screen when privacy starts, even between frames. Test: tests/test_thumbs_clean.py::test_no_private_picture_is_offered_even_at_an_earlier_time
 - A picture that returns just inside a private stretch is also private. Test: tests/test_thumbs_clean.py::test_a_picture_that_reappears_just_inside_a_private_stretch
+- A picture shown during any private stretch stays private wherever it returns. Test: tests/test_thumbs_clean.py::test_a_private_picture_cannot_be_chosen_when_it_returns
 - A private last picture leaves earlier, different pictures available. Test: tests/test_thumbs_change.py::test_a_private_last_picture_leaves_earlier_pictures_available
 - A chosen moment and the picture it decodes must both be clear. Test: tests/test_thumbs_change.py::test_a_seek_cannot_show_a_private_picture
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
@@ -22,6 +23,7 @@ Invariants:
 - A frame chosen outside the list keeps its measurements too. Test: tests/test_thumbs_change.py::test_new_words_on_an_unlisted_frame_reuse_its_measurements
 - Changing words reuses the measured parts of a chosen screen. Test: tests/test_thumbs_change.py::test_new_words_on_a_chosen_screen_reuse_its_measurements
 - A screen that could not be read is checked again on the next search. Test: tests/test_thumbs_change.py::test_a_new_text_reader_checks_previously_unread_screens
+- A new text reader leaves a chosen screen as it was when another thumbnail changes. Test: tests/test_thumbs_change.py::test_a_new_text_reader_leaves_a_chosen_screen_alone_when_another_card_changes
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
@@ -426,20 +428,24 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
 LAST_PICTURE_S = 1.0  # a recording's last picture may stand this long before its end
 
 
-def _picture(src: Path, seek: float, *, standing: bool = False) -> tuple[float, str] | None:
-    """Time and content of the picture a seek returns, or the one already on screen at a privacy boundary."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-copyts", "-start_at_zero"]
-    if standing:
-        # A frame can last seconds. Trim on the same clock as the hashes, including a frame that starts exactly here.
-        cmd += [*media.seek_args(src, seek), "-i", src, "-vf", f"settb=AVTB,trim=end_pts={round(seek * 1_000_000) + 1}"]
+def _pictures(src: Path, seek: float, end: float | None = None) -> tuple[float, set[str]] | None:
+    """First time and hashes of the picture a seek returns, or every picture on screen from ``seek`` through ``end``."""
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-copyts", "-start_at_zero"]
+    if end is not None:
+        cmd += [*media.seek_args(src, seek), "-i", src, "-vf", f"settb=AVTB,trim=end_pts={round(end * 1_000_000) + 1}"]
     else:
         cmd += ["-ss", f"{seek:.6f}", "-i", src, "-frames:v", "1"]
-    cmd += ["-an", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000", "-f", "framehash", "-"]
-    for line in reversed(out(cmd).splitlines()):
+    cmd += ["-an", "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000", "-f", "framehash", "-"]
+    first, hashes = None, set()
+    for line in out(cmd).splitlines():
         if line.startswith("0,"):
             _, _, pts, _, _, content = line.split(",", 5)
-            return int(pts) / 1_000_000, content.strip()
-    return None
+            # The last picture at or before the start is the one still on screen there.
+            if end is None or int(pts) <= round(seek * 1_000_000):
+                first = int(pts) / 1_000_000
+                hashes.clear()
+            hashes.add(content.strip())
+    return (first, hashes) if first is not None else None
 
 
 def _resolve(
@@ -449,7 +455,7 @@ def _resolve(
     private: list[tuple[float, float]],
     *,
     chosen: bool = False,
-    read: Callable[..., tuple[float, str] | None] = _picture,
+    read: Callable[..., tuple[float, set[str]] | None] = _pictures,
 ) -> tuple[float, str | None]:
     """Check the requested take time, the actual seek and the picture, including a still held across a private span."""
     if not private and not chosen:
@@ -478,20 +484,14 @@ def _resolve(
         picture = round(time_at - offset, 6)
         if protected(seek) or protected(picture):
             return at, PRIVATE_MOMENT
-        before = max((b for a, b in private if b < picture), default=None)
-        after = min((a for a, b in private if a > picture), default=None)
-        for boundary in (before, after):
-            if boundary is None or boundary + offset < 0:
+        for start, end in private:
+            if end + offset < 0:
                 continue
-            edge = read(src, boundary + offset, standing=True)
-            if edge is None:
+            covered = read(src, max(0.0, start + offset), end + offset)
+            if covered is None:
                 return at, UNCERTAIN_MOMENT
-            if edge[1] == content:
+            if content & covered[1]:
                 return at, PRIVATE_MOMENT
-            if boundary == after and edge[0] < boundary + offset:
-                first = read(src, boundary + offset)
-                if first and first[1] == content and protected(round(first[0] - offset, 6)):
-                    return at, PRIVATE_MOMENT
         return seek, None
     except (OSError, ValueError, RushesError, subprocess.SubprocessError):
         return at, UNCERTAIN_MOMENT
@@ -1223,6 +1223,7 @@ def _band_thumbnails(
     fault: Callable[[dict], str | None] = lambda _row: None,
     unclean: Callable[[str, float], str | None] = frame_fault,
     given: dict | None = None,
+    chosen_screens: Measured | None = None,
     number: int = 1,
     line: tuple[list[str], set[int]] | None = None,
 ) -> tuple[list[dict], float, list[str]]:
@@ -1294,14 +1295,22 @@ def _band_thumbnails(
                 item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
         if row.get("screen"):
             key = digest(picture_key(item, image), canvas, places, faces, words_share)
-            parts = measured.known("screen", key)
-            if parts is None:
+
+            def read_screen() -> list[dict] | None:
+                parts = measured.known("screen", key)
+                if parts is not None:
+                    return parts
                 lines = ocr_lines(image)
-                if lines is not None:
-                    parts = screen_part(
-                        rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces
-                    )
-                    measured.keep("screen", key, parts)
+                if lines is None:
+                    return None
+                parts = screen_part(
+                    rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces
+                )
+                measured.keep("screen", key, parts)
+                return parts
+
+            # An unread screen stays whole for this set only. A new set can try the reader again.
+            parts = chosen_screens.ask(f"screen-{number}", key, read_screen) if chosen_screens else read_screen()
             if parts is None:
                 item["note"] = SCREEN_UNREAD
             elif not parts:
@@ -2093,7 +2102,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
-VERSION = 24
+VERSION = 25
 
 
 @stage(
@@ -2424,7 +2433,14 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
         use, said = _possible(ctx, wanted.get(number, {}), base)
         made = _still_changed(ctx, recipe.get("changed"), use, work, number)
         if use and made is None:
-            only = SimpleNamespace(number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
+            only = SimpleNamespace(
+                number=number,
+                card=base,
+                recipe=recipe,
+                at=use.get("frame"),
+                rows=kept["rows"],
+                screens=Measured(work / SET / key),
+            )
             try:
                 made = _make(ctx, {"text": use.get("text") or recipe.get("old_text", "")}, None, only)[0]["items"][0]
             except (RushesError, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -2518,7 +2534,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     clean_key = key_of(file_id(rush), offset, face_samples)
     faults: dict[str, str | None] = dict(measured.known("clean", clean_key) or {})
-    read_picture = functools.cache(_picture)
+    read_picture = functools.cache(_pictures)
     offsets = {rush: offset}
 
     def blocked(src: Path, t: float) -> str | None:
@@ -2798,6 +2814,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             title_works=title_works,
             fault=fault,
             unclean=unclean,
+            chosen_screens=only.screens if only else None,
             **({"given": chosen, "number": only.number, "line": _line(only.recipe)} if only else {}),
         )
         if only is not None:

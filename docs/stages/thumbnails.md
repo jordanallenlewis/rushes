@@ -134,8 +134,8 @@ or optional OCR support also degrades without aborting the stage; the item expla
   speaker moves, any cross-fade, wipe, slide or bar when the speaker is small before a plain wall (most of both pictures
   is the same then), a slide of more than a second, a picture that slides off a still
   one, blinds, a blurred zoom or swing, and any effect between two moving cameras. A glitch that stands still and only shifts the colours, has nothing but strips, or leaves a plain area empty, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
-- **Looked at again when finished.** Rushes checks for a straight cut across the head even when a few strands of
-  hair stick up above it. The cut-out needs the whole head in one part before it is used
+- **Looked at again when finished.** Rushes checks for a straight cut across the head even when a tuft of
+  hair hides the middle of the cut. The cut-out needs the whole head in one part before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
 
@@ -166,13 +166,14 @@ history, and only the thumbnails are made again. In `edits.json`:
 - **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
   has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
   does not exist, another frame for a made scene that shows no picture of the recording. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
-  why. Rushes checks both the time you chose and the picture the recording returns. It skips pictures on screen
-  when a private stretch starts or ends, even between frames or while the last picture stays up as the sound
-  continues. The same check applies to previews and suggested frames.
+  why. Rushes checks both the time you chose and the picture the recording returns. It skips every picture shown
+  during a private stretch, even if the same picture appears elsewhere. This includes the picture already on screen
+  when the stretch starts and the last picture held while the sound continues. Previews and suggestions get the same check.
 - **New words reuse frame measurements.** Rushes keeps the frame scores and checks, including the scores of
   B-roll, frames you chose yourself and the parts of a recorded screen, in
   `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. If Rushes could
-  not read a screen, it keeps the whole screen and tries to read it again the next time it makes a new set.
+  not read a screen you chose, it keeps the whole screen when you change another thumbnail. It tries to read the
+  screen again the next time it makes a new set.
 - A thumbnail that was changed has `own` (`text`, `frame`).
 - `rushes run --only thumbnails --force` makes a new set, with new words from the model.
 

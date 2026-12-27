@@ -498,14 +498,17 @@ def test_stray_hairs_do_not_hide_a_straight_cut():
 
 
 @pytest.mark.parametrize("finished", [False, True])
-@pytest.mark.parametrize("cut, width, rows", [(150, 28, 5), (130, 30, 8)])
-def test_a_tuft_cannot_hide_a_missing_crown(finished, cut, width, rows):
+@pytest.mark.parametrize(
+    "cut, width, rows, centre",
+    [(150, 28, 5, 640), (130, 30, 8, 640), (152, 30, 4, 640), (149, 54, 5, 640), (150, 60, 8, 640), (149, 64, 4, 647)],
+)
+def test_a_tuft_cannot_hide_a_missing_crown(finished, cut, width, rows, centre):
     from rushes.thumbs.clean import HEAD_STRAIGHT
     from rushes.thumbs.staged import Person, compose_scene
 
     alpha, box = _head()
     alpha[:cut] = 0
-    alpha[cut - rows : cut, 640 - width // 2 : 640 + width // 2] = 1
+    alpha[cut - rows : cut, centre - width // 2 : centre + width // 2] = 1
     if finished:
         cutout = Person(np.asarray(person().resize((1280, 720))), alpha, tuple(box))
         card = compose_scene(boat(), cutout, "", "left", (1280, 720))
@@ -688,8 +691,8 @@ def test_a_sharper_picture_without_a_face_outside_the_edit_is_only_offered(tmp_p
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("start", [5.5, 5.6])
-def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_path, start):
+@pytest.mark.parametrize("start, end", [(5.5, 10), (5.6, 10), (5.6, 8.7)])
+def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_path, start, end):
     import cv2
 
     sharp = np.asarray(boat().resize((320, 180)))
@@ -699,19 +702,32 @@ def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_
         ctx_factory, tmp_path, face=False, runtime=10, **{"thumbnails.style": "poster", "thumbnails.max_candidates": 8}
     )
     _parts(ctx, film, [(0, 5)], 10)
-    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[start, 10, "scan"]]}
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[start, end, "scan"]]}
     ctx.w("scan.json").write_text(json.dumps(scan))
     stage.thumbnails(ctx)
     doc = _doc(ctx)
     assert doc["frames"] and "outside" not in doc
     assert all(stage.moment_fault(ctx, row["t"]) is None for row in doc["frames"])
     assert "private" in stage.moment_fault(ctx, 5.25)
+    assert stage.moment_fault(ctx, 9.107) == stage.PRIVATE_MOMENT
     _film(ctx.take / "take.mp4", [soft] * 11 + [np.zeros_like(sharp)] * 9, 2)
     scan["prohibited"] = [[6.5, 7.5, "scan"]]
     ctx.w("scan.json").write_text(json.dumps(scan))
     for at in (6, 8):
         assert "private" in stage.moment_fault(ctx, at)
     assert stage.moment_fault(ctx, 5) is None
+
+
+@ffmpeg_only
+def test_a_private_picture_cannot_be_chosen_when_it_returns(ctx_factory, tmp_path):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, runtime=6)
+    frames = [np.full((180, 320, 3), n, np.uint8) for n in (20, 80, 140, 200)]
+    _film(ctx.take / "take.mp4", [frames[i] for i in (0, 1, 2, 0, 1, 3, 0, 2, 0, 1, 3, 0)], 2)
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[2.1, 3.2, "scan"], [4, 4.1, "scan"]]}
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    for at in (0.5, 4.5, 5):
+        assert stage.moment_fault(ctx, at) == stage.PRIVATE_MOMENT
+    assert stage.moment_fault(ctx, 3.5) is None
 
 
 @ffmpeg_only

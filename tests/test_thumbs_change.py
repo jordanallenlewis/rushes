@@ -145,6 +145,39 @@ def test_a_new_text_reader_checks_previously_unread_screens(ctx_factory, tmp_pat
 
 
 @ffmpeg_only
+def test_a_new_text_reader_leaves_a_chosen_screen_alone_when_another_card_changes(ctx_factory, tmp_path, monkeypatch):
+    from rushes.pipeline import load_stages, run_stage
+
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    ctx, lines = _screens(ctx_factory, tmp_path, monkeypatch)
+    thumbnails = load_stages()["thumbnails"]
+    monkeypatch.setattr(stage, "ocr_lines", lambda _image: None)
+    assert run_stage(ctx, thumbnails)
+    at = next(row["t"] for row in _doc(ctx)["frames"] if row["t"] < 2)
+    choice = {"candidate": 1, "frame": at}
+    _edit(ctx, {"candidates": [choice]})
+    assert run_stage(ctx, thumbnails)
+    first = _doc(ctx)["items"][0]
+    assert first["take_t"] == at and stage.SCREEN_UNREAD in first["notices"]
+    before, brief = _pictures(ctx), Path(first["brief"]).read_bytes()
+
+    monkeypatch.setattr(stage, "ocr_lines", lambda _image: lines)
+    # Undo the second change and try another one on top of the restored set.
+    for text in ("Can we fix it?", "Why did it fail?", "Can we fix it?", "How it works"):
+        _edit(ctx, {"candidates": [choice, {"candidate": 2, "text": text}]})
+        assert run_stage(ctx, thumbnails)
+        one, two = _doc(ctx)["items"]
+        assert two["text"] == text and _pictures(ctx)[1] != before[1]
+        assert one["compositor"]["crop"] == first["compositor"]["crop"]
+        assert _pictures(ctx)[0] == before[0] and Path(one["brief"]).read_bytes() == brief
+        assert stage.SCREEN_UNREAD in one["notices"]
+    assert run_stage(ctx, thumbnails, force=True)
+    refreshed = _doc(ctx)["items"][0]
+    assert refreshed["take_t"] == at and stage.SCREEN_UNREAD not in refreshed["notices"]
+    assert refreshed["compositor"]["crop"][2] < first["compositor"]["crop"][2]
+
+
+@ffmpeg_only
 def test_new_words_on_a_chosen_screen_reuse_its_measurements(ctx_factory, tmp_path, monkeypatch):
     ctx, lines = _screens(ctx_factory, tmp_path, monkeypatch)
     read = []

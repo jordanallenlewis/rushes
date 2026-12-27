@@ -16,6 +16,7 @@ Invariants:
 - A file that is damaged or of another kind counts as missing. Test: tests/test_thumbs_own.py::test_a_kept_file_that_is_not_one_counts_as_missing
 - Words for all of them that are taken back bring the earlier set back. Test: tests/test_thumbs_own.py::test_words_for_all_that_are_taken_back_bring_the_earlier_set_back
 - An undone change finds every thumbnail again. Test: tests/test_thumbs_own.py::test_undo_through_the_run_brings_every_thumbnail_back
+- Undo also restores the screen measurements kept with a set. Test: tests/test_thumbs_change.py::test_a_new_text_reader_leaves_a_chosen_screen_alone_when_another_card_changes
 - New words on an unchanged recording measure no frame. Test: tests/test_thumbs_change.py::test_new_words_on_the_second_leave_the_others_and_measure_nothing
 - A changed cut or recording is measured again. Test: tests/test_thumbs_change.py::test_a_new_recording_or_a_forced_run_makes_them_again
 """
@@ -255,7 +256,7 @@ def _copy_back(kept: Path, place: Path) -> None:
 def claim(work: Path, key: str, more: list[Path]) -> None:
     """Mark the files of this result as written by this run: the run keeps and brings back a result by the files that
     changed while it was made (`rushes.kept`), and the ones that only stay in place belong to it too."""
-    for path in [work / SET / key, *(work / SET / key).glob("*"), *(work / "measured").glob("*.json"), *more]:
+    for path in [work / SET / key, *(work / SET / key).rglob("*"), *(work / "measured").glob("*.json"), *more]:
         try:
             os.utime(path)
         except OSError:  # gone, or held open: then only that file is made again after an undo
