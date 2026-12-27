@@ -11,7 +11,8 @@ chapters (the model never supplies timestamps), enforces platform field rules an
 ``work/copy.json`` and ``titles.json`` record which tier produced the text and why; so do ``decided`` events.
 
 Invariants:
-- Explicit Export choices are literal and select the packaged thumbnail. Test: tests/test_serve_edits.py::test_export_writes_the_chosen_words_and_picture_to_the_package
+- Export keeps the chosen thumbnail when this build made it. Test: tests/test_serve_edits.py::test_export_keeps_the_choice_but_packages_only_a_thumbnail_this_build_made
+- Required credits travel with the editable description. Test: tests/test_credit_everywhere.py::test_export_can_keep_the_credits_separate_from_the_editable_text
 - The description quotes only whole sentences that play. Test: tests/test_plan_package_text.py::test_description_quotes_only_complete_sentences_in_the_cut
 - Without a model or explicit title, prefer a usable content phrase over the folder name. Test: tests/test_plan_package_text.py::test_package_without_model_uses_a_transcript_title
 - No prompt label, number or quote reaches a title, the description or a tag. Test: tests/test_plan_package_text.py::test_package_copy_carries_no_prompt_labels
@@ -102,6 +103,12 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     return {**values, "llm.local_endpoint": local_endpoint(ctx.profile.section("llm"))}
 
 
+_ABBREVIATION = re.compile(
+    r"(?:[a-z]\.)+|(?:mr|mrs|ms|mx|dr|prof|rev|hon|sr|jr|st|mt|capt|sgt|lt|col|gen|gov|sen|rep|pres|fig|vol|vs|etc|inc|ltd)\.",
+    re.I,
+)
+
+
 def description_lead(words: list[dict], src: list[int], proposal: str = "") -> str:
     """Only quote whole source sentences that play intact, in output order."""
     sentences = {}
@@ -109,7 +116,9 @@ def description_lead(words: list[dict], src: list[int], proposal: str = "") -> s
     for i, word in enumerate(words):
         ids.append(word.get("i", i))
         text.append(word["w"])
-        if re.search(r"""[.!?]["'”’)]*$""", word["w"]):
+        token = word["w"].strip("""“‘"'”’()""")
+        number = token.lower() == "no." and i + 1 < len(words) and words[i + 1]["w"][:1].isdigit()
+        if token.endswith((".", "!", "?")) and not number and not _ABBREVIATION.fullmatch(token):
             sentences[ids[0]] = ids, " ".join(text)
             ids, text = [], []
     kept = []
@@ -118,7 +127,7 @@ def description_lead(words: list[dict], src: list[int], proposal: str = "") -> s
             span, line = sentences[index]
             if src[k : k + len(span)] == span and line not in kept:
                 kept.append(line)
-    if proposal and all(s in kept for s in re.split(r"(?<=[.!?])\s+", proposal)):
+    if proposal in kept or (proposal and all(s in kept for s in re.split(r"(?<=[.!?])\s+", proposal))):
         return proposal
     lead = []
     for line in kept:
@@ -206,7 +215,7 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
 
 @stage(
     "package",
-    version=3,
+    version=4,
     edits=("export",),
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
     inputs=_inputs,
@@ -395,7 +404,8 @@ def package(ctx: Ctx) -> None:
         status["publishAt"] = ctx.p("publish.publish_at")
     meta = {
         "video": str(ctx.o("master.mp4")),
-        "thumbnail": str(ctx.o(f"thumbnail_{chosen.get('thumbnail', 1)}.jpg")),
+        "thumbnail": str(ctx.o("thumbnail_1.jpg")),
+        "footage_credits": credits,
         "captions": str(ctx.o("captions.srt")),
         "snippet": {
             "title": title,
@@ -411,6 +421,9 @@ def package(ctx: Ctx) -> None:
         "chapters": chapters,
         "runtime": master_runtime(edl),
     }
+    if "thumbnail" in chosen:
+        meta["thumbnail_choice"] = chosen["thumbnail"]
+        meta = generated_media.available_thumbnail(ctx, meta)
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
     generated_media.start(ctx.o("meta.json"), meta, ctx.profile)  # whether it has generated media is known at the run's end

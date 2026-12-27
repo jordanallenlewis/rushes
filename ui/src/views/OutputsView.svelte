@@ -159,8 +159,8 @@
   const meta = $derived.by(() => {
     try {
       if (!texts['out/meta.json']) return null;
-      const raw = JSON.parse(texts['out/meta.json']) as { thumbnail?: string; title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
-      return { thumbnail: raw.thumbnail, title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
+      const raw = JSON.parse(texts['out/meta.json']) as { thumbnail?: string; footage_credits?: string; title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
+      return { thumbnail: raw.thumbnail, credits: raw.footage_credits, title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
     } catch {
       return null;
     }
@@ -168,7 +168,12 @@
   const fields = $derived(s.edits?.view?.export ?? {});
   const desc = $derived(texts['out/description.txt'] ?? '');
   const title = $derived(s.edits.text.title ?? fields.title ?? meta?.title ?? desc.split('\n')[0] ?? '');
-  const body = $derived(s.edits.text.description ?? fields.description ?? meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  const missingDescription = $derived(meta?.description == null && !desc);
+  const packaged = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  const credits = $derived(meta?.credits ?? packaged.match(/(?:^|\n\n)(Footage\n[\s\S]+)$/)?.[1] ?? '');
+  const editable = $derived(s.edits.text.description ?? fields.description ??
+    (credits && packaged.endsWith(credits) ? packaged.slice(0, -credits.length).trimEnd() : packaged));
+  const body = $derived(credits && !editable.trimEnd().endsWith(credits) ? [editable, credits].filter(Boolean).join('\n\n') : editable);
   /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
@@ -228,13 +233,14 @@
 
   const master = $derived(current?.id === 'out/master.mp4');
   const canChange = $derived(app.caps.export_edits && !readOnly);
-  const chosen = $derived(fields.thumbnail ?? (Number(meta?.thumbnail?.match(/thumbnail_(\d+)/)?.[1]) || 1));
+  const chosen = $derived([fields.thumbnail, Number(meta?.thumbnail?.match(/thumbnail_(\d+)/)?.[1]), 1]
+    .find(n => n && out?.files.some(f => f.path === 'out/thumbnail_' + n + '.jpg')));
   const chosenPath = $derived('out/thumbnail_' + chosen + '.jpg');
   const chosenFile = $derived(current?.kind === 'thumbnails' ? current.files.find(x => x.path === chosenPath) ?? file : file);
   const naming = $derived(readingTitle || (app.caps.export_edits && !s.edits.view && !s.edits.failed));
   const name = $derived(videoName(title || runs.row(profile)?.title || take));
   const saveText = $derived(current?.kind === 'words' && (title || body));
-  const saveUrl = $derived(naming && (master || current?.kind === 'words') ? null
+  const saveUrl = $derived((naming && master) || ((naming || missingDescription) && current?.kind === 'words') ? null
     : saveText ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(title + '\n\n' + body + '\n')
     : chosenFile && canServe(chosenFile) ? fileUrl(app.client, take, profile, chosenFile.path, true) : null);
   const saveName = $derived(master ? name : saveText ? 'description.txt' : chosenFile ? fileName(chosenFile.path) : '');
@@ -421,6 +427,9 @@
         {/if}
       {:else if current.kind === 'thumbnails'}
         <div class="stage scrolls">
+          {#if fields.thumbnail && chosen && fields.thumbnail !== chosen}
+            <p class="dim">Thumbnail {fields.thumbnail} is missing from this video, so Export uses thumbnail {chosen}.</p>
+          {/if}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
@@ -476,11 +485,16 @@
       {:else if current.kind === 'words'}
         <div class="stage scrolls text">
           {#if naming}<Loading onretry={load} />
+          {:else if missingDescription}
+            <p class="dim">I couldn’t check the footage credits, so copying and saving the description are on hold.</p>
+            <button class="btn sm" onclick={load}>Try again</button>
           {:else if title || body || canChange}
             <div class="field"><span class="label">Title</span>{#if canChange}<input class="input" aria-label="Title" maxlength="100" value={title}
               oninput={e => s.edits.type('title', e.currentTarget.value)} onblur={() => s.edits.flush()} />{:else}<p class="big">{title}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
-            {#if body || canChange}<div class="field"><span class="label">Description</span>{#if canChange}<textarea class="input" aria-label="Description" rows="8" maxlength="5000" value={body}
-              oninput={e => s.edits.type('description', e.currentTarget.value)} onblur={() => s.edits.flush()}></textarea>{:else}<p class="pre">{body}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+            {#if body || canChange}<div class="field"><span class="label">Description</span>{#if canChange}<textarea class="input" aria-label="Description" rows="8" maxlength="5000" value={editable}
+              oninput={e => s.edits.type('description', e.currentTarget.value)} onblur={() => s.edits.flush()}></textarea>
+              {#if body !== editable}<p class="pre">{credits}</p>{/if}
+              {:else}<p class="pre">{body}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if s.edits.saving}<p class="dim" role="status">{s.edits.saving}</p>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p></div>{/if}

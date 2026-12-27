@@ -194,3 +194,34 @@ it('shows only the credit text from the current listing, even if an earlier read
     vi.unstubAllGlobals();
   }
 });
+
+it('copies and saves required footage credits once, including after an Export edit', async () => {
+  const description = 'What a lovely day.';
+  const credits = 'Footage\nRiver, CC BY 4.0';
+  const write = vi.fn();
+  try {
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files: [f('out/meta.json', 200, 'json')], running: false });
+    vi.spyOn(app, 'toast').mockImplementation(() => undefined as never);
+    vi.stubGlobal('navigator', { clipboard: { writeText: write } });
+    const meta = { snippet: { title: 'A walk', description: description + '\n\n' + credits } };
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json(meta)));
+    const edits = { text: {}, view: { export: { description } } };
+    render(OutputsView, { s: { take: 'demo', profile: 'p', edits } as never, runs: { row: () => null } as never });
+    const save = await screen.findByRole('link', { name: 'Save texts' });
+    expect(decodeURIComponent(save.getAttribute('href')!)).toContain(meta.snippet.description);
+    await fireEvent.click(screen.getByLabelText('Copy the description'));
+    expect(write).toHaveBeenCalledWith(meta.snippet.description);
+  } finally { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+it('holds Copy and Save texts when it cannot read the packaged description', async () => {
+  try {
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files: [f('out/meta.json', 200, 'json')], running: false });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const edits = { text: { description: 'New description' }, view: {} };
+    render(OutputsView, { s: { take: 'demo', profile: 'p', edits } as never, runs: { row: () => null } as never });
+    expect(await screen.findByText(/couldn’t check the footage credits/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Save texts' })).toBeNull();
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+  } finally { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});

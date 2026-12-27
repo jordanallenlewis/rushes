@@ -337,3 +337,24 @@ def test_why_reads_a_selected_reason_while_a_change_is_in_progress(ctx, monkeypa
             release.set()
         assert change.result()["reply"]["status"] == "applied"
     assert [m["id"] for m in conversation.history(ctx.take)["messages"]] == ["m1", "m2", "m3", "m4"]
+
+
+@pytest.mark.parametrize("target", ["part 2", "the second part", "part #2"])
+def test_remove_part_follows_the_approved_groups_across_cuts(tmp_path, target):
+    from .test_storyboard_bind import cut_of, script
+
+    _, at = script()
+    ctx, _, _ = cut_of(tmp_path, [{"span": (at[0][0], at[1][1])}, {"span": (at[2][0], at[3][1])}, {"line": 4}])
+    said = conversation.turn(ctx, "change", "Remove " + target, 0, None, None)
+    assert said["reply"]["status"] == "applied", said
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == [2, 3]
+
+
+def test_remove_part_never_takes_the_rest_of_a_shared_sentence(tmp_path):
+    from .test_storyboard_bind import cut_of, script
+
+    spec, at = script()
+    ctx, _, _ = cut_of(tmp_path, [{"span": (at[0][0], spec[0][2])}, {"span": (spec[1][1], at[0][1])}, {"line": 1}])
+    said = conversation.turn(ctx, "change", "Remove part 2", None, None, None)
+    assert said["reply"]["status"] == "unchanged" and said["reply"]["text"]
+    assert not (ctx.take / "edits.json").exists()

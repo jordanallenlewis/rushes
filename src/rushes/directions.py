@@ -239,10 +239,18 @@ def _say(*parts: str) -> str:
 
 def _sentences(s: str, pack: dict, selected: str | None, at: float | None, sentences: list[dict] | None) -> dict | None:
     rows = notes.sentences_in(pack, sentences)
-    match = notes.sentence_match(s, rows)
+    match = notes.sentence_match(s, rows, pack.get("storyboard_parts"))
     if not match:
         return None
     choices, exact = match
+    if not choices and "storyboard_parts" in pack and "part" in s.split():
+        return {
+            "understood": False,
+            "changes": [],
+            "refused": True,
+            "picks": [],
+            "message": "I couldn't match that part to the video, so nothing changed.",
+        }
     if (hit := notes._REMOVE.fullmatch(s)) and notes.NEAR.fullmatch(hit[1]):
         if selected:
             choices = [r for r in rows if selected == r["piece"]["id"]]
@@ -261,11 +269,19 @@ def _sentences(s: str, pack: dict, selected: str | None, at: float | None, sente
             "picks": picks,
             "message": "Which sentence should I remove?" if picks else "There is no sentence to remove.",
         }
-    row = choices[0]
-    piece = row["piece"]
-    decision = {"id": piece["id"], "rev": piece["rev"], "action": "change", "sid": row["id"]}
-    say = f"Remove “{row['text']}”" if row["text"] else f"Remove sentence {rows.index(row) + 1}"
-    return {"understood": True, "changes": [_change(decision, "cuts", say, piece["out0"], piece)], "message": say}
+    by_piece: dict[str, list[dict]] = {}
+    for row in choices:
+        by_piece.setdefault(row["piece"]["id"], []).append(row)
+    changes = []
+    for group in by_piece.values():
+        piece = group[0]["piece"]
+        sids = [row["id"] for row in group]
+        decision = {"id": piece["id"], "rev": piece["rev"], "action": "change"}
+        decision.update({"sid": sids[0]} if len(sids) == 1 else {"sids": sids})
+        said = " ".join(row["text"] for row in group).strip()
+        say = f"Remove “{said}”" if said else f"Remove sentence {rows.index(group[0]) + 1}"
+        changes.append(_change(decision, "cuts", say, piece["out0"], piece))
+    return {"understood": True, "changes": changes, "message": " ".join(c["say"] for c in changes)}
 
 
 def parse(
@@ -712,7 +728,7 @@ def parse_to_run(
                 c["stage"] = stage_of("sound", _index(pack).get(c["decision"]["id"], ("", {}))[1], ctx)
         return {**r, "via": "rules", "text": text}
     why = r["message"]
-    if r.get("picks"):
+    if "picks" in r:
         return {**r, "via": "rules", "text": text}
     if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
         return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}

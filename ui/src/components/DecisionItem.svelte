@@ -30,7 +30,11 @@
   function useInstead(change: Change) {
     music.stop();
     if (d) onpreview?.(d, null);
-    s.edit((fb, changes) => ({ fb, changes: [...changes.filter(x => x.id !== change.id), change] }), d?.id);
+    s.edit((fb, changes) => {
+      const votes = { ...fb.votes };
+      delete votes[change.id];
+      return { fb: { ...fb, votes }, changes: [...changes.filter(x => x.id !== change.id), change] };
+    }, d?.id);
   }
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);

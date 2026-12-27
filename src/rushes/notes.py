@@ -193,8 +193,8 @@ def sentences_in(pack: dict, sentences: list[dict] | None = None) -> list[dict]:
     return list(rows.values())
 
 
-def sentence_match(text: str, rows: list[dict]) -> tuple[list[dict], bool] | None:
-    """Matching rows and whether the request identifies exactly one. Unrecognised targets only offer choices."""
+def sentence_match(text: str, rows: list[dict], parts: list[dict] | None = None) -> tuple[list[dict], bool] | None:
+    """Matching sentences and whether the request identifies one exact target, possibly a whole part."""
     m = _REMOVE.fullmatch(normal(text).rstrip(".!"))
     if not m:
         return None
@@ -202,6 +202,15 @@ def sentence_match(text: str, rows: list[dict]) -> tuple[list[dict], bool] | Non
     pos = _POSITION.fullmatch(target)
     if pos:
         n = _ORDINAL[pos[1]] if pos[1] else int(pos[2])
+        if parts is not None and "part" in target.split():
+            if not parts or n > len(parts):
+                return [], False
+            part = parts[n - 1 if n > 0 else -1]
+            wanted = set(part["sids"])
+            if any(wanted.intersection(other["sids"]) for other in parts if other is not part):
+                return [], False
+            hits = [row for row in rows if row["id"] in wanted]
+            return hits, bool(hits) and not any(row["piece"].get("stale") for row in hits)
         if rows and n <= len(rows):
             return [rows[n - 1 if n > 0 else -1]], True
         return rows, False
@@ -284,12 +293,12 @@ def resolve(
         )
         if local:
             cands, _p = _sentence_at(pack, t, sentences)
-            exact = True
+            exact = len(cands) == 1
         else:
             rows = sentences_in(pack, sentences)
-            cands, exact = sentence_match(note["text"], rows) or (rows, False)
-        if exact and len(cands) == 1:
-            return out | {"status": "applied", "cut": [int(cands[0]["id"])]}
+            cands, exact = sentence_match(note["text"], rows, pack.get("storyboard_parts")) or (rows, False)
+        if exact:
+            return out | {"status": "applied", "cut": [int(c["id"]) for c in cands]}
         if not cands:
             return out | {"status": "no_target", "why": "no kept sentence is on screen there"}
         return out | {"status": "needs_pick", "options": [{"cut": [int(c["id"])], "text": c.get("text", "")} for c in cands]}

@@ -45,6 +45,9 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
 
+A `cut:` change can remove a sentence with `"sid": 3` or several with `"sids": [3, 4]`. Use the sentence ids of that
+piece. Put any word or edge changes on the same entry. The file takes one decision per piece.
+
 The pack also lists `trim:` entries (a filler or a repeat). Feedback takes no `trim:` id: use `words` of the `cut:`, or
 `keep_trims` in `edits.json`. `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 
@@ -108,6 +111,7 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "remove part 2" | Removes the sentences of the second approved storyboard part, even if it plays in several pieces. If the part shares a sentence with another part, nothing changes. |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |

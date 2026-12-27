@@ -12,7 +12,8 @@ decision            reject                                               change
                                                                          start / end): the sentences (and cut fillers)
                                                                          it passes the middle of, kept or cut;
                                                                          ``words`` ``{out, back}``: words of the piece
-                                                                         out of it (``cut_words``) or back in
+                                                                         out of it (``cut_words``) or back in;
+                                                                         ``sid`` or ``sids``: sentences to remove
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
@@ -98,7 +99,7 @@ SECTION["cold_open"] = "cold_open"
 SECTION["split"] = "joins"
 ID_LISTS = ("sound.sfx_mute", "cut.straight_joins")  # per-take profile values that are lists of decision ids left out
 CHANGE_FIELDS = {
-    "cuts": ("edges", "words", "sid"),
+    "cuts": ("edges", "words", "sid", "sids"),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -113,7 +114,7 @@ CHANGE_FIELDS = {
     "cold_open": ("sid",),
     "joins": (),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid", "sids")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
@@ -237,9 +238,16 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: change names nothing to change (give {', '.join(allowed)})")
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
-    if sec == "cuts" and act == "change" and "sid" in entry:
-        if type(entry["sid"]) is not int or entry["sid"] not in e.get("sids", []) or e.get("cold_open") or len(given) != 1:
-            errs.append(f"decision {i}: choose one sentence of this piece")
+    if sec == "cuts" and act == "change" and ("sid" in entry or "sids" in entry):
+        ids = entry.get("sids", [entry.get("sid")])
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or e.get("cold_open")
+            or ("sid" in entry and "sids" in entry)
+            or any(type(s) is not int or s not in e.get("sids", []) for s in ids)
+        ):
+            errs.append(f"decision {i}: choose sentences from this piece only")
     if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
         g = {k: v for k, v in entry["edges"].items() if k in ("src0", "src1")}
         if not g:
@@ -362,7 +370,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "cuts" and e.get("cold_open"):
         return [], COPY
     if sec == "cuts":
-        sids = {entry["sid"]} if "sid" in entry else {int(s) for s in e.get("sids") or []}
+        sids = {entry["sid"]} if "sid" in entry else set(entry.get("sids", e.get("sids") or []))
         if not sids:
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
         _set(ed, "cut", add=sids)
@@ -1037,12 +1045,15 @@ def apply(
             approved.append({**rec, "changes": []})
             continue
         before = copy.deepcopy(ed) if scoped else None
-        if sec == "cuts" and entry["action"] == "change" and "sid" not in entry:
+        if sec == "cuts" and entry["action"] == "change":
             ch, why, warn = _edges(e, entry, ed, pack) if "edges" in entry else ([], None, [])
             warnings += [f"{i}: {w}" for w in warn]
             if "words" in entry:
                 more, no = _words(e, entry, ed, pack)
                 ch, why = ch + more, no
+            if "sid" in entry or "sids" in entry:
+                more, why = map_decision(sec, e, entry)
+                ch += more
         else:
             ch, why = map_decision(sec, e, entry)
         if why:

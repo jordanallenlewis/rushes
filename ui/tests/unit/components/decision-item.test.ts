@@ -30,3 +30,38 @@ it.each(['music', 'move'])('Use stages one exact %s choice that Undo removes', a
   expect(s.changes).toHaveLength(0);
   expect(s.canUndo).toBe(false);
 });
+
+it('restores a focused caption draft only for that revision and drops it on Escape', async () => {
+  const d = { id: 'caption:abc1234567', kind: 'caption' as const, rev: 'a', label: 'Caption',
+    t0: 0, t1: 1, text: 'Across the river', stale: false, votable: true };
+  const open = (rev = d.rev) => render(DecisionItem, { s: new Session('river', 'style'), d: { ...d, rev },
+    pack: { captions: [{ ...d, rev }], cuts: [] } as never, onvote: () => {} });
+  const first = open();
+  const field = screen.getByLabelText('Caption');
+  field.focus();
+  await fireEvent.input(field, { target: { value: 'Across the ocean' } });
+  const second = open();
+  expect(second.container.querySelector('textarea')).toHaveValue('Across the ocean');
+  second.unmount();
+  const newer = open('b');
+  expect(newer.container.querySelector('textarea')).toHaveValue('Across the river');
+  newer.unmount();
+  await fireEvent.keyDown(field, { key: 'Escape' });
+  first.unmount();
+  open();
+  expect(screen.getByLabelText('Caption')).toHaveValue('Across the river');
+});
+
+it('a new move choice clears the old vote until Undo', async () => {
+  const s = new Session('take', 'profile');
+  const d = { id: 'move:abcdef1234', kind: 'move' as const, rev: 'a', label: 'Choice',
+    t0: 0, t1: 1, text: 'Choice', stale: false, votable: true };
+  const a = { id: 'd1', choice: 'Choice', why: 'Reason', confidence: 0.8, t: 1, decision: d.id, stage: null,
+    rejected: [{ label: 'No zoom', scale: 1 }] };
+  s.fb.votes[d.id] = { action: 'approve', rev: d.rev };
+  render(DecisionItem, { s, d, a, onvote: () => {} });
+  await fireEvent.click(screen.getByRole('button', { name: 'Use this instead' }));
+  expect(s.fb.votes[d.id]).toBeUndefined();
+  s.undo();
+  expect(s.feedbackFile().decisions?.[0].action).toBe('approve');
+});

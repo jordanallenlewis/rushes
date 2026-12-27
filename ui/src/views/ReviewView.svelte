@@ -132,7 +132,7 @@
 
   const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
   const sketch = $derived(s.sketch);
-  const beats = $derived(partsOfCuts(pack?.cuts ?? [], sketch.now?.parts ?? [], sketch.beats, recording?.file));
+  const beats = $derived(partsOfCuts(pack?.cuts ?? [], sketch.now?.parts ?? [], sketch.beats, recording?.file, pack?.storyboard_parts));
   const list = $derived((pack ? decisions(pack) : []).map(d => {
     const part = beats.get(d.id);
     return part ? { ...d, label: sketch.names[part.id] ?? d.label } : d;
@@ -694,7 +694,7 @@
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
-      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { words: saidOf(prev).words }, prev.t ?? piece.out0) })); // dragged back: no change
+      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { ...saidOf(prev), in: undefined, out: undefined }, prev.t ?? piece.out0) })); // dragged back: no change
       return app.toast('info', prev?.fb?.edges ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);

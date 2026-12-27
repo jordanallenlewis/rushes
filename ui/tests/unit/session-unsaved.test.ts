@@ -191,3 +191,53 @@ describe('Review autosave and conflict recovery', () => {
     expect(await s.saveFeedback()).toBe(true);
   });
 });
+
+describe('saved edits', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); localStorage.clear(); });
+
+  it('does not requeue or rewrite a removal after the cut changed', async () => {
+    vi.useFakeTimers();
+    const { app, s } = await session();
+    const entry = { id: 'cut:1234567890', rev: '12345678', action: 'change' as const, sid: 0 };
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [entry], applied: [entry.id], notes: [] });
+    await s.loadFeedback();
+    expect(s.proposed).toBe(0);
+    s.edit((fb, changes) => ({ fb: addNote(fb, 1, 'quieter'), changes }));
+    expect(s.feedbackFile().decisions).toEqual([entry]);
+    expect(s.feedbackFile().notes).toHaveLength(1);
+  });
+
+  it('keeps private drafts inside the library where they were typed', async () => {
+    vi.useFakeTimers();
+    const { app } = await session();
+    const client = app.client;
+    const old = client.libraryId;
+    try {
+      client.libraryId = 'first';
+      const { s } = await session();
+      s.draft = 'private';
+      s.noteDraft('private note', 4);
+      s.edits.type('description', 'private description');
+      s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+      vi.spyOn(client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [] });
+      client.libraryId = 'second';
+      const { s: other } = await session();
+      await other.loadFeedback();
+      expect([other.draft, other.note, other.edits.text, other.fb.votes]).toEqual(['', null, {}, {}]);
+      client.libraryId = 'first';
+      const { s: again } = await session();
+      expect([again.draft, again.note?.text, again.edits.text.description]).toEqual(['private', 'private note', 'private description']);
+    } finally { client.libraryId = old; }
+  });
+
+  it('Keep replaces a pending rejection of the same move in one undo step', async () => {
+    const { s } = await session();
+    const move = { id: 'move:abcd123456', rev: '12345678' };
+    s.edit(fb => ({ fb, changes: [{ ...move, action: 'reject', label: 'No zoom' }] }), move.id);
+    s.edit((fb, changes) => ({ fb: vote(fb, move, 'approve'), changes }), move.id);
+    expect(s.feedbackFile().decisions).toEqual([{ ...move, action: 'approve' }]);
+    expect(s.proposed).toBe(0);
+    s.undo();
+    expect(s.feedbackFile().decisions?.[0].action).toBe('reject');
+  });
+});

@@ -778,6 +778,7 @@ export interface ReviewPack {
   source_duration: number;
   counts: Record<string, number>;
   cuts: CutEntry[];
+  storyboard_parts?: { id: string; sids: number[] }[];
   removed: RemovedEntry[];
   chapters: ChapterEntry[];
   captions: CaptionEntry[];
@@ -824,6 +825,7 @@ export interface SignoffStatus {
  * overlays params (the owner's profile values, safe keys only). */
 export interface ChangeFields {
   sid?: number;
+  sids?: number[];
   text?: string;
   title?: string;
   params?: Record<string, unknown>;

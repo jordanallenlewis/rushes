@@ -77,3 +77,15 @@ describe('autonomy dial', () => {
     expect(updateRequestFor('p', what, 'hands-on', false)).toEqual({ profile: 'p', ...what }); // an older serve
   });
 });
+
+it('ties writes to the library that supplied the draft', async () => {
+  const r = recorder();
+  const c = new Client({ base: location.href, fetch: async (url, init) => {
+    const response = await r.fetch(url, init);
+    response.headers.set('X-Rushes-Library', 'one');
+    return response;
+  } });
+  await c.capabilities();
+  await c.saveFeedback('t', 'p', { notes: [] });
+  expect(r.calls.at(-1)?.init.headers).toMatchObject({ 'X-Rushes-Library': 'one' });
+});

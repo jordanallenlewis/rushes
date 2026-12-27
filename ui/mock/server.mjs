@@ -810,6 +810,7 @@ route('GET', '/media/{take}/source/{name}', (req, res, p) => {
 });
 
 route('GET', '/api/contract', (req, res) => {
+  res.setHeader('X-Rushes-Library', crypto.createHash('sha256').update(ROOT).digest('hex'));
   const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
 });

@@ -137,3 +137,13 @@ it('links only unambiguous source intervals to the corresponding part after a mo
   const beats = new Map(parts.map(p => [p.id, { at: { file: p.id === 'A' ? 'a.mov' : 'b.mov', t0: 1, t1: 4 } }])) as Parameters<typeof partsOfCuts>[2];
   expect([...partsOfCuts(cuts, parts, beats, 'a.mov')]).toEqual([['cut:0', parts[1]]]);
 });
+
+it('uses the approved words to identify split parts and never guesses across a join', () => {
+  const cuts = [[1], [1], [2, 3], [1, 2]].map((sids, i) =>
+    ({ id: 'cut:' + i, src0: 2, src1: 3, rush: 'main', sids })) as Parameters<typeof partsOfCuts>[0];
+  const parts = ['A', 'B'].map(id => ({ id })) as Parameters<typeof partsOfCuts>[1];
+  const beats = new Map([['A', { at: { file: 'a.mov', t0: 0, t1: 4 } }]]) as Parameters<typeof partsOfCuts>[2];
+  const approved = [{ id: 'A', sids: [2, 3] }, { id: 'B', sids: [1] }];
+  expect([...partsOfCuts(cuts, parts, beats, 'a.mov', approved)].map(([k, p]) => [k, p.id]))
+    .toEqual([['cut:0', 'B'], ['cut:1', 'B'], ['cut:2', 'A']]);
+});

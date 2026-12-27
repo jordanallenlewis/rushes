@@ -60,10 +60,8 @@ export class Session {
     this.note = text ? { text, at } : null;
     writeDraft(this.key('note'), this.note);
   }
-  private key(field: string): string {
-    // Keep the previous session key so that an upgrade can recover pending work.
-    const project = field === 'unsaved' ? this.take + '.' + this.profile : this.take + '/' + this.profile;
-    return 'rushes.' + field + '.' + project;
+  key(field: string): string {
+    return 'rushes.' + field + '.' + this.take + '/' + this.profile;
   }
   // Keep dismissals across desktop and phone layouts for this run only.
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
@@ -104,6 +102,7 @@ export class Session {
   changes = $state<Change[]>([]);
   /** The feedback file's own free text (not proposed changes), kept as it was. */
   private fbText = '';
+  private completed: NonNullable<Feedback['decisions']> = [];
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
@@ -383,7 +382,22 @@ export class Session {
   }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
+    for (const entry of this.completed) {
+      if (!f.decisions!.some(d => d.id === entry.id)) f.decisions!.push(entry);
+    }
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
+  }
+
+  private readSaved(f: Feedback & { applied?: string[] }) {
+    const done = new Set(f.applied);
+    this.applied = Object.fromEntries((f.decisions ?? []).filter(d => done.has(d.id)).map(d => [d.id, d.rev ?? '']));
+    const saved = fromFeedback(f);
+    // Applied changes must keep their exact fields. The server recognises them by the whole entry.
+    this.completed = (f.decisions ?? []).filter(d => done.has(d.id) && !saved.votes[d.id]);
+    this.fbText = plainText(f);
+    const changes = changesFrom(f).filter(c => !done.has(c.id));
+    this.savedKey = JSON.stringify(this.fileOf(saved, changes));
+    return { saved, changes };
   }
 
   edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }, id?: string): void {
@@ -392,6 +406,9 @@ export class Session {
     this.redoStack = [];
     this.wentBack = [];
     const next = fn(this.fb, this.changes);
+    if (id && next.fb.votes[id] && next.fb.votes[id] !== this.fb.votes[id]) {
+      next.changes = next.changes.filter(c => c.id !== id || (c.action !== 'reject' && !id.startsWith('move:')));
+    }
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -439,30 +456,29 @@ export class Session {
     else if (this.canRedo) this.redo();
   }
 
-  async loadFeedback(changedId?: string): Promise<void> {
-    if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+  async loadFeedback(changedId?: string | string[]): Promise<void> {
+    const changed = new Set(typeof changedId === 'string' ? [changedId] : changedId);
+    if (this.fb.dirty && !changed.size) return; // unsaved edits must survive switching views
     try {
       this.feedbackFailed = false;
       const f = await app.client.feedback(this.take, this.profile);
-      if (this.fb.dirty && !changedId) return;
+      if (this.fb.dirty && !changed.size) return;
       this.fbAvailable = true;
       this.savedRev = f.rev;
-      this.applied = Object.fromEntries((f.applied ?? []).map(id => [id, f.decisions?.find(d => d.id === id)?.rev ?? '']));
-      const saved = fromFeedback(f);
-      this.fbText = plainText(f);
-      const changes = changesFrom(f);
-      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
+      const { saved, changes } = this.readSaved(f);
       // A thread removal (or its Undo) writes this vote independently of local answers.
       // A later Save or local Undo must preserve it without discarding the other drafts.
-      if (changedId) {
+      if (changed.size) {
         const sync = (fb: FeedbackState) => {
           const votes = { ...fb.votes };
-          if (saved.votes[changedId]) votes[changedId] = saved.votes[changedId];
-          else delete votes[changedId];
+          for (const id of changed) {
+            if (saved.votes[id]) votes[id] = saved.votes[id];
+            else delete votes[id];
+          }
           return { ...fb, votes };
         };
         const replace = (draft: Session['changes']) => [
-          ...draft.filter(c => c.id !== changedId), ...changes.filter(c => c.id === changedId),
+          ...draft.filter(c => !changed.has(c.id)), ...changes.filter(c => changed.has(c.id)),
         ];
         for (const step of [...this.undoStack, ...this.redoStack]) {
           step.fb = sync(step.fb);
@@ -477,7 +493,8 @@ export class Session {
           // A write can have reached disk before the tab closed. A third version is a conflict.
           this.conflict = !!draft.conflict || (draft.base !== this.savedKey && draft.sending !== this.savedKey);
           if (this.conflict) this.saveState = 'Not saved';
-          this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) }));
+          const pending = draft.file.decisions?.filter(d => !this.completed.some(c => JSON.stringify(c) === JSON.stringify(d)));
+          this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom({ ...draft.file, decisions: pending }) }));
         }
       }
       this.fbAvailable = true;
@@ -538,9 +555,8 @@ export class Session {
       this.feedbackFailed = false;
       const f = await app.client.feedback(this.take, this.profile);
       this.savedRev = f.rev;
-      this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
-      this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
+      const { saved, changes } = this.readSaved(f);
+      this.edit(() => ({ fb: saved, changes }));
     } catch (e) {
       app.error(e, 'Could not load the choices');
     }

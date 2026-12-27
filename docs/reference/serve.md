@@ -86,6 +86,10 @@ and `contract`. The HTTP status follows the error kind:
 | 429 / 502 | one test, check or sign-in at a time / an answer of the shared styles site that makes no sense |
 | 500 | any other error |
 
+The Studio uses the `X-Rushes-Library` response header from `GET /api/contract` to keep unfinished messages, notes, caption edits
+and Export text with the library where you typed them. It leaves older drafts without a library id alone.
+A POST with an `X-Rushes-Library` header for a different library gets 409 and saves nothing.
+
 ## Endpoints in short
 
 The most used ones. [serve-api.yaml](serve-api.yaml) has all of them, also the storyboard, profiles, paired devices,

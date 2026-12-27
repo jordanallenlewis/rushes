@@ -481,3 +481,33 @@ def test_short_choice_says_when_the_style_is_off(take, capsys, off):
     _cut(take)
     assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
     assert "Shorts are off" in capsys.readouterr().out
+
+
+def test_export_keeps_the_choice_but_packages_only_a_thumbnail_this_build_made(client, take):
+    from rushes import generated_media
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.package import package
+
+    _cut(take)
+    run = take / "_rushes/talking-head"
+    ctx = Ctx(take=take, outdir=run, profile=load("talking-head", hardware="cpu", overrides=["package.llm=false"]))
+    first, second = ctx.o("thumbnail_1.jpg"), ctx.o("thumbnail_2.jpg")
+    second.touch()
+    step(client, "export", field="thumbnail", value=2)
+    second.unlink()
+    first.touch()
+    package(ctx)
+    generated_media.finish(ctx)
+    assert read_artifact(ctx.o("meta.json"), "meta")["thumbnail"] == str(first)
+    assert on_disk(take)["export"]["thumbnail"] == 2
+    second.touch()
+    generated_media.finish(ctx)
+    assert read_artifact(ctx.o("meta.json"), "meta")["thumbnail"] == str(second)
+    step(client, "export", field="thumbnail", value=1)
+    first.unlink()
+    second.unlink()
+    package(ctx)
+    generated_media.finish(ctx)
+    assert not read_artifact(ctx.o("meta.json"), "meta")["thumbnail"]

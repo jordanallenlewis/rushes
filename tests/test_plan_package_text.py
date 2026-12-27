@@ -509,3 +509,24 @@ def test_description_quotes_only_complete_sentences_in_the_cut():
     assert description_lead(words, src, "Another line!") == "Another line!"
     assert description_lead(words, [5, 6, 0, 1]) == "Another line! First line."
     assert description_lead([{"w": "x" * 301 + "."}], [0]) == ""
+
+
+@pytest.mark.parametrize(
+    "short", "Dr. Mr. Mrs. Ms. Prof. Rev. Capt. Sgt. Lt. Col. Gen. Hon. Sr. Jr. St. J. A.B. U.S. e.g. i.e.".split()
+)
+def test_description_does_not_end_at_an_abbreviation(short):
+    from rushes.stages.package import description_lead
+
+    first = f"I met {short} Lee last winter."
+    words = [{"w": w} for w in (first + " We walked home.").split()]
+    assert description_lead(words, list(range(len(words)))) == first + " We walked home."
+    for missing in range(6):
+        src = [i for i in range(len(words)) if i != missing]
+        assert description_lead(words, src, f"I met {short}") == "We walked home."
+
+
+def test_a_short_answer_can_stand_alone_beside_a_number():
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in "No. I took bus No. 4 home.".split()]
+    assert description_lead(words, [0, 1, 2, 3, 4, 6]) == "No."

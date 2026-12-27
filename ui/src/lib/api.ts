@@ -143,6 +143,7 @@ export function tokenFrom(href: string): string | null {
 export class Client {
   readonly base: string;
   readonly token: string | null;
+  libraryId?: string;
   private readonly f: Fetch;
   onUnavailable?: () => void;
 
@@ -165,6 +166,7 @@ export class Client {
   async request<T>(method: string, path: string, query: Record<string, string | number | undefined> = {}, body?: unknown, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (method === 'POST' && this.libraryId) headers['X-Rushes-Library'] = this.libraryId;
     // serve refuses a POST without a JSON content type (415), so every POST carries a JSON body.
     if (method === 'POST' && body === undefined) body = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -192,6 +194,11 @@ export class Client {
     // A normal Rushes error (including missing_tool, HTTP 503) means the server answered.
     if (!env && [502, 503, 504].includes(res.status)) this.onUnavailable?.();
     if (!res.ok || !env || !env.ok) throw new ApiError(res.status, env as Envelope | null);
+    if (path === 'api/contract') {
+      const library = res.headers.get('X-Rushes-Library') ?? undefined;
+      if (this.libraryId && this.libraryId !== library) window.location.reload();
+      this.libraryId ??= library;
+    }
     return env.data;
   }
 

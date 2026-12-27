@@ -431,3 +431,18 @@ describe('editing the sketch from the message box', () => {
     expect(line).toContain('Approved 15 s · Finished 15.25 s · 0.25 s longer');
   });
 });
+
+it('offers only the matching sentences and can show a middle sentence without removing its neighbours', () => {
+  const now = sb.resolve(board, words, {});
+  const beats = new Map(sb.beatsOf(board).map(b => [b.id, b]));
+  const said: sb.Said = { words: [['Start.', 2, 2.6], ['That is the whole idea.', 2.8, 3.7], ['Check the master.', 4, 5]], before: null, after: null };
+  const ask = (text: string) => boardDirection(text, B, now, beats, { ...words, [A]: said }, {});
+  const middle = ask('Remove "That is the whole idea."');
+  expect(middle.edit).toBeUndefined();
+  expect(middle.options).toMatchObject([{ focus: A, say: expect.stringContaining('whole idea') }]);
+  const topic = ask('Remove the sentence about the master');
+  expect(topic.edit).toBeUndefined();
+  expect(topic.options).toHaveLength(1);
+  expect(topic.options![0].say).toContain('Check the master.');
+  expect(ask('Remove the sentence about the mountains').options ?? []).toEqual([]);
+});

@@ -74,6 +74,11 @@ Alternatives:
 - Events: a `decided` event for the title with every candidate and score.
 - Log: which server and model wrote the copy, or why the rules title was used.
 
+When Rushes writes the description, it quotes whole sentences that play in the video. A title such as “Dr.” before a name stays with its sentence.
+Export keeps required footage credits when you edit, copy or save the description. They also appear separately in
+`meta.json` as `footage_credits`. If a chosen thumbnail is missing from this build, the package uses the first picture
+when available and keeps the original choice for future builds.
+
 The stage key holds the resolved local endpoint when `package.llm` is on, so starting a local server re-runs `package`.
 
 ## Generated media
@@ -82,7 +87,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 | Answer | When | `status.containsSyntheticMedia` |
 |---|---|---|
-| yes | the finished video shows a generated picture or clip, or has a generated voice, or the thumbnail that is uploaded (`thumbnail_1.jpg`) shows a generated picture | `true` |
+| yes | the finished video shows a generated picture or clip, or has a generated voice, or the thumbnail chosen for upload shows a generated picture | `true` |
 | no | Rushes looked at everything that went into both files and found nothing generated | `false` |
 | not known | something could not be read, found or matched, or the run has not finished | left out; `rushes publish` asks you and uploads nothing |
 

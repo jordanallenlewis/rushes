@@ -174,3 +174,19 @@ def test_a_caption_is_corrected_in_plain_text(ctx):
     assert got["changes"][0]["decision"] | {"rev": ""} == {
         "id": "caption:0000000001", "rev": "", "action": "change", "text": "We measured it twice"}  # fmt: skip
     assert "no caption reads" in D.parse("change the caption “Nope” to “Yes”", pack)["message"]
+
+
+@pytest.mark.parametrize("which", [{"sid": 0}, {"sids": [0, 1]}])
+def test_sentence_removals_and_individual_words_share_one_decision(tmp_path, which):
+    from .test_edges import _cut_ctx
+    from .test_storyboard_bind import SAID, script
+
+    spec, at = script(pause=0.1)
+    ctx = _cut_ctx(tmp_path, spec, at, at[-1][1] + 1)
+    build_edl(ctx)
+    decision = change(packed(ctx), "um") | which
+    edits = applied(ctx, decision)["edits"]
+    assert edits["cut"] == which.get("sids", [0])
+    assert edits["cut_words"] == decision["words"]["out"]
+    kept = " ".join(line for i, line in enumerate(SAID) if i not in edits["cut"])
+    assert playing(ctx) == kept.replace(" um ", " ")

@@ -48,6 +48,7 @@ export function boardDirection(text: string, selected: string | undefined, now: 
   if (mood) return { edit: music(mood[1]) };
   // A part may contain several sentences. The sketch can trim either edge without sacrificing its neighbours.
   if (remove && (/\b(sentence|line)\b/.test(target) || (quote && !target.startsWith('part ')))) {
+    const topic = quote ? null : /^(?:sentence|line) (?:about|with|containing) (.+)$/.exec(target);
     const lines = kept.flatMap(part => {
       const beat = beats.get(part.id)!;
       const heard = (words[part.id]?.words ?? []).filter(([, a, b]) => {
@@ -63,9 +64,9 @@ export function boardDirection(text: string, selected: string | undefined, now: 
         const say = 'Removed “' + text + '”';
         let edit: Edit | undefined;
         if (start === 0 && next == null && kept.length > 1) edit = { ...change(part, false), say };
-        else if (start === 0 && part.t1 - next >= PART_MIN_S)
+        else if (start === 0 && next >= heard[i][2] && part.t1 - next >= PART_MIN_S)
           edit = { say, set: { ['beats/' + part.id + '/start']: { t0: next } }, focus: part.id };
-        else if (next == null && prev - part.t0 >= PART_MIN_S)
+        else if (next == null && prev <= heard[start][1] && prev - part.t0 >= PART_MIN_S)
           edit = { say, set: { ['beats/' + part.id + '/end']: { t1: prev } }, focus: part.id };
         rows.push({ part, text, edit });
         start = i + 1;
@@ -73,13 +74,15 @@ export function boardDirection(text: string, selected: string | undefined, now: 
       return rows;
     });
     const n = position && (position[1] ? numbers[position[1]] : Number(position[2]));
+    const wanted = tokens(quote?.[1] ?? topic?.[1] ?? '');
     const found = n ? lines.filter((_, i) => i === (n < 0 ? lines.length : n) - 1)
-      : quote ? lines.filter(line => tokens(line.text).includes(tokens(quote[1])))
-      : lines.filter(line => hits.includes(line.part));
-    if (found.length === 1 && found[0].edit) return { edit: found[0].edit };
-    const options = (found.length ? found : lines).flatMap(line => line.edit ?? []);
-    if (options.length) return { prompt: 'Which sentence should I remove?', options };
-    return { prompt: 'Removing that sentence would cut other words. Open Review to edit it after building.' };
+      : quote || topic ? lines.filter(line => wanted.trim() && tokens(line.text).includes(wanted))
+      : /^(sentence|line)$/.test(target) ? lines : lines.filter(line => hits.includes(line.part));
+    if (!found.length) return { prompt: 'I couldn’t find that sentence, so nothing changed.' };
+    if (found.length === 1 && found[0].edit && !topic && (position || quote || hits.length)) return { edit: found[0].edit };
+    const options = found.map(line => line.edit ?? { say: 'Show “' + line.text + '” in part ' + line.part.n, focus: line.part.id, set: {} });
+    return { prompt: found.every(line => line.edit) ? 'Which sentence should I remove?'
+      : 'I left the storyboard alone because removing that sentence would cut other words.', options };
   }
   if (remove || back) {
     if (p && (back || kept.length > 1)) return { edit: change(p, !!back) };

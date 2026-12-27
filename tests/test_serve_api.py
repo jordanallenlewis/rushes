@@ -806,3 +806,17 @@ def test_the_studio_says_that_it_drew(root):
     assert client.post(url, headers=AUTH, json={"shown": False}).status_code == 400
     assert client.post(url, headers=AUTH, json={}).json()["data"] == {"shown": True}
     assert client.get(url, headers=AUTH).json()["data"] == {"shown": True}
+
+
+def test_drafts_have_a_stable_private_library_id(root, tmp_path):
+    def library(path):
+        return make_client(path).get("/api/contract", headers=AUTH).headers["X-Rushes-Library"]
+
+    other = tmp_path / "another"
+    other.mkdir()
+    assert library(root) == library(root) != library(other)
+    assert str(root) not in library(root)
+    stale = {**AUTH, "X-Rushes-Library": library(other)}
+    response = make_client(root).post("/api/takes/take1/feedback", json={"notes": []}, headers=stale)
+    assert response.status_code == 409
+    assert not (root / "take1/feedback.json").exists()

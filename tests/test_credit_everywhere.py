@@ -1273,3 +1273,13 @@ def test_a_short_uses_the_selected_camera_and_only_the_joined_clips_it_shows(tmp
     item = {"t0": 3, "t1": 6, "base": "main"}
     assert set(owed.of_short(run, item, {}.get)) == {"second.mp4"}
     assert set(owed.of_short(run, item | {"base": "cam"}, {}.get)) == {"cam.mp4"}
+
+
+@needs_ffmpeg
+def test_export_can_keep_the_credits_separate_from_the_editable_text(tmp_path):
+    ctx = _finished(tmp_path)
+    text = "What a lovely day."
+    write_artifact(ctx.take / "edits.json", "edits", {"export": {"description": text}})
+    meta = _package(ctx)
+    _names_all(meta["footage_credits"])
+    assert meta["snippet"]["description"] == text + "\n\n" + meta["footage_credits"]

@@ -16,6 +16,7 @@
   import type { Session } from '../lib/session.svelte';
   import type { ThreadMessage } from '../lib/types';
   import { upTo } from '../lib/storyboard';
+  import { removedSentences, saidOf, withCut } from '../lib/words';
   import { boardDirection, type BoardReply } from '../lib/boardDirections';
   import { stepInSentence } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
@@ -190,13 +191,13 @@
       return;
     }
     const result = boardDirection(clean, point?.part, board.now, board.beats, board.answer.words, board.entries, board.strategy);
-    const edit = choice ? result.options?.find(o => JSON.stringify(o.set) === JSON.stringify(choice.set)) : result.edit;
+    const edit = choice ? result.options?.find(o => o.say === choice.say && o.focus === choice.focus && JSON.stringify(o.set) === JSON.stringify(choice.set)) : result.edit;
     if (!edit) {
       offered = { text: clean, point, result };
       return;
     }
     offered = null;
-    board.edit(upTo(clean, 96) + '\n' + upTo(edit.say, 103), edit.set);
+    if (Object.keys(edit.set).length) board.edit(upTo(clean, 96) + '\n' + upTo(edit.say, 103), edit.set);
     if (edit.focus) board.select?.(edit.focus);
   }
 
@@ -209,14 +210,23 @@
   async function removeSentence(pick: NonNullable<ThreadMessage['picks']>[number]) {
     if (!s) return;
     const rows = s.review?.list ?? (await app.client.reviewPack(take, profile).catch(() => null))?.cuts;
-    if (!rows?.some(d => d.id === pick.id && d.rev === pick.rev && !d.stale)) {
-      app.toast('info', 'That sentence has changed. Choose it again in Review.');
+    const previous = s.changes.find(c => c.id === pick.id);
+    if (!rows?.some(d => d.id === pick.id && d.rev === pick.rev && !d.stale) || (previous && previous.rev !== pick.rev)) {
+      app.toast('info', 'That sentence changed, so choose it again in Edit.');
       return;
     }
+    if (previous?.action === 'reject' || s.fb.votes[pick.id]?.action === 'reject') {
+      app.toast('info', 'This whole piece is already marked for removal.');
+      return;
+    }
+    const sids = removedSentences(previous?.fb);
+    if (sids.includes(pick.sid)) return;
+    const fields = { ...previous?.fb, sid: sids.length ? undefined : pick.sid, sids: sids.length ? [...sids, pick.sid] : undefined };
+    const said = saidOf(previous);
+    said.sentences = [said.sentences, 'Remove “' + pick.text + '”'].filter(Boolean).join('; ');
     if (s.review) s.review.pick(pick.id);
     else { openRequest.decision = pick.id; app.go({ view: 'review' }); }
-    s.edit((fb, changes) => ({ fb, changes: [...changes.filter(x => x.id !== pick.id),
-      { id: pick.id, rev: pick.rev, fb: { sid: pick.sid }, stage: 'cut', label: 'Remove “' + pick.text + '”' }] }), pick.id);
+    s.edit((fb, changes) => ({ fb, changes: withCut(changes, pick, fields, said, previous?.t) }), pick.id);
   }
 
   function submit() {
@@ -278,7 +288,7 @@
     const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
-      const aboutBoard = turn.point?.id?.startsWith('board:') || turn.point?.part;
+      const aboutBoard = turn.point?.id?.startsWith('board:');
       if (aboutBoard && (turn.mode === 'change' || (noService && !/^(why|explain)\b/i.test(turn.text)))) {
         changeBoard(turn.words ?? turn.text, turn.point);
         done(turn);
@@ -313,7 +323,7 @@
       done(turn);
       if (said.run) await onrun?.();
       if (turn.mode !== 'ask') {
-        const changed = (turn.undo ? messages.find(m => m.id === turn.undo) : said.reply)?.decisions?.[0];
+        const changed = (turn.undo ? messages.find(m => m.id === turn.undo) : said.reply)?.decisions;
         await s?.loadFeedback(changed);
       }
     } catch {
@@ -359,7 +369,7 @@
             {#if m.picks?.length && !readOnly}
               <div class="acts">
                 {#each m.picks as pick}
-                  <button class="btn sm" disabled={!s || s.changes.some(c => c.id === pick.id && c.fb?.sid === pick.sid)}
+                  <button class="btn sm" disabled={!s || s.changes.some(c => c.id === pick.id && removedSentences(c.fb).includes(pick.sid))}
                     onclick={() => removeSentence(pick)}>{pick.text || 'Sentence ' + pick.sid}</button>
                 {/each}
               </div>

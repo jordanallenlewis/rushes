@@ -59,25 +59,29 @@ const quoted = (all: PackWord[], refs: string[]) =>
   all.map((w) => (refs.includes(w.ref) ? w.text : '\n')).join(' ').split('\n').map((run) => run.trim().replace(/[,;:.]+$/, '')).filter(Boolean).join('”, “');
 const isWords = (part: string) => part.startsWith(TAKE) || part.startsWith(BACK);
 
-type Said = Partial<Record<'in' | 'out' | 'words', string>>;
+export const removedSentences = (fb?: ChangeFields) => fb?.sids ?? (fb?.sid == null ? [] : [fb.sid]);
+
+type Said = Partial<Record<'in' | 'out' | 'words' | 'sentences', string>>;
 /** What a cut's change says of each of its parts; read from its label when the page was loaded again. */
 export function saidOf(c: Change | undefined): Said {
   if (!c) return {};
   if (c.value) return { ...(c.value as Said) };
-  const parts = c.label.split('; ');
+  const labels = c.label.split('; ');
+  const sentences = labels.filter(p => p.startsWith('Remove “')).join('; ');
+  const parts = labels.filter(p => !p.startsWith('Remove “'));
   const [words, rest] = [parts.filter(isWords).join('; '), parts.filter((p) => !isWords(p)).join('; ')];
   const { src0, src1 } = c.fb?.edges ?? {};
   const two = rest.split('; ');
   const edges = src0 !== undefined && src1 !== undefined && two.length === 2 ? { in: two[0], out: two[1] } : { [src1 === undefined ? 'in' : 'out']: rest };
-  return { ...(rest ? edges : {}), ...(words ? { words } : {}) };
+  return { ...(rest ? edges : {}), ...(words ? { words } : {}), ...(sentences ? { sentences } : {}) };
 }
 
 /** The changes with this cut's change set anew: its dragged edges and its words stand side by side. */
-export function withCut(changes: Change[], cut: CutEntry, fb: ChangeFields, said: Said, t: number): Change[] {
+export function withCut(changes: Change[], cut: Pick<CutEntry, 'id' | 'rev'>, fb: ChangeFields, said: Said, t?: number): Change[] {
   const others = changes.filter((c) => c.id !== cut.id);
   const given = Object.fromEntries(Object.entries(fb).filter(([, v]) => v !== undefined)) as ChangeFields;
   if (!Object.keys(given).length) return others;
-  const label = [said.in, said.out, said.words].filter(Boolean).join('; ');
+  const label = [said.in, said.out, said.sentences, said.words].filter(Boolean).join('; ');
   return [...others, { id: cut.id, rev: cut.rev, fb: given, t, stage: 'cut', label, value: said }];
 }
 
