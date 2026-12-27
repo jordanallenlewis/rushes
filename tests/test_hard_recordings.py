@@ -225,3 +225,73 @@ def test_full_range_footage_keeps_its_levels_in_the_finished_video(tmp_path, fmt
         return float(raw[0]) if fmt == "yuv420p" else float(np.frombuffer(raw[:2], "<u2")[0]) / 4
 
     assert luma(dst) == pytest.approx(16 + luma(src) * 219 / 255, abs=0.8)
+
+
+def test_forty_clips_with_short_sound_do_not_drift(take, capsys):
+    """Every clip is some milliseconds longer than its sound; put back to back, that made almost half a second (#1145)."""
+    for k, sound in enumerate((0.988, 1.015)):
+        beep = f"aevalsrc='0.8*sin(2*PI*1500*t)*between(t,0.1,0.13)':s=48000:d={sound}"
+        clip = take.parent / f"{k}.mp4"
+        ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=1", "-f", "lavfi", "-i", beep, *CODECS, clip)
+    for name, most in (("line", 20), ("last", 20)):
+        for i in range(most):
+            (take / f"line{i + (0 if name == 'line' else 20)}.mp4").write_bytes(
+                (take.parent / f"{name == 'last':d}.mp4").read_bytes()
+            )
+    env, ing = ingest(take, capsys, "--set", "ingest.clips=line*.mp4")
+    assert env["ok"], env["error"]
+    x, rate = sf.read(take.parent / "out" / "work" / "voice.wav")
+    assert len(ing["clips"]) == 40 and len(x) == round(ing["clips"][-1]["t1"] * rate)
+    for c in ing["clips"]:
+        a = round(c["t0"] * rate)
+        assert np.argmax(np.abs(x[a : a + rate // 2]) > 0.2) / rate == pytest.approx(0.1, abs=0.004), c["file"]
+
+
+def test_a_second_run_works_when_there_is_space_again(take, capsys, monkeypatch):
+    from rushes.stages import ingest as stage
+
+    ff(*PICTURE, *SOUND, *CODECS, take / "take.mp4")
+    real, stop = stage.run, [True]
+
+    def run(cmd, **k):
+        if stop:
+            raise subprocess.CalledProcessError(228, ["ffmpeg"])  # what ffmpeg ends with on a full disk
+        return real(cmd, **k)
+
+    monkeypatch.setattr(stage, "run", run)
+    env, _ = ingest(take, capsys)
+    assert "disk is full" in env["error"]["message"] and "run again" in env["error"]["fix"]
+    stop.clear()
+    env, _ = ingest(take, capsys)
+    assert env["ok"], env["error"]
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (subprocess.CalledProcessError(228, ["ffmpeg"]), "disk is full"),
+        (subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x.wav: No space left on device"), "disk is full"),
+        (subprocess.CalledProcessError(226, ["ffmpeg"]), "read-only disk"),
+        (OSError(errno.EACCES, "Permission denied", "/card/x"), "no permission for /card/x"),
+    ],
+)
+def test_what_a_program_or_the_system_says_of_a_disk_is_understood(tmp_path, error, said):
+    assert said in contract.storage_error(error, tmp_path).message
+    wrapped = RushesError("stage_failed", "it failed")
+    wrapped.__cause__ = error
+    if not isinstance(error, PermissionError):  # a step that names a file it may not read has said it already
+        assert said in contract.storage_error(wrapped, tmp_path).message
+
+
+def test_a_program_that_gives_up_is_one_plain_sentence(take, capsys, monkeypatch):
+    from rushes.stages import ingest as stage
+
+    ff(*PICTURE, *SOUND, *CODECS, take / "take.mp4")
+
+    def broken(*_a, **_k):
+        raise subprocess.CalledProcessError(69, ["/usr/bin/ffmpeg", "-i", "take.mp4"], stderr=b"\nInvalid data found\n")
+
+    monkeypatch.setattr(stage, "detect_vfr", broken)
+    env, _ = ingest(take, capsys)
+    assert env["error"]["message"] == "ffmpeg could not finish: Invalid data found"
+    assert "plays to its end" in env["error"]["fix"]

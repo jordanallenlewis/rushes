@@ -193,8 +193,10 @@ def chain(stream: dict | None) -> str:
     else:  # BT.2020 without HDR, or the older colours of SD video: FFmpeg's own filter knows them all
         steps = [
             "format=yuv420p10le|yuv422p10le|yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le",
+            # it stays above 8 bits here: this filter's own dither comes out otherwise with every number of threads
             f"colorspace=ispace={own.space}:iprimaries={_known(own.primaries)}:itrc={_known(own.trc)}:irange={own.src_range}"
-            ":space=bt709:primaries=bt709:trc=bt709:range=tv:dither=fsb",
+            ":space=bt709:primaries=bt709:trc=bt709:range=tv",
+            "format=yuv420p10le|yuv422p10le|yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le",
         ]
     return ",".join([*([read] if read else []), *steps, "format=yuv420p", ORDINARY.setparams()])
 
@@ -235,3 +237,6 @@ def filters(path: str | Path) -> str:
 def then(path: str | Path) -> str:
     """`filters` to go on a filter chain with: ",..." or ""."""
     return f",{got}" if (got := filters(path)) else ""
+
+
+JPEG = ",format=gbrp"  # behind a conversion whose picture becomes a JPEG: that is read as BT.601, and FFmpeg does not say so

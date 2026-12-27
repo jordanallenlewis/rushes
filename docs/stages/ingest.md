@@ -31,7 +31,7 @@ The whole `[ingest]` and `[rushes]` sections. When B-roll inserts are set it als
 | Key | Default | Meaning |
 |---|---|---|
 | `ingest.main` | `""` | Glob (file name in the take folder) for the main video; the largest match wins. Empty, or no match, means the largest video that is not the camera file. A file whose name starts with `program` (a finished composite) is taken only when no other video is left. |
-| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. Clips with different numbers of audio tracks are refused, and so is a mix of HDR and standard clips. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
+| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. HDR and 10-bit clips are brought to ordinary colours on the way; the result is then near-lossless H.264. Clips with different numbers of audio tracks are refused. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
@@ -67,13 +67,16 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 
 ## Recordings that need a plain copy first
 
-Most recordings are read as they are. Three kinds get a copy in `work/clips/` once, so that every later step sees the same whole frames; the log and `work/ingest.json` `warnings` say so, and `originals` names the recording.
+Most recordings are read as they are. Four kinds get a copy in `work/clips/` once, so that every later step sees the same whole pictures. The log and `warnings` in `work/ingest.json` say so. `originals` names the recording behind each copy, and `clips` and `clip_files` name the one behind the main copy, as for joined clips. Your own file is never changed.
 
 - **Cut off** (the recorder crashed, or the copy stopped): the streams are copied unchanged up to the last whole packet, and the take is as long as that. An MP4 without its index cannot be opened by any player; Rushes says that the file is not complete.
 - **Interlaced** (camcorders, tape): each pair of fields becomes one whole frame at the recording's frame rate, so moving edges have no comb lines.
 - **Stretched pixels** (HDV, DV): scaled to square pixels, so the picture has its real shape.
+- **HDR (HLG, PQ) and every recording with more than 8 bits:** brought to ordinary colours, BT.709 in 8 bits, and marked as that. HDR brightness is rolled off so that white paper stays a bright white and only the lights above it are pressed together (`rushes/sdr.py` names the standards). The step from 10 to 8 bits is dithered, so skies and walls get no bands. It needs no optional FFmpeg filter.
 
-The last two are encoded near-lossless (H.264, CRF 12). Sound is always read on the clock of its picture: when it starts later than the picture, or has a hole, the gap is silence. A recording shorter than half a second is refused.
+All but the first are encoded near-lossless (H.264, CRF 12) with the sound as it was. That is one more encode of the whole recording, and the copy can be larger than a phone's file. It is made once and used again while the recording is the same. Joined clips (`ingest.clips`) are made plain while they are joined, so HDR and ordinary clips can be mixed. Extra clips, an intro and an outro are converted where they are read, without a copy.
+
+Sound is always read on the clock of its picture: when it starts later than the picture, or has a hole, the gap is silence. Every joined clip is heard on its own clock, so sound that is some milliseconds shorter than its picture does not add up. The final check measures the result ([`recording_sync`](qa.md)). A recording shorter than half a second is refused.
 
 ## Inputs and outputs
 

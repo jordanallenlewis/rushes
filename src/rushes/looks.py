@@ -69,7 +69,8 @@ def _frame(src: Path, t: float, folder: Path, still: bool = False) -> Path:
     if not dst.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         where = [] if still else ["-ss", f"{t:.3f}"]
-        _ffmpeg([*where, "-i", str(src), "-vf", f"scale='min({WIDTH},iw)':-2{sdr.then(src)}"], dst)
+        plain = f"{got}{sdr.JPEG}" if (got := sdr.then(src)) else ""
+        _ffmpeg([*where, "-i", str(src), "-vf", f"scale='min({WIDTH},iw)':-2{plain}"], dst)
     return dst
 
 
@@ -99,7 +100,9 @@ def _sheet(src: Path, n: int, folder: Path) -> tuple[Path, list[float]]:
         cols = min(SHEET_COLUMNS, n)
         rows = -(-n // cols)
         inputs = [x for t in times for x in ("-ss", f"{t:.3f}", "-i", str(src))]
-        fit = "scale=480:480:force_original_aspect_ratio=decrease,setsar=1" + sdr.then(src)
+        fit = "scale=480:480:force_original_aspect_ratio=decrease,setsar=1" + (
+            f"{got}{sdr.JPEG}" if (got := sdr.then(src)) else ""
+        )
         scaled = "".join(f"[{k}:v]trim=end_frame=1,{fit}[s{k}];" for k in range(n))
         joined = "".join(f"[s{k}]" for k in range(n))
         _ffmpeg([*inputs, "-filter_complex", f"{scaled}{joined}concat=n={n}:v=1,tile={cols}x{rows}"], dst)

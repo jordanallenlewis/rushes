@@ -77,6 +77,8 @@ rushes run my-take --profile talking-head --from render
 
 For `join_sync` (at a cut the sound or the picture does not change where the edit plans it) use `--from audio`.
 
+For `recording_sync` (the sound or the picture of the video is not in step with your recording) use `--from ingest`.
+
 If the same check fails again, report it with `out/qa.json`.
 
 ## Let a check warn instead of fail

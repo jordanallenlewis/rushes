@@ -714,7 +714,7 @@ def _poster_frame(src: Path | Src, at: float, plain: str = "") -> bytes:
     """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide. ``plain``: `sdr.chain` of its picture."""
     arg, fds = _arg(src)
     cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", arg, "-frames:v", "1",
-           "-vf", f"scale='min({POSTER_W},iw)':-2" + (f",{plain}" if plain else ""), "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
+           "-vf", f"scale='min({POSTER_W},iw)':-2" + (f",{plain}{sdr.JPEG}" if plain else ""), "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
     rc, data = _run(cmd, timeout=POSTER_TIMEOUT, max_out=POSTER_MAX, pass_fds=fds)
     if rc != 0 or not data:
         raise RushesError("stage_failed", f"ffmpeg could not read a frame of {src.name}", fix="check the file plays")
