@@ -1,0 +1,1 @@
+Edit keeps the selected part and playhead when you visit Export. Keyboard shortcuts follow the highlighted part. Build video waits for the title you typed, and Export uses your latest words when you copy or download them, even during a slow save.

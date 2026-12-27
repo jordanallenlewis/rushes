@@ -38,7 +38,7 @@ access until you rotate it, so treat the printed URL as a credential.
 Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
 up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
-it, or press **New project** (or `N`).
+it, or press **New project** (`Ctrl+N`, or `Command+N` on a Mac).
 
 Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
 the first free number. The same page shows your choices.
@@ -67,6 +67,11 @@ system; pick one yourself under **Settings**, **Appearance**.
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 
 ## Follow the edit
+
+From an empty start, press **Choose a video**, pick the recording and press **Make storyboard**.
+You can type a new title where the Storyboard shows it. **Build video** includes that change.
+If you keep editing during the build, Rushes leaves you in Edit. Otherwise Export opens with
+the finished video. Press **Save video** to download it.
 
 On **Edit**, start with **To check**. Choose **Keep** or **Use that instead** beside a picture.
 Select a part below the video to change it. **Timeline** expands the same parts into tracks.
@@ -189,7 +194,7 @@ the browser always reads current private data from `rushes serve`.
 As soon as the cut is decided, **Edit** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
 extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
-of these appears as soon as it is made. **Master** plays the finished video.
+of these appears as soon as it is made. **Video** plays the finished video.
 
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
@@ -205,7 +210,7 @@ of the old one until the update is there, and the studio says so.
 
 ## Arrange the picture by hand
 
-In the review view, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
+In **Edit**, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
 or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bigger steps). Every grip is at least 44 px.
 
 | What | How | What it changes |
@@ -224,11 +229,11 @@ approvals, or every change was refused or had changed since you reviewed it), no
 
 ## Lengthen or shorten a piece of the cut
 
-In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one
+In **Edit**, **Edit cuts** shows a grip at the start and end of every kept part on the timeline. Drag one
 outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go.
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
-say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
+say what the drag does in plain words, for example *Part 3 starts 2.50 s earlier: brings back "The first thing you
 need to know is that."* The timeline opens at the cut while you pull: what comes back appears there in mint, with its own
 waveform and its length, and the later pieces move over. What you cut off is hatched inside its own piece. Both stay
 until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,

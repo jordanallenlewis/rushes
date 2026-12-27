@@ -17,7 +17,7 @@
     vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'A long talk, shown in the wide picture.',
   };
   const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A style of your own.');
-  const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');
+  const kind = (name: string) => /podcast/.test(name) ? 'podcast' : /screen|lesson|gameplay/.test(name) ? 'screen' : /voice|essay|vlog/.test(name) ? 'narrated' : 'talk';
   const SIZE = { wide: { 'render.width': 1920, 'render.height': 1080 }, upright: { 'render.width': 1080, 'render.height': 1920, 'captions.max_chars': 18, 'captions.size': 0.056, 'captions.position': 0.708 } };
   const facts = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
   const twin = (id: string) => (styles ?? []).filter((p) => profileName(p.name) === profileName(id)).length > 1;

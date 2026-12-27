@@ -117,7 +117,7 @@ export const TYPE = {
   micro: { size: 11, line: 14, weight: 600 },
   sm: { size: 12, line: 16, weight: 450 },
   md: { size: 13, line: 18, weight: 450 },
-  lg: { size: 15, line: 20, weight: 550 },
+  lg: { size: 15, line: 20, weight: 600 },
   xl: { size: 18, line: 24, weight: 600 },
   '2xl': { size: 22, line: 28, weight: 650 },
   '3xl': { size: 28, line: 34, weight: 650 },

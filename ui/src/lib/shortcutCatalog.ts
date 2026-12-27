@@ -50,7 +50,7 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', where: 'review' },
   { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', where: 'review' },
   { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', where: 'review' },
-  { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', where: 'review' },
+  { id: 'review.source', title: 'Draft or video', group: 'Review', keys: 'M', where: 'review' },
   { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', where: 'review' },
   { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', where: 'review' },
   { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', where: 'review' },

@@ -42,7 +42,7 @@ export function decisions(pack: ReviewPack): Decision[] {
   const out: Decision[] = [];
   const cuts = [...pack.cuts].sort((a, b) => a.out0 - b.out0);
   for (const c of cuts)
-    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Piece ${c.n}`, text: trim(c.text) || trim(c.reason) || 'A piece without words', ...silent(c, c.sids), reason: c.reason, stale: c.stale, votable: true });
+    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Part ${c.n}`, text: trim(c.text) || trim(c.reason) || 'A part without words', ...silent(c, c.sids), reason: c.reason, stale: c.stale, votable: true });
   for (const r of pack.removed) {
     // Where it was cut out: the output start of the first kept piece after it (the end of the video otherwise).
     const after = cuts.find((c) => c.src0 >= r.src1 - 1e-6);

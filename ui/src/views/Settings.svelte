@@ -82,7 +82,7 @@
 
 <Toolbar crumbs={[{ label: 'Settings' }, ...(section === 'general' ? [] : [{ label: here.label }])]} />
 <PageHead title="Settings" facts="Changes take effect as you make them.">
-  {#snippet action()}<a class="btn" class:primary={section !== 'updates'} href="#/">Done</a>{/snippet}
+  {#snippet action()}<a class="btn" class:primary={section !== 'updates' || !updates.standing.act?.main} href="#/">Done</a>{/snippet}
 </PageHead>
 <div class="settings">
   <nav class="parts" aria-label="Settings" bind:this={row}>

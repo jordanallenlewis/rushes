@@ -35,7 +35,7 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   const list = page.getByRole('navigation', { name: 'Outputs' });
   const row = (name: RegExp) => list.getByRole('button', { name });
   const pane = page.locator('section.pane');
-  await expect(row(/^Master/)).toHaveAttribute('aria-current', 'true');
+  await expect(row(/^Video/)).toHaveAttribute('aria-current', 'true');
   await expect(pane.locator('video')).toHaveAttribute('src', /\/media\/sample-take\/talking-head\/master/);
   await expect(pane.locator('video[controls]')).toHaveCount(0); // the studio's own transport, not the browser's
   await expect(pane.getByTestId('timecode')).toBeVisible();

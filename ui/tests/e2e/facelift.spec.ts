@@ -228,9 +228,9 @@ test.describe('command palette', () => {
     await review(page);
     await page.keyboard.press('Control+k');
     await field(page).fill('@piece 2');
-    await expect(rows(page).first()).toContainText('Piece 2');
+    await expect(rows(page).first()).toContainText('Part 2');
     await page.keyboard.press('Enter');
-    await expect(decisions(page).locator('li.dec[aria-current="true"]')).toContainText('Piece 2');
+    await expect(decisions(page).locator('li.dec[aria-current="true"]')).toContainText('Part 2');
     // off the Review screen there are no decisions to list
     await home(page);
     await page.keyboard.press('Control+k');
@@ -1166,10 +1166,10 @@ test.describe('outputs', () => {
   test('export, reveal and copy the path from the keyboard', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await open(page);
-    await row(page, /^Master/).focus();
+    await row(page, /^Video/).focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowUp');
-    await expect(row(page, /^Master/)).toBeFocused();
+    await expect(row(page, /^Video/)).toBeFocused();
     await page.keyboard.press('Control+e');
     const menu = page.getByRole('menu', { name: 'Quick export' });
     await expect(menu.getByRole('menuitem')).toHaveText([/YouTube/, /Shorts \/ vertical/, /ProRes master.*soon/, /H\.264 small.*soon/]);
@@ -1192,7 +1192,7 @@ test.describe('outputs', () => {
 
   test('thumbnails: three across with the result under each, and Space peeks in under 100 ms', async ({ page }) => {
     await open(page);
-    await row(page, /^Master/).focus();
+    await row(page, /^Video/).focus();
     for (let i = 0; i < 12 && !(await row(page, /^Thumbnails/).getAttribute('aria-current')); i++) await page.keyboard.press('ArrowDown');
     await expect(row(page, /^Thumbnails/)).toBeFocused();
     const tiles = page.locator('.grid3 .th');
@@ -1220,7 +1220,7 @@ test.describe('outputs', () => {
 
   test('a row can be dragged out as a file', async ({ page }) => {
     await open(page);
-    const data = await row(page, /^Master/).evaluate((el) => {
+    const data = await row(page, /^Video/).evaluate((el) => {
       const dt = new DataTransfer();
       el.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true, cancelable: true }));
       return { download: dt.getData('DownloadURL'), link: dt.getData('text/uri-list'), draggable: (el as HTMLElement).draggable };

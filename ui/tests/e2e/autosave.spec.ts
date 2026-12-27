@@ -150,6 +150,17 @@ test('the keyboard skips to decisions and returns from the shortcut sheet', asyn
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(first).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+  const current = page.locator('.dl li[aria-current=true]');
+  await expect(current.locator('.body')).toBeFocused();
+  await expect(current).toBeInViewport();
+  const id = await current.getAttribute('data-id');
+  await page.keyboard.press('j');
+  await expect(current).toHaveAttribute('data-id', id!);
+  await page.keyboard.press('r');
+  await expect(page.locator(`.dl li[data-id="${id}"]`)).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.save-state')).toHaveText('Saved');
 });
 
 test('one connection message disables the controls and recovery reloads the project', async ({ page }) => {
@@ -164,4 +175,27 @@ test('one connection message disables the controls and recovery reloads the proj
   await expect(page.locator('.app')).not.toHaveAttribute('inert');
   await expect(page.locator('.status-strip')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/not reachable|Trying again/);
+});
+
+test.describe('phone with touch controls', () => {
+  test.use({ mock: ['--speed', '30', '--signoff', '--cam-corner', '--board', '--history'],
+    hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('the phone player stays in place when the new video replaces the previous one', async ({ page }) => {
+    await resetFeedback(page);
+    await page.goto(review);
+    await expect(page.locator('.status-strip')).toContainText('1 change not in the video yet.');
+    await page.getByRole('button', { name: 'Use that instead' }).first().click();
+    await expect(page.locator('.save-state')).toHaveText('Saved');
+    await expect(page.locator('.status-strip')).toContainText('2 changes not in the video yet.');
+    await applyButton(page).click();
+    await page.getByRole('tab', { name: 'Export', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Save previous video' })).toBeVisible();
+    const video = page.locator('.pane video');
+    await expect(video).toBeVisible();
+    const before = await video.boundingBox();
+    await expect(page.getByRole('link', { name: 'Save video', exact: true })).toBeVisible({ timeout: 25_000 });
+    await expect(applyButton(page)).toHaveCount(0);
+    expect((await video.boundingBox())!.y).toBe(before!.y);
+  });
 });

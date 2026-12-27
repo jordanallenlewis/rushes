@@ -157,7 +157,7 @@ test('the finished video and the live edit open at the same moment', async ({ pa
   await mark(page, pack.captions[4].id).click();
   const time = page.getByTestId('timecode');
   const at = (await time.innerText()).split(' ')[0];
-  await page.getByRole('tab', { name: 'Master' }).click();
+  await page.getByRole('tab', { name: 'Video' }).click();
   await page.getByRole('tab', { name: 'Live' }).click();
   await expect(time).toHaveText(new RegExp(`^${at.replace('.', '\\.')}`));
 });
@@ -249,7 +249,7 @@ test.describe('on a phone', () => {
   test('a tap takes a word out, and the words and the caption are big enough to hit', async ({ page }) => {
     await live(page);
     await open(page);
-    await page.getByRole('button', { name: 'Piece 1 0:00 Welcome' }).tap();
+    await page.getByRole('button', { name: 'Part 1 0:00 Welcome' }).tap();
     await expect(words(page).first()).toBeVisible();
     const first = words(page).first();
     const box = (await first.boundingBox())!;

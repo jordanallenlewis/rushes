@@ -169,7 +169,25 @@ function sendFile(req, res, file, extraHeaders = {}) {
 function listTakes() {
   const made = [...created.entries()].filter(([, c]) => c.files.size || c.start).map(([take, c]) => {
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file', updated: c.at ?? null } : {}), ...(boards.has(take) && boardView(take).making?.state === 'running' ? { making: boards.get(take).profile } : {}), profiles: boards.has(take) ? [boards.get(take).profile] : [], runs: boards.has(take) ? [{ profile: boards.get(take).profile, outdir: '', status: 'none', master: false, draft: false, running: null, storyboard: boardView(take).state === 'ready', updated: boards.get(take).at / 1000, ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file' } : {}) }] : [], hidden: hiddenTakes.has(take) };
+    const board = boards.get(take);
+    const live = [...runs.values()].find(r => r.take === take && ['running', 'paused'].includes(r.state));
+    const manual = c.start?.named === 'person';
+    const source = manual ? 'manual' : 'file';
+    return {
+      take, path: path.join(SHOWN, take),
+      videos: items.filter(f => f.kind === 'video').map(f => f.name),
+      sources: items.map(f => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })),
+      ...(c.start ? { name: c.start.name, name_source: source, updated: c.at ?? null } : {}),
+      ...(board && boardView(take).making?.state === 'running' ? { making: board.profile } : {}),
+      profiles: board ? [board.profile] : [],
+      runs: board ? [{
+        profile: board.profile, outdir: '', status: board.finished ? 'done' : 'none', master: !!board.finished,
+        draft: false, running: live?.run_id ?? null, storyboard: boardView(take).state === 'ready', updated: board.at / 1000,
+        title: board.finished, name: manual ? c.start.name : board.finished || c.start?.name,
+        name_source: !manual && board.finished ? 'title' : source,
+      }] : [],
+      hidden: hiddenTakes.has(take),
+    };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -345,6 +363,8 @@ function startRun(take, profile, argvList, filter) {
 }
 function finish(run, state, ok) {
   run.state = state;
+  const board = boards.get(run.take);
+  if (ok && board?.approved && board.profile === run.profile) board.finished = board.approved.title;
   if (state === 'done') pastOf(run.take).video = new Set(pastView(run.take).changes.filter((c) => c.state === 'on').map((c) => c.op));
   run.ended = Date.now() / 1000;
   run.exit_code = ok ? 0 : 1;
@@ -660,15 +680,36 @@ function boardView(take) {
   const start = { ...(startOf(take).about ? { brief: startOf(take).about } : {}) };
   const frame = startOf(take).shape === 'upright' ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
   const file = (key) => ({ key, kind: 'video', duration: 25, width: 1920, height: 1080, fps: 30, voice: true, light: [true] });
-  return { state: 'ready', stamp: `s${b.at}`, making: { ...making, state: 'done', step: 'done' }, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: boardData.board, words: boardData.words, captions: boardData.captions, frame, files: { 'harbour.mov': file('h'), 'low-water.mp4': file('l') }, pictures: [], offers: [], log: { start, operations: [] }, approval: { state: 'none', seen: '00000000', at: null, by: null, changes: [] } };
+  const seen = String(b.operations.length).padStart(8, '0');
+  const state = !b.approved ? 'none' : b.approved.seen === seen ? 'approved' : 'changed';
+  return { state: 'ready', stamp: `s${b.at}-${seen}-${state}`, making: { ...making, state: 'done', step: 'done' }, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: boardData.board, words: boardData.words, captions: boardData.captions, frame, files: { 'harbour.mov': file('h'), 'low-water.mp4': file('l') }, pictures: [], offers: [], log: { start, operations: b.operations }, approval: { state, seen, at: null, by: b.approved ? 'person' : null, changes: [] } };
 }
 if (BOARD) {
+  route('GET', '/media/{take}/@light/{key}/light/{file}', (req, res) => sendFile(req, res, path.join(REPO, 'examples/sample-take/take.mp4')));
+  route('GET', '/media/{take}/@light/{key}/still.jpg', (req, res) => sendFile(req, res, path.join(ROOT, 'sample-take/_rushes/talking-head/mock/live/render/1.jpg')));
+  route('POST', '/api/takes/{take}/storyboard/edits', async (req, res, { take }) => {
+    const { operations, seen } = await body(req);
+    const b = boards.get(take);
+    for (const op of operations) {
+      if (!b.operations.some(row => row.op === op.op)) b.operations.push({ schema: 'rushes.edit_log/1', ...pastRow('person', op) });
+    }
+    send(res, 200, env('storyboard edits', { operations: b.operations.slice(seen), total: b.operations.length }));
+  });
+  route('POST', '/api/takes/{take}/storyboard/approve', async (req, res, { take }) => {
+    const { withdraw, seen } = await body(req);
+    const b = boards.get(take);
+    if (!withdraw && seen !== boardView(take).approval?.seen) return fail(res, 400, 'storyboard approve', 'usage', 'The storyboard changed.', 'Look again.');
+    const off = pastOff(b.operations);
+    const title = b.operations.filter(row => !off.has(row.op)).flatMap(op => op.set ?? []).findLast(c => c.entry === 'title')?.to ?? boardData.board.title;
+    b.approved = withdraw ? null : { seen, title };
+    send(res, 200, env('storyboard approve', { approved: !!b.approved }));
+  });
   route('GET', '/api/takes/{take}/storyboard', (req, res, p) => { if (takeOk(res, p.take)) send(res, 200, env('storyboard show', boardView(p.take))); });
   route('POST', '/api/takes/{take}/storyboard/make', async (req, res, p) => {
     const b = (await body(req)) ?? {}; if (!takeOk(res, p.take)) return;
     if (b.stop) { boards.delete(p.take); if (speech.state === 'downloading') speech.state = 'missing'; return send(res, 200, env('storyboard make', { making: null })); }
     if (!b.silent && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
-    boards.set(p.take, { profile: b.profile, at: Date.now(), waits: !b.silent && speech.state !== 'ready' });
+    boards.set(p.take, { profile: b.profile, operations: [], at: Date.now(), waits: !b.silent && speech.state !== 'ready' });
     send(res, 202, env('storyboard make', { making: boardView(p.take).making }));
   });
 }
@@ -1338,7 +1379,7 @@ function pastOf(take) {
   }
   return pasts.get(take);
 }
-const pastOff = (rows) => { const off = new Set(); for (const r of [...rows].reverse()) if (!off.has(r.op)) for (const op of r.undo ?? []) off.add(op); return off; };
+const pastOff = (rows) => { const off = new Set(); for (const r of [...rows].reverse()) if (!off.has(r.op)) for (const op of [r.undo ?? []].flat()) off.add(op); return off; };
 const PAST_STAGES = { export: ['package'], thumbnail: ['thumbnails'], cut: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], keep: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], cold_open: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], captions: ['captions', 'render', 'qa', 'shorts'], profile: ['audio', 'sfx', 'render', 'qa', 'shorts'] };
 function pastEffect(sections, kept = false) {
   const stages = Object.values(PAST_STAGES).flat().filter((n, i, all) => all.indexOf(n) === i && sections.some((x) => (PAST_STAGES[x] ?? PAST_STAGES.profile).includes(n)));
@@ -1581,9 +1622,9 @@ const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/f
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
 const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
-const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'time']);
+const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'words', 'time']);
 const FB_PLACES = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'bottom-center', 'center']);
-const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges'], broll: ['hold', 'time'] };
+const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges', 'words'], broll: ['hold', 'time'] };
 // rushes.feedback.move_params_errors: a move's framing is {centre: [x, y] (0-1), scale (1-3)}
 const MOVE_SCALE_MAX = 3;
 function moveParamsErrors(p) {
@@ -1617,10 +1658,18 @@ function feedbackErrors(b, pack = null) {
     if (!FB_ID.test(d.id ?? '')) errs.push(`decision ${i}: id ${d.id} is not a review-pack id`);
     if (!['approve', 'reject', 'change'].includes(d.action)) errs.push(`decision ${i}: action ${d.action}`);
     if (d.place !== undefined && !FB_PLACES.has(d.place)) errs.push(`decision ${i}: place ${d.place}`);
-    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'].filter((f) => f in d);
+    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'].filter((f) => f in d);
     if (d.action === 'change') {
       const allowed = FB_CHANGE[String(d.id).split(':', 1)[0]] ?? [];
       if (!given.length || given.some((f) => !allowed.includes(f))) errs.push(`decision ${i}: change ${given.join(',') || '(nothing)'} not taken by ${d.id}`);
+      if ('words' in d) {
+        const { out = [], back = [] } = d.words ?? {};
+        const known = new Set(pack?.cuts.flatMap(c => (c.words ?? []).map(w => w.ref)));
+        if (!Array.isArray(out) || !Array.isArray(back) || !out.length && !back.length ||
+            out.some(ref => back.includes(ref)) || (pack && [...out, ...back].some(ref => !known.has(ref)))) {
+          errs.push(`decision ${i}: invalid words for this edit`);
+        }
+      }
       if (d.params && String(d.id).startsWith('overlay:')) {
         const owner = entry?.owner ?? String(d.id).split(':')[1]; // the pack entry's owner, as serve reads it
         for (const k of Object.keys(d.params)) if (!MOCK_SAFE_SET.has(`${owner}.${k}`)) errs.push(`decision ${i}: ${owner}.${k}: not a profile key a take may set (rushes.setkeys.SAFE_SET_KEYS)`);
@@ -1673,7 +1722,7 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
 // The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
 // was applied stays in the log and in the edits, and the same change applied again then changes nothing.
 route('POST', '/api/mock/forget/{take}', (req, res, p) => {
-  for (const kept of [feedback, appliedLog, edits]) kept.delete(fbKey(p));
+  for (const kept of [feedback, appliedLog, edits, pasts]) kept.delete(fbKey(p));
   send(res, 200, env('mock forget', { take: p.take }));
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
@@ -1718,7 +1767,7 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     if (d.action !== 'approve') log.add(JSON.stringify(d));
     if (d.action === 'approve') continue;
     if (d.id.startsWith('overlay:') && !ownerOf(d.id)) return fail(res, 400, 'feedback apply', 'usage', `unknown decision id ${JSON.stringify(d.id)}`, 'use the ids of the current pack: rushes review-pack <take>');
-    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
+    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges', 'words'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
     for (const c of ch) c.source = d.id;
     applied.push({ id: d.id, action: d.action, changes: ch });
     pastOf(p.take).rows.push(pastRow('person', { say: d.action === 'reject' ? `Left out ${d.id.split(':')[0]}` : `Changed ${d.id.split(':')[0]}`, set: [d.id], section: d.id.startsWith('caption') ? 'captions' : 'profile' }));
@@ -1844,8 +1893,7 @@ route('POST', '/api/takes/{take}/open', async (req, res, p) => {
 // media
 route('GET', '/media/{take}/{profile}/{what}', (req, res, p) => {
   if (!takeOk(res, p.take, p.profile)) return;
-  const dir = path.join(ROOT, p.take);
-  const mock = exists(path.join(dir, 'mock.json')) ? readJson(path.join(dir, 'mock.json')) : {};
+  const mock = readMock(p.take);
   const rd = runDir(p.take, p.profile);
   let f = null;
   if (p.what === 'master') f = exists(path.join(rd, 'out', 'master.mp4')) ? path.join(rd, 'out', 'master.mp4') : mock.master && !mock.replay?.[p.profile] && path.resolve(REPO, mock.master);
@@ -1984,6 +2032,10 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
 // ---------------------------------------------------------------- outputs (like serve's GET /outputs and /file/{name})
 // mock.json "outputs" maps an out/ path to a file already in the repo, so the fixture commits no new media.
 function readMock(take) {
+  if (boards.get(take)?.finished) {
+    const master = 'examples/sample-take/take.mp4';
+    return { master, outputs: { 'out/master.mp4': master } };
+  }
   const f = path.join(ROOT, take, 'mock.json');
   return exists(f) ? readJson(f) : {};
 }

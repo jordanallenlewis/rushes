@@ -15,6 +15,7 @@
   import { app } from '../lib/app.svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
   import { BoardSession } from '../lib/boardSession.svelte';
+  import { readDraft, writeDraft } from '../lib/drafts';
   import { commands } from '../lib/commands.svelte';
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
@@ -191,23 +192,44 @@
   let deciding = $state(false);
   const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
   async function approve() {
+    if (deciding || b.refused) return;
     deciding = true;
-    try { await b.approve(); if (!b.refused) await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
+    try {
+      if (titleOn) saveTitle();
+      if (approval) await b.approve();
+      else await b.sent;
+      if (!b.refused) await onbuild?.();
+    } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
   }
   async function takeBack() { try { await b.withdraw(); } catch (e) { app.error(e, 'Could not take it back'); } }
 
+  const titleKeyFor = () => 'rushes.storyboard-title.' + take + '/' + profile;
   let titleText = $state('');
+  let restored = false;
   let titleOn = $state(false);
-  $effect(() => { if (!titleOn) titleText = b.now?.title ?? ''; });
+  $effect(() => {
+    if (!b.now || titleOn) return;
+    titleText = b.now.title;
+    if (!restored) {
+      restored = true;
+      const draft = readDraft<string>(titleKeyFor());
+      if (draft && !readOnly) { titleText = draft; saveTitle(); }
+    }
+  });
   function saveTitle() {
     titleOn = false;
     const text = titleText.replace(/\s+/g, ' ').trim();
     if (text && text !== b.now?.title) b.edit(`Changed the title to “${text}”`, { title: text });
+    const key = titleKeyFor();
+    const draft = titleText;
+    void b.sent.then(() => {
+      if (!b.refused && readDraft(key) === draft) writeDraft(key, null);
+    });
     titleText = b.now?.title ?? '';
   }
   function titleKey(e: KeyboardEvent) {
     if (e.key === 'Enter') { e.preventDefault(); (e.currentTarget as HTMLElement).blur(); }
-    else if (e.key === 'Escape') { titleText = b.now?.title ?? ''; (e.currentTarget as HTMLElement).blur(); }
+    else if (e.key === 'Escape') { writeDraft(titleKeyFor(), null); titleText = b.now?.title ?? ''; (e.currentTarget as HTMLElement).blur(); }
   }
 
   async function make(silent = false) {
@@ -241,7 +263,7 @@
 
   onMount(() => {
     if (!s?.sketch) b.open();
-    const settle = () => b.settle();
+    const settle = () => { if (titleOn) saveTitle(); b.settle(); };
     window.addEventListener('pagehide', settle);
     const ready = () => !!b.now;
     const on = () => ready() && !!part?.keep;
@@ -262,10 +284,10 @@
       { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => deciding_ && !deciding && !s?.active, run: () => void approve() },
       { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => !b.busy && !readOnly, run: () => void make() },
     ], 'view');
-    return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); if (!s?.sketch) b.close(); player?.destroy(); };
+    return () => { unbind(); window.removeEventListener('pagehide', settle); settle(); if (!s?.sketch) b.close(); player?.destroy(); };
   });
   $effect(() => {
-    shell.slots = b.doc ? { item: selection, decisions: overview, checks: general.length + missing.length + (b.now?.edges?.length ?? 0) } : {};
+    shell.slots = b.doc ? { actions: build, item: selection, decisions: overview, checks: general.length + missing.length + (b.now?.edges?.length ?? 0) } : {};
     return () => { shell.slots = {}; };
   });
 </script>
@@ -277,7 +299,7 @@
   {#if b.doc}
     <div class="overview">
       <div class="promise">
-        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : videoTitle || 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
+        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : videoTitle || 'Give it a title'} spellcheck="false" readonly={readOnly} bind:value={titleText} oninput={e => writeDraft(titleKeyFor(), e.currentTarget.value)} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
         {@render wish()}
@@ -286,6 +308,7 @@
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
+        {#if shell.phone}{@render note()}{/if}
         {@render edgeWarnings()}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
@@ -326,13 +349,19 @@
     </ul>
   {:else}<p class="muted">Everything is in the video. What you remove waits here, and one press brings it back.</p>{/if}
 {/snippet}
-{#snippet decision()}
-  {#if !readOnly && (!approval || approval.state === 'approved') && !s?.active && onbuild}
-    <button class="btn primary" disabled={deciding || b.busy} onclick={() => onbuild?.()}>Build video</button>
+{#snippet build()}
+  {#if !readOnly && !b.busy && !s?.active && onbuild}
+    {#if b.refused}
+      <button class="btn primary" onclick={() => { b.refused = null; void b.refresh(); }}>Review storyboard</button>
+    {:else}
+      <button class="btn primary" data-command="board.approve" disabled={deciding} onclick={approve}>{approval?.state === 'changed' ? 'Approve and update video' : 'Build video'}</button>
+    {/if}
   {/if}
+{/snippet}
+{#snippet decision()}
+  {#if !shell.phone}{@render build()}{/if}
   {#if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and update video' : 'Build video'}</button>
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : videoTitle ? 'Approve these parts to make a new version of the video.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
@@ -351,7 +380,7 @@
 {#if !b.loaded}
   <div class="board" aria-busy="true" style:--ratio={ratio}><div class="screen-wrap"><div class="skeleton stand"></div></div></div>
 {:else if b.failed && !b.doc}
-  <div class="centre"><EmptyState icon="warn" title="The storyboard could not be read"><p>{b.failed}</p><button class="btn" onclick={() => b.refresh()}>Try again</button></EmptyState></div>
+  <div class="centre"><EmptyState icon="warn" title="The storyboard could not be read"><p>{b.failed} Your footage is safe.</p><button class="btn primary" onclick={() => b.refresh()}>Try again</button></EmptyState></div>
 {:else if !b.doc && b.busy}
   <!-- nothing to show yet: what is being read, file by file -->
   <div class="centre reading">
@@ -402,7 +431,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
-        <Transport {playing} {time} duration={b.now!.seconds} format={clock} primary={!deciding_ && (!!s?.active || readOnly || !onbuild)} command="board.play" ontoggle={toggle}>
+        <Transport {playing} {time} duration={b.now!.seconds} format={clock} primary={!s?.active && (readOnly || b.busy || !onbuild)} command="board.play" ontoggle={toggle}>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
           <button class="btn icon ghost" data-command="board.redo" aria-label="Redo" title="Redo ({redoKeys})" disabled={!b.steps.redo} onclick={redo}><Icon name="redo" /></button>
@@ -420,15 +449,19 @@
       <Timeline duration={b.now!.seconds} bind:time={() => time, t => player?.seek(t)} onmarker={select}
         markers={kept.map(p => ({ id: p.id, t0: p.from, t1: p.from + p.s, label: b.names[p.id], state: 'kept', current: part?.id === p.id }))} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'Approved length ' + b.now?.seconds + ' s.' : 'The full edit follows these parts once you approve them.'}{/if} {#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
+    {#if !shell.phone}{@render note()}{/if}
   </div>
 {/if}
+
+{#snippet note()}
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'Approved length ' + b.now?.seconds + ' s.' : 'The full edit follows these parts once you approve them.'}{/if} {#if shell.phone && !readOnly && !b.busy}<button class="link" onclick={() => make()}>Make again</button>{/if}</p>
+{/snippet}
 {#if finding && b.now?.parts.some((p) => p.id === finding)}{#key finding}<FindFootage {b} id={finding} onclose={() => (finding = null)} />{/key}{/if}
 
 <style>
   .centre { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--s-8); }
   .start { display: flex; flex-direction: column; align-items: center; gap: var(--s-6); max-width: 520px; text-align: center; }
-  h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; text-wrap: balance; }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); letter-spacing: -0.01em; text-wrap: balance; }
   .start p { font-size: var(--fs-lg); line-height: var(--lh-xl); color: var(--c-muted); }
   .start .faint { font-size: var(--fs-sm); color: var(--c-faint); }
   .start .btn { margin: var(--s-2) 0; }
@@ -443,13 +476,13 @@
   .ghosts { display: flex; gap: var(--s-2); width: 100%; margin-top: var(--s-6); }
   .ghosts span { height: 92px; border-radius: var(--r-md); }
 
-  .board { flex: 1; display: flex; flex-direction: column; gap: var(--s-6); min-height: 0; padding: var(--s-7) var(--s-8) var(--s-5); }
+  .board { flex: 1; display: flex; flex-direction: column; gap: var(--s-6); min-height: 0; padding: var(--s-6) var(--s-6) var(--s-4); }
   .top { display: flex; justify-content: flex-end; }
   .overview { overflow: auto; padding: var(--s-5); }
   .parts { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
   .parts :global(.scroll) { flex: 1; min-width: 0; }
   .promise { flex: 1; display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
-  .title { width: 100%; margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; resize: none; field-sizing: content; overflow: hidden; transition: background-color var(--m-fast) var(--ease); }
+  .title { width: 100%; margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); letter-spacing: -0.01em; resize: none; field-sizing: content; overflow: hidden; transition: background-color var(--m-fast) var(--ease); }
   .title::placeholder { color: var(--c-faint); }
   .title:hover { background: var(--c-surface); }
   .title:focus { background: var(--c-raised); outline: none; }
@@ -471,7 +504,9 @@
   .thumb img { width: calc(81px * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-sm); object-fit: cover; }
   .thumb figcaption { color: var(--c-muted); }
   .thumb b { display: block; color: var(--c-text); font-weight: 500; }
-  .side-top { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-4); }
+  .side-top { display: flex; align-items: center; gap: var(--s-4); }
+  .side-top :global(.primary) { order: 2; flex: none; }
+  .side-top .decide { order: 1; }
   .decide { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); max-width: 340px; text-align: right; text-wrap: pretty; }
   .approved { display: flex; align-items: center; gap: var(--s-3); }
   .approved > :global(svg) { color: var(--c-success); }
@@ -515,8 +550,8 @@
     .watch :global(.ctrl:has(.refused) .tc) { flex: 1; }
     .board { gap: var(--s-2); padding: 0; min-height: 0; }
     .board .top { order: 2; }
-    .board .honest { order: 3; padding: 0 var(--s-3); }
-    .board .side-top { align-items: center; }
+    .honest { margin-top: var(--s-4); }
+    .board .side-top { flex-wrap: wrap; align-items: center; }
     .board .decide p:not(.approved) { display: none; }
     .parts :global(.pic) { height: 48px; }
     .parts :global(.name), .parts :global(.len) { display: none; }

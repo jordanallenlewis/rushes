@@ -46,7 +46,7 @@
           <ProjectMark kind={projectState(1, r).kind} />
           <span class="txt">
             <b>{r.name && r.name_source !== 'take' ? r.name : profileName(r.profile)}</b>
-            <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
+            <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}</small>
           </span>
           {#if r.running}<span class="live-tag">Live</span>{/if}
         </button>

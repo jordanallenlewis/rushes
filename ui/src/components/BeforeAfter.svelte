@@ -84,7 +84,7 @@
         <p class="m">{failed.message}</p>
         {#if failed.fix}<p class="fix">{failed.fix}</p>{/if}
         {#if onstage && stage !== 'render'}
-          <button class="btn sm" onclick={() => onstage('render')}>Compare with the master instead</button>
+          <button class="btn sm" onclick={() => onstage('render')}>Compare with the finished video</button>
         {/if}
       </div>
     </div>

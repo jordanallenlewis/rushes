@@ -261,8 +261,8 @@
   const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
 
   const moved = (i: number, edge: string) => moves.find((m) => m.i === i && m.edge === edge);
-  /** A dragged edge in words: "Piece 2 starts 1.20 s earlier, not applied yet". */
-  const saysMoved = (m: Move) => `Piece ${m.i + 1} ${m.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(m.by).toFixed(2)} s ${(m.edge === 'in') === m.by > 0 ? 'earlier' : 'later'}, not applied yet`;
+  /** A dragged edge in words: "Part 2 starts 1.20 s earlier, not applied yet". */
+  const saysMoved = (m: Move) => `Part ${m.i + 1} ${m.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(m.by).toFixed(2)} s ${(m.edge === 'in') === m.by > 0 ? 'earlier' : 'later'}, not applied yet`;
 
   function viewAt(clientX: number): number {
     if (!track) return 0;

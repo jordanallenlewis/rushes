@@ -1,7 +1,7 @@
 <script lang="ts">
   // Save directly to disk. Uploading is a separate action.
+  import { matchLine } from '../lib/storyboard';
   import { mainRecording } from '../lib/sources';
-  import type { ExportFields } from '../lib/types';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -9,7 +9,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, bytes, diskPath, videoName, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, bytes, diskPath, videoName, fileName, fileUrl, gateLine, groupOf, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { reducedMotion } from '../lib/motion';
@@ -21,12 +21,13 @@
   import Player from '../components/Player.svelte';
   import ShortsChooser from '../components/ShortsChooser.svelte';
 
-  let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
+  let { s, runs, ready, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; ready?: boolean; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
+  let readingTitle = $state(true);
   let texts = $state<Record<string, string>>({});
   const qa = $derived.by(() => {
     if (!s.qa) return null;
@@ -69,6 +70,7 @@
       const latest = await loadOutputs(app.client, take, profile);
       if (turn !== listing) return;
       texts = {};
+      readingTitle = true;
       out = latest;
       failed = false;
     } catch (e) {
@@ -78,9 +80,15 @@
       app.error(e, 'Could not list the outputs');
       return;
     }
+    // Start the player at once, but never offer a temporary filename while the
+    // title or the person's corrections are still on their way.
+    const words = out.files.filter(f => groupOf(f.path) === 'words');
+    await Promise.all(words.map(f => read(f, turn)));
+    if (turn !== listing) return;
+    readingTitle = false;
     for (const f of out.files) {
       if (turn !== listing) return;
-      if (wanted(f)) await read(f, turn);
+      if (wanted(f) && !words.includes(f)) await read(f, turn);
     }
   }
 
@@ -159,8 +167,8 @@
   });
   const fields = $derived(s.edits?.view?.export ?? {});
   const desc = $derived(texts['out/description.txt'] ?? '');
-  const title = $derived(fields.title ?? meta?.title ?? desc.split('\n')[0] ?? '');
-  const body = $derived(fields.description ?? meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  const title = $derived(s.edits.text.title ?? fields.title ?? meta?.title ?? desc.split('\n')[0] ?? '');
+  const body = $derived(s.edits.text.description ?? fields.description ?? meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
   /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
@@ -223,27 +231,20 @@
   const chosen = $derived(fields.thumbnail ?? (Number(meta?.thumbnail?.match(/thumbnail_(\d+)/)?.[1]) || 1));
   const chosenPath = $derived('out/thumbnail_' + chosen + '.jpg');
   const chosenFile = $derived(current?.kind === 'thumbnails' ? current.files.find(x => x.path === chosenPath) ?? file : file);
+  const naming = $derived(readingTitle || (app.caps.export_edits && !s.edits.view && !s.edits.failed));
   const name = $derived(videoName(title || runs.row(profile)?.title || take));
   const saveText = $derived(current?.kind === 'words' && (title || body));
-  const saveUrl = $derived(saveText ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(title + '\n\n' + body + '\n')
+  const saveUrl = $derived(naming && (master || current?.kind === 'words') ? null
+    : saveText ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(title + '\n\n' + body + '\n')
     : chosenFile && canServe(chosenFile) ? fileUrl(app.client, take, profile, chosenFile.path, true) : null);
   const saveName = $derived(master ? name : saveText ? 'description.txt' : chosenFile ? fileName(chosenFile.path) : '');
-  const saveLabel = $derived(master ? 'Save video' : current?.kind === 'thumbnails' ? 'Save thumbnail' :
+  const saveLabel = $derived(master ? (!ready || live ? 'Save previous video' : 'Save video') : current?.kind === 'thumbnails' ? 'Save thumbnail' :
     current?.kind === 'captions' ? 'Save captions' : saveText ? 'Save texts' : current?.kind === 'video' ? 'Save Short' : 'Save file');
   let download = $state<HTMLAnchorElement>();
   let changing = $state<'text' | 'frame' | null>(null);
   let headline = $state('');
   let frame = $state(0);
   const source = $derived(mainRecording(s.sources, s.sources.find(x => x.role === 'main')?.duration ?? 0));
-  let saves = Promise.resolve();
-  function saveField(field: keyof ExportFields, value: string | number, at?: number) {
-    // Tab from title to description, or click a thumbnail while a blur is still saving.
-    saves = saves.then(async () => {
-      if (fields[field] !== value || (at != null && at !== fields.frame)) {
-        await s.edits.step({ action: 'export', field, value, frame: at });
-      }
-    });
-  }
   function changeThumbnail(i: number, field: 'text' | 'frame') {
     sub = i;
     changing = field;
@@ -309,7 +310,7 @@
       {:else if current.kind === 'choose'}
         <p class="dim">Each Short runs from its first to its last sentence in the finished video.</p>
       {:else}
-        <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
+        <p class="dim">The finished video replaces this preview.</p>
       {/if}
       {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
     {:else}
@@ -320,8 +321,9 @@
 
 {#if failed && !out}
   <div class="fill">
-    <EmptyState icon="warn" title="Could not list what this run made">
-      <button class="btn" onclick={load}>Try again</button>
+    <EmptyState icon="warn" title="Could not load the video and its files">
+      <p>Your footage is safe.</p>
+      <button class="btn primary" onclick={load}>Try again</button>
     </EmptyState>
   </div>
 {:else if !out}
@@ -329,13 +331,13 @@
 {:else if !out.files.length && !live}
   <div class="fill">
     <EmptyState icon="film" title="Nothing made yet">
-      <p>The master, thumbnails, Shorts, captions and the rest show here as the run writes them.</p>
+      <p>Your video, thumbnails, Shorts and captions will appear here.</p>
+      <button class="btn primary" onclick={() => app.go({ view: 'edit' })}>Back to Edit</button>
     </EmptyState>
   </div>
 {:else}
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
-      {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
         {#each GROUPS as group (group)}
@@ -362,7 +364,7 @@
             {/if}
           {/if}
         {/each}
-        {#if !items.length && live}<p class="dim pad">The master appears here when the render writes it.</p>{/if}
+        {#if !items.length && live}<p class="dim pad">Your video will appear here when it is ready.</p>{/if}
         {#if missingText.length}
           <section class="older" aria-label="Files in the output folder">
             <p class="dim">This version of <span class="mono">rushes serve</span> sends images and videos only. A finished run also writes these; open the folder to get them.</p>
@@ -391,24 +393,29 @@
 
     <section class="pane" aria-label={current?.label ?? 'Preview'}>
       <header class="head">
-        <h2>{master && !live && !s.unbuilt ? 'Your video is ready' : current?.label ?? 'Export'}</h2>
-        {#if file && !master}<span class="fname mono">{fileName(file.path)}</span><span class="dim num">{bytes(file.size)}</span>{/if}
+        <h2>{current?.label ?? 'Export'}</h2>
+        {#if file && !master}<span class="dim num">{bytes(file.size)}</span>{/if}
         <div class="sp"></div>
         {#if more.length}<ProjectMenu label="More for {file ? fileName(file.path) : 'this output'}" items={more} down />{/if}
-        {#if saveUrl}
-          <a class="btn primary save" bind:this={download} data-command="outputs.export" href={saveUrl} download={saveName} title="{saveName} ({exportKeys})">{saveLabel}</a>
+        {#if naming && (master || current?.kind === 'words')}
+          <span class="save" role="status">Reading title…</span>
+        {:else if saveUrl}
+          <a class="btn save" class:primary={!s.unbuilt && !live} bind:this={download} data-command="outputs.export" href={saveUrl} download={saveName} title="{saveName} ({exportKeys})">{saveLabel}</a>
         {/if}
       </header>
 
       {#if current?.kind === 'choose'}
         <ShortsChooser {s} {readOnly} {onbuild} />
       {:else if !current}
-        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
+        <div class="stage empty"><p class="dim">{live ? 'Your video will appear here when it is ready.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         {#key videoUrl}
           <Player bind:this={player} src={videoUrl} label={current.label} first bind:muted bind:duration command="outputs.play"
             onsize={(w, h) => { if (current) dims[file?.path ?? current.id] = { w, h }; }} />
         {/key}
+        {#if master && !live && s.qa?.info?.storyboard_match}
+          <p class="match">{matchLine(s.qa.info.storyboard_match)}</p>
+        {/if}
         {#if shortBody}
           <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
         {/if}
@@ -420,7 +427,7 @@
               {@const line = gateLine(thumbInfo[f.path])}
               {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{f.path === chosenPath ? ', in use' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => { sub = i; changing = null; }} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{f.path === chosenPath ? ', in use' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => { sub = i; changing = null; if (shell.phone) peek = true; }} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if f.path === chosenPath}<span class="chip best">In use</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
@@ -432,7 +439,7 @@
                     <button class="btn sm" disabled={f.path === chosenPath} onclick={() => {
                       sub = i;
                       changing = null;
-                      saveField('thumbnail', Number(f.path.match(/thumbnail_(\d+)/)?.[1]));
+                      s.edits.saveField('thumbnail', Number(f.path.match(/thumbnail_(\d+)/)?.[1]));
                     }}>Use this</button>
                     <button class="btn sm ghost" onclick={() => changeThumbnail(i, 'text')}>Edit words</button>
                     <button class="btn sm ghost" onclick={() => changeThumbnail(i, 'frame')}>Another moment</button>
@@ -442,8 +449,8 @@
                       e.preventDefault();
                       if (changing === 'text') {
                         const at = i === 0 ? fields.frame ?? thumbInfo[f.path]?.source_t : thumbInfo[f.path]?.source_t;
-                        saveField('text', headline.trim(), at ?? undefined);
-                      } else saveField('frame', frame);
+                        s.edits.saveField('text', headline.trim(), at ?? undefined);
+                      } else s.edits.saveField('frame', frame);
                       changing = null;
                     }}>
                       {#if changing === 'text'}
@@ -462,21 +469,19 @@
             {/each}
           </ol>
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
-          <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
+          <p class="hint dim">{#if shell.phone}Tap a picture to enlarge it.{:else}<span class="kbd">Space</span> shows the selected picture at full size{/if}</p>
         </div>
       {:else if current.kind === 'image' && file}
-        <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
+        <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the video' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
       {:else if current.kind === 'words'}
         <div class="stage scrolls text">
-          {#if title || body || canChange}
-            <div class="field"><span class="label">Title</span>{#if canChange}<input class="input" aria-label="Title" maxlength="100" value={title} onblur={e => {
-              const value = e.currentTarget.value.trim();
-              if (value && value !== title) saveField('title', value);
-              else e.currentTarget.value = title;
-            }} />{:else}<p class="big">{title}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
-            {#if body || canChange}<div class="field"><span class="label">Description</span>{#if canChange}<textarea class="input" aria-label="Description" rows="8" maxlength="5000" value={body} onblur={e => {
-              if (e.currentTarget.value !== body) saveField('description', e.currentTarget.value);
-            }}></textarea>{:else}<p class="pre">{body}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+          {#if naming}<Loading onretry={load} />
+          {:else if title || body || canChange}
+            <div class="field"><span class="label">Title</span>{#if canChange}<input class="input" aria-label="Title" maxlength="100" value={title}
+              oninput={e => s.edits.type('title', e.currentTarget.value)} onblur={() => s.edits.flush()} />{:else}<p class="big">{title}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
+            {#if body || canChange}<div class="field"><span class="label">Description</span>{#if canChange}<textarea class="input" aria-label="Description" rows="8" maxlength="5000" value={body}
+              oninput={e => s.edits.type('description', e.currentTarget.value)} onblur={() => s.edits.flush()}></textarea>{:else}<p class="pre">{body}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+            {#if s.edits.saving}<p class="dim" role="status">{s.edits.saving}</p>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p></div>{/if}
           {:else}
@@ -515,9 +520,9 @@
 
 {#if peek && pictures[sub]}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
+  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {current?.label}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
     <img src={thumbOf(pictures[sub].path)} alt="{current?.label ?? 'Picture'} at full size" />
-    <p class="peekbar"><span class="mono">{fileName(pictures[sub].path)}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span><span class="kbd">Esc</span> closes</span></p>
+    <p class="peekbar"><span>{current?.label}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span>{#if shell.phone}Tap to close{:else}<span class="kbd">Esc</span> closes{/if}</span></p>
   </div>
 {/if}
 
@@ -543,8 +548,6 @@
   /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
   @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
-  .live { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); }
-  .live i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); animation: pulse 1.2s var(--ease) infinite; }
   .pad { padding: var(--s-4); }
   .older { display: grid; gap: var(--s-4); margin: var(--s-6) var(--s-4) var(--s-4); font-size: var(--fs-sm); }
   .older .btn { justify-self: start; }
@@ -563,9 +566,9 @@
 
   /* the preview: a head with the actions, then the stage */
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .match { padding: var(--s-4) var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-4); height: var(--w-toolbar); padding: 0 var(--s-5) 0 var(--s-6); border-bottom: 1px solid var(--c-line); }
-  .head h2 { flex: none; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
-  .fname { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .head h2 { min-width: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); overflow-wrap: anywhere; }
   .head .dim { flex: none; font-size: var(--fs-sm); }
   .head :global(.pm) { margin-left: 0; }
   .save, .upload { flex: none; text-decoration: none; }
@@ -653,10 +656,11 @@
   }
   @media (max-width: 600px) {
     .grid3 { grid-template-columns: 1fr; }
-    .head { padding: var(--s-2) var(--s-3); gap: var(--s-2); }
+    .head { height: auto; padding: var(--s-2) var(--s-4); gap: var(--s-2); }
     .head h2 { flex: auto; }
+    .save { flex: none; }
     .choices .btn, .save { min-height: 44px; }
-    .fname, .head .dim { display: none; }
+    .head .dim { display: none; }
     .peek { padding: var(--s-6) var(--s-4) var(--s-10); }
   }
 </style>

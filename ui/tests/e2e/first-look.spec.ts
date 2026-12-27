@@ -55,7 +55,7 @@ test('Review: every way to look at the picture is on the screen beside the open 
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('#/take/sample-take/talking-head/review');
-    for (const name of ['Draft', 'Master', 'Before / after']) {
+    for (const name of ['Draft', 'Video', 'Before / after']) {
       const tab = page.getByRole('tablist', { name: 'Picture' }).getByRole('tab', { name });
       await expect(tab).toBeVisible();
       expect(await tab.evaluate((el) => {

@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import type { ReviewPack } from '../../src/lib/types';
+import { savedFeedback } from './util';
 
 const project = '#/take/sample-take/talking-head';
 
@@ -11,6 +14,7 @@ test('strip, timeline, checks and history share one edit', async ({ page }) => {
   await expect(checks).toHaveAttribute('aria-selected', 'true');
   const cards = page.locator('[data-check]');
   await expect(cards).toHaveCount(3);
+  await expect(page.locator('.btn.primary:visible')).toHaveText('Watch video');
   await expect(checks).toHaveText('To check (3)');
   await expect(cards.locator('img')).toHaveCount(3);
   const parts = page.locator('.parts [data-part]');
@@ -21,6 +25,7 @@ test('strip, timeline, checks and history share one edit', async ({ page }) => {
   await expect(page.getByLabel('Message to Rushes')).toBeVisible();
   await page.getByRole('button', { name: 'Remove part' }).click();
   await expect(parts).toHaveCount(7);
+  await expect(parts.first()).toHaveAccessibleName(/^Part 2,/);
   await expect(page.locator('.status-strip')).toContainText('1 change not in the video yet.');
   await page.getByRole('button', { name: 'Timeline', exact: true }).click();
   await expect(page.locator('[data-mark^="cut:"]').first()).toBeAttached();
@@ -50,6 +55,7 @@ test('previewing an alternative only changes the picture until it is chosen', as
   await expect(page.locator('img.preview')).toHaveCount(0);
   await first.getByRole('button', { name: 'Use that instead' }).click();
   await expect(cards).toHaveCount(2);
+  await expect(first.locator('.question')).toBeFocused();
   await expect(first).not.toHaveAttribute('data-check', key!);
   await expect(page.getByRole('tab', { name: 'To check (2)' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Update video' })).toBeVisible();
@@ -94,6 +100,7 @@ test('a new render opens Export only when there are no edits, never on socket re
 });
 
 test('a transcript selection across two parts is one undo', async ({ page }) => {
+  const pack = page.waitForResponse(r => r.url().includes('/review-pack?'));
   await page.goto(project + '/storyboard');
   await expect(page).toHaveURL(/\/edit\/parts$/);
   await expect(page.locator('.dl details[open] summary')).toContainText('Parts');
@@ -107,6 +114,12 @@ test('a transcript selection across two parts is one undo', async ({ page }) => 
   });
   await page.getByRole('button', { name: 'Cut selection' }).click();
   await expect(page.locator('.status-strip')).toContainText('2 changes not in the video yet.');
+  const { cuts } = (await (await pack).json()).data as ReviewPack;
+  const saved = await savedFeedback(page);
+  expect(saved.decisions.filter((d: { words?: unknown }) => d.words)).toEqual([
+    expect.objectContaining({ id: cuts[0].id, words: expect.objectContaining({ out: [cuts[0].words!.at(-1)!.ref] }) }),
+    expect.objectContaining({ id: cuts[1].id, words: expect.objectContaining({ out: [cuts[1].words![0].ref] }) }),
+  ]);
   await page.keyboard.press('Control+z');
   await expect(page.getByRole('button', { name: 'Update video' })).toHaveCount(0);
   await expect(page.locator('.save-state')).toHaveText('Saved');
@@ -116,12 +129,16 @@ test('phone selection stays below the picture and a completed video saves in one
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(project + '/run');
   await expect(page).toHaveURL(/\/edit$/);
-  await page.locator('.parts [data-part]').nth(1).click();
+  const selected = page.locator('.parts [data-part]').nth(3);
+  await selected.click();
+  const badge = page.locator('.agent-link');
+  await expect(badge).toHaveAccessibleName('To check (3)');
   await expect(page.getByRole('button', { name: 'Remove part' })).toBeInViewport();
   await expect(page.locator('.viewer .stage')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await page.getByRole('tab', { name: 'Export' }).click();
   await expect(page.getByRole('heading', { name: 'Your video is ready' })).toBeInViewport();
+  await expect(badge).toHaveAccessibleName('To check (3)');
   const save = page.getByRole('link', { name: 'Save video' });
   await expect(save).toBeInViewport();
   await expect(page.locator('.player video')).toBeInViewport();
@@ -130,6 +147,17 @@ test('phone selection stays below the picture and a completed video saves in one
   expect(download.suggestedFilename()).toBe('Welcome to the sample take.mp4');
   await expect(page.getByText('For other programs').locator('..')).not.toHaveAttribute('open');
   await expect(page.getByRole('link', { name: /Upload/ })).toBeVisible();
+  await page.locator('[data-output="thumbnails"]').click();
+  await page.locator('.grid3 .th').nth(1).click();
+  await expect(page.getByRole('dialog', { name: /Peek/ })).toContainText('Tap to close');
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Edit', exact: true }).click();
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { name: 'Part 4' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Export' }).click();
+  await page.reload();
+  await expect(save).toBeVisible();
+  await expect(badge).toHaveAccessibleName('Conversation');
 });
 
 test('keep editing captions during a build, with one undo for all similar places', async ({ page }) => {
@@ -161,6 +189,38 @@ test('keep editing captions during a build, with one undo for all similar places
   await expect(page).toHaveURL(/\/edit$/);
 });
 
+test('Settings gives each section a single primary action in both themes', async ({ page }) => {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const section of ['account', 'updates']) {
+      await page.goto('#/settings/' + section);
+      await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
+    }
+  }
+});
+
+test('the player can open while the download waits for its title', async ({ page }) => {
+  let resume!: () => void;
+  const wait = new Promise<void>(resolve => { resume = resolve; });
+  await page.route('**/qa?*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.data.info = { storyboard_match: {
+      length: { approved: 15, finished: 15.25, difference: 0.25 }, parts: 3, as_approved: 3, faults: 0, differences: [],
+    } };
+    await route.fulfill({ response, json });
+  });
+  await page.route('**/file/meta.json*', async route => { await wait; await route.continue(); });
+  await page.goto(project + '/export');
+  await expect(page.locator('.player video')).toBeVisible();
+  await expect(page.getByText('Reading title…')).toBeVisible();
+  await expect(page.locator('.match')).toContainText('Approved 15 s · Finished 15.25 s · 0.25 s longer');
+  const save = page.getByRole('link', { name: 'Save video' });
+  await expect(save).toHaveCount(0);
+  resume();
+  await expect(save).toHaveAttribute('download', 'Welcome to the sample take.mp4');
+});
+
 test('Export retains a cover and a new title across reloads', async ({ page }) => {
   await page.goto(project + '/outputs');
   await expect(page).toHaveURL(/\/export$/);
@@ -169,10 +229,30 @@ test('Export retains a cover and a new title across reloads', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Save thumbnail' })).toHaveAttribute('download', 'thumbnail_2.jpg');
   await page.locator('[data-output="words"]').click();
   const title = page.getByLabel('Title', { exact: true });
+  let resume!: () => void;
+  const wait = new Promise<void>(resolve => { resume = resolve; });
+  await page.route('**/edits*', async route => {
+    if (route.request().method() === 'POST') await wait;
+    await route.continue();
+  });
   await title.fill('New: morning / walk');
-  await title.blur();
-  await expect(page.locator('.save[href^="data:"]')).toHaveAttribute('href', /New%3A/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByLabel('Copy the title').click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('New: morning / walk');
+  const description = page.getByLabel('Description', { exact: true });
+  await description.fill('A different path.');
+  const [text] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Save texts' }).click()]);
+  expect(await readFile(await text.path(), 'utf8')).toBe('New: morning / walk\n\nA different path.\n');
+  await page.locator('[data-output="out/master.mp4"]').click();
+  await expect(page.getByRole('link', { name: 'Save video' })).toHaveAttribute('download', 'New morning walk.mp4');
+  resume();
+  await page.locator('[data-output="words"]').click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await description.fill('Still typing');
   await page.reload();
+  await page.locator('[data-output="words"]').click();
+  await expect(description).toHaveValue('Still typing');
+  await page.locator('[data-output="out/master.mp4"]').click();
   await expect(page.getByRole('link', { name: 'Save video' })).toHaveAttribute('download', 'New morning walk.mp4');
   await page.locator('[data-output="thumbnails"]').click();
   await expect(page.locator('.grid3 li').nth(1)).toContainText('In use');

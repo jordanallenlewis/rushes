@@ -1,13 +1,13 @@
 <script lang="ts">
   import { MusicPreview } from '../lib/musicPreview.svelte';
   import type { Session } from '../lib/session.svelte';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { decisionQuestion } from '../lib/conversation';
   import { alternative, type Change } from '../lib/changes';
   import type { Decided } from '../lib/agentModel';
   import { isUnsure, rowState, inVideo } from '../lib/reviewFilters';
   import type { Decision, FeedbackState } from '../lib/reviewModel';
-  import { outdated, tally } from '../lib/reviewModel';
+  import { outdated } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
 
@@ -20,7 +20,7 @@
     checks = [], parts, extra, s, onanswered, onuse, onpreview, preview, partsOpen = false,
     agent = new Map(),
     picture,
-    onseek,
+    onseek, onfocusrow, canAnswer = true,
     onvote,
   }: {
     list: Decision[];
@@ -42,6 +42,8 @@
     agent?: Map<string, Decided>;
     /** The address of a picture for a decision without words; null when there is none to show. */
     picture?: (d: Decision) => string | null;
+    canAnswer?: boolean;
+    onfocusrow?: (d: Decision) => void;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
   } = $props();
@@ -49,14 +51,26 @@
   const music = new MusicPreview();
   $effect(() => () => music.stop());
 
-  function answer(d: Decision, change?: Change | null, keep = false) {
+  function focusRow(e: FocusEvent) {
+    const button = e.target;
+    if (!(button instanceof HTMLElement) || !button.matches(':focus-visible')) return;
+    const row = button.closest<HTMLElement>('[data-id], [data-check]');
+    const id = row?.dataset.id ?? row?.dataset.check;
+    const d = list.find(item => item.id === id);
+    if (d) onfocusrow?.(d);
+  }
+
+  async function answer(d: Decision, change?: Change | null, keep = false) {
     music.stop();
     if (change && onuse) onuse(d, change);
     else onvote(d, keep ? 'approve' : 'reject');
     onanswered?.();
+    await tick();
+    if (document.activeElement === document.body) {
+      document.querySelector<HTMLElement>('.dl .question, .dl .answers button, .dl summary')?.focus();
+    }
   }
 
-  const counts = $derived(tally(fb, list));
   const currentId = $derived(list[current]?.id);
   // An autosave or a new cut can replace the rows while someone is working through them.
   const opened = $state<Record<string, boolean>>({});
@@ -70,7 +84,7 @@
   ]);
 </script>
 
-<section class="dl" aria-label="Decisions">
+<section class="dl" aria-label="Decisions" onfocusin={focusRow}>
   {#each checks as d (d.id)}
     {@const a = agent.get(d.id)}
     {@const still = picture?.(d)}
@@ -93,7 +107,7 @@
         <div class="choice">{d.kind === 'removed' ? 'Bring this part back' : d.kind === 'cut' ? 'Leave this part out' : 'Remove ' + d.label.toLowerCase()}</div>
       {/if}
       <div class="answers">
-        <button class="btn" onclick={() => answer(d, null, true)}>Keep</button>
+        <button class="btn" onclick={() => answer(d, null, true)}>{d.kind === 'removed' ? 'Leave out' : 'Keep'}</button>
         <button class="btn" title={other?.label ?? (d.kind === 'removed' ? 'Bring back' : 'Remove ' + d.label)} onclick={() => answer(d, other)}>Use that instead</button>
       </div>
     </article>
@@ -117,7 +131,7 @@
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
               {#if isUnsure(a)}<span class="unsure" title="The agent was unsure of this one ({Math.round((a?.confidence ?? 0) * 100)}%)"><Icon name="warn" size={12} /><span class="sr-only">unsure</span></span>{/if}
-              {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
+              {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">Check after update</span>{/if}
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
               {#if next.includes(d.id)}<span class="tag">In the next video</span>
               {:else if d.id in applied && (!v || (v.action === 'reject' && v.rev === applied[d.id]))}<span class="tag">In the video</span>{/if}
@@ -125,19 +139,18 @@
             </span>
             <span class="text">{#if d.kind === 'cut' && d.reason?.endsWith('?')}{d.reason} {/if}{d.text}</span>
           </button>
-          <span class="acts">
+          {#if canAnswer}<span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
-              <button class="yn" aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
-              <button class="yn" aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
+              <button class="yn" aria-pressed={v?.action === 'approve'} aria-label={d.kind === 'removed' ? 'Leave out' : 'Keep ' + d.label} title={d.kind === 'removed' ? 'Leave out (A)' : 'Keep (A)'} onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
+              <button class="yn" aria-pressed={v?.action === 'reject'} aria-label={d.kind === 'removed' ? 'Bring back' : 'Reject ' + d.label} title={d.kind === 'removed' ? 'Bring back (R)' : 'Reject (R)'} onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
-          </span>
+          </span>{/if}
         </li>
       {/each}
       </ol>
     </details>
     {/if}
   {/each}
-  <p class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</p>
 </section>
 
 <style>
@@ -152,7 +165,6 @@
   summary { padding: var(--s-4) var(--s-5); cursor: pointer; border-bottom: 1px solid var(--c-line); }
   summary:hover, .question:hover { background: var(--c-hover); }
   summary span { float: right; color: var(--c-muted); }
-  .tally { padding: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   @media (pointer: coarse) { .btn, summary { min-height: var(--h-touch); } }
   ol { flex: 1; min-height: 0; margin: 0; padding: var(--s-2) 0; overflow: auto; list-style: none; }
   .dec { position: relative; display: flex; align-items: stretch; min-height: 52px; transition: background-color var(--m-fast) var(--ease); }

@@ -39,7 +39,9 @@
     if (summary.failure) return s?.applying ? 'Your change is saved. ' + summary.headline : summary.headline;
     if (pending) return changes;
     if (shell.doing && summary.kind === 'idle') return shell.doing;
+    if (!main && master && summary.kind === 'done' && !summary.checks?.length) return 'Your video is ready';
     if (fresh) return 'New video ready' + (s?.ready ? ` · ${s.ready} change${s.ready === 1 ? '' : 's'}` : '');
+    if (s?.board?.doc && summary.kind === 'idle') return 'Storyboard';
     if (s && summary.kind === 'idle' && (!s.runKnown || (!s.run.run && s.conn !== 'norun'))) return 'Loading…';
     return summary.kind === 'done' ? 'Ready' : summary.headline;
   });
@@ -100,21 +102,23 @@
     {#if pending && going}<span class="effect">{changes}</span>{/if}
     {#if ondetails && !summary.failure}<button class="btn ghost" aria-expanded={expanded} onclick={ondetails}>Details</button>{/if}
     {#if pending && !s?.board && onupdate && !readOnly}
-      <button class="btn" class:primary={!going} data-command="review.apply" title={s?.preview || changes}
+      <button class="btn" class:primary={!going && (!main || (!unmade && !summary.failure && !summary.needsYou && summary.kind !== 'stopped'))} data-command="review.apply" title={s?.preview || changes}
         disabled={busy || s?.conflict || s?.applyingNow || s?.starting || shell.slots.blocked || (going && (!app.caps.live_edit || !s?.proposed))} onclick={onupdate}>{s?.edits.view?.waiting?.approve ? 'Approve and update video' : 'Update video'}</button>
     {/if}
     {#if s?.conflict}<button class="btn" onclick={() => s?.loadTheirs()}>Load theirs</button>{/if}
     {#if onanswer}<button class="btn" onclick={onanswer}>Answer</button>{/if}
     {#if going}
       {#if summary.eta.text}<span class="eta num">{summary.eta.text.charAt(0).toLowerCase()}{summary.eta.text.slice(1)}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={main && summary.kind === 'paused'} aria-disabled={busy} onclick={() => !busy && oncontrol?.()}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
+      {#if oncontrol}<button class="btn primary going" aria-disabled={busy} onclick={() => !busy && oncontrol?.()}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
       {#if summary.kind === 'paused' && oncancel}<button class="btn ghost" aria-disabled={busy} onclick={() => !busy && oncancel?.()}>Cancel</button>{/if}
     {:else if unmade && !readOnly}
       <button class="btn" class:primary={main} disabled={busy} onclick={onretry}>Try again</button>
     {:else if fresh && s && !pending && app.route.view !== 'export'}
       {#if s.ready}<button class="btn ghost" onclick={() => { if (s) s.compare = true; onreview(); }}>Compare with before</button>{/if}
-      <button class="btn" onclick={onoutputs}>Watch</button>
+      <button class="btn primary" onclick={onoutputs}>Watch video</button>
       <button class="btn ghost icon" aria-label="Dismiss new video" onclick={() => { if (s) s.ready = null; }}><Icon name="x" /></button>
+    {:else if summary.kind === 'done' && main && s && master && !pending && !s.board}
+      <button class="btn primary" onclick={onoutputs}>Watch video</button>
     {:else if summary.kind === 'done' && !s}
       <button class="btn" class:primary={main} onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Export' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
@@ -207,7 +211,7 @@
   .line { flex: 1; display: flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
   .line a { color: var(--c-text); overflow: hidden; text-overflow: ellipsis; }
   h1 { flex: none; max-width: 100%; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
-  .run h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
+  .run h1, .done h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
   .top .btn { flex: none; min-height: var(--h-sm); height: var(--h-sm); }
   .top .btn:focus-visible { outline-offset: -3px; }
   .status-pill, .effect, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
@@ -218,14 +222,15 @@
   .meter i { display: block; height: 100%; background: var(--c-text); }
   .block { max-height: 50dvh; overflow: auto; }
   @media (pointer: coarse) {
-    .top { height: var(--h-touch); }
+    .top { height: calc(var(--h-touch) + 4px); padding-block: 2px; }
     .top .btn { min-height: var(--h-touch); min-width: var(--h-touch); }
   }
   @media (max-width: 760px) {
-    .top { flex-wrap: wrap; min-height: var(--h-touch); height: auto; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
+    .top { flex-wrap: wrap; min-height: calc(var(--h-touch) + 4px); height: auto; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
     .line { flex: 1 0 12em; min-height: var(--h-md); align-items: center; }
     .top .btn { padding-inline: var(--s-3); max-width: 60%; white-space: normal; }
     .eta, .effect { flex: 1; min-width: 0; }
+    .eta { line-height: var(--lh-sm); }
     .effect { white-space: normal; }
     .failed .status-pill, .run .status-pill { display: none; }
     .run:not(.done) .line { flex-basis: 100%; }

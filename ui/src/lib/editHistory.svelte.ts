@@ -1,7 +1,10 @@
 // The history of one project's edit (#850): what the server has, and the steps taken from this page. The server works
 // everything out; this keeps its last answer, and the question when a later change has to go with the one to undo.
 import { app } from './app.svelte';
-import type { EditStep, EditStepDone, EditsView } from './types';
+import { readDraft, writeDraft } from './drafts';
+import type { EditStep, EditStepDone, EditsView, ExportFields } from './types';
+
+type TextField = 'title' | 'description';
 
 export interface Asking { op: string; say: string; ask: EditStepDone['ask'] }
 
@@ -20,7 +23,59 @@ export class EditHistory {
   onstep: (() => void) | null = null;
   private asked = 0;
 
-  constructor(readonly take: string, readonly profile: string) {}
+  // Copy, Save texts and Save video all use the words on screen, including a
+  // change still travelling to the server. Keep it across a reload until acknowledged.
+  text = $state<Pick<ExportFields, TextField>>({});
+  saving = $state('');
+  private timer?: ReturnType<typeof setTimeout>;
+  private readonly key: string;
+  private saves = Promise.resolve();
+
+  constructor(readonly take: string, readonly profile: string) {
+    this.key = 'rushes.export.' + take + '/' + profile;
+    this.text = readDraft<typeof this.text>(this.key) ?? {};
+  }
+
+  type(field: TextField, value: string) {
+    this.text[field] = value;
+    writeDraft(this.key, this.text);
+    clearTimeout(this.timer);
+    this.saving = 'Saving…';
+    this.timer = setTimeout(() => this.flush(), 400);
+  }
+
+  flush() {
+    clearTimeout(this.timer);
+    for (const field of ['title', 'description'] as const) {
+      const raw = this.text[field];
+      if (raw == null) continue;
+      const value = field === 'title' ? raw.trim().replace(/\s+/g, ' ') : raw;
+      if (field === 'title' && !value) {
+        delete this.text.title;
+        writeDraft(this.key, this.text);
+        if (!Object.keys(this.text).length) this.saving = '';
+      } else this.saveField(field, value, undefined, raw);
+    }
+  }
+
+  saveField(field: keyof ExportFields, value: string | number, frame?: number, raw?: string) {
+    this.saves = this.saves.then(async () => {
+      const words = field === 'title' || field === 'description';
+      if (words && this.text[field] !== raw) return;
+      const current = this.view?.export;
+      if (current?.[field] !== value || (frame != null && frame !== current?.frame)) {
+        await this.step({ action: 'export', field, value, frame });
+      }
+      if (!words || this.text[field] !== raw) return;
+      if (this.view?.export?.[field] !== value) {
+        this.saving = 'Not saved. Trying again…';
+        return; // the regular refresh retries, checking for an acknowledgement first
+      }
+      delete this.text[field];
+      writeDraft(this.key, Object.keys(this.text).length ? this.text : null);
+      if (!Object.keys(this.text).length) this.saving = 'Saved';
+    });
+  }
 
   async refresh(): Promise<void> {
     if (!app.caps.edits || this.busy) return;
@@ -28,8 +83,10 @@ export class EditHistory {
     try {
       const got = await app.client.edits(this.take, this.profile);
       if (mine !== this.asked) return; // a step taken meanwhile brought a newer list
+      const first = !this.view;
       if (JSON.stringify(got) !== JSON.stringify(this.view)) this.view = got;
       this.failed = null;
+      if (app.caps.export_edits && (first || this.saving.startsWith('Not saved'))) this.flush();
     } catch (e) {
       if (mine === this.asked) this.failed = (e as Error).message;
     }

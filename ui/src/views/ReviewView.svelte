@@ -111,7 +111,8 @@
   let element = $state<HTMLVideoElement | null>(null);
   let player = $state.raw<Playable | null>(null);
   const video = $derived<Playable | null>(source === 'live' ? player : element);
-  let t = $state(0);
+  const placeInEdit = untrack(() => s.place);
+  let t = $state(placeInEdit.time);
   let playing = $state(false);
   let timeline = $state(false);
   let transcript = $state(false);
@@ -184,8 +185,9 @@
     }
     return ids;
   });
-  const checks = $derived(checksFor(list, joined, feedback, answers));
-  const findings = $derived(s.hasCopilot ? [] : (pack?.findings ?? []).filter(f => !dismissed.includes(f) && !answers.has(f.decision?.id ?? '')));
+  const canAnswer = $derived(!!app.caps.feedback && !!s.fbAvailable && !s.profileMissing);
+  const checks = $derived(canAnswer ? checksFor(list, joined, feedback, answers) : []);
+  const findings = $derived(!canAnswer || s.hasCopilot ? [] : (pack?.findings ?? []).filter(f => !dismissed.includes(f) && !answers.has(f.decision?.id ?? '')));
   const shownList = $derived(list);
   $effect(() => { if (pack) s.decisions = list; });
   $effect(() => { if (editCuts || srcView || skimming) timeline = true; });
@@ -199,7 +201,7 @@
   });
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
-  const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
+  const openCount = $derived(checks.length + findings.length + questions);
   const markers = $derived<Marker[]>(shownList.filter(d => d.kind !== 'cut' || parts.includes(d)).map((d) => ({
     id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
@@ -236,7 +238,7 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
-  const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
+  const canEdit = $derived(canAnswer && (app.caps.live_edit || (!saving && !activeId && (!runId || ended))));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
   const proposed = $derived(preview ? [...s.changes.filter(c => c.id !== preview?.id), preview] : s.changes);
   const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter(k => !proposed.some(c => c.id === k.id)), ...proposed], feedback.votes));
@@ -279,7 +281,7 @@
   $effect(() => {
     if (s.compare && pack) { s.compare = false; untrack(() => show('ba', true)); }
   });
-  let resume = 0;
+  let resume = placeInEdit.time;
   // Switch from the draft or live plan only once the new master has actually been made.
   $effect.pre(() => {
     if (s.ready === null || !s.video) return;
@@ -362,7 +364,7 @@
     }
   }
   $effect(() => {
-    shell.slots = pack ? { actions, item, decisions: decisionList, checks: checks.length + findings.length, update: apply, blocked: !!pending && blocked } : {};
+    shell.slots = pack ? { actions, item, decisions: decisionList, checks: s.checks?.count, update: apply, blocked: !!pending && blocked } : {};
   });
   onMount(() => {
     load();
@@ -378,18 +380,18 @@
         { id: 'review.second', title: 'One second back or forward', group: 'Review', keys: 'Shift+ArrowLeft / Shift+ArrowRight', unlisted: true, when: arrowsFree, run: (e) => seek(t + (e?.key === 'ArrowLeft' ? -1 : 1)) },
         { id: 'review.previous', title: 'Previous decision', group: 'Review', keys: 'ArrowUp', run: () => jump(-1) },
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
-        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
-        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
-        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus() },
-        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
+        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => canAnswer && !!curD?.votable, run: () => voteKey('approve') },
+        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => canAnswer && !!curD?.votable, run: () => voteKey('reject') },
+        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], when: () => canAnswer, run: () => bar?.focus() },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => canAnswer && source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
         { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose', 'direct'], run: () => shell.talk() },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
-        { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
+        { id: 'review.source', title: 'Draft or video', group: 'Review', keys: 'M', icon: 'film', when: () => draftOk, run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !blocked, run: () => void apply() },
-        { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
+        { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => canAnswer && source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
         { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', run: () => zoomBy(1.25) },
@@ -420,10 +422,14 @@
     else video.pause();
   }
   $effect(() => {
-    s.review = { list, joined: new Set([...joined.values()].map(a => a.id)), seek: x => { picked = null; seek(x); }, saving, src, off, pick: pickById };
+    if (pack) s.checks = { count: checks.length + findings.length, joined: new Set([...joined.values()].map(a => a.id)) };
+    s.review = { list, seek: x => { picked = null; seek(x); }, saving, src, off, pick: pickById };
     return () => { s.review = null; };
   });
-  onDestroy(() => { s.point = null; s.preview = ''; s.previewSeconds = null; });
+  onDestroy(() => {
+    s.place = { picked, time: t };
+    s.point = null; s.preview = ''; s.previewSeconds = null;
+  });
   // Until somebody plays or moves, a video that fades up from black shows its first frame that can be seen.
   let untouched = $state(true);
   $effect(() => { void src; untouched = true; loaded = false; });
@@ -469,7 +475,7 @@
     if (target) pick(target, true);
   }
   // A click stays selected through a J/L preview. Playback or a timeline click follows the clock again.
-  let picked = $state<string | null>(null);
+  let picked = $state(placeInEdit.picked);
   function pickById(id: string) {
     const d = list.find(x => x.id === id);
     if (!d) return;
@@ -536,7 +542,12 @@
     await tick();
     const active = document.activeElement;
     if (active && active !== document.body && !active.closest('.dl')) return;
-    document.querySelector<HTMLElement>(`.dl li[data-id="${CSS.escape(id)}"] .body`)?.focus({ preventScroll: true });
+    const row = document.querySelector<HTMLElement>(`.dl li[data-id="${CSS.escape(id)}"] .body`);
+    const group = row?.closest('details');
+    if (!row || !group || picked !== id) return;
+    group.open = true;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
   }
   // A or R on the selected row: once it has an answer the selection moves to the next open row, keeping your place.
   function voteKey(a: 'approve' | 'reject') {
@@ -631,6 +642,8 @@
       const as = now; // what is changed from here on is not sent
       if (!(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
+      // A new render includes earlier changes in History as well as this feedback.
+      const earlier = s.waitingCount;
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
@@ -645,7 +658,7 @@
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      if (r) await s.written(r);
+      if (r) await s.written(r, earlier);
       if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
@@ -1015,6 +1028,8 @@
 {#snippet actions()}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <span class="save-state" role="status">{s.saveState}</span>
+  {:else}
+    <span class="dim">View only. This server cannot save changes.</span>
   {/if}
 {/snippet}
 
@@ -1022,7 +1037,7 @@
   {#if transcript && pack}
     <Transcript {s} {pack} {parts} onseek={seek} />
   {:else}
-    <DecisionItem {s} {feedback} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} {preview} onpreview={plan || (recording && app.caps.source_media) ? tryChange : undefined}>
+    <DecisionItem {s} {canAnswer} {feedback} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} {preview} onpreview={plan || (recording && app.caps.source_media) ? tryChange : undefined}>
       {#if curD && beats.has(curD.id) && !s.profileMissing}
         {@const part = beats.get(curD.id)!}
         <details>
@@ -1038,7 +1053,7 @@
 {/snippet}
 
 {#snippet decisionList()}
-  <DecisionList applied={s.applied} next={s.nextVideo} {list} current={cur} fb={feedback} {parts} agent={joined} {checks} picture={pictureOf} onseek={inspect} {onvote}
+  <DecisionList {canAnswer} applied={s.applied} next={s.nextVideo} {list} current={cur} fb={feedback} {parts} agent={joined} {checks} picture={pictureOf} onseek={inspect} onfocusrow={d => { if (picked !== d.id) pick(d); }} {onvote}
     {s} onanswered={nextCheck} partsOpen={app.route.section === 'parts'} onuse={useChange} {preview} onpreview={plan || (recording && app.caps.source_media) ? tryChange : undefined}>
     {#snippet extra()}
       {#each findings as f}
@@ -1080,12 +1095,14 @@
     <button class="btn sm icon ghost" data-command="review.undo" aria-label="Undo" title="Undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}><Icon name="undo" /></button>
     <button class="btn sm icon ghost" data-command="review.redo" aria-label="Redo" title="Redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}><Icon name="redo" /></button>
   </div>
+  {#if canAnswer}
   <div class="seg tools" role="group" aria-label="Tools">
     <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
     <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
   </div>
+  {/if}
   <div class="sp"></div>
-  {@render controls()}
+  {#if canAnswer}{@render controls()}{/if}
   {#if shell.phone}
     {@render zoomTools()}
   {:else}
@@ -1105,7 +1122,7 @@
   <div class="seg" role="tablist" aria-label="Picture">
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
     {#if app.caps.draft}<button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={draftOk ? 'The draft render' : 'No draft yet'} onclick={() => show('draft', true)}>Draft</button>{/if}
-    <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
+    <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Video</button>
     <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
 {/snippet}
@@ -1232,7 +1249,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'video'}</span>{/if}
           </div>
         </div>
 
@@ -1266,7 +1283,7 @@
           timeline = !timeline;
           if (!timeline) editCuts = srcView = skimming = false;
         }}><Icon name={timeline ? 'down' : 'up'} size={12} />{timeline ? 'Parts' : 'Timeline'}</button>
-        {#if pack.cuts.some(c => c.words?.length && !c.cold_open)}
+        {#if canAnswer && pack.cuts.some(c => c.words?.length && !c.cold_open)}
           <button class="btn sm ghost" onclick={() => selection(true)}>Transcript</button>
         {/if}
         {#if app.caps.versions && s.status?.versions?.length && !s.active && !s.profileMissing}
@@ -1275,11 +1292,11 @@
       </div>
       {#if !timeline}
         <div class="parts" role="group" aria-label="Parts">
-          {#each parts as d, i (d.id)}
+          {#each parts as d (d.id)}
             {@const image = pictureOf(d)}
-            <button data-part={d.id} aria-pressed={picked === d.id || (!picked && t >= d.t0 && t < d.t1)} aria-label="Part {i + 1}, {d.text}" title={d.text} onclick={() => inspect(d)}>
+            <button data-part={d.id} aria-pressed={picked === d.id || (!picked && t >= d.t0 && t < d.t1)} aria-label="{d.label}, {d.text}" title={d.text} onclick={() => inspect(d)}>
               {#if image}<img src={image} alt="" loading="lazy" />{/if}
-              <span>{i + 1} · {fmtTime(d.t0)}</span>
+              <span>{d.label.replace(/^Part /, '')} · {fmtTime(d.t0)}</span>
             </button>
           {/each}
         </div>

@@ -121,6 +121,6 @@ test('a left-out part in source time says why it is out and can be brought back'
   await press('retake');
   await note.getByRole('button', { name: 'Bring it back' }).click();
   await expect(note).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece \d ends \d+\.\d\d s later: brings back/);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Part \d ends \d+\.\d\d s later: brings back/);
   await expect(page.getByTestId('source-picture')).toContainText('the new end');
 });

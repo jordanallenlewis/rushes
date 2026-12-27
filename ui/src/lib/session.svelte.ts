@@ -71,7 +71,10 @@ export class Session {
   readonly sketch: BoardSession;
   // While planning, send conversation edits to the sketch. Later, the same parts back the cut.
   board = $state.raw<BoardSession | null>(null);
-  review = $state.raw<{ list: Decision[]; joined: Set<string>; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  // Keep the selection and playhead when switching between Edit and Export.
+  checks = $state.raw<{ count: number; joined: Set<string> } | null>(null);
+  place = { picked: null as string | null, time: 0 };
+  review = $state.raw<{ list: Decision[]; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
   questions = $state.raw<{ id: string; at?: number; ask: string; choices: string[]; answer: (choice: string) => void }[]>([]);
   hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
@@ -83,6 +86,8 @@ export class Session {
   edl = $state<Edl | null>(null);
   peaks = $state<Peaks | null>(null);
   active = $state<Run | null>(null);
+  // Polling can report an idle project before its final socket event arrives.
+  private watchedRun: string | null = null;
   /** the server has said whether a run is going */
   runKnown = $state(false);
   dataLoaded = $state(false);
@@ -233,8 +238,15 @@ export class Session {
     }
     // A socket replays the entire last run on open. Announce only a new result, once.
     if (r.run && r.ended && r.ok && this.video !== r.run && (r.stages.render || this.applying)) {
-      if (r.run !== this.beforeApply && (this.video || this.applying || this.active?.events_run === r.run)) {
+      if (r.run !== this.beforeApply && (this.video || this.applying || this.watchedRun === r.run)) {
         this.ready = this.applying;
+        // History can still describe the previous render until refresh returns.
+        // Only retire changes included in this one. A later edit stays pending.
+        const view = this.edits.view;
+        if (view?.waiting && this.applying) {
+          const count = (view.waiting.count ?? 1) - this.applying;
+          this.edits.view = { ...view, waiting: count > 0 ? { ...view.waiting, count } : null };
+        }
         this.applying = 0;
         this.nextVideo = [];
         this.beforeApply = null;
@@ -312,6 +324,7 @@ export class Session {
     try {
       const runs = await app.client.runs();
       this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && (r.state === 'running' || r.state === 'paused')) ?? null;
+      if (this.active?.events_run) this.watchedRun = this.active.events_run;
       this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
@@ -580,28 +593,35 @@ export class Session {
       v.action === 'reject' && this.applied[id] !== v.rev && (!this.decisions || this.decisions.some(d => d.id === id)));
   }
   get proposed() { return this.changes.filter(applies).length + this.rejections.length; }
-  get unbuilt() {
+  get waitingCount() {
     const waiting = this.edits.view?.waiting;
+    return waiting?.count ?? (waiting ? 1 : 0);
+  }
+  get unbuilt() {
     // A render underway already includes the changes sent to it. Only the rest need Update video.
-    return this.proposed + Math.max(0, (waiting?.count ?? (waiting ? 1 : 0)) - this.applying);
+    return this.proposed + Math.max(0, this.waitingCount - this.applying);
   }
   compare = $state(false);
   openChecks = $state(false);
-  qa = $state.raw<{ gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: import('./outputs').JobAttempt[] } | null>(null);
+  qa = $state.raw<{ info?: { storyboard_match?: import('./storyboard').StoryboardMatch }; gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: import('./outputs').JobAttempt[] } | null>(null);
   /** The changes as they were when Apply sent them. */
   sent: Change[] | null = null;
   sentVotes: FeedbackState['votes'] = {};
+  beginRender(count: number, ids: string[]) {
+    this.beforeApply = this.active ? null : this.run.run;
+    this.renderError = '';
+    this.nextVideo = ids;
+    this.applying = count;
+    writeDraft(this.key('render'), { before: this.beforeApply, count, ids });
+  }
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
-  async written(r: FeedbackApplied): Promise<void> {
+  async written(r: FeedbackApplied, earlier = 0): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
     const before = this.changes;
     for (const id of ids) this.applied[id] = this.sentVotes[id]?.rev ?? this.fb.votes[id]?.rev ?? '';
     if (r.edits_changed) {
-      this.beforeApply = this.active ? null : this.run.run;
-      this.renderError = '';
-      this.nextVideo = r.applied.map(a => a.id);
-      this.applying = this.nextVideo.length + (r.changes.some(c => c.source === 'profile') ? 1 : 0) || 1;
-      writeDraft(this.key('render'), { before: this.beforeApply, count: this.applying, ids: this.nextVideo });
+      const added = r.applied.length + (r.changes.some(c => c.source === 'profile') ? 1 : 0) || 1;
+      this.beginRender(earlier + added, r.applied.map(a => a.id));
     }
     await this.dropApplied(ids, r.changes ?? []);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));

@@ -156,7 +156,7 @@ export function outputItems(files: OutputFile[], draft = false, choose = false):
   const first = g.thumbnails?.[0]?.path ?? null;
   const items: OutputItem[] = [];
   const master = g.video?.find((f) => f.path === 'out/master.mp4');
-  if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
+  if (master) items.push({ id: master.path, kind: 'video', label: 'Video', group: 'Video', files: [master], thumb: first });
   if (draft) items.push({ id: 'draft', kind: 'video', label: 'Draft', group: 'Video', files: [], thumb: null });
   (g.shorts ?? []).forEach((f, i) => items.push({ id: f.path, kind: 'video', label: `Short ${i + 1}`, group: 'Video', files: [f], thumb: null }));
   if (choose && files.length) items.push({ id: 'choose-shorts', kind: 'choose', label: 'Choose the Shorts', group: 'Video', files: [], thumb: null });

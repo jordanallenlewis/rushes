@@ -13,7 +13,7 @@ export const ABOUT_MOST = 2000;
 
 export const shapeOf = (f: StyleFacts | undefined): Shape => (Number(f?.['render.height'] ?? 0) > Number(f?.['render.width'] ?? 0) ? 'upright' : 'wide');
 
-const VIDEO = '(?:video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|piece|format|shape|picture|mode|size|screen)';
+const VIDEO = '(?:video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|tip|piece|format|shape|picture|mode|size|screen)';
 // "upright" is a shape beside a word for the video, or when it is all that a part of the sentence says; a piano stands upright, too
 const shapeWord = (w: string) => [
   `\\b${w}\\W+(?:[\\w-]+\\W+){0,2}${VIDEO}s?\\b`, `\\b(?:${VIDEO}|it|this|that|in|everything)\\W+(?:(?:should|must|can|to|be|is|in|as|an?|the)\\W+){0,4}${w}(?=\\s*(?:$|[^\\w\\s]|and\\b|or\\b|but\\b|please\\b|for\\b|so\\b|with\\b))`,
@@ -45,7 +45,7 @@ export function shapeInWords(text: string): Shape | null {
 // A time in a text is mostly something that happened ("we waited twenty minutes"). It is the wanted length only beside a
 // word that says so, or when it is all that a part of the sentence says. What is asked for outright ("make it one minute")
 // goes before what only stands beside a word for the video, and the last of those counts.
-const FILM = 'video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|story|piece|short|documentary|vlog|reel';
+const FILM = 'video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|tip|story|piece|short|documentary|vlog|reel';
 const SOFT = '(?:about|around|roughly|approximately|only|just|max|maximum|at|most|under|below|no|longer|than|a|an|be|to|into|of|it|for)';
 const BEFORE = new RegExp(`\\b(max|maximum|most|under|than|below|${FILM}|length|last|lasts|lasting|be|to|into|is)\\W+(?:(?:of|a|an|the|with|in|that|is|and|about|around|roughly|approximately)\\W+){0,3}$`);
 const AFTER = new RegExp(`^\\W{0,3}(?:long\\b|max\\b|maximum\\b|tops\\b|at most\\b|or (?:so|less|shorter)\\b|(?:[a-z]+\\W+){0,3}(?:${FILM})s?\\b)`);

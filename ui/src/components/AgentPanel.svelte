@@ -90,7 +90,7 @@
   const settledOn = $derived(strategy?.decisions.filter(d => d.chosen && !boardAsks.includes(d)) ?? []);
   const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
   const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
-  const doubts = $derived(decisions.filter(d => !s.review?.joined.has(d.id) && !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
+  const doubts = $derived(decisions.filter(d => !s.checks?.joined.has(d.id) && !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
   const remaining = $derived(Number(!!offer) + boardAsks.length + questions.length + doubts.length);
   $effect(() => { count = remaining + Number(blocking); });
   // Share the conversation's unresolved choices and the exact same answer operations with Edit.

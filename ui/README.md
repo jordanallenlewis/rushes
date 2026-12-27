@@ -58,7 +58,7 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Export).
   `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
   rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
-- `src/views/`: project list, new project, first run, take shell (storyboard, run, review, outputs), profiles,
+- `src/views/`: project list, new project, first run, take shell (Edit and Export), profiles,
   shared styles, hardware, settings. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).

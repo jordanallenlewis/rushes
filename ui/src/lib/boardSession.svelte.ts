@@ -148,14 +148,14 @@ export class BoardSession {
   async approve(): Promise<void> {
     this.settle();
     while (this.sending) await new Promise((done) => setTimeout(done, 50));
-    if (this.refused) return;
+    if (this.refused) throw new Error(this.refused);
     const shown = () => JSON.stringify([this.answer?.rev, this.operations.map((r) => r.op)]);
     const before = shown();
     this.answer = this.answer && { ...this.answer, stamp: '' };
     await this.refresh();
     if (shown() !== before) throw new Error('The storyboard was changed somewhere else. Look at it again, then approve it.');
     const seen = this.answer?.approval?.seen;
-    if (!seen) throw new Error(this.failed ?? 'The storyboard could not be read.');
+    if (this.failed || !seen) throw new Error(this.failed ?? 'The storyboard could not be read.');
     await this.client.storyboardApprove(this.take, this.profile, seen);
     await this.refresh();
   }

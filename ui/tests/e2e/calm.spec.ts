@@ -85,7 +85,7 @@ test.describe('Review on a phone', () => {
     await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
     for (const name of ['Arrange', 'Edit cuts', 'Add note', 'Look']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     for (const name of ['Zoom out (-)', 'Zoom in (+)', /^Fit the picture/]) await expect(page.getByRole('button', { name })).toBeVisible();
-    for (const name of ['Draft', 'Master', 'Before / after']) await expect(page.getByRole('tab', { name })).toBeVisible();
+    for (const name of ['Draft', 'Video', 'Before / after']) await expect(page.getByRole('tab', { name })).toBeVisible();
     await page.getByRole('button', { name: 'Look', exact: true }).tap();
     for (const name of [/Background blur/, /Skin evening/]) expect((await touchable(page.getByRole('slider', { name }))).h).toBeGreaterThanOrEqual(44);
     await page.getByRole('button', { name: 'Arrange', exact: true }).tap();
