@@ -271,7 +271,7 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 
 ### 0.4.5: Shared styles
 
-54 of 107 done
+54 of 109 done
 
 Browse styles other people made and use, look at examples, get one with a click, and rate or comment on it. Free, with no account needed to browse or download. Ships before the announcement.
 
@@ -314,6 +314,8 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [ ] [#1152](https://github.com/jordanallenlewis/rushes/issues/1152) Words and captions: the small faults left after #1144 (P1)
 - [ ] [#1154](https://github.com/jordanallenlewis/rushes/issues/1154) The mark for generated media: a yes in meta.json must reach the upload, and other small faults (P1)
 - [ ] [#1156](https://github.com/jordanallenlewis/rushes/issues/1156) Whole edit through an assistant: hidden words that are patterns still show, and other small faults (P1)
+- [ ] [#1169](https://github.com/jordanallenlewis/rushes/issues/1169) Continue in another editor: export the whole project from the studio, proven in Premiere, Resolve, Final Cut and Kdenlive (P1)
+- [ ] [#1178](https://github.com/jordanallenlewis/rushes/issues/1178) Report a problem from the studio, with everything needed to repeat it (P1)
 - [ ] [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed (P2)
 - [ ] [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page (P2)
 - [ ] [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end (P2)
@@ -385,7 +387,7 @@ Browse styles other people made and use, look at examples, get one with a click,
 
 ### 0.5: Short-form action reels
 
-3 of 31 done
+3 of 33 done
 
 Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
 
@@ -417,13 +419,15 @@ Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights
 - [ ] [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention (P3)
 - [ ] [#567](https://github.com/jordanallenlewis/rushes/issues/567) graphics: a social call-to-action card (P3)
 - [ ] [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible
+- [ ] [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases
+- [ ] [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut
 - [x] [#241](https://github.com/jordanallenlewis/rushes/issues/241) tests: platform spec files stay consistent (name, dates, safe zones, limits)
 - [x] [#385](https://github.com/jordanallenlewis/rushes/issues/385) feat(shorts): pick the base layer per span (camera layer on screen+camera and PiP takes), not always the main rush
 - [x] [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube
 
 ### 0.6: Edit anything
 
-0 of 28 done
+0 of 31 done
 
 Every AI decision is an editable object on a timeline; manual edits are locked and survive re-runs.
 
@@ -432,6 +436,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#297](https://github.com/jordanallenlewis/rushes/issues/297) transitions: shape- and colour-matched transitions chosen from the frames (P1)
 - [ ] [#299](https://github.com/jordanallenlewis/rushes/issues/299) montage: a wall of outputs that can resolve into a mark (P1)
 - [ ] [#388](https://github.com/jordanallenlewis/rushes/issues/388) House style: refine a profile until Rushes edits in your style (P1)
+- [ ] [#1177](https://github.com/jordanallenlewis/rushes/issues/1177) A style that explains on paper beside the speaker (P1)
 - [ ] [#57](https://github.com/jordanallenlewis/rushes/issues/57) Timeline editor: every AI decision is an editable object (P2)
 - [ ] [#58](https://github.com/jordanallenlewis/rushes/issues/58) Manual edits are locked and survive re-runs (P2)
 - [ ] [#159](https://github.com/jordanallenlewis/rushes/issues/159) J-cuts and L-cuts: let the sound lead or trail the picture at a cut (P2)
@@ -445,6 +450,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#541](https://github.com/jordanallenlewis/rushes/issues/541) Narration-led shot list: map each script sentence to its proof region and let that drive the take build (P2)
 - [ ] [#813](https://github.com/jordanallenlewis/rushes/issues/813) Ask "why this cut?" while editing and get an answer from the edit's own reasons (P2)
 - [ ] [#1112](https://github.com/jordanallenlewis/rushes/issues/1112) Explainer maps: calmer arrival, a living sea while the camera rises, and the ink style (P2)
+- [ ] [#1175](https://github.com/jordanallenlewis/rushes/issues/1175) Library: see everything Rushes can use, moving, and pick it for your next video (P2)
 - [ ] [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio (P3)
 - [ ] [#164](https://github.com/jordanallenlewis/rushes/issues/164) Object showcase: cut-out objects on a brand backdrop, one per spoken name (P3)
 - [ ] [#165](https://github.com/jordanallenlewis/rushes/issues/165) Conversation scene: rebuild a chat and follow it message by message (P3)
@@ -455,6 +461,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#668](https://github.com/jordanallenlewis/rushes/issues/668) qa: report subject position on both sides of each cut (info only) (P3)
 - [ ] [#669](https://github.com/jordanallenlewis/rushes/issues/669) qa: check the final hold is still and long enough to read (P3)
 - [ ] [#814](https://github.com/jordanallenlewis/rushes/issues/814) Measured scores for real AI services in the per-job benchmark (P3)
+- [ ] [#1174](https://github.com/jordanallenlewis/rushes/issues/1174) Try Bloodshot as an optional tool for 3D inserts and openings (P3)
 
 ### 0.7: Formats proven on a public benchmark
 

@@ -154,6 +154,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1156](https://github.com/jordanallenlewis/rushes/issues/1156) Whole edit through an assistant: hidden words that are patterns still show, and other small faults  
   _0.4.5: Shared styles_  
   Small faults the independent check of the whole edit through an assistant (#1033) found.
+- [#1169](https://github.com/jordanallenlewis/rushes/issues/1169) Continue in another editor: export the whole project from the studio, proven in Premiere, Resolve, Final Cut and Kdenlive  
+  _0.4.5: Shared styles; enhancement; area:ui_  
+  Someone finishes an edit in Rushes, presses one button, opens the project in the editor they know, and carries on by hand.
+- [#1178](https://github.com/jordanallenlewis/rushes/issues/1178) Report a problem from the studio, with everything needed to repeat it  
+  _0.4.5: Shared styles; enhancement_  
+  When something goes wrong, a person can tell us in under a minute, and we get what is needed to repeat the fault.
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
   _0.5: Short-form action reels; enhancement_  
   What happens
@@ -214,6 +220,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#388](https://github.com/jordanallenlewis/rushes/issues/388) House style: refine a profile until Rushes edits in your style  
   _0.6: Edit anything; enhancement; area:profiles; core: story_  
   A creator refines one profile over time until Rushes edits a new take in their house style, close to one-for-one.
+- [#1177](https://github.com/jordanallenlewis/rushes/issues/1177) A style that explains on paper beside the speaker  
+  _0.6: Edit anything; enhancement_  
+  A complete style for people who explain things to a camera: the speaker, and beside them a calm page of paper on which the thought is drawn…
 - [#91](https://github.com/jordanallenlewis/rushes/issues/91) thumbnails: pick candidates cheaply, batch the cut-outs, and show the real compute lanes (part of #61)  
   _0.7: Formats proven on a public benchmark; enhancement_  
   The thumbnails stage measures hundreds of candidate frames on the CPU and then sends each cut-out to the remote worker as its own job; the…
@@ -352,6 +361,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1112](https://github.com/jordanallenlewis/rushes/issues/1112) Explainer maps: calmer arrival, a living sea while the camera rises, and the ink style  
   _0.6: Edit anything; enhancement_  
   Maps in explainer scenes (#1079) ship in the paper style.
+- [#1175](https://github.com/jordanallenlewis/rushes/issues/1175) Library: see everything Rushes can use, moving, and pick it for your next video  
+  _0.6: Edit anything; enhancement; area:ui; ui; core: picture_  
+  Rushes has many caption looks, inserts, transitions, title styles, sounds and styles, but a person only meets them inside a finished edit.
 - [#45](https://github.com/jordanallenlewis/rushes/issues/45) Public benchmark set and a QA gate per default format  
   _0.7: Formats proven on a public benchmark; enhancement; help wanted; tests; area:ci; core: self-check_  
   Assemble a public benchmark set (public-domain or openly licensed footage with a SOURCES file) and run every built-in profile on it.
@@ -460,6 +472,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#814](https://github.com/jordanallenlewis/rushes/issues/814) Measured scores for real AI services in the per-job benchmark  
   _0.6: Edit anything; enhancement_  
   Follow-up to #777.
+- [#1174](https://github.com/jordanallenlewis/rushes/issues/1174) Try Bloodshot as an optional tool for 3D inserts and openings  
+  _0.6: Edit anything; enhancement; area:tools; core: picture_  
+  [Bloodshot](https://github.com/anomalyco/bloodshot) (MIT, 0.1, first released on 2026-12-25) makes films from code: 3D scenes, path tracing…
 - [#73](https://github.com/jordanallenlewis/rushes/issues/73) Torch-based matte, depth and speech engines for ZeroGPU-style hosts  
   _0.7: Formats proven on a public benchmark; enhancement; hardware:nvidia_  
   Matte and depth run on ONNX Runtime and transcription on CTranslate2 (faster-whisper).
@@ -562,6 +577,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible  
   _0.5: Short-form action reels_  
   The upright crop (shorts_reframe.crop_path) follows faces only.
+- [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases  
+  _0.5: Short-form action reels; P2_  
+  The final check listens to the finished video again and compares it with the plan.
+- [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut  
+  _0.5: Short-form action reels; P2_  
+  In Review, the picture shows your changes before the video is made again.
 - [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive  
   _no milestone; bug_  
   In about 1 of 12 tries, a paused player that jumps to a time where two videos overlap keeps saying that the picture is on its way, and the…
