@@ -446,7 +446,7 @@
 
 {#if !s.loadError}
   <StatusStrip ondetails={!onOutputs && hasRun ? () => (detailsOpen = !detailsOpen) : undefined} expanded={detailsOpen} onupdate={updateVideo} {s} {summary} {run} {busy} {readOnly} lastSecs={s.lastSecs}
-    master={!!row?.master} changed={s.status?.qa_inputs_changed === true} allSigned={accepted}
+    projectName={shell.phone ? named.name : undefined} master={!!row?.master} changed={s.status?.qa_inputs_changed === true} allSigned={accepted}
     detailsOpen={failureOpen} ontoggle={() => (failureOpen = !failureOpen)}
     oncontrol={live ? () => canPause ? control(paused ? 'resume' : 'pause') : cancelRun() : undefined}
     oncancel={cancelRun} onretry={() => startRun()} onresume={() => startRun()}

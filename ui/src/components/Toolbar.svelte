@@ -72,6 +72,10 @@
     .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
     .lead { flex: 1; }
     .c.here { min-width: 0; }
+    .project .c.here { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+    /* A 320 px phone has room for one row. At double text size even a 600 px phone needs two. */
+    .toolbar:has(.project) { container: project / inline-size; }
+    @container project (max-width: 22.5em) { .lead { flex-basis: 100%; } }
     .trail { margin-left: auto; }
     .side-toggle, .centre, .crumb .c:not(.here), .crumb > :global(svg) { display: none; }
     .nav-open { display: inline-flex; }

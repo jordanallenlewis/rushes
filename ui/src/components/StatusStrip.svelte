@@ -9,11 +9,11 @@
   import Icon from './Icon.svelte';
 
   let {
-    s, onupdate, ondetails, expanded, oncancel, onanswer, oncontrol, summary, detailsOpen = false, allSigned = false, busy = false,
+    s, projectName, onupdate, ondetails, expanded, oncancel, onanswer, oncontrol, summary, detailsOpen = false, allSigned = false, busy = false,
     ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
     onupdate?: () => void; ondetails?: () => void; expanded?: boolean;
-    s?: Session; oncancel?: () => void; onanswer?: () => void;
+    s?: Session; projectName?: string; oncancel?: () => void; onanswer?: () => void;
     oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
@@ -144,6 +144,7 @@
   {/if}
   {#if detailsOpen && summary.kind === 'failed' && summary.failure}
     <div class="block">
+    {#if projectName}<p class="project-name">{projectName}</p>{/if}
     {#if summary.failure.groups?.length}
       <!-- #684: one entry per fix, the most failures first; the card's own buttons below carry the leading fix -->
       <ul class="groups" aria-label="Failed checks by fix">
@@ -202,11 +203,15 @@
     </details>
     <span role="status">{copyStatus}</span>
     </div>
+  {:else if projectName && ondetails && expanded && !summary.failure}
+    <p class="project-name">{projectName}</p>
   {/if}
 </section>
 
 <style>
   .status-strip { flex: none; position: relative; min-width: 0; border-bottom: 1px solid var(--c-line); }
+  .project-name { overflow-wrap: anywhere; font-weight: 600; margin-block: var(--s-4); }
+  .status-strip > .project-name { padding-inline: var(--s-4); }
   .top { display: flex; align-items: center; gap: var(--s-4); height: calc(var(--h-md) - 1px); padding-inline: var(--s-5); }
   .line { flex: 1; display: flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
   .line a { color: var(--c-text); overflow: hidden; text-overflow: ellipsis; }
@@ -228,7 +233,7 @@
   @media (max-width: 760px) {
     .top { flex-wrap: wrap; min-height: calc(var(--h-touch) + 4px); height: auto; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
     .line { flex: 1 0 12em; min-height: var(--h-md); align-items: center; }
-    .top .btn { padding-inline: var(--s-3); max-width: 60%; white-space: normal; }
+    .top .btn { height: auto; padding-inline: var(--s-3); max-width: 60%; white-space: normal; }
     .eta, .effect { flex: 1; min-width: 0; }
     .eta { line-height: var(--lh-sm); }
     .effect { white-space: normal; }
