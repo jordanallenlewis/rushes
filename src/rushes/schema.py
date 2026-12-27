@@ -2592,19 +2592,30 @@ SPEC: dict[str, dict[str, tuple]] = {
                     },
                     "max_words": {
                         "type": I,
-                        "minimum": 1,
+                        "minimum": 0,
                         "maximum": 6,
-                        "description": "Most words on the picture (default 3); a longer headline gives a complete phrase around its accent words, or no words.",
+                        "description": "Most words on the picture (default 3); a longer headline gives a complete phrase around its accent words, or no words. 0 = pictures without words.",
                     },
                     "font": {
                         "type": S,
-                        "description": "anton or inter (bundled), a font file (relative to the profile), or an installed "
+                        "description": "anton, inter, inter-regular, instrument-serif or abril-fatface (bundled), a font file (relative to the profile), or an installed "
                         "family (fontconfig). Empty: the brand font when set, else Anton (Inter for thin).",
                     },
                     "position": {
                         "type": S,
-                        "enum": ["auto", "top", "bottom"],
-                        "description": "Where the words sit: auto takes the side that covers no face and the least detail.",
+                        "enum": [
+                            "auto",
+                            "top",
+                            "bottom",
+                            "left",
+                            "right",
+                            "top-left",
+                            "top-right",
+                            "bottom-left",
+                            "bottom-right",
+                        ],
+                        "description": "Where the words sit: auto takes the side that covers no face and the least detail; "
+                        "left, right and the corners stack them in that half. Words that would cover a face go elsewhere.",
                     },
                     "accent": {
                         "type": S,
@@ -2614,9 +2625,49 @@ SPEC: dict[str, dict[str, tuple]] = {
                     },
                     "crop": {
                         "type": S,
-                        "enum": ["frame", "detail"],
+                        "enum": ["frame", "detail", "face"],
                         "description": "frame = the whole frame (a face stays inside the crop); detail = a close-up on "
-                        "the busiest part of the frame (sparks, a tool, a menu), 60 % of its height.",
+                        "the busiest part of the frame (sparks, a tool, a menu), 60 % of its height; face = a close-up "
+                        "on the person, away from the words (the whole frame when nobody is seen).",
+                    },
+                    "text_color": {
+                        "type": S,
+                        "pattern": "^#[0-9a-fA-F]{6}$",
+                        "description": "Colour of the words that are not accent words. Moved towards white or black where it could not be read.",
+                    },
+                    "case": {
+                        "type": S,
+                        "enum": ["upper", "as_written"],
+                        "description": "upper = all capitals; as_written = capitals and small letters as in the title or the talk.",
+                    },
+                    "letters": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 0.4,
+                        "description": "Tallest the capitals may be, share of the picture's height (0 = as large as the "
+                        "look allows). Below about 0.1 a phone shows them too small, and the thumbnail is marked to be looked at.",
+                    },
+                    "behind": {
+                        "type": S,
+                        "enum": ["shade", "stroke", "box"],
+                        "description": "What lifts the words off the picture: shade = a soft gradient (light under dark "
+                        "words); stroke = a dark edge round the letters (light round dark ones); box = a box in the "
+                        "accent colour behind each line, with every word in text_color.",
+                    },
+                    "light": {
+                        "type": S,
+                        "enum": ["as_shot", "dark", "bright"],
+                        "description": "Takes the picture to a dark or a bright look; as_shot leaves its light alone.",
+                    },
+                    "colours": {
+                        "type": S,
+                        "enum": ["as_shot", "muted", "vivid"],
+                        "description": "Takes the picture's colours to a muted or a vivid look; as_shot leaves them alone.",
+                    },
+                    "warmth": {
+                        "type": S,
+                        "enum": ["as_shot", "cool", "warm"],
+                        "description": "Takes the picture to cool (blue) or warm (yellow) light; as_shot leaves it alone.",
                     },
                     "number": {
                         "type": S,

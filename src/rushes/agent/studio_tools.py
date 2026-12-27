@@ -619,6 +619,7 @@ COVERS: dict[str, str] = {
     "POST /api/profile/draft": "rushes_style_change",
     "POST /api/profile/save": "rushes_style_new",
     "PUT /api/look/video/{name}": "rushes_style_from_video",
+    "PUT /api/look/thumbnail": "only the person gives example thumbnails: on the page, or rushes profile suggest <picture>... --thumbnails",
     "POST /api/look/picture": _PAGE,
     "POST /api/look/save": "rushes_style_from_video",
     "GET /api/contract": "rushes_contract",
@@ -668,6 +669,7 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/look/save": {
         "id": "the tool reads the video and saves in one call", "name": "rushes_style_from_video:name",
         "extends": "rushes_style_from_video:extends", "answers": "rushes_style_from_video:answers",
+        "into": "only for a style read from example thumbnails, which the person gives",
     },
     "POST /api/takes": {"name": "rushes_project:take", "exist_ok": "a project that is there already is opened with show"},
     "POST /api/profiles/{profile}/restore": {"n": "rushes_style_change:restore"},

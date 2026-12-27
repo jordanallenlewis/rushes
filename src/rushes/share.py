@@ -698,7 +698,14 @@ _shared(
     min_saliency_share=(0, 1),
     max_words=(1, 12),
 )
-_shared("thumbnails.poster", "how a poster looks", "look position accent crop", max_words=(1, 6), font=_font)
+_shared(
+    "thumbnails.poster",
+    "how a poster looks",
+    "look position accent crop text_color case behind light colours warmth",
+    max_words=(0, 6),
+    letters=(0, 0.4),
+    font=_font,
+)
 _shared("thumbnails.band", "how the headline band looks", "position accent")
 _local("thumbnails.poster", "the text of one video", "text number")
 _local("thumbnails.band", "the text of one series", "series_text")

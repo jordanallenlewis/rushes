@@ -68,6 +68,7 @@ from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_map, picture_workers
 from ..thumbs.judge import judge as judge_candidates
+from ..thumbs.manner import CORNERS, Manner, across, as_written, face_crop, side_of
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
@@ -990,22 +991,33 @@ def _cover_words(ctx: Ctx, style: str, text: str, title: str, canvas: tuple[int,
     fixed = text or str(poster.get("text") or "")
     if not fixed:
         return title.split(), 0.47
-    most = max(1, int(poster.get("max_words") or 3))
+    if (most := _most_words(poster)) == 0:
+        return [], 0.0
     look = str(poster.get("look") or "bold")
     look = look if look in LOOKS else "bold"
     words, _accent = headline_words([], fixed, title, most)
     font, _note = resolve_font(str(poster.get("font") or ctx.p("brand_values.font", "") or ""), ctx.profile.path.parent, look)
-    return words, words_reach(words, font, canvas, look, max(most, len(words)))
+    return words, words_reach(words, font, canvas, look, max(most, len(words)), Manner.of(poster).letters)
+
+
+def _most_words(poster: dict) -> int:
+    """``thumbnails.poster.max_words``: 0 is a picture without words, nothing set is 3."""
+    most = poster.get("max_words")
+    return 3 if most is None or most == "" else max(0, int(most))
 
 
 def _cover_view(
-    rgb: np.ndarray, canvas: tuple[int, int], detail: bool, faces: list[list[float]] | None = None
+    rgb: np.ndarray, canvas: tuple[int, int], crop: str, faces: list[list[float]] | None = None, position: str = "auto"
 ) -> tuple[int, int, int, int]:
-    """The part of a frame that its cover shows. ``faces``: boxes in the frame's pixels."""
+    """The part of a frame that its cover shows. ``faces``: boxes in the frame's pixels; ``position``: where the words go."""
     from ..thumbs.band import cover_crop  # noqa: PLC0415
     from ..thumbs.poster import detail_crop  # noqa: PLC0415
 
-    return detail_crop(rgb, canvas, faces or []) if detail else cover_crop(rgb.shape[1], rgb.shape[0], canvas, faces or [])
+    if crop == "face" and faces:
+        return face_crop((rgb.shape[1], rgb.shape[0]), canvas, max(faces, key=lambda b: b[3]), position)
+    return (
+        detail_crop(rgb, canvas, faces or []) if crop == "detail" else cover_crop(rgb.shape[1], rgb.shape[0], canvas, faces or [])
+    )
 
 
 def _band_thumbnails(
@@ -1054,7 +1066,9 @@ def _band_thumbnails(
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     minimum = int(settings.get("min_phash_distance", 10))
     places = {"auto": ("bottom", "top"), "wide": PLACES, "side": ("left", "right")}.get(position, (position,))
-    closeup = style == "poster" and str(poster.get("crop") or "frame") == "detail"
+    crop = str(poster.get("crop") or "frame") if style == "poster" else "frame"
+    manner = Manner.of(poster)
+    corner = str(poster.get("position") or "") if style == "poster" else ""
     found_faces: dict[Path, list[list[float]]] = {}
 
     def faces_of(item: dict, image: Image.Image) -> list[list[float]]:
@@ -1105,7 +1119,7 @@ def _band_thumbnails(
                 item["row"] = row = {**row, **parts[0]}
                 item["parts"] = parts[1:]
         if "strength" not in row:
-            shown = _cover_view(rgb, canvas, closeup, faces)
+            shown = _cover_view(rgb, canvas, crop, faces, position)
             row = {**offer.measure(rgb, shown, position, faces, quality, height_share=words_share), "manual": row.get("manual")}
         item["worth"] = row
 
@@ -1127,20 +1141,25 @@ def _band_thumbnails(
         notes.append(too_few_frames(len(frames), count))
         log(f"WARNING: thumbnails: {notes[-1]}")
     cfg = ctx.profile.tree()
-    max_words = max(1, int(poster.get("max_words") or 3)) if style == "poster" else BAND_WORDS
+    wordless = style == "poster" and not fixed_text and not band["series_text"] and _most_words(poster) == 0
+    max_words = max(1, _most_words(poster)) if style == "poster" else BAND_WORDS
     cues = [
         cue
         for cue in graphics.get("cues") or []
         if not pictures or not any(needs_context(text) for text in card_texts([cue], "title-card"))
     ]
     fallbacks = fallback_headlines(cues, title if title_works else "", max_words)
+    spoken = " ".join(str(w.get("w") or "") for w in words)
     render_seconds = 0.0
     cards: list[dict] = []
     prior_headlines: list[str] = []
     prior_directions: list[dict[str, Any]] = []
 
     def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
-        """The style's ``own`` layout; ``auto``: at the freer edge; ``edge``: at the other edge; ``beside``: the words stacked next to the face."""
+        """The style's ``own`` layout; ``auto``: at the freer edge; ``edge``: at the other edge; ``across``: at the same height
+        on the other side; ``beside``: the words stacked next to the face. ``whole`` in front: on the whole frame, where a
+        closer view leaves the place no room."""
+        whole, layout = layout.startswith("whole "), layout.removeprefix("whole ")
         beside = layout == "beside"
         image = Image.open(item["path"]).convert("RGB")
         picture = item.get("row") or {}
@@ -1150,6 +1169,12 @@ def _band_thumbnails(
             position = None
         if layout == "edge":
             position = "bottom" if position == "top" else "top"
+        if corner in CORNERS and (whole or position in (None, side_of(corner))):  # the picture is measured for that half
+            position = corner
+        if layout == "across":
+            position = across(str(position or poster.get("position") or ""))
+        if style == "poster" and manner.case != "upper":
+            line_words = as_written(line_words, [fixed_text, band["series_text"].replace("*", ""), title, spoken])
         faces = faces_of(item, image)
         shows = picture.get("view")
         box = shows and (
@@ -1158,6 +1183,8 @@ def _band_thumbnails(
             round(shows[2] * image.width),
             round(shows[3] * image.height),
         )
+        if whole:
+            box = _cover_view(np.asarray(image, np.uint8), canvas, "frame", [])  # with the faces it is a closer view again
         if style == "poster" or beside:
             return render_poster(
                 np.asarray(image, np.uint8),
@@ -1170,11 +1197,12 @@ def _band_thumbnails(
                 accent=str((poster if style == "poster" else band).get("accent") or "auto"),
                 font=font_path if style == "poster" else None,
                 number=str(poster.get("number") or "") if style == "poster" else "",
-                crop=str(poster.get("crop") or "frame") if style == "poster" else "frame",
+                crop=crop,
                 max_words=max(max_words, len(line_words)),  # already a phrase that fits, or the user's own words
                 box=box,
                 text_boxes=text_of(item, image) if line_words else None,
                 ocr=ocr,
+                manner=manner if style == "poster" else Manner(),
             )
         return render_band(
             np.asarray(image, np.uint8),
@@ -1232,6 +1260,9 @@ def _band_thumbnails(
         layouts = ["own", *(["auto"] if fixed_side or placed else []), "beside"] if covers else ["own"]
         if writing and not fixed_side:
             layouts.insert(1, "edge")
+        if covers and style == "poster" and across(str(poster.get("position") or "")):  # nearest to the place it asks for
+            closer = tuple((item.get("row") or {}).get("view") or (0, 0, 1, 1)) != (0, 0, 1, 1)
+            layouts[1:1] = ["across", *(["whole own", "whole across"] if closer and crop == "frame" else [])]
         portrait = ((item.get("row") or {}).get("portrait") or 0) >= STRONG_PORTRAIT and "shot" in item["row"]
         if portrait and not covers and not fixed_side:  # words hard to read there: its other edge before another picture
             layouts = ["own", "edge"]
@@ -1250,7 +1281,11 @@ def _band_thumbnails(
                     continue
                 aside = trial.metrics["position"] if "position" in trial.metrics else None
                 moved = "the words went beside the face" if aside in ("left", "right") else "the words moved to the other edge"
+                if layout.endswith("across"):
+                    moved = "the words went to the other side"
                 how = "" if layout == "own" and aside not in ("left", "right") else moved
+                if layout.startswith("whole"):
+                    how = "the whole frame is shown" + (f", {moved}" if layout.endswith("across") else "")
                 how = ", ".join(x for x in ("" if other is item else "another frame was used", how) if x)
                 found = other, trial, f"{how}: the first layout failed ({failed})"
                 if all(trial.gates.values()):
@@ -1266,6 +1301,8 @@ def _band_thumbnails(
 
     def words_for(index: int, item: dict) -> tuple[list[str], set[int], Any, str]:
         """The headline of a card: its words, the accent words, who wrote it, and the fixed text when there is one."""
+        if wordless:  # the style has none: nobody is asked
+            return [], set(), CreativeResult(None, "fixed"), ""
         request = CreativeRequest(
             title=title,
             transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0), whole=pictures),
@@ -1317,7 +1354,7 @@ def _band_thumbnails(
             tried_views = [(now, place) for place in spots] if base["worth"].get("headline_position") else []
         else:
             tries = []
-            tried_views = offer.other_views(rgb, now, _cover_view(rgb, canvas, False, []), faces, spots, closer=not closeup)
+            tried_views = offer.other_views(rgb, now, _cover_view(rgb, canvas, "frame", []), faces, spots, closer=crop == "frame")
         for box, place in tried_views:
             seen = offer.measure(
                 rgb, box, place, faces, quality, height_share=words_share, screen=bool(row.get("screen"))
@@ -1384,7 +1421,7 @@ def _band_thumbnails(
             for name, ok in result.gates.items()
             if not ok
         ]
-        untitled = not title and not line_words and not changed
+        untitled = not title and not line_words and not changed and not wordless
         if untitled and not pictures:  # a picture that nobody presents is complete without words: only a notice
             reasons.append(NO_TITLE)
         elif creative.source == "fallback" and not series and line_words and not pictures:  # there the line is clear alone
@@ -1420,7 +1457,7 @@ def _band_thumbnails(
                     *([changed] if changed else []),
                     *([NO_TITLE] if untitled and pictures else []),
                     *([NO_MODEL] if pictures and creative.source == "fallback" and not series and line_words else []),
-                    *([NO_LINE] if title and not line_words and not changed else []),
+                    *([NO_LINE] if title and not line_words and not changed and not wordless else []),
                     *([item["note"]] if item.get("note") else []),
                     *([] if (item.get("row") or {}).get("in_edit", True) else [NOT_IN_EDIT]),
                 ],
@@ -1912,7 +1949,8 @@ def thumbnails(ctx: Ctx) -> None:
     position = table(settings, "poster" if style_setting == "poster" else "band").get("position") or "auto"
     if style_setting == "face":
         position = "side"
-    elif style_setting == "poster" and position == "auto" and width >= 1.5 * height:
+    position = side_of(position)
+    if style_setting == "poster" and position == "auto" and width >= 1.5 * height:
         position = "wide"  # room for the words beside the subject too
 
     title_works = not pictures_only or not _title_needs_context(ctx, title)
@@ -1922,8 +1960,8 @@ def thumbnails(ctx: Ctx) -> None:
         words_share = 0.0  # no words will come: all of the picture counts
 
     def view(rgb: np.ndarray, faces: list[list[float]]) -> tuple[int, int, int, int]:
-        detail = style_setting == "poster" and table(settings, "poster").get("crop") == "detail"
-        return _cover_view(rgb, (width, height), detail, faces)
+        crop = str(table(settings, "poster").get("crop") or "frame") if style_setting == "poster" else "frame"
+        return _cover_view(rgb, (width, height), crop, faces, position)
 
     unusable: list[dict] = []  # shots whose best picture is black, washed out or blurred
     # Pictures come from the main recording: which of its pieces show a screen decides how they are framed and judged.

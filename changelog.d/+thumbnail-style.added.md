@@ -1,0 +1,1 @@
+Give Rushes 1 to 12 example thumbnails, and it makes the thumbnails of your videos in their style: place, size, letters and colours of the words, light and colours of the picture. In the studio under Profiles, or `rushes profile suggest <picture>... --thumbnails`.

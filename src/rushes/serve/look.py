@@ -7,6 +7,8 @@ Invariants:
 - Nothing of the video is left when the answer comes, whatever went wrong. Test: tests/test_serve_look.py::test_the_video_is_gone_when_the_answer_comes
 - When the person goes away the reading stops, and the upload's place is free as soon as the file is here.
   Test: tests/test_serve_look.py::test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload
+- An example thumbnail is read from memory and never written, and what is kept of it is numbers.
+  Test: tests/test_serve_look.py::test_example_thumbnails_are_read_one_by_one_and_saved
 - The page names a reading by its id and sends answers; it never sends a reading. Test: tests/test_serve_look.py::test_a_look_is_read_answered_and_saved
 """
 
@@ -28,6 +30,7 @@ from PIL import Image
 from .. import profiles
 from ..contract import RushesError
 from ..look import frames, propose, read, save, sketch
+from ..look import thumbnails as thumbs
 from . import media, spec
 
 KEPT = 8
@@ -67,9 +70,7 @@ class Looks:
             arrived()
             reading = await self._read(file, gone)
         key = secrets.token_hex(12)
-        self._kept[key] = reading
-        while len(self._kept) > KEPT:
-            self._kept.popitem(last=False)
+        self._keep(key, reading)
         return {"id": key, **propose.propose(reading)}
 
     async def _read(self, file: Path, gone: Callable[[], Awaitable[bool]] | None) -> dict:
@@ -107,16 +108,40 @@ class Looks:
             raise wrong[0]
         return got[0]
 
+    async def take_thumbnail(self, data: bytes, into: str | None) -> dict:
+        """Read one example thumbnail and add it to the set ``into`` (none: a new one): the set's id, how many it holds and
+        what they share so far."""
+        had = self._of(into) if into else {"schema": thumbs.SCHEMA, "pictures": []}
+        if had["schema"] != thumbs.SCHEMA:
+            raise RushesError("usage", "this is the look of a video", fix="choose the pictures again")
+        thumbs.enough(len(had["pictures"]) + 1)
+        async with self._turn:
+            one = await anyio.to_thread.run_sync(lambda: thumbs.read_picture(thumbs.open_picture(data)))
+        now = self._of(into) if into else had  # another picture may have come in while this one was read
+        thumbs.enough(len(now["pictures"]) + 1)
+        reading = {**now, "pictures": [*now["pictures"], one]}
+        key = into or secrets.token_hex(12)
+        self._keep(key, reading)
+        return {"id": key, **thumbs.propose(reading)}
+
+    def _keep(self, key: str, reading: dict) -> None:
+        self._kept[key] = reading
+        self._kept.move_to_end(key)
+        while len(self._kept) > KEPT:
+            self._kept.popitem(last=False)
+
     def _of(self, key: object) -> dict:
         got = self._kept.get(key) if isinstance(key, str) else None
         if got is None:
-            raise RushesError("usage", "this look is not here any more", fix="choose the video again")
+            raise RushesError("usage", "this look is not here any more", fix="choose it again")
         return got
 
     def picture(self, key: object, extends: str, answers: dict[str, Any], paths: list[str], still: bytes | None = None) -> str:
         """``still``, a picture of the person's own recording (else of the sample), with the words as chosen, as a data
         address."""
-        doc = propose.propose(self._of(key))
+        reading = self._of(key)
+        small = reading["schema"] == thumbs.SCHEMA
+        doc = thumbs.propose(reading) if small else propose.propose(reading)
         keys = propose.merged(propose.chosen(doc, answers)[0])
         base = profiles.load(extends, paths)
         wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
@@ -130,10 +155,18 @@ class Looks:
         pic = pic.crop((x, y, x + cut[0], y + cut[1]))
         k = 720 / min(pic.size)
         pic = pic.resize((round(pic.width * k), round(pic.height * k)))
-        out = sketch.words(pic, lambda name: keys.get(name, base.get(name)))
+        out = (thumbs.sketch if small else sketch.words)(pic, lambda name: keys.get(name, base.get(name)))
         buf = io.BytesIO()
         out.save(buf, "JPEG", quality=88)
         return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
-    def save(self, key: object, name: str, extends: str, answers: dict[str, Any]) -> dict:
-        return save.save(self._of(key), name, extends, answers)
+    def save(  # noqa: PLR0913
+        self, key: object, name: str, extends: str, answers: dict[str, Any], into: str = "", paths: list[str] | None = None
+    ) -> dict:
+        """``name``: a new profile. ``into``: the own profile that takes a thumbnail style."""
+        reading = self._of(key)
+        if reading["schema"] == thumbs.SCHEMA:
+            return thumbs.save(reading, name=name, into=into, extends=extends, answers=answers, paths=paths)
+        if into:
+            raise RushesError("usage", "the look of a video becomes a new profile", fix="send a name")
+        return save.save(reading, name, extends, answers)

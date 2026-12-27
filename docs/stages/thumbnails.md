@@ -271,16 +271,22 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 | `outline` | the same, with a darker shade | the accent words as hollow letters in a bright glowing stroke, the rest solid white |
 | `thin` | dimmed to 62 %, a little desaturated, a vignette | light, widely spaced type (Inter regular) under a thin accent rule |
 
-- **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
+- **Words:** at most `max_words` (default 3; 0 = none), upper case, or with `case = "as_written"` as the title writes them. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
   the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
   longer headline gives a complete phrase around its accent words, or no words.
-- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
+- **Font:** `thumbnails.poster.font` takes `anton`, `inter`, `inter-regular`, `instrument-serif` or `abril-fatface` (bundled), a font file relative to the profile, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
 - **Crop:** `frame` (the whole frame; a face stays in the crop) or `detail`: a close-up on the busiest part of the
   frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height. When the canvas already cuts
-  that much off the frame (an upright cover of wide footage), it does not zoom in further.
+  that much off the frame (an upright cover of wide footage), it does not zoom in further. `face`: a close-up on the person, on the
+  side away from the words; without a person the whole frame.
+- **Place:** `position` = `auto` (where the words hide least), `top`, `bottom`, `left`, `right`, `side`, or a corner such as `top-left`.
+- **Manner:** `letters` (the tallest capitals, share of the height), `text_color`, `behind` (`shade`, `stroke` = an edge round the
+  letters, `box` = a box in the accent colour as wide as the words), and for the picture `light` (`dark`, `bright`), `colours` (`muted`,
+  `vivid`) and `warmth` (`cool`, `warm`). These move the picture to a measured level and leave one that is there already alone. The defaults
+  change nothing. [Example thumbnails](../how-to/thumbnail-style.md) can set all of this.
 - **Number:** `thumbnails.poster.number = "3"` draws a badge with a step or episode number in the accent colour, in
   the left corner away from the words.
 - **Accent:** the frame's dominant saturated hue, or `#RRGGBB`, lifted towards white until it reaches 4.5:1 against the

@@ -707,6 +707,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
         if not args.name:
             raise ProfileBuilderError("Reference video is required: rushes profile suggest <video>")
+        if args.thumbnails:
+            return _profile_thumbnails(args)
         if args.look:
             return _profile_look(args)
         if args.style:
@@ -2944,6 +2946,75 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def _look_answers(args: argparse.Namespace) -> dict[str, str]:
+    answers: dict[str, str] = {}
+    for a in args.answer:
+        key, eq, value = a.partition("=")
+        if not eq or not value.strip():
+            raise RushesError("usage", f"--answer {a!r} has no value", fix="--answer letters=serif")
+        answers[key.strip()] = value.strip()
+    return answers
+
+
+def _profile_thumbnails(args: argparse.Namespace) -> int:
+    """``profile suggest <picture>... --thumbnails``: what example thumbnails share, and with ``--as`` or ``--into`` a profile
+    whose thumbnails are made that way."""
+    import shlex  # noqa: PLC0415
+
+    from .look import thumbnails as T  # noqa: PLC0415
+
+    files = [f for f in (args.name, args.other, *args.more) if f]
+    if args.look or args.style:
+        raise RushesError("usage", "read thumbnails or a video, one at a time", fix="leave --look and --style out")
+    if any("://" in f for f in files):
+        raise RushesError("usage", "a style is read from files on this computer", fix="nothing is downloaded: give picture files")
+    if args.as_name and args.into:
+        raise RushesError("usage", "--as makes a new profile and --into changes one", fix="give one of the two")
+    answers = _look_answers(args)
+    if answers and not (args.as_name or args.into):
+        raise RushesError("usage", "--answer needs a profile to write", fix="add --as my-look, or --into one of your profiles")
+    T.enough(len(files))
+    pictures = []
+    for f in map(Path, files):
+        found = f if f.suffix.lower() in T.PICTURES or not f.is_file() else T.of_video(f)
+        if found is None:
+            raise RushesError(
+                "usage", f"no thumbnail lies with {f.name}", fix=f"put its picture beside it as {f.stem}.jpg, or give the picture"
+            )
+        pictures.append(T.open_picture(found))
+    reading = T.read(pictures)
+    doc = T.propose(reading)
+    d = {**doc, "reading": reading}
+    lines = [doc["summary"], ""]
+    for row in doc["rows"]:
+        lines.append(
+            f"{'? ' if row['ask'] else '  '}{row['id']}: {row['says']} ({row['seen']}; {round(100 * row['sure'])} % sure)"
+        )
+        if row["ask"]:
+            choices = "|".join(c["id"] for c in row["choices"])
+            lines.append(f"    it looks like {row['guess']}; answer with --answer {row['id']}={choices}")
+    lines += [f"  not possible yet: {c['what']}. {c['instead']}" for c in doc["cannot"]]
+    lines += [f"  not looked at: {x}" for x in doc["not_read"]]
+    if args.as_name or args.into:
+        folder = Path(args.dir).expanduser() if args.dir else None
+        saved = d["saved"] = T.save(
+            reading, name=args.as_name or "", into=args.into or "", extends=args.extends or "talking-head", answers=answers,
+            directory=folder, paths=args.profile_path,
+        )  # fmt: skip
+        where = f" --profile-path {shlex.quote(str(Path(saved['path']).parent))}" if folder else ""
+        lines += ["", f"saved: {saved['path']}", f"use it: rushes run <take> --profile {saved['name']}{where}"]
+        for name, said in (
+            ("open", "left as they were, because nobody answered"),
+            ("locked", "not changed, because you locked them"),
+        ):
+            if saved[name]:
+                lines.append(f"{said}: {', '.join(saved[name])}")
+    else:
+        lines += ["", "nothing was written: add --as NAME for a new profile, or --into NAME for one of your own"]
+    _out(args, d, "\n".join(lines))
+    return 0
+
+
 def _profile_look(args: argparse.Namespace) -> int:
     """``profile suggest <video> --look``: the look of a finished video, and with ``--as`` a new profile that follows it."""
     import shlex  # noqa: PLC0415
@@ -2952,12 +3023,7 @@ def _profile_look(args: argparse.Namespace) -> int:
 
     if args.other or args.more or args.style:
         raise RushesError("usage", "a look is read from one video", fix="rushes profile suggest <video> --look")
-    answers: dict[str, str] = {}
-    for a in args.answer:
-        key, eq, value = a.partition("=")
-        if not eq or not value.strip():
-            raise RushesError("usage", f"--answer {a!r} has no value", fix="--answer letters=serif")
-        answers[key.strip()] = value.strip()
+    answers = _look_answers(args)
     if answers and not args.as_name:
         raise RushesError("usage", "--answer needs a profile to write", fix="add --as my-look")
     if "/" in args.name and "://" in args.name:
@@ -3533,17 +3599,24 @@ def build_parser() -> argparse.ArgumentParser:
         "with --as NAME make a profile of it",
     )
     p.add_argument(
+        "--thumbnails",
+        action="store_true",
+        help="suggest: read what 1 to 12 example thumbnails have in common (words, colours, person, light) on this computer; "
+        "picture files, or videos with their thumbnail beside them; with --as NAME or --into NAME write it into a profile",
+    )
+    p.add_argument("--into", metavar="PROFILE", help="suggest --thumbnails: write the style into this profile of yours")
+    p.add_argument(
         "--answer",
         action="append",
         default=[],
         metavar="ROW=CHOICE",
-        help="suggest --look: answer a question or change what was read, e.g. letters=serif, ink=#ffcc00, music=leave",
+        help="suggest --look, --thumbnails: answer a question or change what was read, e.g. letters=serif, ink=#ffcc00, music=leave",
     )
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
     p.add_argument("--set", action="append", default=[])
     p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
-    p.add_argument("--extends", help="new, suggest --look: base profile (default talking-head)")
+    p.add_argument("--extends", help="new, suggest --look, --thumbnails: base profile (default talking-head)")
     p.add_argument(
         "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
     )
@@ -3578,7 +3651,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--as",
         dest="as_name",
         metavar="NAME",
-        help="learn --write: into a new profile of this name, built on this one; suggest --look: the new profile"
+        help="learn --write: into a new profile of this name, built on this one; suggest --look, --thumbnails: the new profile"
         + hub_cli.as_help(),
     )
     p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
