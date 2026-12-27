@@ -371,7 +371,7 @@ def test_the_finished_video_shows_the_words_and_keeps_the_caption_file(sample_ru
     before = (sample_run.out / "out" / "captions.srt").read_text(encoding="utf-8")
     prof = load("talking-head", hardware="cpu", overrides=[*SAMPLE_SET, "graphics.type.where=all"])
     ctx = Ctx(take=sample_run.take, outdir=sample_run.out, profile=prof)
-    assert run(ctx)
+    assert run(ctx, stop="qa")
     qa = json.loads(ctx.o("qa.json").read_text(encoding="utf-8"))
     assert qa["gates"]["large_type"] and qa["gates"]["caption_alignment"], qa["info"]["large_type"]
     assert ctx.o("captions.srt").read_text(encoding="utf-8") == before

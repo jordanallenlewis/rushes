@@ -1227,35 +1227,34 @@ def test_the_storyboard_command_keeps_the_take_and_output_folders(publish, proje
 
 
 @pytest.mark.e2e
-def test_a_storyboard_that_waits_for_approval_is_named_first(sample_run, capsys):
+def test_a_storyboard_that_waits_for_approval_is_named_first(sample_board, capsys):
     """The command alone would stop at it, and a button would update nothing."""
     from rushes.storyboard import approve
 
-    from .test_storyboard_approve import approve_cli, board, ctx_of, edit
+    from .test_storyboard_approve import approve_cli, ctx_of, edit
 
     def said(field):
-        return before_publishing(ctx_of(sample_run), "rushes run x").get(field)
+        return before_publishing(ctx_of(sample_board), "rushes run x").get(field)
 
-    board(sample_run, capsys)
     assert said("publish_waits") is None  # nobody approved it: the video is not behind it
-    state = sample_run.out / "state.json"
+    state = sample_board.out / "state.json"
     records = state.read_text()
     doc = json.loads(records)
     doc["stages"]["thumbnails"].update(status="failed", key=None)
     state.write_text(json.dumps(doc))
     assert said("publish_outdated")["run"]
-    approve.remember(sample_run.take, P, "ask")  # somebody wanted to see it first
+    approve.remember(sample_board.take, P, "ask")  # somebody wanted to see it first
     old = said("publish_outdated")
     assert old["fix"].startswith("the storyboard comes first: ") and "rushes storyboard approve " in old["fix"]
     assert "; then rushes run x --only" in old["fix"] and "run" not in old
     state.write_text(records)
-    assert approve_cli(sample_run) == 0
+    assert approve_cli(sample_board) == 0
     capsys.readouterr()
     assert said("publish_waits") == {"why": WAITS, "fix": "rushes run x", "run": {}}  # approved, and not made yet
-    edit(sample_run, "title", "Another title", "storyboard-1")
+    edit(sample_board, "title", "Another title", "storyboard-1")
     waiting = said("publish_waits")
     assert waiting["why"] == WAITS and "run" not in waiting and waiting["fix"].endswith("; then rushes run x")
-    assert approve_cli(sample_run) == 0
+    assert approve_cli(sample_board) == 0
     capsys.readouterr()
     assert said("publish_waits") == {"why": WAITS, "fix": "rushes run x", "run": {}}  # approved, and not made yet
 

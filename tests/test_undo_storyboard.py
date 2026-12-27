@@ -9,7 +9,7 @@ from rushes import edit_history, edit_log, kept
 from rushes.pipeline import load_stages, load_state, stage_enabled
 from rushes.storyboard import approve, bind, pins
 
-from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
+from .test_storyboard_approve import approve_cli, ctx_of, go, started  # noqa: F401 - a fixture
 
 
 def note(run, say, op, **entries):
@@ -38,21 +38,20 @@ def master(run):
 
 
 @pytest.fixture
-def approved_run(sample_run, capsys, started, monkeypatch, share_run):  # noqa: F811
+def approved_run(sample_board, capsys, started, monkeypatch, share_run):  # noqa: F811
     """The sample with a storyboard, finished before it, then approved and finished again."""
     monkeypatch.setattr(kept, "FREE_GB", 0)  # how full the disk of the test machine is says nothing here
 
     def make():
-        before = {n: r.get("key") for n, r in load_state(ctx_of(sample_run))["stages"].items()}
-        board(sample_run, capsys)
-        assert approve_cli(sample_run) == 0
-        rc, doc = go(sample_run, capsys)
+        before = {n: r.get("key") for n, r in load_state(ctx_of(sample_board))["stages"].items()}
+        assert approve_cli(sample_board) == 0
+        rc, doc = go(sample_board, capsys)
         assert rc == 0, doc
         return before
 
-    sample_run.before = share_run("approved-storyboard", sample_run, make)
+    sample_board.before = share_run("approved-storyboard", sample_board, make)
     started.clear()
-    return sample_run
+    return sample_board
 
 
 @pytest.mark.e2e
@@ -163,9 +162,8 @@ def test_part_of_a_run_promises_nothing_for_the_rest(sample_run, capsys):
 
 
 # --------------------------------------------------------------------------------------------------- one history
-def test_one_history_says_who_made_each_change(sample_run, capsys):
-    run = sample_run
-    board(run, capsys)
+def test_one_history_says_who_made_each_change(sample_board):
+    run = sample_board
     first, *_, last = parts(run)
     note(
         run,
@@ -208,12 +206,11 @@ def test_the_note_of_the_version_is_no_change_of_its_own():
     assert seen["undo"] is None and seen["redo"]
 
 
-def test_an_undo_never_leaves_a_storyboard_nobody_can_play(sample_run, capsys):
+def test_an_undo_never_leaves_a_storyboard_nobody_can_play(sample_board):
     from rushes.contract import RushesError
     from rushes.serve import history as page
 
-    run = sample_run
-    board(run, capsys)
+    run = sample_board
     doc = approve.current(run.take, run.out, "talking-head")[0]
     first, *others = [b["id"] for b in [*doc["beats"], *doc["left_out"]] if b["keep"]]
     if not others:
@@ -227,12 +224,11 @@ def test_an_undo_never_leaves_a_storyboard_nobody_can_play(sample_run, capsys):
     assert (run.take / edit_log.LOG).read_bytes() == log
 
 
-def test_opening_a_project_from_before_changes_nothing(sample_run, capsys):
+def test_opening_a_project_from_before_changes_nothing(sample_board):
     """A log, an approval and edits of the version before: read, never written."""
     from rushes.serve import history as page
 
-    run = sample_run
-    board(run, capsys)
+    run = sample_board
     edit_log.record(
         run.take,
         [
@@ -332,10 +328,9 @@ EXAMPLES = {
 }
 
 
-def test_the_table_of_the_storyboard_is_what_it_asks(sample_run, capsys):
+def test_the_table_of_the_storyboard_is_what_it_asks(sample_board):
     """Every storyboard edit against the pins it changes, with the steps that read them."""
-    run = sample_run
-    board(run, capsys)
+    run = sample_board
     ctx = ctx_of(run, "review.storyboard=ask")
     rows = {r["edit"]: r for r in fx.table(ctx.profile)}
     was, waits = approve.wanted(ctx, entries(run))

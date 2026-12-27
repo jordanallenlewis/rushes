@@ -167,6 +167,24 @@ def test_the_two_tiers_and_the_rest_leave_out_no_test():
                 assert runs(rest) + runs(fast) + budget == 1 and runs(full) == (runs(rest) or runs(fast)), names
 
 
+def test_ci_reports_test_times_per_python_across_shards():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    shard, test = jobs["shard"], jobs["test"]
+    assert shard["env"]["TIMES"] == "times-${{ matrix.python }}-${{ matrix.shard }}"
+    steps = {s.get("name"): s for s in shard["steps"]}
+    for name in ("Tests", "Tests with coverage"):
+        assert '-p scripts.ci.test_times --times-file "$TIMES.json"' in steps[name]["run"]
+    budget = next(s for s in shard["steps"] if "-m budget" in s.get("run", ""))
+    assert '-p scripts.ci.test_times --times-file "$TIMES-budget.json"' in budget["run"]
+    upload = steps["Keep this slice's test times"]["with"]
+    assert upload["path"] == "${{ env.TIMES }}*.json" and upload["name"] == "${{ env.TIMES }}"
+    download = next(s["with"] for s in test["steps"] if "download-artifact" in s.get("uses", ""))
+    assert download["pattern"] == "times-${{ matrix.python }}-*" and download["merge-multiple"]
+    report = next(s for s in test["steps"] if "test_times.py" in s.get("run", ""))
+    assert report["env"]["VERSION"] == "${{ matrix.python }}"
+    assert f'--summary "$VERSION" {download["path"]} >> "$GITHUB_STEP_SUMMARY"' in report["run"]
+
+
 def test_pull_request_code_never_runs_on_our_own_machines():
     """A fork's pull request is unreviewed code: every workflow an outside pull request can start is GitHub-hosted."""
     seen = []

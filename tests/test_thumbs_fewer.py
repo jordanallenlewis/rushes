@@ -30,8 +30,15 @@ def _take(ctx_factory, tmp_path, pictures, style="poster", shape="wide", screens
     width, height = SIZES[shape]
     text = {"band": "thumbnails.band.series_text", "poster": "thumbnails.poster.text"}[style]
     given = {"thumbnails.style": style, text: "HOW IT WORKS", "thumbnails.width": width, "thumbnails.height": height, **values}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, runtime=4.0 * len(pictures), size=pictures[0].size, **given)
-    scenes.film(ctx.take / "take.mp4", pictures)
+    ctx = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        face=False,
+        runtime=4.0 * len(pictures),
+        size=pictures[0].size,
+        make_video=lambda path: scenes.film(path, pictures),
+        **given,
+    )
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edl["pieces"] = [dict(edl["pieces"][0], src0=4.0 * i + 0.3, src1=4.0 * i + 3.7) for i in range(len(pictures))]
     write_artifact(ctx.w("edl.json"), "edl", edl)

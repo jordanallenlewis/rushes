@@ -27,7 +27,7 @@ class Project:
         (self.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **sections}))
 
     def run(self, *flags: str) -> set[str]:
-        """The stages that really ran."""
+        """Run to the end. Undo must restore every stage, including the derived files and their keys."""
         before = json.loads((self.out / "state.json").read_text())["history"]
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = main(["run", str(self.take), *SAMPLE_ARGS, "--out", str(self.out), "--json", *flags])

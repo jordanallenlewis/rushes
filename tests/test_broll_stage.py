@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.usefixtures("unchanged_code")
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
 
@@ -97,16 +98,26 @@ def test_ingest_key_ignores_broll_while_it_is_off():
 W_, H_ = 320, 180
 
 
-def _take(tmp_path: Path, *, overrun: str = "hold", layout: str = "screen", playback: str = "restart", extra: str = "") -> Path:  # noqa: E501
-    """A 10 s blue A-roll with a voice, a 2 s red screen B-roll, words every 0.4 s ("warming" at 3.0 s), a profile."""
+def _take(
+    tmp_path: Path,
+    *,
+    seconds: float = 5,
+    overrun: str = "hold",
+    layout: str = "screen",
+    playback: str = "restart",
+    extra: str = "",
+) -> Path:  # noqa: E501
+    """Each distinct insert needs a real render for its pixels or seams. Five seconds leave blue
+    on both sides of a three-second insert. Only the two-window test needs a second phrase."""
     import json
 
     take = tmp_path / "take"
     take.mkdir()
-    _aroll(take / "cam.mp4", 10.0)
-    _screen(take / "screen-map.mp4", 2.0, "640x360", colour="red")
+    _aroll(take / "cam.mp4", seconds)
+    _screen(take / "screen-map.mp4", 2.0)
     words = [
-        {"w": "warming" if k == 7 else f"w{k}", "t0": round(0.2 + k * 0.4, 3), "t1": round(0.5 + k * 0.4, 3)} for k in range(24)
+        {"w": "warming" if k == 3 else f"w{k}", "t0": round(0.2 + k * 0.4, 3), "t1": round(0.5 + k * 0.4, 3)}
+        for k in range(int(seconds / 0.4))
     ]
     (take / "transcript.json").write_text(json.dumps({"words": words}))
     (tmp_path / "br.toml").write_text(
@@ -119,6 +130,14 @@ height = {H_}
 [cut]
 fillers = "keep"
 false_starts = "keep"
+[audio]
+chain = "simple"
+[sound]
+music = "none"
+ambience = "none"
+sfx = "off"
+[skin]
+enabled = false
 [moves]
 style = "off"
 [qa]
@@ -139,7 +158,7 @@ playback = "{playback}"
     return take
 
 
-def _run(tmp_path: Path, take: Path, *sets: str) -> Path:
+def _run(tmp_path: Path, take: Path, *sets: str, stop: str = "render") -> Path:
     from rushes.cli import main
 
     out = tmp_path / "out"
@@ -152,15 +171,44 @@ def _run(tmp_path: Path, take: Path, *sets: str) -> Path:
         *sets,
     ):  # frames are indexed on the edit: no held first picture, no fades
         args += ["--set", s]
-    assert main([*args, "--to", "render"]) == 0
+    assert main([*args, "--to", stop]) == 0
     return out
+
+
+@pytest.fixture
+def screen_edit(tmp_path, share_run):
+    """One edit with the red screen held over the blue speaker. Each test can change its own copy."""
+    project = tmp_path / "screen"
+
+    def make():
+        project.mkdir()
+        _run(project, _take(project))
+
+    share_run("red-screen", project, make)
+    return project
+
+
+CAM = ("camoverlay.enabled=true", "camoverlay.style=rounded")
+
+
+@pytest.fixture
+def screen_cam(tmp_path, share_run):
+    """Share the cut up to the camera card. The text and page tests change how the card is placed."""
+    project = tmp_path / "screen-cam"
+
+    def make():
+        project.mkdir()
+        _run(project, _take(project, layout="screen+cam"), *CAM, stop="bokeh")
+
+    share_run("screen-cam", project, make)
+    return project
 
 
 def _frames(path: Path) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True
     ).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, H_, W_, 3).astype(float)
+    return np.frombuffer(raw, np.uint8).reshape(-1, H_, W_, 3).astype(np.int16)
 
 
 def _is(colour: str, f: np.ndarray) -> bool:
@@ -169,10 +217,10 @@ def _is(colour: str, f: np.ndarray) -> bool:
 
 
 @ffmpeg_only
-def test_render_places_the_broll_frame_exact_and_holds_the_last_frame(tmp_path):
+def test_render_places_the_broll_frame_exact_and_holds_the_last_frame(screen_edit):
     from rushes.artifacts import read_artifact
 
-    out = _run(tmp_path, _take(tmp_path))
+    out = screen_edit / "out"
     doc = read_artifact(out / "work" / "broll.json", "broll")
     assert len(doc["spans"]) == 1
     sp = doc["spans"][0]
@@ -204,7 +252,7 @@ def test_loop_overrun_crossfades_back_to_the_start(tmp_path):
     from rushes.artifacts import read_artifact
 
     take = _take(tmp_path, overrun="loop")
-    _ff("-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=640x360:r=30:d=1",
+    _ff("-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=320x180:r=30:d=1",
         "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
     out = _run(tmp_path, take)
@@ -223,7 +271,7 @@ def test_slow_overrun_stretches_the_clip_over_the_span_with_no_hold(tmp_path):
     from rushes.artifacts import read_artifact
 
     take = _take(tmp_path, overrun="slow")
-    _ff("-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=640x360:r=30:d=1",
+    _ff("-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=320x180:r=30:d=1",
         "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
     out = _run(tmp_path, take)
@@ -243,7 +291,7 @@ def test_a_data_insert_eases_in_over_its_transition(tmp_path):
     than a linear fade would (smoothstep(0.25) = 0.156); halfway it is an even mix."""
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path, extra="transition_s = 0.9\nmin_read_s = 3.0")
+    take = _take(tmp_path, seconds=6.4, extra="transition_s = 0.9\nmin_read_s = 3.0")
     p = tmp_path / "br.toml"
     p.write_text(p.read_text().replace('kind = "footage"', 'kind = "data"'))
     out = _run(tmp_path, take)
@@ -266,7 +314,7 @@ def test_broll_off_keeps_every_key_and_writes_no_overlay(tmp_path):
     from rushes.profiles import load
 
     take = _take(tmp_path)
-    out = _run(tmp_path, take, "broll.enabled=false")
+    out = _run(tmp_path, take, "broll.enabled=false", stop="broll")
     assert not (out / "work" / "overlays" / "broll.json").exists()
     assert not (out / "work" / "broll").exists()
     prof = load(str(tmp_path / "br.toml"), hardware="cpu")
@@ -281,12 +329,11 @@ def test_broll_off_keeps_every_key_and_writes_no_overlay(tmp_path):
 
 
 @ffmpeg_only
-def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path, monkeypatch):
+def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(screen_cam, monkeypatch):
     from rushes.artifacts import read_artifact
 
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
-    take = _take(tmp_path, layout="screen+cam", extra="")
-    out = _run(tmp_path, take, "camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(screen_cam, screen_cam / "take", *CAM)
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["source"] == "broll" and len(co["overlays"]) == 1
@@ -315,7 +362,7 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
 
 
 @ffmpeg_only
-def test_no_card_over_text_the_broll_shows_in_both_corners(tmp_path, monkeypatch):
+def test_no_card_over_text_the_broll_shows_in_both_corners(screen_cam, monkeypatch):
     """#694: the B-roll's own text (a legend, a label) where either card would sit: no card over that span."""
     from rushes.artifacts import read_artifact
     from rushes.stages import camoverlay as CO
@@ -323,14 +370,14 @@ def test_no_card_over_text_the_broll_shows_in_both_corners(tmp_path, monkeypatch
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
     legends = [(0.02, 0.55, 0.3, 0.4), (0.68, 0.55, 0.3, 0.4)]
     monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({str(b["id"]): legends for b in bspans}, "tesseract"))
-    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(screen_cam, screen_cam / "take", *CAM, stop="camoverlay")
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["overlays"] == [] and co["text_probe"] == "tesseract"
     assert [p["skipped"] for p in co["pieces"].values()] == ["the card would cover text in the B-roll (a legend or a label)"]
 
 
 @ffmpeg_only
-def test_no_card_over_the_marked_line_of_a_page(tmp_path, monkeypatch):
+def test_no_card_over_the_marked_line_of_a_page(screen_cam, monkeypatch):
     """#1102: the speaker never stands on the line of a page the viewer is asked to read."""
     from rushes.artifacts import read_artifact
     from rushes.stages import camoverlay as CO
@@ -339,21 +386,21 @@ def test_no_card_over_the_marked_line_of_a_page(tmp_path, monkeypatch):
     page = {"page": {"line": [0.02, 0.6, 0.96, 0.3]}}
     monkeypatch.setattr(CO, "load_spans", lambda ctx: [{**b, "picture": {**(b.get("picture") or {}), **page}} for b in real(ctx)])
     monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({}, "none"))
-    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(screen_cam, screen_cam / "take", *CAM, stop="camoverlay")
     assert read_artifact(out / "work" / "camoverlay.json", "camoverlay")["overlays"] == []
 
 
 @ffmpeg_only
-def test_layout_screen_draws_no_card(tmp_path):
+def test_layout_screen_draws_no_card(screen_edit):
     from rushes.artifacts import read_artifact
 
-    out = _run(tmp_path, _take(tmp_path, layout="screen"), "camoverlay.enabled=true")
+    out = _run(screen_edit, screen_edit / "take", "camoverlay.enabled=true", stop="camoverlay")
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["overlays"] == [] and "camera rush" in co["reason"]
 
 
 @ffmpeg_only
-def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, monkeypatch):
+def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(screen_edit, monkeypatch):
     import json
 
     from rushes import feedback as fb
@@ -364,10 +411,9 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
     from rushes.stages.broll import broll
 
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
-    take = _take(tmp_path)
-    out = _run(tmp_path, take)
+    take, out = screen_edit / "take", screen_edit / "out"
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
-    p = build(out, tmp_path / "pack")
+    p = build(out, screen_edit / "pack")
     assert [e["id"] for e in p["broll"]] == [sp["id"]] and p["counts"]["broll"] == 1
     assert not any(e.get("owner") == "broll" for e in p["overlays"])  # listed once, as broll:, never as overlay:
     e = p["broll"][0]
@@ -378,7 +424,7 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
     errs = fb.check_entry({"id": e["id"], "action": "change", "params": {}}, fb._index(p))
     assert errs and "it takes hold, time" in " ".join(errs)  # a span's length and start, never params (#453)
 
-    ctx = Ctx(take=take, outdir=out, profile=load(str(tmp_path / "br.toml"), hardware="cpu"))
+    ctx = Ctx(take=take, outdir=out, profile=load(str(screen_edit / "br.toml"), hardware="cpu"))
     st = load_stages()
     (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": []}))
     before = {n: _input_fps(ctx, st[n].input_paths(ctx), n) for n in ("cut", "broll", "graphics")}
@@ -392,14 +438,13 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
 
 
 @ffmpeg_only
-def test_captions_stage_passes_the_opaque_span_as_hidden(tmp_path, monkeypatch):
+def test_captions_stage_passes_the_opaque_span_as_hidden(screen_edit, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages import captions as cap
 
-    take = _take(tmp_path)
-    out = _run(tmp_path, take)
+    take, out = screen_edit / "take", screen_edit / "out"
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     seen = {}
     real = cap.faces_in_output
@@ -409,7 +454,7 @@ def test_captions_stage_passes_the_opaque_span_as_hidden(tmp_path, monkeypatch):
         return real(*a, **k)
 
     monkeypatch.setattr(cap, "faces_in_output", spy)
-    ctx = Ctx(take=take, outdir=out, profile=load(str(tmp_path / "br.toml"), hardware="cpu"))
+    ctx = Ctx(take=take, outdir=out, profile=load(str(screen_edit / "br.toml"), hardware="cpu"))
     ctx.stage = "captions"
     cap.captions(ctx)
     ((a, b),) = seen["hidden"]
@@ -512,8 +557,8 @@ def test_material_style_carries_the_aroll_shape_into_the_insert(tmp_path):
     from rushes.artifacts import read_artifact
 
     take = _take(tmp_path)
-    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=10,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
-        "-f", "lavfi", "-i", "sine=frequency=300:duration=10", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=5,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
+        "-f", "lavfi", "-i", "sine=frequency=300:duration=5", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", "-c:a", "aac", take / "cam.mp4")  # fmt: skip
     _ff("-f", "lavfi", "-i", "color=c=0x202040:s=640x360:r=30:d=2,drawbox=x=400:y=150:w=120:h=88:color=yellow:t=fill",
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
@@ -609,10 +654,11 @@ def test_disc_continues_its_background_after_any_bar_crop(tmp_path, background, 
 def test_blur_softens_only_the_exposed_edges(tmp_path, size, source, reason, edge):
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path)
+    # The moving texture needs nearly four seconds on screen after the cue.
+    take = _take(tmp_path, seconds=6)
     path = take / "screen-map.mp4"
     _ff("-f", "lavfi", "-i", source, "-c:v", "libx264", "-pix_fmt", "yuv420p", path)
-    out = _run(tmp_path, take, "picture.fit=blur", "broll.push_in=1.0")
+    out = _run(tmp_path, take, "picture.fit=blur", "broll.push_in=1.0", stop="broll")
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     fill = sp["picture"]["fill"]
     assert fill["mode"] == "blur" and fill["reason"] == reason, fill
@@ -643,7 +689,7 @@ def test_spans_of_one_insert_with_different_pictures_get_their_own_fill_analysis
     on its own crop box and axis, not copied from the first span of that insert."""
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path, playback="continue")
+    take = _take(tmp_path, seconds=10, playback="continue")
     prof = tmp_path / "br.toml"
     prof.write_text(prof.read_text().replace('phrases = ["warming"]', 'phrases = ["warming", "w17"]'))
     path = take / "screen-map.mp4"
@@ -651,7 +697,7 @@ def test_spans_of_one_insert_with_different_pictures_get_their_own_fill_analysis
     wide = "color=c=blue:s=360x360:r=30:d=3,pad=640:360:140:0:black"
     _ff("-f", "lavfi", "-i", narrow, "-f", "lavfi", "-i", wide, "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-c:v", "libx264",
         "-preset", "ultrafast", "-pix_fmt", "yuv420p", path)  # fmt: skip
-    out = _run(tmp_path, take, "picture.fit=blur", "broll.merge_gap_s=0", "broll.min_gap_s=0")
+    out = _run(tmp_path, take, "picture.fit=blur", "broll.merge_gap_s=0", "broll.min_gap_s=0", stop="broll")
     spans = read_artifact(out / "work" / "broll.json", "broll")["spans"]
     assert len(spans) == 2
     boxes = [sp["picture"]["box"] for sp in spans]

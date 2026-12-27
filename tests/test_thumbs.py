@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import uuid
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -99,7 +101,25 @@ def _three_scenes(path: Path) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, *joined, path], check=True)
 
 
-def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), **values):  # noqa: ANN001, ANN202
+def _test_video(path: Path, width: int, height: int, runtime: float) -> None:
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=10:duration={runtime}"]
+        + (["-preset", "ultrafast"] if width >= 3840 else [])
+        + ["-pix_fmt", "yuv420p", path],
+        check=True,
+    )
+
+
+@cache
+def _thumbnail_take() -> bytes:
+    """Encode the common twelve-second clip once per worker. Tests overwrite their own copy."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "take.mp4"
+        _test_video(path, 960, 540, 12.0)
+        return path.read_bytes()
+
+
+def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), make_video=None, **values):  # noqa: ANN001, ANN202
     from rushes.stages.cut import timeline
 
     defaults = {
@@ -114,12 +134,12 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
     ctx = ctx_factory(**{**defaults, **values})
     main = ctx.take / "take.mp4"
     width, height = size
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=10:duration={runtime}"]
-        + (["-preset", "ultrafast"] if width >= 3840 else [])
-        + ["-pix_fmt", "yuv420p", main],
-        check=True,
-    )
+    if make_video is not None:
+        make_video(main)
+    elif size == (960, 540) and runtime == 12.0:
+        main.write_bytes(_thumbnail_take())
+    else:
+        _test_video(main, width, height, runtime)
     ingest = {
         "main": str(main),
         "cam": None,
@@ -280,8 +300,7 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
     monkeypatch.setattr(thumbnail_stage, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(assembler, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_server)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2})
-    _three_scenes(ctx.take / "take.mp4")
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, make_video=_three_scenes, **{"thumbnails.count": 2})
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert len(cards) == 2
@@ -830,8 +849,7 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": 2, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
-    _three_scenes(ctx.take / "take.mp4")
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, make_video=_three_scenes, **keys)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert waited == [True] * 2 and not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
@@ -862,8 +880,7 @@ def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: 
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": count, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
-    _three_scenes(ctx.take / "take.mp4")
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, make_video=_three_scenes, **keys)
     return ctx, drawn
 
 

@@ -14,7 +14,8 @@ TIMES = Path(__file__).with_name("times.json")
 GUESS_S = 0.4  # a test nobody measured: the mean of the suite without its slow tests
 WORKERS = 4  # processors of a GitHub runner: a second of a job is worth so many of its tests' seconds
 SAMPLE = "sample_run"  # the fixture every worker waits for while the first one makes it
-SHARED = ("built", "approved_run")  # fixtures made once for all workers: their tests go to one worker, so none waits
+# Group the most specific fixture first, so the tests of an approved edit stay together.
+SHARED = ("built", "approved_run", "screen_edit", "screen_cam", "sample_board")
 
 
 def times() -> dict:

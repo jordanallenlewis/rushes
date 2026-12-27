@@ -17,7 +17,7 @@ from rushes.pipeline import StageFailed
 from rushes.stages import scan as scan_mod
 from rushes.timeline import frame_pieces
 
-from .conftest import atomic_ffmpeg, has_ffmpeg
+from .conftest import SAMPLE_ARGS, atomic_ffmpeg, has_ffmpeg
 
 FAKE_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # split so secret scanners do not flag the fixture
 W, H = 320, 180
@@ -447,18 +447,7 @@ def test_sample_take_master_is_blurred_by_edits_redact(sample_run):
             {"redact": [{"rush": "main", "t0": s0, "t1": s0 + 2.0, "x": 10 / 640, "y": 10 / 360, "w": 190 / 640, "h": 50 / 360}]}
         )
     )
-    args = [
-        "run",
-        str(take),
-        "--profile",
-        "talking-head",
-        "--hardware",
-        "cpu",
-        "--set",
-        "render.width=640",
-        "--set",
-        "render.height=360",
-    ]
+    args = ["run", str(take), *SAMPLE_ARGS]
     assert main([*args, "--out", str(out), "--to", "render", "--json"]) == 0
     assert count_frames(master) == n  # exact frame count preserved
     boxes = read_artifact(out / "work" / "redact.json", "redact")["boxes"]
@@ -508,18 +497,7 @@ def test_shorts_are_blurred_too(sample_run):
     (take / "edits.json").write_text(
         json.dumps({"redact": [{"rush": "main", "t0": 0.0, "t1": 600.0, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]})
     )
-    args = [
-        "run",
-        str(take),
-        "--profile",
-        "talking-head",
-        "--hardware",
-        "cpu",
-        "--set",
-        "render.width=640",
-        "--set",
-        "render.height=360",
-    ]
+    args = ["run", str(take), *SAMPLE_ARGS]
     assert main([*args, "--out", str(out), "--json"]) == 0
     assert before >= 40 and top(short) <= 0.2 * before  # a sharp edge before; after, only the blur's soft blob
 

@@ -14,7 +14,7 @@ from rushes.storyboard import approve, bind, check
 
 from .conftest import atomic_ffmpeg, has_ffmpeg
 from .test_graphics import fake_graphics  # noqa: F401 - a fixture
-from .test_storyboard_approve import approve_cli, board, ctx_of, edit, go, started  # noqa: F401 - a fixture
+from .test_storyboard_approve import approve_cli, ctx_of, edit, go, started  # noqa: F401 - a fixture
 from .test_storyboard_bind import approved, part
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -34,15 +34,14 @@ def faults(res):
 
 
 @pytest.fixture
-def built(sample_run, capsys, fake_graphics, share_run):  # noqa: F811
+def built(sample_board, capsys, fake_graphics, share_run):  # noqa: F811
     """The sample take built from an approved storyboard: the third part first, a clip over one part, a card on another."""
-    sample_run.long, sample_run.carded = share_run("built-storyboard", sample_run, lambda: _build(sample_run, capsys))
-    return sample_run
+    sample_board.long, sample_board.carded = share_run("built-storyboard", sample_board, lambda: _build(sample_board, capsys))
+    return sample_board
 
 
 def _build(sample_run, capsys):
-    board(sample_run, capsys)
-    src = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6,hue=h=90"]
+    src = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3.2,hue=h=90"]
     atomic_ffmpeg(sample_run.take / "cutaway.mp4", *src, "-pix_fmt", "yuv420p")
     f = sample_run.out / "work/storyboard/proposal.json"
     doc = json.loads(f.read_text())
@@ -61,7 +60,7 @@ def _build(sample_run, capsys):
     write_artifact(f, "storyboard", doc)
     edit(sample_run, f"order/{kept[2]['id']}", {"rank": -1.0}, "first")
     assert approve_cli(sample_run) == 0
-    rc, out = go(sample_run, capsys, "--set", ENGINE)
+    rc, out = go(sample_run, capsys, "--set", ENGINE, "--to", "qa")
     assert rc == 0, out.get("error")
     return long["id"], carded["id"]
 
@@ -72,7 +71,9 @@ def over(run, *vf_af):
     was = f.with_name("was.mp4")
     if not was.exists():
         shutil.copy(f, was)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", was, *vf_af, "-c:v", "libx264", "-preset", "ultrafast", f], check=True)
+    # Swapping just the sound must leave the original pictures intact.
+    video = ["-c:v", "copy"] if "0:v" in vf_af else ["-c:v", "libx264", "-preset", "ultrafast"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", was, *vf_af, *video, f], check=True)
 
 
 def test_the_finished_file_is_looked_at(built):
@@ -203,10 +204,10 @@ def test_a_changed_card_makes_only_what_shows_it_again(built, capsys, started): 
     beat = next(b for b in doc["beats"] if b["id"] == built.carded)
     beat["cards"][0]["text"] = "Two ideas"
     write_artifact(f, "storyboard", doc)
-    assert go(built, capsys, "--set", ENGINE)[0] != 0, "it waits for the new card to be approved"
+    assert go(built, capsys, "--set", ENGINE, "--to", "qa")[0] != 0, "it waits for the new card to be approved"
     assert started == []
     assert approve_cli(built) == 0
-    rc, out = go(built, capsys, "--set", ENGINE)
+    rc, out = go(built, capsys, "--set", ENGINE, "--to", "qa")
     assert rc == 0, out.get("error")
     assert "graphics" in started and "render" in started and "qa" in started
     assert not set(started) & {"ingest", "transcribe", "cut", "scan", "picture", "broll", "audio", "moves"}, started
@@ -236,41 +237,40 @@ def test_a_part_without_words_is_known_by_its_picture(tmp_path):
     assert "Part 1: part 2 is seen there instead." in res["text"]
 
 
-def test_the_approved_title_and_thumbnail_moment_are_used(sample_run, capsys, started):  # noqa: F811
-    board(sample_run, capsys)
-    f = sample_run.out / "work/storyboard/proposal.json"
+def test_the_approved_title_and_thumbnail_moment_are_used(sample_board, capsys, started):  # noqa: F811
+    f = sample_board.out / "work/storyboard/proposal.json"
     doc = json.loads(f.read_text())
     doc |= {"title": "A shelf from two boards", "thumbnail": {"shot": 1, "file": "take.mp4", "time": 14.5, "idea": "the shelf"}}
     write_artifact(f, "storyboard", doc)
-    assert approve_cli(sample_run) == 0
-    small = ["--set", "thumbnails.count=1"]
-    rc, out = go(sample_run, capsys, *small)
+    assert approve_cli(sample_board) == 0
+    small = ["--to", "thumbnails"]
+    rc, out = go(sample_board, capsys, *small)
     assert rc == 0, out.get("error")
-    meta = lambda: read_artifact(sample_run.out / "out/meta.json", "meta")["snippet"]["title"]  # noqa: E731
+    meta = lambda: read_artifact(sample_board.out / "out/meta.json", "meta")["snippet"]["title"]  # noqa: E731
     assert meta() == "A shelf from two boards"
 
     def shown():
         res = {"faults": 0, "differences": [], "how": []}
-        check.add_named(res, sample_run.out)
+        check.add_named(res, sample_board.out)
         return res
 
     res = shown()
     assert not res["differences"] and [h["what"] for h in res["how"]] == ["The title", "The thumbnail idea"], res
-    items = read_artifact(sample_run.out / "out/thumbnails.json", "thumbnails")
+    items = read_artifact(sample_board.out / "out/thumbnails.json", "thumbnails")
     assert items[0]["source_t"] == pytest.approx(14.5, abs=0.05)
 
     # another title in the finished files than the one approved
-    p = sample_run.out / "out/meta.json"
+    p = sample_board.out / "out/meta.json"
     was = p.read_text()
     p.write_text(was.replace("A shelf from two boards", "Something else"))
     assert shown()["faults"] == 1 and 'it is "Something else"' in shown()["differences"][0]["why"]
     p.write_text(was)
 
     # a new title waits for the person and makes only the texts again
-    edit(sample_run, "title", "Two boards and a rope", "title")
+    edit(sample_board, "title", "Two boards and a rope", "title")
     started.clear()
-    rc, out = go(sample_run, capsys, *small)
+    rc, out = go(sample_board, capsys, *small)
     assert rc != 0 and "the title" in out["error"]["message"] and started == []
-    assert approve_cli(sample_run) == 0
-    assert go(sample_run, capsys, *small)[0] == 0 and meta() == "Two boards and a rope"
+    assert approve_cli(sample_board) == 0
+    assert go(sample_board, capsys, *small)[0] == 0 and meta() == "Two boards and a rope"
     assert set(started) <= {"package", "thumbnails", "qa"}, started  # qa reads the approval
