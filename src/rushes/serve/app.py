@@ -3766,8 +3766,8 @@ _PLACEHOLDER = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <style>
-:root{--bg:#fafafa;--fg:#18181b;--quiet:#52525b;--box:#ededf0;--link:#8a5a00}
-@media (prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f4f4f5;--quiet:#b4b4bd;--box:#202024;--link:#f2c14e}}
+:root{--bg:#fafafa;--fg:#18181b;--quiet:#52525b;--box:#ededf0}
+@media (prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f4f4f5;--quiet:#b4b4bd;--box:#202024}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;padding:1.5rem;background:var(--bg);color:var(--fg);
 font:clamp(1rem,.8rem + .5vw,2rem)/1.55 system-ui,sans-serif}
@@ -3778,7 +3778,7 @@ ol{padding-left:1.3em;margin:0 0 1.2em}
 pre{margin:.5em 0 0;padding:.7em .9em;border-radius:.5em;background:var(--box);white-space:pre-wrap;overflow-wrap:anywhere;
 font:.9em/1.5 ui-monospace,Menlo,Consolas,monospace}
 .quiet{color:var(--quiet);font-size:.9em}
-a{color:var(--link)}
+a{color:inherit}
 code{white-space:nowrap}
 </style>
 </head><body><main>

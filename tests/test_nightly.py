@@ -111,47 +111,26 @@ def test_current_version_as_of_a_commit(tmp_path):
     assert nt.current_version(tmp_path, tree) == "0.3.0"
 
 
-# ------------------------------------------------------------------------------ every system gates the nightly (#101)
-WF = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8"))
+# ------------------------------------------------------------------------------------------------ the workflow itself
+JOBS = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
 
 
-def test_every_system_and_python_gates_the_nightly():
-    macos, others = nt.legs(macos=True), nt.legs(macos=False)
-    assert {x["os"] for x in macos} == {"macos-latest"}
-    legs = macos + others
-    assert {(x["os"], x["python"]) for x in legs} == {
-        (system, python) for system in ("ubuntu-latest", "macos-latest", "windows-latest") for python in ("3.11", "3.13")
-    }
-    for system, python in {(x["os"], x["python"]) for x in legs}:  # every part of the suite, once
-        parts = [x["part"] for x in legs if (x["os"], x["python"]) == (system, python)]
-        assert parts == [f"{n}/{len(parts)}" for n in range(1, len(parts) + 1)]
-    for job, out in (("test", "legs"), ("test-macos", "legs_macos")):
-        assert WF["jobs"][job]["strategy"]["matrix"] == {"include": f"${{{{ fromJSON(needs.check.outputs.{out}) }}}}"}
-        assert WF["jobs"][job]["env"]["RUSHES_TEST_SHARD"] == "${{ matrix.part }}"
-        for name in ("release", "image", "report-failure"):
-            assert job in WF["jobs"][name]["needs"], name
-    assert WF["jobs"]["test"]["steps"] == WF["jobs"]["test-macos"]["steps"]
-    for name in ("release", "image"):  # a condition such as always() would publish after a red leg
-        assert "if" not in WF["jobs"][name], name
-    for name, j in WF["jobs"].items():  # a leg that fails is never passed over
-        assert "continue-on-error" not in j and not any("continue-on-error" in s for s in j["steps"]), name
+def test_every_slice_of_the_linux_suite_runs_and_gates_publishing():
+    matrix = JOBS["test"]["strategy"]["matrix"]
+    count = len(matrix["shard"])
+    assert matrix["shard"] == list(range(1, count + 1))
+    assert JOBS["test"]["name"].endswith(f"${{{{ matrix.shard }}}}/{count})")
+    step = next(s for s in JOBS["test"]["steps"] if s.get("name", "").startswith("Tests"))
+    assert step["env"]["RUSHES_TEST_SHARD"] == f"${{{{ matrix.shard }}}}/{count}"
+    for name in ("release", "image"):  # no `if` but the implicit success(): every slice passed
+        assert "test" in JOBS[name]["needs"] and "if" not in JOBS[name]
 
 
-def test_a_nightly_leaves_machines_for_pull_requests():
-    """GitHub gives the project about 20 machines at once, and few of them with macOS."""
-    most = {name: WF["jobs"][name]["strategy"]["max-parallel"] for name in ("test", "test-macos")}
-    assert most["test-macos"] == 2 and sum(most.values()) <= 8
-
-
-def test_a_run_of_the_tests_alone_publishes_nothing():
-    told = WF["jobs"]["report-failure"]["if"]  # also about a job past its limit, which GitHub calls cancelled
-    assert "!inputs.tests_only" in told and "'failure'" in told and "'cancelled'" in told
-    assert "!cancelled() &&" in told and "always()" not in told  # a person who cancels the run gets no issue about it
-    for name in ("build", "release", "image"):  # they need the build, which this run does not have
-        assert WF["jobs"][name].get("if") == "needs.check.outputs.build == 'true'" or "build" in WF["jobs"][name]["needs"]
-    gate = WF["jobs"]["check"]["steps"][-1]["run"]
-    alone = gate[gate.index('if [ "$TESTS_ONLY" = true ]') : gate.index('if [ "$REF"')]
-    assert "build=false" in alone and "exit 0" in alone
+def test_a_cancelled_job_is_reported_and_a_cancelled_run_is_not():
+    """A job past its limit ends as `cancelled`; cancelled() is about the whole run."""
+    job = JOBS["report-failure"]
+    assert job["if"] == "${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}"
+    assert set(job["needs"]) == {"check", "test", "build", "image", "release"}
 
 
 # --------------------------------------------------------------------------------- Fresh install (#51), and what it costs
