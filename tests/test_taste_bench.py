@@ -126,15 +126,15 @@ def test_footage_that_cannot_be_fetched_is_left_out_with_the_reason(tmp_path, mo
 
 # --------------------------------------------------------------------------------------------------------- the versions
 STAND_IN = """
-import json, pathlib, sys
+import json, pathlib, sys, uuid
 from rushes import LINES
 a = sys.argv[1:]
 run = pathlib.Path(a[a.index("--out") + 1])
 if LINES == "crash":
     print(json.dumps({"ok": False, "error": {"message": "it broke in the middle"}})); sys.exit(1)
-said = pathlib.Path(a[a.index("--out") + 1]).parents[2] / "asked.txt"
-with open(said, "a") as f:
-    f.write(" ".join(a[a.index("-p"):a.index("--out")] + a[a.index("--json"):]) + "\\n")
+said = run.parents[2] / "asked"  # a file each: two programs adding to one file at once lose lines on Windows
+said.mkdir(exist_ok=True)
+(said / f"{uuid.uuid4().hex}.txt").write_text(" ".join(a[a.index("-p"):a.index("--out")] + a[a.index("--json"):]))
 if a[0] == "run" and "thumbnails" in a[-1]:
     (run / "out").mkdir(parents=True)
     from PIL import Image
@@ -970,7 +970,7 @@ def test_thumbnails_of_two_versions_under_the_same_conditions(run, tmp_path):
     assert all(
         p[f"made_{k}"]["ok"] and p[f"made_{k}"]["by"] == "rules" for p in doc["pairs"] if not p["known"] for k in ("old", "new")
     )
-    asked = (tmp_path / "w" / "made" / "asked.txt").read_text().splitlines()
+    asked = [f.read_text() for f in (tmp_path / "w" / "made" / "asked").iterdir()]
     assert len(asked) == 10 and set(asked) == {"-p talking-head --json --set thumbnails.count=3 --hardware cpu --to thumbnails"}
     kept = list((tmp_path / "w" / "made").glob("*/thumbnail-*.jpg"))
     assert len(kept) == 30 and (tmp_path / "out" / "page.html").is_file()
