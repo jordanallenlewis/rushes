@@ -39,7 +39,7 @@ else:
     src = "color=c=gray@1.0:s=%dx%d:r=%g,format=yuva444p10le" % (r["width"], r["height"], r["fps"])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, "-frames:v", str(n), "-c:v", "prores_ks",
         "-profile:v", "4444", "-pix_fmt", "yuva444p10le", clip], check=True, stdin=subprocess.DEVNULL)
-    say({{"ok": True, "res": {{"clip": clip, "frames": n}}}})
+    say({{"ok": True, "res": {{"clip": clip, "frames": n, "network": "none", "network_why": "x"}}}})
 """
 
 
