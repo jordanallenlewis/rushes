@@ -78,8 +78,8 @@ propose, tier by tier, and code validates every proposal:
    waits at most `llm.detect_timeout` (0.5 s), is cached for 5 minutes (one run sees one answer) and never probes
    another machine. Only a well-formed OpenAI-compatible model list (`{"data": [{"id": ...}]}`, at least one model)
    counts, so another service on one of those ports is ignored. The first detection in a run logs the server's URL
-   and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) there is no
-   detection: a local model is used only when the profile names it (`llm.provider = "openai-compatible"`). The local tier
+   and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) only the storyboard
+   looks for a local model. Set `llm.detect = false` or `RUSHES_LLM_DETECT=0` to skip that search. The local tier
    uses `llm.local_model`, else `llm.model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment

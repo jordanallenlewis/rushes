@@ -746,7 +746,12 @@ def test_an_agents_own_hands_on_is_no_request_of_the_person(tmp_path, monkeypatc
     _as_agent(monkeypatch)
     assert main([*only, "--set=review.signoff=true"]) == 1  # it waits, as the agent wanted
     assert not signoff.asked(take, "talking-head", run)
+    capsys.readouterr()
+    status = ["signoff", "status", str(take), "--json"]
+    assert main(status) == 0 and _env(capsys)["data"]["enforced"] is True
     assert main(only) == 0 and "talking-head" not in signoff._modes(take)
+    capsys.readouterr()
+    assert main(status) == 0 and _env(capsys)["data"]["enforced"] is False
     approve.remember(take, "talking-head", "ask", own=True)
     ctx = pipeline.Ctx(take=take, outdir=run, profile=load("talking-head"))
     assert approve.mode_of(ctx) == "ask"  # it goes on waiting for what it wanted to look at

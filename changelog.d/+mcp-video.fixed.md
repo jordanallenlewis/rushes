@@ -1,0 +1,1 @@
+Over MCP, storyboards can use a ready local model, account for pauses, show the finished runtime and reflect cuts made with `rushes_say`. You can leave out a sentence by quoting it, see which sentences changed between versions and check whether a Hands-on run requires sign-offs.

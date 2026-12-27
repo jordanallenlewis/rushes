@@ -1416,13 +1416,14 @@ def test_agent_guard_allows_remote_off_and_publish(tmp_path, monkeypatch):
     home = tmp_path / "home"
     user = home / ".config" / "rushes" / "profiles"
     user.mkdir(parents=True)
-    (user / "local.toml").write_text('extends = "talking-head"\n[hardware]\nremote = "off"\n')
+    (user / "local.toml").write_text('extends = "talking-head"\n[hardware]\nremote = "off"\n[llm]\ndetect = false\n')
     (user / "remote.toml").write_text('extends = "talking-head"\n[hardware]\nremote = "auto"\n')
     (user / "uploader.toml").write_text('extends = "talking-head"\n[publish]\nprivacy = "public"\n')
     set_home(monkeypatch, home)
     monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert profiles.load("local").get("hardware.remote") == "off"
+    assert profiles.load("local").get("llm.detect") is False
     assert profiles.load("uploader").get("publish.privacy") == "public"
     with pytest.raises(profiles.ProfileError):
         profiles.load("remote")

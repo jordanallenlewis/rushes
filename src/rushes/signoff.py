@@ -314,14 +314,19 @@ def held_render(state: dict) -> bool:
     return isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
 
 
+def run_waits(state: dict) -> bool:
+    """The run's own setting, including Hands-on chosen for just that run."""
+    values = state.get("profile_values")
+    return held_render(state) or (isinstance(values, dict) and values.get("review.signoff") is True)
+
+
 def _waits(run: Path, take: Path, prof: str) -> bool:
     """Whether the last run of a person's project asked for the sign-offs, by its style or before requests were kept, and
     nobody took that back for the style it was made in."""
     from .agent_rights import asked_itself, recorded, started_by_agent  # noqa: PLC0415
 
     state = recorded(run, "state.json")
-    values = state.get("profile_values")
-    if not held_render(state) and not (isinstance(values, dict) and values.get("review.signoff") is True):
+    if not run_waits(state):
         return False
     taken_back = (_modes(take) or {}).get(str(state.get("profile") or prof)) is False
     return not taken_back and not started_by_agent(run) and not asked_itself(run)

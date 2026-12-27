@@ -84,6 +84,47 @@ def test_compare_names_the_edits_that_differ(take, capsys):
     assert rc != 0 and env["error"]["kind"] == "usage" and "kept: 1, 2" in env["error"]["fix"]
 
 
+def test_compare_names_sentences_in_both_directions_even_after_another_transcription(take, capsys):
+    from rushes import history
+
+    from .test_feedback_edges import _take
+
+    run = take / "_rushes" / "talking-head"
+    work = run / "work"
+    work.mkdir(parents=True)
+    sentences = _take()[1]
+    write_artifact(work / "sentences.json", "sentences", sentences)
+    for cut in ([1], [2]):
+        write_artifact(take / "edits.json", "edits", {"cut": cut})
+        (work / "edl.json").write_text(json.dumps({"kept_sentences": [s["id"] for s in sentences if s["id"] not in cut]}))
+        _run(capsys, take)
+    (work / "sentences.json").unlink()
+    for a, b in ((1, 2), (2, 1)):
+        d = history.compare(run, a, b)
+        assert d["left_out"] == [{"sid": b, "text": sentences[b]["text"]}]
+        assert d["put_back"] == [{"sid": a, "text": sentences[a]["text"]}]
+
+
+def test_compare_older_versions_uses_only_their_own_transcript(take, capsys):
+    from rushes import history
+
+    from .test_feedback_edges import _take
+
+    run = take / "_rushes" / "talking-head"
+    (run / "work").mkdir(parents=True)
+    sentences = _take()[1]
+    write_artifact(run / "work/sentences.json", "sentences", sentences)
+    _run(capsys, take)
+    write_artifact(take / "edits.json", "edits", {"cut": [1]})
+    _run(capsys, take)
+    for folder in (run, run / "versions/1", run / "versions/2"):
+        (folder / "state.json").write_text(json.dumps({"schema": pipeline.STATE_SCHEMA, "stages": {"transcribe": {"key": "a"}}}))
+    assert history.compare(run, 1, 2)["left_out"] == [{"sid": 1, "text": sentences[1]["text"]}]
+    assert history.compare(run, 2, 1)["put_back"] == [{"sid": 1, "text": sentences[1]["text"]}]
+    (run / "state.json").unlink()
+    assert "left_out" not in history.compare(run, 1, 2)
+
+
 def test_revert_restores_edits_and_outputs_keeps_the_newer_one_and_a_rerun_makes_it_again(take, capsys):
     _run(capsys, take)
     v1 = _out(take)

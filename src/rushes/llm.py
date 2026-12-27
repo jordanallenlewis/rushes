@@ -712,8 +712,8 @@ def detect_local(cfg: dict[str, Any], *, announce: bool = True) -> tuple[str | N
         return None, None, f"local detection off ({DETECT_ENV}=0)"
     if cfg.get("detect", True) is False:
         return None, None, "local detection off (llm.detect = false)"
-    if os.environ.get("RUSHES_AGENT_GUARD") == "1":
-        # agent sessions: transcripts go to a local model only when the profile names one (openai-compatible)
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1" and cfg.get("job") != "storyboard":
+        # Only the storyboard looks for a local model during an agent session.
         return None, None, "local detection off in agent sessions (RUSHES_AGENT_GUARD=1)"
     urls = cfg.get("local_urls")
     cands = [cfg.get("base_url") or ""] + list(DEFAULT_LOCAL_URLS if urls is None else urls)

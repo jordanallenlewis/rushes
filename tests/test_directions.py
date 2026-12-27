@@ -67,6 +67,25 @@ def test_remove_this_and_put_this_back():
     assert c["say"] == "Put back “five six seven eight.”"
 
 
+def test_leave_out_one_named_sentence_even_in_the_middle_of_a_piece():
+    pack = _pack(kept=(0, 1, 2, 3))
+    c = _one(D.parse("Leave out this sentence: “Five six seven eight.”", pack))
+    assert c["stage"] == "cut"
+    assert fb.apply(pack, {"decisions": [c["decision"]]}, {})["edits"]["cut"] == [1]
+    assert not D.parse("Leave out this sentence: Five six", pack)["understood"]
+    assert not D.parse("Don't leave out this sentence: Five six seven eight.", pack)["understood"]
+
+
+def test_leave_out_a_sentence_needs_a_unique_match_in_the_cut():
+    pack = _pack()
+    first = pack["cuts"][0]
+    request = "Leave out this sentence: One two three four."
+    assert _one(D.parse(request, pack))["decision"] == {"id": first["id"], "rev": first["rev"], "action": "reject"}
+    pack["cuts"].append(dict(first, id="cut:0123456789", sids=[4]))
+    assert not D.parse(request, pack)["understood"]
+    assert not D.parse("Leave out this sentence: Five six seven eight.", pack, selected=first["id"])["understood"]
+
+
 def test_remove_this_at_the_playhead_takes_what_is_on_screen():
     c = _one(D.parse("get rid of this", _full(), at=5.0))  # the B-roll span is on screen over the piece
     assert c["decision"]["id"] == "broll:abcdef0123" and c["decision"]["action"] == "reject"

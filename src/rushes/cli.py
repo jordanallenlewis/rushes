@@ -2804,7 +2804,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             )
             signoff.save(ctx.outdir, doc)
     rows = signoff.standing(ctx, known=not missing)[1]
-    data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
+    enforced = signoff.enforced(ctx) or signoff.run_waits(agent_rights.recorded(ctx.outdir, "state.json"))
+    data = {"path": str(signoff.path(ctx.outdir)), "enforced": enforced, "signed": group, "groups": rows}
     if missing:
         data["profile_missing"] = missing
     lines = [f"signed {group}" if group else f"sign-offs in {data['path']}"]
@@ -3208,6 +3209,8 @@ def cmd_version(args: argparse.Namespace) -> int:
         d |= {k: d[k] | about(d[k]["n"]) for k in ("a", "b")}
         lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
         lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
+        for key, label in (("left_out", "Left out"), ("put_back", "Put back")):
+            lines.extend(f"{label} “{s['text']}”" for s in d.get(key, []))
         _out(args, d, "\n".join(lines))
         return 0
     if len(nums) != 1:

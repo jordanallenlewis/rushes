@@ -239,6 +239,7 @@ def _same(a: list[dict], b: list[dict]) -> bool:
 # made from
 VERSIONS = "versions"
 STEPS = "steps.json"  # how the steps that make out/ had ended
+SPOKEN = "spoken.json"  # sentences in this cut, while the transcript still belongs to it
 
 
 def _out_files(folder: Path) -> list[Path]:
@@ -312,6 +313,18 @@ def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
     jsave(run / "state.json", state)
 
 
+def _sentences(run: Path) -> dict[str, str]:
+    """The optional transcript, keyed as in a JSON object. A broken one cannot prevent keeping a video."""
+    lines = _jload(run / "work/sentences.json")
+    if not isinstance(lines, dict) or not isinstance(lines.get("sentences"), list):
+        return {}
+    return {
+        str(s["id"]): s["text"]
+        for s in lines["sentences"]
+        if isinstance(s, dict) and type(s.get("id")) is int and isinstance(s.get("text"), str)
+    }
+
+
 def keep(run: Path, take: Path, n: int) -> str:
     """Copy ``out/``, ``state.json`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
     Copies, never links: a stage may write an output in place, which would change a linked version too."""
@@ -331,6 +344,11 @@ def keep(run: Path, take: Path, n: int) -> str:
         shutil.copy2(Path(run) / "state.json", tmp / "state.json")
     if steps := _finishing(_state(run)):
         jsave(tmp / STEPS, {name: record.get("status") for name, record in steps.items()})
+    edl = _jload(run / "work/edl.json")
+    if isinstance(edl, dict) and isinstance(edl.get("kept_sentences"), list) and (lines := _sentences(run)):
+        kept = {str(i) for i in edl["kept_sentences"]}
+        if kept <= lines.keys():
+            jsave(tmp / SPOKEN, {i: text for i, text in lines.items() if i in kept})
     move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
@@ -387,9 +405,7 @@ def _turn(run: Path, n: int) -> dict:
 
 
 def compare(run: Path, a: int, b: int) -> dict:
-    """Two versions side by side: their cards, and which edits.json sections differ between them."""
-    import json  # noqa: PLC0415
-
+    """Two versions side by side, the edits that differ and the sentences that went or came back from a to b."""
     ta, tb = _turn(run, a), _turn(run, b)
 
     def edits(t: dict) -> dict:
@@ -399,7 +415,18 @@ def compare(run: Path, a: int, b: int) -> dict:
     ea, eb = edits(ta), edits(tb)
     changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))
     side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": public(t)["outputs"]}  # noqa: E731
-    return {"a": side(ta), "b": side(tb), "edits_changed": changed}
+    result = {"a": side(ta), "b": side(tb), "edits_changed": changed}
+    folders = [Path(run) / t["version"] for t in (ta, tb)]
+    before, after = (_jload(f / SPOKEN) for f in folders)
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        # Older versions kept only edits. Name explicit cuts only while their transcript is still here.
+        keys = {_state(f).get("stages", {}).get("transcribe", {}).get("key") for f in [*folders, run]}
+        if len(keys) != 1 or None in keys or "cut" not in changed or not (lines := _sentences(run)):
+            return result
+        before, after = ({i: text for i, text in lines.items() if int(i) not in e.get("cut", [])} for e in (ea, eb))
+    for key, here, there in (("left_out", before, after), ("put_back", after, before)):
+        result[key] = [{"sid": int(i), "text": text} for i, text in here.items() if i.isdecimal() and there.get(i) != text]
+    return result
 
 
 def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
