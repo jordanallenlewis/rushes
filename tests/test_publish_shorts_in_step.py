@@ -121,24 +121,40 @@ def test_sound_of_a_later_run_that_ended_before_the_video(publish, project):  # 
 @pytest.mark.parametrize("status", ["failed", "running", "held"])
 def test_a_step_that_did_not_finish(publish, project, status):  # noqa: F811
     project.state(lambda d: d["stages"]["shorts"].update(status=status))
-    refused(publish("--short", "1"), "are not finished")
+    error = publish("--short", "1")
+    assert error["kind"] == "gate_failed" and f"the Shorts were not finished (the step shorts is {status})" in error["message"]
+    assert said(project)["why"] == "the Shorts are not finished"
 
 
-def test_records_of_an_older_rushes(publish, project):  # noqa: F811
-    """Without the edit they were made from, only the times can say it."""
+@pytest.mark.parametrize("gone", ["what they were made from", "every step but these", "readable records"])
+def test_what_is_not_known_is_no_reason(publish, project, gone):  # noqa: F811
+    """Records of an older Rushes, or none: published as before. The cut and the words have their own check."""
 
-    def older(doc):
+    def less(doc):
         for name in ("shorts", "render", "qa"):
             for key in ("inputs", "edits", "style"):
                 doc["stages"][name].pop(key, None)
+        doc["stages"]["shorts"]["at"] = "2020-01-01T00:00:00Z"
+        if gone == "every step but these":
+            doc["stages"] = {n: doc["stages"][n] for n in ("shorts", "render", "qa")}
+        if gone == "readable records":
+            doc["files"] = ["damaged"]
 
-    project.state(older)
-    assert publish("--short", "1") is None
-    project.state(lambda d: d["stages"]["shorts"].update(at="2020-01-01T00:00:00Z"))
-    fix = refused(publish("--short", "1"), "were made by an older Rushes, which did not note the edit they belong to")["fix"]
-    assert fix.endswith(" --force")
-    command(project, fix)
-    assert publish("--short", "1") is None
+    project.state(less)
+    assert said(project) is None
+    error = publish("--short", "1")
+    assert error is None or error["stage"] != "shorts", error
+
+
+def test_two_notes_that_can_mean_the_same_file(publish, project):  # noqa: F811
+    """In a copied project a step notes a file by its content. That says nothing, but a blur made since does."""
+    plan = "work/picture.json"
+    content = pipeline.fhash([project.run / plan])
+    project.state(lambda d: d["stages"]["shorts"]["inputs"].update({plan: content}))
+    assert publish("--short", "1") is None and said(project) is None
+    project.edits(redact=BLUR)
+    project.make(to="qa")
+    refused(publish("--short", "1"))
 
 
 def test_a_version_that_was_put_back(publish, project, versions):  # noqa: F811

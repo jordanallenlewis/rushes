@@ -51,7 +51,7 @@ def check_publishable(outdir: Path, video=None, command: str = "", short: bool =
         why = f"render is {r['status'] or 'not run'} and qa is {q['status'] or 'not run'} (both must be done)"
     elif str(q["at"] or "") < str(r["at"] or ""):
         why = "qa ran before the latest render: the master on disk was never gated"
-    elif short and video is None and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
+    elif short and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
         why = f"the Shorts were not finished (the step shorts is {s}), so what they show and whom they credit is not sure"
     if not why and video is not None and short:
         from .shorts_in_step import check  # noqa: PLC0415
