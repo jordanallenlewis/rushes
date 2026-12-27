@@ -93,3 +93,29 @@ test('run switcher: every run of the take with its profile, status and time, new
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
 });
+
+test('remake the selected thumbnail without changing its neighbours', async ({ page }) => {
+  await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: {
+    items: [1, 2, 3].map(slot => ({ slot, idea: 'What changed?', design: 'frame', take_t: slot, text: '' })),
+    ideas: [{ question: 'Six weeks?', layout: 'number', words: 'SIX WEEKS', at: 5 }],
+  } }));
+  await page.route(/\/thumbnail\?/, route => route.fulfill({ json: { ok: true, data: { written: true } } }));
+  await page.route(/\/rerun/, route => route.fulfill({ json: { ok: true, data: {} } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+  await page.getByRole('button', { name: 'Thumbnail 2', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Idea' }).selectOption('Six weeks?');
+  await expect(page.getByLabel('Words', { exact: true })).toHaveValue('SIX WEEKS');
+  await page.getByLabel('Words', { exact: true }).fill('6 WEEKS');
+  await page.getByRole('combobox', { name: 'Layout' }).selectOption('detail');
+  await page.getByLabel('Frame in recording (s)').fill('8.5');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const form = page.locator('form').filter({ hasText: 'Edit thumbnail 2' });
+  await expect(form).toBeVisible();
+  expect(await form.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  const saved = page.waitForRequest(/\/thumbnail\?/);
+  const rerun = page.waitForRequest(/\/rerun/);
+  await page.getByRole('button', { name: 'Remake thumbnail 2' }).click();
+  expect((await saved).postDataJSON()).toEqual({ slot: 2, change: { idea: 'Six weeks?', text: '6 WEEKS', layout: 'detail', frame: 8.5 } });
+  expect((await rerun).postDataJSON().stage).toBe('thumbnails');
+});

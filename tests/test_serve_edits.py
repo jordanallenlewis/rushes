@@ -421,3 +421,19 @@ def test_short_choice_says_when_the_style_is_off(take, capsys, off):
     _cut(take)
     assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
     assert "Shorts are off" in capsys.readouterr().out
+
+
+def test_remake_one_thumbnail(client, take):
+    url = "/api/takes/harbour/thumbnail"
+    first = {"frame": 3.25, "text": "LESS WATER", "layout": "detail", "idea": "Less water?"}
+    for slot, change in [(1, first), (2, {"text": "FILL HERE"}), (1, {"text": ""})]:
+        reply = client.post(url, json={"slot": slot, "change": change})
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["data"]["written"]
+    assert on_disk(take) == {"cut": [1], "thumbnail": {"items": {"1": dict(first, text=""), "2": {"text": "FILL HERE"}}}}
+    step(client, "undo")
+    assert on_disk(take)["thumbnail"]["items"]["1"] == first
+    for slot, change in [(True, first), (0, first), (2, {"layout": "unknown"}), (1, {"frame": -1}), (1, {"path": "file"})]:
+        assert client.post(url, json={"slot": slot, "change": change}).status_code == 400
+    assert client.post(url, json={"slot": 1, "change": {}}).status_code == 200
+    assert on_disk(take)["thumbnail"]["items"] == {"2": {"text": "FILL HERE"}}

@@ -376,7 +376,7 @@ def _headline(
     top = height * 0.03
     bottom = height * (0.37 if panel else 0.94)
 
-    # Fit visible ink, including the stroke and shadow. A common size ceiling
+    # Fit visible ink. A common size ceiling
     # lets short support lines grow with the main line until their width binds.
     def layout(cap: int) -> tuple[list[dict[str, Any]], float]:
         specs = []
@@ -384,10 +384,9 @@ def _headline(
         for line, limit in zip(lines, limits, strict=True):
             size = min(cap, limit)
             bbox = ImageFont.truetype(FONT, size).getbbox(line["text"])
-            stroke = max(3, round(size * 0.03))
-            depth = max(4, round(size * 0.045))
+            stroke = depth = 0
             if specs:
-                y += max(size, specs[-1]["start_size"]) * 0.09
+                y += max(size, specs[-1]["start_size"]) * 0.24
             specs.append(
                 {
                     "text": line["text"],
@@ -414,12 +413,10 @@ def _headline(
     for line, spec in zip(lines, specs, strict=True):
         spec["y"] += start
         color = str(line.get("color", "hot" if line.get("emphasis") else "white"))
-        glow = [1.0, 110 / 255, 30 / 255] if color == "hot" else [40 / 255, 170 / 255, 1.0]
-        is_lit = color in {"hot", "cyan"}
         spec.update(
             style=color if color in {"white", "hot", "cyan"} else "white",
-            glow=glow if is_lit else False,
-            extrude=([0.47, 0.1, 0.0] if color == "hot" else [0.0, 0.2, 0.3]) if is_lit else [0.0, 0.0, 0.0],
+            glow=False,
+            extrude=[0.0, 0.0, 0.0],
         )
     return {"order": "front", "tuck": False, "lines": specs}, start + block
 
@@ -500,9 +497,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
     if face.head_height / frame_height >= 0.6:
         scale_cap = min(scale_cap, 1.0)
     scale = min(scale, scale_cap)
-    rendered_width = crop_frame.shape[1] * scale
-    column_limit = canvas_width * (2 / 3)
-    squeeze = min(1.0, max(0.96, column_limit / max(rendered_width, 1)))
+    squeeze = 1.0  # keep the real proportions of the face
     head_x = face.head_center[0] - crop_x0
     head_y = face.head_center[1] - crop_y0
     eye_y = face.eye_y - crop_y0
@@ -661,7 +656,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
                 "side": -1.0 if side == "left" else 1.0,
                 "hot": hot,
                 "cool": cool,
-                "opacity": [0.52, 0.34],
+                "opacity": [0.12, 0.08],
                 "width": max(4.0, face.head_height * scale * 0.01),
                 "power": 3.0,
                 "bounce": 0.035,
@@ -706,7 +701,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
                 "x": round(content_x - transform_pad),
                 "y": round(content_y - transform_pad),
                 "width": panel_width,
-                "glow": hot if warm else cool,
+                "glow": [0.0, 0.0, 0.0],
             }
             assets["panel"] = panel_path
     return AssembleResult(brief, assets, notes)

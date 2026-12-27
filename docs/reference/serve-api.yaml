@@ -2506,6 +2506,32 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thumbnail:
+    post:
+      tags: [cli]
+      summary: Save one thumbnail change in edit history. An empty change restores its original. The caller starts the thumbnails run.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot, change]
+              properties:
+                slot: {type: integer, minimum: 1, maximum: 12}
+                change:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    idea: {type: string, minLength: 1, maxLength: 200}
+                    frame: {type: number, minimum: 0, maximum: 1000000}
+                    layout: {type: string, enum: [number, contrast, object, detail, frame]}
+                    text: {type: string, maxLength: 60}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/shorts:
     get:
       tags: [cli]

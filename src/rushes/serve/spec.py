@@ -202,6 +202,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "thread": "thread" in sub.choices,  # GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40)
         "versions": "version" in sub.choices,  # GET versions, versions/compare, POST versions/{n}/revert (#43)
         "edits": "edits" in sub.choices,  # GET/POST /api/takes/{take}/edits, GET .../edits/compare: undo anything (#850)
+        "thumbnail": "edits" in sub.choices,
         "shorts": "edits" in sub.choices,  # GET/POST /api/takes/{take}/shorts: choose them by sentence (#1074)
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)

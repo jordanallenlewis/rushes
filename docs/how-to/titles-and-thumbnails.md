@@ -107,11 +107,25 @@ rushes run my-take --profile my-show --only thumbnails
 | `band` | one full picture with one band of text; `thumbnails.band.series_text` fixes the words |
 | `poster` | one full picture with one to three big words on it |
 
-When nobody presents the video, `face` uses the band. `face` also needs the `face` and `matte` extras and the models
+When nobody presents the video, `face` uses the poster style. `face` also needs the `face` and `matte` extras and the models
 from `rushes models fetch --core` and `rushes models fetch birefnet-general-lite`. Without them you get plain pictures.
 
 You can get fewer than `count`: Rushes does not repeat a picture or keep one that is far weaker than the best.
 `summary` in `thumbnails.json` and the studio say why.
+
+## Edit one thumbnail
+
+Under **Outputs → Thumbnails**, select a picture. Choose another idea from the finished edit, change the words,
+pick a layout or enter a time in seconds from the recording. Press **Remake thumbnail**. **Restore original**
+brings back the automatic choice for that slot. Both actions appear in the edit history.
+
+Rushes uses the original recording for a new composition. Choose a moment inside a kept shot, clear of private
+material. If the change fails the checks, the original stays and the editor tells you why. You can also put
+individual changes in `edits.json` and run `--only thumbnails`. This example changes the second picture alone.
+
+```json
+{"schema":"rushes.edits/2","thumbnail":{"items":{"2":{"frame":12.0,"text":"THE HINGE","layout":"detail"}}}}
+```
 
 ## Choose the frame
 

@@ -3,7 +3,7 @@
     "rev": 1
   },
   "features": {
-    "rev": 18,
+    "rev": 19,
     "watch": "8e4d201711e9724871a445b75ef66dabcd2ff98ed95c9471b26157212cfb755d"
   },
   "readme_hero": {
@@ -16,10 +16,10 @@
   },
   "studio": {
     "rev": 1,
-    "watch": "de1205450bc82b6697db2cf2e2a756ea6e4c4a196a79b95fcb5d08fb140009ae"
+    "watch": "3f395339e06d477d25e803cefa7b83e9958e6d4c067300f155450990a57b0b60"
   },
   "thumbnails": {
     "rev": 1,
-    "watch": "3503eff7f2234fd36b2ca298fd09fc0c7a54ba643f5b6f0ea8aa58ae1e23ee09"
+    "watch": "6c8645153d49009d8a905bf6c046b7faa07aeb5c440f58c4f4dec303993b591e"
   }
 }

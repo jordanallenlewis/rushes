@@ -161,8 +161,9 @@ def test_band_stage_writes_band_cards_with_gates(ctx_factory, tmp_path):
         assert {"one_line", "band_clear_of_faces", "text_contrast_7", "legible_at_168"} <= card["gates"].keys()
         assert Image.open(card["file"]).size == (1280, 720)
         assert json.loads(Path(card["brief"]).read_text())["schema"] == "rushes.thumb-band/1"
-    assert json.loads(Path(cards[0]["brief"]).read_text())["band"]["opacity"] == band.BAND_OPACITY
-    assert cards[0]["text"] and cards[1]["text"] == "", "the title is the only line: one thumbnail carries it"
+    assert sorted(c["text"] for c in cards) == ["", "HONEST FALLBACK LAYOUTS"]
+    lettered = next(c for c in cards if c["text"])
+    assert json.loads(Path(lettered["brief"]).read_text())["band"]["opacity"] == band.BAND_OPACITY
 
 
 def test_fallback_headlines_keep_inner_punctuation():

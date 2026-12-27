@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import edit_effects, edit_history, edit_log, origin, shorts_view
+from .. import artifacts, edit_effects, edit_history, edit_log, origin, shorts_view
 from ..contract import RushesError
 from ..pipeline import Ctx
 from ..profiles import Profile, load
@@ -80,6 +80,16 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
     before, after = done.pop("before"), done.pop("after")
     effect = edit_effects.step(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None
     return done | {"effect": effect, "edits": show(take, run, prof, dirs)}
+
+
+def thumbnail(take: Path, body: dict) -> dict:
+    """Save a partial change, or restore this slot with an empty change."""
+    slot = body.get("slot")
+    if body.keys() - {"profile", "slot", "change"} or type(slot) is not int or "change" not in body:
+        raise RushesError("usage", "Choose a thumbnail and the fields to change.", fix="Supply slot and change.")
+    part = {"items": {str(slot): body["change"]}}
+    artifacts._check("edits", {"schema": artifacts.schema_id("edits"), "thumbnail": part}, "thumbnail")
+    return {"written": edit_history.choose_thumbnail(take, slot, body["change"], origin.who())}
 
 
 def shorts(take: Path, run: Path, prof: str, dirs: list[str], body: dict | None = None) -> dict:

@@ -199,9 +199,11 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
 
 
 @ffmpeg_only
-def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tmp_path):
+def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tmp_path, monkeypatch):
     from rushes.pipeline import load_stages, run_stage
 
+    # The test pattern has no eyes. Supply the measurements of a qualifying portrait to exercise the matte path.
+    monkeypatch.setattr("rushes.stages.thumbnails.pick_frame_scores", lambda *a, **kw: [_picked(3.0)])
     engine = fake_matte("disc", id="matte/fake-direct")
     MATTE.register(engine)
     try:
@@ -211,9 +213,9 @@ def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tm
         MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards
-    for index, card in enumerate(cards, 1):
+    for card in cards:
         assert Path(card["file"]).is_file()
-        assert Path(card["brief"]).name == f"brief_{index}.json"
+        assert Path(card["brief"]).is_file() and card["pass"]
         assert card["creative"]["tier"] == "fallback"
         assert card["creative"]["attempts"] == []
         assert card["needs_a_look"] and any("creative tier" in reason for reason in card["needs_a_look_reasons"])
@@ -280,7 +282,7 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
     monkeypatch.setattr(thumbnail_stage, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(assembler, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_server)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2, "thumbnails.score.ocr": "off"})
     _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
@@ -300,8 +302,10 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
     assert panel_right < face_left or panel_left > face_right
     crop = next(Path(cards[0]["brief"]).parent.rglob("screen-*-panel-crop.png"))
     assert Image.open(crop).size == (960, 600)
-    briefs = [json.loads(Path(card["brief"]).read_text()) for card in cards]
-    assert briefs[0]["panel"]["file"] != briefs[1]["panel"]["file"]
+    # Both proposed panels were distinct. Only one copy of the repeated idea survives the comparison.
+    second = json.loads(ctx.w("thumbs/brief_2.json").read_text())
+    assert brief["panel"]["file"] != second["panel"]["file"]
+    assert cards[0]["design"] != cards[1]["design"] and cards[0]["idea"] != cards[1]["idea"]
 
 
 @ffmpeg_only
@@ -343,7 +347,9 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     monkeypatch.setattr(util, "QUIET", False)
     monkeypatch.setattr(thumbnail_stage, "generate_image", fake_generate)
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_creative)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True})
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True, "thumbnails.score.ocr": "off"}
+    )
     assert run_stage(ctx, load_stages()["thumbnails"])
     assert prompts == ["orbital control room"]
     assert "thumbnails: plate prompt: orbital control room" in capsys.readouterr().err
@@ -456,8 +462,10 @@ def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, 
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
-    assert all(any("halo" in reason for reason in card["needs_a_look_reasons"]) for card in cards)
+    report = json.loads(ctx.o("thumbnails.json").read_text())
+    assert "edge halo" in report["rounds"][0]["faults"]
+    assert cards and all(card["pass"] and card["cutout"] is None for card in cards)
+    assert all(card["layout"] == "poster" for card in cards)
 
 
 # Public NASA take, measured by the face landmarker: (mouthSmile, MAR, jawOpen).
@@ -601,24 +609,25 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     cards, prompts, requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS)
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
-    assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
-    assert all(card["generated"] for card in cards)
-    assert "distinct real frames" in requests[0]  # the concept step reads the whole video
-    scene, pair = cards[0], cards[1]
-    assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
+    assert len({c["design"] for c in cards}) == len(cards)
+    assert "distinct real frames" in requests[0]
+    generated = {c["layout"]: c for c in cards if c["generated"]}
+    assert set(generated) == {"scene", "before_after"}
+    scene, pair = generated["scene"], generated["before_after"]
+    assert scene["staged"]["side"] == "none" and scene["cutout"] is None  # the pattern has no measured eyes
     assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
     assert scene["staged"]["scenes"]["scene"]["version"] == "3.0"
     assert scene["staged"]["scenes"]["scene"]["prompt"].endswith("no text, no people")
     assert set(pair["staged"]["scenes"]) == {"before", "scene"} and pair["cutout"] is None
     assert all(prompt.endswith("no text, no people") for prompt in prompts)
     assert all("Safety and composition" in prompt for prompt in prompts)  # generate's no-real-person clause
-    for card in cards:
-        assert Path(card["file"]).is_file()
+    for card in generated.values():
+        assert Path(card["file"]).is_file() and card["pass"]
         assert {"text_readable_at_320", "face_not_covered", "face_not_burnt_out", "no_cutout_halo", "words_within_limit"} <= set(
             card["gates"]
         )
         assert card["score"]["study"]["scheme"] == "rushes.thumb-study/1"
-    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+    assert sorted(card["score"]["rank"] for card in cards) == list(range(1, len(cards) + 1))
 
 
 @ffmpeg_only
@@ -627,7 +636,7 @@ def test_no_concept_keeps_the_frame_and_plate_recipe_and_says_so(ctx_factory, tm
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"] == {"used": False, "reason": "no concept: no model tier answered"}
     assert not any(card["generated"] for card in cards)  # real frames on a drawn background
-    assert prompts == [] and all(card["layout"] in ("subject", "plain") for card in cards)
+    assert prompts == [] and all(card["pass"] and card["layout"] == "poster" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
@@ -638,7 +647,7 @@ def test_a_generated_scene_with_a_face_is_never_used(ctx_factory, tmp_path, monk
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert not doc["staged"]["used"] and "shows a face" in doc["staged"]["reason"]
     assert len(prompts) == 2  # two seeds tried, then the recipe
-    assert all(card["layout"] in ("subject", "plain") for card in cards)
+    assert all(card["pass"] and card["layout"] == "poster" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
@@ -647,7 +656,7 @@ def test_a_generated_scene_nothing_can_check_for_faces_is_never_used(ctx_factory
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert not doc["staged"]["used"] and "no face detector" in doc["staged"]["reason"]
     assert len(prompts) == 1  # the next scene could not be checked either
-    assert all(card["layout"] in ("subject", "plain") for card in cards)
+    assert all(card["pass"] and card["layout"] == "poster" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
@@ -693,7 +702,7 @@ def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path,
     for card in cards[1:]:
         assert "frame-and-plate" in card["notices"][-1]
         assert ("max_per_run" if limited else "distinct concepts") in card["notices"][-1]
-        assert "duplicate_distance" in card["gate_results"] and Path(card["file"]).exists()
+        assert card["gates"]["different_picture"] and Path(card["file"]).exists()
     assert all(len(card["creative"]["attempts"]) == len(asks) for card in cards)
 
 
@@ -703,13 +712,11 @@ def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path,
         raise ValueError("plate unavailable")
 
     monkeypatch.setattr("rushes.stages.thumbnails._offered_assets", unavailable)
-    cards, prompts, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
-    assert len(cards) == 2 and len(prompts) == 1
-    for card in cards[1:]:
-        assert "repeated the best" in card["notices"][0]
-        assert "plate unavailable" in card["notices"][0]
-        assert card["staged"]["scenes"] == cards[0]["staged"]["scenes"]
-        assert card["source_t"] != cards[0]["source_t"] or "no different presenter frame available" in card["notices"]
+    cards, prompts, _, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
+    assert len(cards) == 1 and len(prompts) == 1
+    assert cards[0]["staged"] and cards[0]["pass"]
+    result = json.loads(ctx.o("thumbnails.json").read_text())
+    assert "plate unavailable" in result["staged"]["reason"] and len(result["missing"]) == 2
 
 
 def test_presenter_exclusive_end():
@@ -837,9 +844,12 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     assert waited == [True] * 2 and not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
     assert [len(earlier) for earlier in asked] == [0, 1]
     assert [[item["headline"] for item in earlier] for earlier in asked] == [[], ["DIRECT THUMBNAIL"]]
-    assert [card["text"] for card in cards] == [" ".join(words) for words in texts]
-    drawn = [next(plate["prompt"] for plate in card["plates"] if plate["id"] == "provider") for card in cards]
-    assert drawn == ["orbital room 0", "orbital room 1"]
+    briefs = [json.loads(ctx.w(f"thumbs/brief_{i}.json").read_text()) for i in (1, 2)]
+    assert [" ".join(w["text"] for w in b["headline"]["lines"]) for b in briefs] == [" ".join(words) for words in texts]
+    assert all("drawn-" in b["plate"]["file"] for b in briefs)
+    # Reversing the words alone does not count as a second idea.
+    assert len(cards) == 2 and len({c["idea"] for c in cards}) == 2
+    assert not all(c["text"] for c in cards)
 
 
 def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: ANN001, ANN202
@@ -910,7 +920,7 @@ def test_a_failure_ahead_is_told_as_it_was(ctx_factory, tmp_path, monkeypatch):
 
 @ffmpeg_only
 def test_nothing_more_is_drawn_ahead_for_words_that_were_dropped(ctx_factory, tmp_path, monkeypatch):
-    """A first thumbnail that falls back to the title changes every later request: what was made ahead does not fit any
+    """A first thumbnail that falls back to a line from the edit changes every later request: what was made ahead does not fit any
     more. No further (perhaps paid) picture is drawn for the old words, and never two at once."""
     import threading
     import time

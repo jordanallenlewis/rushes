@@ -88,10 +88,11 @@ image, the text, subject and face masks and the metrics; `checks()` returns the 
   and exposure moves and 60 % of the shading, and
   its 99.5th-percentile L* is pulled back under 92 so it never burns out. A light wrap blends 22 % of the blurred scene
   into the outline, not on the face.
-- **Type.** Inter Bold (OFL, bundled), tracking -3.5 %, at most two lines, as large as the box allows: above the
-  person on the person's side, or across the top (a top corner when the scene's hero reaches up the middle). White with
-  a soft shadow or deep navy, whichever gives the weaker line more contrast at 320 px; a white pill behind navy only
-  when neither reaches 4.5:1.
+- **Texture.** Match the sharpness and grain of the cut-out to the plate outside the face. A person who
+  meets the ground inside the picture casts a contact shadow there.
+- **Type.** Set at most two lines of Inter Bold (OFL, bundled) with −3.5 % tracking above the person or
+  across the top. Compare white and deep navy by the weakest line's contrast at 320 px. If neither reaches
+  4.5:1, try a gradual shade behind white letters and keep it only if contrast improves.
 - **Before/after.** Two cover-fitted panels with a white seam (0.6 % of the width), the words centred near the top.
 
 Metrics: `face_box`, `light_direction`, `light_match`, `face_clipped_fraction`, `face_lightness`, `edge_halo` (as

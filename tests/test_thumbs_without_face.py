@@ -240,6 +240,9 @@ def test_a_headline_over_a_portrait_shrinks_to_the_free_edge():
 
 @ffmpeg_only
 def test_words_hard_to_read_on_one_edge_take_the_other_edge_of_the_same_portrait(ctx_factory, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        stage_module.burned, "text_boxes", lambda _rgb: []
+    )  # isolate a type failure from text in the test pattern
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "poster", "thumbnails.poster.text": "TEST"})
     _shots(ctx)
     tried = []
@@ -376,7 +379,7 @@ def test_a_cover_without_a_title_still_carries_the_words_of_a_card_or_the_person
     for n, (over, want) in enumerate(
         [
             ({"thumbnails.poster.text": "OVER *THE* EDGE"}, "OVER THE EDGE"),
-            ({"package.title": "Down the north face"}, "NORTH FACE"),
+            ({"package.title": "Down the north face"}, "HONEST FALLBACK"),
         ]
     ):
         ctx = _stage_ctx(ctx_factory, tmp_path / str(n), face=False, **{"thumbnails.style": "poster"}, **over)

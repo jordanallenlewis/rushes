@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailIdeas, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -19,6 +19,7 @@
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
+  import ThumbnailEditor from '../components/ThumbnailEditor.svelte';
   import ShortsChooser from '../components/ShortsChooser.svelte';
   import Transport from '../components/Transport.svelte';
 
@@ -117,7 +118,11 @@
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.min(items.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)));
     if (items[next]) select(items[next].id, true);
   }
-  const thumbOf = (path: string) => fileUrl(app.client, take, profile, path);
+  function thumbOf(path: string) {
+    const url = fileUrl(app.client, take, profile, path);
+    const version = thumbInfo[path]?.sha256;
+    return version ? url + (url.includes('?') ? '&' : '?') + 'v=' + version : url;
+  }
   // a text file is read when its row is opened
   $effect(() => {
     if (current?.kind === 'file' && file && (file.kind === 'text' || file.kind === 'json') && (file.size ?? 0) <= TEXT_LIMIT) void read(file);
@@ -322,6 +327,7 @@
 {:else}
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
+      {#if fewer && !items.some(it => it.kind === 'thumbnails')}<p class="pad" data-testid="thumbnail-summary">{fewer}</p>{/if}
       {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
@@ -417,10 +423,11 @@
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
               {@const look = thumbInfo[f.path]?.needs_a_look}
+              {@const best = thumbInfo[f.path]?.judged_best ?? (i === 0)}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{best ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if best}<span class="chip best">Best</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
                 <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
@@ -429,6 +436,11 @@
           </ol>
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
+          {#if !readOnly && app.caps.thumbnail && file && thumbInfo[file.path]?.slot}
+            {#key thumbInfo[file.path]}
+              <ThumbnailEditor {s} {live} card={thumbInfo[file.path]} ideas={thumbnailIdeas(texts['out/thumbnails.json'])} reload={load} />
+            {/key}
+          {/if}
         </div>
       {:else if current.kind === 'image' && file}
         <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>

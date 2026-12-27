@@ -1,0 +1,1 @@
+Rushes compares thumbnail ideas, refines the pictures at feed size and explains when fewer than three pass. In Studio, change one thumbnail’s idea, words, layout or frame without replacing the others.

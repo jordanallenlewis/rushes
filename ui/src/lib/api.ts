@@ -209,6 +209,7 @@ export class Client {
       thread: caps.thread === true,
       versions: caps.versions === true,
       edits: caps.edits === true,
+      thumbnail: caps.thumbnail === true,
       shorts: caps.shorts === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
@@ -315,6 +316,10 @@ export class Client {
     return this.get<ShortsView>(`api/takes/${enc(take)}/shorts`, { profile });
   }
   /** Choose exactly these Shorts, in this order; none: Rushes picks again. It starts no run. */
+  chooseThumbnail(take: string, profile: string, slot: number, change: Record<string, string | number>): Promise<{ written: boolean }> {
+    return this.post(`api/takes/${enc(take)}/thumbnail`, { slot, change }, { profile });
+  }
+
   chooseShorts(take: string, profile: string, shorts: { from: number; to: number }[]): Promise<ShortsView> {
     return this.post<ShortsView>(`api/takes/${enc(take)}/shorts`, { shorts }, { profile });
   }

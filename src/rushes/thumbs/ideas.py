@@ -1,0 +1,270 @@
+"""What a stranger could want to see, before a picture is made.
+
+Invariants:
+- An automatic line has evidence in a single kept passage or card and adds something to the title. Test: tests/test_thumbs_rounds.py::test_ideas
+- The comparison gets no source, order, earlier score or author. Test: tests/test_thumbs_rounds.py::test_blind
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from itertools import combinations
+
+from ..phrases import is_function, needs_context, tokens, whole_spans
+from .band import card_texts
+from .concept import word_key
+from .creative import headline_fragment
+
+LAYOUTS = {
+    "number": "One large number with its unit or subject",
+    "contrast": "Two opposing words in different colours",
+    "before_after": "The same subject before and after a change",
+    "detail": "A mark around the detail to notice",
+    "object": "One object close up",
+    "scene": "A staged scene with room for the subject",
+    "frame": "A single strong frame without words",
+}
+
+# Questions, not assertions about an unseen recording. The picker supplies the picture that answers one.
+VISUAL = (
+    ("What is happening here?", "frame"),
+    ("Which small detail gives it away?", "detail"),
+    ("What does the subject look like up close?", "object"),
+    ("What changed between the opening and the end?", "before_after"),
+    ("What set this in motion?", "scene"),
+    ("What happens at the busiest moment?", "frame"),
+    ("What is just outside the centre of the shot?", "detail"),
+    ("What is left at the end?", "object"),
+)
+NUMBER = re.compile(
+    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b",
+    re.I,
+)
+CONTRAST = re.compile(r"\b(?:vs\.?|versus|or|against)\s", re.I)
+# Only a complete clause about a result may travel to a different shot.
+OUTCOME = re.compile(
+    r"\b(?:lost|failed|broken|leaked|leak|killed|weak|dry|missing|mistake|wrong|changed|stopped|fixed|broke|risk|empty|saved|cost|free|won|paid|twice|nobody|closed)\b",
+    re.I,
+)
+LIMIT = 24
+QUALIFIED = re.compile(
+    r"\b(?:if|unless|never|not|without|except|might|maybe|suppose|said|says|told|wait)\b|n['’]t\b|\.\.\.",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class Idea:
+    question: str
+    words: str
+    layout: str
+    evidence: str
+    at: float | None = None
+    shot: tuple[float, float] | None = None
+
+
+def adds(words: str, title: str) -> bool:
+    """A whole, self-contained line. Changing case, order or punctuation adds nothing."""
+    if not words or not word_key(words) - word_key(title):
+        return False
+    # An opening or closing notice makes sense alone, including when May is the month.
+    if re.fullmatch(
+        r"(open|closed) (until|through|in) (January|February|March|April|May|June|July|August|September|October|November|December)",
+        words,
+        re.I,
+    ):
+        return True
+    return not needs_context(words) and not headline_fragment(tokens(words))
+
+
+def layout(words: str) -> str:
+    if NUMBER.search(words):
+        return "number"
+    if CONTRAST.search(words):
+        return "contrast"
+    return "object" if words else "frame"
+
+
+def _value(title: str, question: str, words: str, design: str) -> tuple:
+    """Judge the promise alone. Prefer concrete stakes and short, specific language to general questions."""
+    content = word_key(words or question)
+    return (
+        int(bool(words) and adds(words, title)),
+        int(bool(OUTCOME.search(words))),
+        int(design in ("number", "contrast")),
+        int("?" in question),
+        min(2, len(content - word_key(title))),
+        -len(words or question),
+    )
+
+
+def compare(title: str, a: tuple[str, str, str], b: tuple[str, str, str]) -> int:
+    left, right = _value(title, *a), _value(title, *b)
+    return (left > right) - (left < right)
+
+
+def rank(title: str, pool: list[Idea]) -> list[dict]:
+    """Round robin. Equal promises draw, including when A and B exchange places."""
+    visible = [(i.question, i.words, i.layout) for i in pool]
+    wins = [0] * len(pool)
+    for a, b in combinations(range(len(pool)), 2):
+        vote = compare(title, visible[a], visible[b])
+        if vote:
+            wins[a if vote > 0 else b] += 1
+    order = sorted(range(len(pool)), key=lambda i: (-wins[i], visible[i]))
+    return [dict(asdict(pool[i]), wins=wins[i]) for i in order]
+
+
+def propose(
+    title: str,
+    words: list[dict],
+    cues: list[dict],
+    windows: list[tuple[float, float]],
+    cleared: Callable[[str], bool],
+    maximum: int = 3,
+) -> list[dict]:
+    """Prefer a number, a contrast or a complete phrase, never invent a hook to fill a quota."""
+    pool: list[Idea] = []
+    seen: list[set[str]] = []
+    passages: list[tuple[str, float, tuple[float, float]]] = []
+
+    def offer(line: str, evidence: str, at: float | None = None, shot: tuple[float, float] | None = None) -> None:
+        line = line.strip(" ,.!?:;")
+        key = word_key(line)
+        if (
+            not 1 <= len(line.split()) <= maximum
+            or len(line) > 32
+            or not adds(line, title)
+            or any(key <= old or old <= key for old in seen)
+            or not cleared(line)
+        ):
+            return
+        design = layout(line)
+        seen.append(key)
+        pool.append(Idea(line + "?", line.upper(), design, evidence, at, shot))
+
+    for kind in ("stat-card", "title-card"):
+        for text in card_texts(cues, kind):
+            if len(pool) < LIMIT and cleared(text):
+                offer(text, text)
+    # Keep cuts and qualifications intact. A count from one sentence cannot acquire a noun from the next.
+    for start, end in windows:
+        if len(pool) >= LIMIT:
+            break
+        part = [w for w in words if start <= w["t0"] and w["t1"] <= end]
+        sentence: list[dict] = []
+        for n, row in enumerate(part):
+            sentence.append(row)
+            if n + 1 < len(part) and not (
+                re.search(r"[.?!]$", row["w"]) or part[n + 1]["t0"] - row["t1"] > 0.65 or len(sentence) >= 50
+            ):
+                continue
+            spoken = [w["w"] for w in sentence]
+            evidence = " ".join(spoken)
+            safe = cleared(evidence)
+            if len(evidence) <= 150 and len(spoken) > 2 and safe:
+                passages.append((evidence, sentence[0]["t0"], (start, end)))
+            if safe and not QUALIFIED.search(evidence):
+                # An outcome can be the complete predicate after the auxiliary ("were paid twice").
+                spans = list(whole_spans(spoken, maximum))
+                if len(spoken) <= maximum:
+                    spans.append((0, len(spoken)))
+                for k, w in enumerate(spoken):
+                    if NUMBER.match(w) and k and spoken[k - 1].lower() in ("was", "were", "is", "are"):
+                        spans.extend((k, k + j) for i, j in whole_spans(spoken[k:], maximum) if i == 0)
+                    if w.lower() in ("were", "was", "has", "have") and k + 2 < len(spoken):
+                        if spoken[k + 2].lower().strip(".,!?") in ("twice", "again"):
+                            spans.append((k + 1, k + 3))
+                    if (
+                        k + 2 < len(spoken)
+                        and NUMBER.match(w)
+                        and spoken[k + 2].lower().strip(".,!?") in ("thick", "long", "tall", "wide", "deep", "high")
+                    ):
+                        spans.append((k, k + 3))
+                    if (
+                        k + 1 < len(spoken)
+                        and w.lower().strip(".,!?") in ("lost", "saved", "gained", "cost", "took")
+                        and NUMBER.match(spoken[k + 1])
+                    ):
+                        if k + 2 < len(spoken):
+                            spans.append((k, k + 3))
+                    if (
+                        k
+                        and any(t.endswith(w.lower()) for t in tokens(title.lower()) if len(w) >= 4)
+                        and k + 1 < len(spoken)
+                        and spoken[k + 1].lower() in ("moves", "falls", "breaks", "leaks", "fails", "opens", "closes", "shakes")
+                    ):
+                        spans.append((k, k + 2))
+                for i, j in spans:
+                    if any(w.endswith((",", "?", "!", ".")) for w in spoken[i : j - 1]):
+                        continue
+                    line = " ".join(spoken[i:j])
+                    if is_function(spoken[i]) and not NUMBER.match(spoken[i]):
+                        continue
+                    if re.search(r"\b(?:I|my|we|you|your|me|our|wait|um|uh|let|hello|thanks)\b", line, re.I):
+                        continue
+                    # A dangling verb, adverb, or count is a poor stand-alone noun phrase.
+                    if re.search(
+                        r"\b(?:next|now|then|again|went|out|weigh|took|gave|had|made|just|got|very|more|less|only|tenths|hundredths|thirds|quarters)$",
+                        line.strip(".,?!"),
+                        re.I,
+                    ):
+                        continue
+                    # Neither drop an approximation nor turn "a hundred and forty" into "forty".
+                    before = " ".join(spoken[:i]).lower()
+                    if re.search(
+                        r"\b(?:about|nearly|almost|roughly|over|under|half a|at least|at most|more than|less than)$", before
+                    ):
+                        continue
+                    if re.search(r"\b(?:hundred|thousand|million|billion)(?: and)?$", before) or (
+                        i and NUMBER.fullmatch(spoken[i - 1])
+                    ):
+                        continue
+                    if NUMBER.fullmatch(spoken[j - 1].strip(".,?!")) and j - i > 1:
+                        continue
+                    if re.match(r"(?:whole|different|normal|same|other) ", line, re.I):
+                        continue
+                    offer(line, evidence, sentence[i]["t0"], (start, end))
+            sentence = []
+            if len(pool) >= LIMIT:
+                break
+
+    # Even when a statement cannot safely be shortened, it can direct a photograph of that exact passage.
+    for quote, at, shot in passages:
+        if len(pool) >= 8:
+            break
+        if quote not in {i.evidence for i in pool}:
+            pool.append(Idea(f"Show “{quote}”", "", "frame", quote, at, shot))
+    # Even a silent edit has visual directions. These require a real matching picture before they can be shown.
+    for n, (question, design) in enumerate(VISUAL):
+        if windows:
+            point = (n + 0.5) / len(VISUAL) * len(windows)
+            a, b = windows[int(point)]
+            at = a + (b - a) * (point - int(point))
+            pool.append(Idea(question, "", design, f"Kept footage at {at:.2f} s", at, (a, b)))
+    return rank(title, pool)
+
+
+def choices(ideas: list[dict], at: float | None, used: list[str]) -> list[dict]:
+    """A card or the words spoken over this shot before a line about another part of the video."""
+    keys = [word_key(line) for line in used]
+
+    def fit(i: dict) -> float:
+        if i["at"] is None or at is None:
+            return 0.0
+        return abs(at - i["at"])
+
+    def matches(i: dict) -> bool:
+        if not i["words"] or any(k and (k <= word_key(i["words"]) or word_key(i["words"]) <= k) for k in keys):
+            return False
+        # A description of what is on screen belongs to that shot. An outcome can sum up the edit.
+        nearby = at is None or not (shot := i.get("shot")) or shot[0] <= at < shot[1]
+        return (
+            fit(i) <= (15 if nearby else 3)
+            or bool(OUTCOME.search(i["words"]))
+            or (i["layout"] == "number" and len(i["words"].split()) >= 3)
+        )
+
+    return sorted(filter(matches, ideas), key=lambda i: (i["at"] is not None, -i["wins"] + min(2, fit(i) / 5)))

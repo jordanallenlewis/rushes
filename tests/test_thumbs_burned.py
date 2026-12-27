@@ -153,6 +153,7 @@ SCENES = (scenes.boat, scenes.machine, scenes.mountains)
 def test_footage_nobody_presents_fills_three_different_covers_without_a_model(ctx_factory, tmp_path, monkeypatch):
     """The default (face-led) design has nobody to cut out: no frame on a drawn background, no line of talk three times."""
     ctx = _take(ctx_factory, tmp_path, [_counter(draw()) for draw in SCENES])
+    write_artifact(ctx.w("words.json"), "words", [])  # footage with no line of talk
     cards = _cards(ctx, monkeypatch)
     assert sorted(int(card["source_t"] // 4) for card in cards) == [0, 1, 2], "each camera shot once"
     for card in cards:
@@ -165,7 +166,10 @@ def test_footage_nobody_presents_fills_three_different_covers_without_a_model(ct
 @ffmpeg_only
 def test_a_clear_line_is_on_one_cover_only(ctx_factory, tmp_path, monkeypatch):
     ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], title="Down the north face")
-    assert [card["text"] for card in _cards(ctx, monkeypatch)] == ["DOWN THE NORTH FACE", "", ""]
+    words = [{"w": "Blue", "t0": 0.5, "t1": 0.7}, {"w": "water.", "t0": 0.8, "t1": 1.0}]
+    write_artifact(ctx.w("words.json"), "words", words)
+    texts = [card["text"] for card in _cards(ctx, monkeypatch)]
+    assert sorted(texts) == ["", "", "BLUE WATER"]
 
 
 @ffmpeg_only
@@ -187,7 +191,13 @@ def test_words_that_would_lie_over_burned_in_text_are_left_out(ctx_factory, tmp_
             image = _counter(image, "CAM 12 933 T-0045", at)
         return image
 
-    ctx = _take(ctx_factory, tmp_path, [covered(draw()) for draw in SCENES], title="Down the north face")
+    ctx = _take(
+        ctx_factory,
+        tmp_path,
+        [covered(draw()) for draw in SCENES],
+        title="Down the north face",
+        **{"thumbnails.style": "band", "thumbnails.band.series_text": "DOWN THE NORTH FACE"},
+    )
     cards = _cards(ctx, monkeypatch)
     assert cards and all(card["text"] == "" for card in cards)
     assert any(stage_module.WORDS_OVER_WRITING in card["needs_a_look_reasons"] for card in cards)
