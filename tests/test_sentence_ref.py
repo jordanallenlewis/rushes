@@ -175,6 +175,13 @@ UNCLEAR = [
     ("cut that, the hello bit", "Do you mean sentence 1"),
     ("cut this, then the last sentence", "Do you mean sentence 5"),
     ("cut that hello sentence", "Do you mean sentence 1"),
+    ("I say hello twice, cut it", "Do you mean sentence 1"),
+    ("that is the whole idea, cut that sentence", "Do you mean sentence 4"),
+    ("cut that dog thing", "Do you mean sentence 3"),
+    ("cut it, the dog one", "Do you mean sentence 3"),
+    ("cut it, the one at the end", "Which sentence do you mean?"),
+    ("cut that, the thing about the dog", "Do you mean sentence 3"),
+    ("cut these two sentences", "One sentence at a time"),
     ("cut this dog sentence", "Do you mean sentence 3"),
 ]
 
@@ -239,7 +246,13 @@ def test_a_question_can_be_answered_as_it_says():
             "cut this intro",
         ),
         *("we don't need this sentence", "I said this already, cut it", "it's boring, cut it", "cut these"),
-        *("cut that boring sentence", "this is unnecessary", "ok, cut this", "remove this because both takes are bad"),
+        *(
+            "cut that boring sentence",
+            "cut that whole bit",
+            "this is unnecessary",
+            "ok, cut this",
+            "remove this because both takes are bad",
+        ),
     ],
 )
 def test_this_still_means_what_is_on_screen(text):
@@ -260,7 +273,15 @@ def test_this_still_means_what_is_on_screen(text):
             "cut this pause",
             "cut this short",
         ),
-        *("near the end of the video cut this", "at 12 seconds, cut this"),
+        *("near the end of the video cut this", "at 12 seconds, cut this", "cut that one about the dog"),
+        *(
+            "this is not unnecessary",
+            "cut this, no, don't",
+            "cut this? never",
+            "we don't need this cut",
+            "we do not need this gone",
+        ),
+        *("cut this, no wait, leave it", "this sentence isn't unnecessary", "remove this 2 seconds"),
         *("remove the pause before the last sentence", "remove the last word of the last sentence", "I need this"),
     ],
 )

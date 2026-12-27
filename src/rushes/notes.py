@@ -201,7 +201,7 @@ def resolve(
     i = intent(note["text"])
     named = sentence_ref.find(note["text"], pack, sentences, at=t)
     if named is None:
-        if i == "negated" and sentence_ref.points_here(note["text"]):  # "we don't need this sentence"
+        if i == "negated" and sentence_ref.not_needed(note["text"]):  # "we don't need this sentence"
             i = "cut_this"
         if sentence_ref.asks_to_cut(note["text"]) or (
             i == "cut_this" and sentence_ref.points_here(note["text"]) and sentence_ref.describes(note["text"], pack, sentences)

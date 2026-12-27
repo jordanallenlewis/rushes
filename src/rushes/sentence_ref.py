@@ -65,8 +65,10 @@ _OTHER = (
     r"|pictures?|inserts?|chapters?|short|shorter|longer|down|up|earlier|later|quieter|louder|all|and|or|out|now|again|too|first)"
 )
 _SHOWN = rf"(?:{_NOUN}|{_VAGUE})"
+_NO_KIND = rf"(?:{_ORDINAL}|{_THERE}|about|where|who|which|when|not|isn't|\d+|{'|'.join(_COUNT[1:])})"
 _THIS = (
-    rf"(?:here|it|all (?:of )?(?:this|that)|(?:this|that|these|those)(?: (?:(?!{_ORDINAL}\b|{_THERE}\b)[\w'-]+ ){{0,3}}?(?!(?:{_OTHER}|{_ORDINAL}|{_THERE})\b)[\w'-]+)?"
+    r"(?:here|it|all (?:of )?(?:this|that)|(?:this|that|these|those)"
+    rf"(?: (?:(?!{_NO_KIND}\b)[\w'-]+ ){{0,3}}?(?!(?:{_OTHER}|{_NO_KIND}|{_SHOWN}s)\b)[\w'-]+)?"
     rf"|the (?:whole |entire |current )?{_SHOWN}|the {_SHOWN} (?:on (?:the )?screen|(?:i'm|we're|i am|we are) (?:on|at)|playing))"
 )
 _TRAIL = (
@@ -84,6 +86,10 @@ _HERE = re.compile(
     rf"|{_LEAD}(?:(?:we|i|you) )?(?:really )?(?:don't|do not) (?:really )?need {_THIS}{_TRAIL}(?: any ?more)?"
     rf"|(?:{_THIS}(?:'s| is| seems| looks| feels)? )?(?:(?:just|so|quite|totally|really) )?unnecessary(?: here)?"
 )
+_NOT_NEEDED = re.compile(
+    rf"{_LEAD}(?:(?:we|i|you) )?(?:really )?(?:don't|do not) (?:really )?need (?:this|that|it)(?: (?:{_SHOWN}|one|piece))?(?: here)?(?: any ?more)?"
+)
+_KEEPS = re.compile(r"\b(?:leave|keep) (?:it|this|that)\b|\bwait\b|\bisn't\b|\bnever\b")
 _CLAUSE = re.compile(r"\s*\(|\s*[,;.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|-)\s+")
 
 # A part of a request that is about cutting a sentence it says something about. "Cut the music in the second part" and
@@ -115,7 +121,7 @@ _MANY = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s\b|\b(?:everything|anything|all|res
 _LITTLE = frozenset(
     "a an the this that it of in on at to and or is are was i you we my me please about where when which who with says said saying"
     " sentence sentences line lines phrase part parts bit bits one video remove delete drop cut lose get rid take leave throw out"
-    " first second third last final next previous before after not no can could would will your from for so just all".split()
+    " first second third last final next previous before after not no can could would will your from for so just all whole entire thing".split()
 )
 
 
@@ -190,7 +196,7 @@ def _elsewhere(clauses: list[str]) -> bool:
     if not here:
         return False
     after = re.compile(
-        rf"(?:(?:i mean|namely|no|and|then|also|not) )*(?:(?:the )?(?:{_REFERS.pattern})|the (?:[\w'-]+ ){{1,4}}{_SHOWN}$)"
+        rf"(?:(?:i mean|namely|no|and|then|also|not) )*(?:(?:the )?(?:{_REFERS.pattern})|the (?:[\w'-]+ ){{1,4}}{_SHOWN}$|the (?:[\w'-]+ ){{0,4}}?(?:one|thing)\b)"
     )
     if any(re.fullmatch(rf"(?:the )?{_ORDINAL} {_SHOWN}|{_SHOWN} \d+", c) for c in clauses):
         return True
@@ -203,7 +209,7 @@ def _plainly_here(s: str) -> bool:
     if len(clauses) > 1 and re.search(rf"^{_ASK}\w+(?: \w+)? the (?:{_NOUN}|{_VAGUE})\b", s):
         return False  # "remove the sentence, hello and welcome": what follows may be its words
     here = next((k for k, c in enumerate(clauses) if _HERE.fullmatch(c)), None)
-    if here is None or _elsewhere(clauses):
+    if here is None or _elsewhere(clauses) or _KEEPS.search(s):
         return False
     if not re.search(r"\bthis\b", clauses[here]) and any(_ELSEWHERE.match(c) for c in clauses[:here]):
         return False
@@ -217,10 +223,21 @@ def points_here(text: str) -> bool:
     return _plainly_here(normal(text))
 
 
+def not_needed(text: str) -> bool:
+    """ "We don't need this": the one request with a "don't" that asks to cut."""
+    return not str(text).rstrip().endswith("?") and bool(_NOT_NEEDED.fullmatch(normal(text)))
+
+
 def describes(text: str, pack: dict, sentences: list[dict] | None = None) -> bool:
-    """ "Cut that hello sentence": the word between "that" and "sentence" is one that a sentence of the video says."""
-    m = re.search(rf"\b(?:this|that) ((?:[\w'-]+ ){{1,3}}?){_SHOWN}\b", normal(text))
-    words = set(_plain(m[1]).split()) - _LITTLE if m else set()
+    """ "Cut that hello sentence", "I say hello twice, cut it": a word that tells which one is said in a sentence of the
+    video. A reason after "cut this" does not count."""
+    clauses = _CLAUSE.split(normal(text))
+    here = next((k for k, c in enumerate(clauses) if _HERE.fullmatch(c)), 0)
+    m = re.search(r"\b(?:this|that) ((?:[\w'-]+ ?){1,4})", clauses[here])
+    said = m[1] if m else ""
+    if not re.search(r"\bthis\b", clauses[here]):
+        said += " " + " ".join(clauses[:here])
+    words = set(_plain(said).split()) - _LITTLE
     return bool(words) and any(words & set(_plain(r.text).split()) for r in played(pack, sentences))
 
 
