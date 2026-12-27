@@ -671,6 +671,10 @@
   ],
   "stages/picture.py::picture": [
    {
+    "message": "Rushes left the light unchanged because it could not read the camera's frame rate.",
+    "say": "I left the light unchanged because I couldn’t read the camera’s frame rate."
+   },
+   {
     "message": "The light in this recording was measured by an older Rushes, so darker and brighter parts are not evened out.",
     "say": "I didn’t even out dark and bright parts, because the light was measured by an older version."
    }

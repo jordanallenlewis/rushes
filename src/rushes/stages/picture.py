@@ -9,11 +9,15 @@ Invariants:
 - Keep the take-wide automatic exposure filter for steady lighting. Test: tests/test_exposure_match.py::test_picture_uses_proxy_and_preserves_steady_filter
 - A whole-take lift cannot override a decision to protect the face or shirt. Test: tests/test_light_match.py::test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone
 - A cut by time cannot hide detail in a sentence that still plays. Test: tests/test_light_match.py::test_a_print_under_a_sentence_that_stays_keeps_both_shades
+- Check the frames that play at the chosen export rate, in each camera's own recording. Test: tests/test_light_match.py::test_the_picture_keeps_only_the_print_that_plays
 """
 
 from __future__ import annotations
 
+import math
 import re
+import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 from .. import cut_spans
@@ -21,6 +25,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..damage import take_spans
 from ..exposure import filter_for, measure
 from ..exposure_match import clock_span, outdated, plan_match, report_static, step_text
+from ..media import fps_rational, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..privacy import without_spans
 from ..timeline import video_offset_s
@@ -107,15 +112,30 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return paths
 
 
-def _left_out(ctx: Ctx) -> list[list[float]]:
+def _left_out(ctx: Ctx, fps: float, source: float, offset: float) -> list[list[float]]:
     edits = ctx.edits()
     if not edits.get("cut_spans") or not ctx.w("edl.json").exists():
         return cut_spans.seconds(edits, "cut_spans")
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    fps = edl["out_fps"]
-    kept = [(round(p["src0"] * fps), round(p["src1"] * fps)) for p in edl["pieces"]]
-    removed = cut_spans.minus(cut_spans.frames(edits, "cut_spans", fps), kept)
-    return [[a / fps, b / fps] for a, b in removed]
+    export, rate = fps_rational(edl["out_fps"]), fps_rational(source)
+
+    def at(t: float) -> int:
+        return max(0, round((t + offset) * float(export)))
+
+    # The cut snaps to main frames. Render starts each kept piece on the export grid and uses its stored length.
+    cuts = [(at(a / fps), at(b / fps)) for a, b in cut_spans.frames(edits, "cut_spans", fps)]
+    kept = []
+    for p in edl["pieces"]:
+        start = at(p["src0"])
+        end = start + p["f1"] - p["f0"] if "f1" in p else at(p["src1"])
+        kept.append((start, end))
+
+    def frame(i: int) -> int:
+        # FFmpeg shows the last source frame strictly before the next half tick of the export clock.
+        return math.ceil((2 * i + 1) * rate / (2 * export)) - 1
+
+    removed = [(frame(a - 1) + 1, frame(b)) for a, b in cut_spans.minus(cuts, kept) if a < b]
+    return [[a / float(rate) - offset, b / float(rate) - offset] for a, b in removed if a < b]
 
 
 @stage(
@@ -165,7 +185,7 @@ def picture(ctx: Ctx) -> None:
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
     rushes = analysis.get("rushes") or {}
-    fps, left_out = float(ing.get("fps") or 30), _left_out(ctx)
+    fps = float(ing.get("fps") or 30)
     whole = [{"src0": 0.0, "src1": float(ing.get("duration") or 0.0)}]
     for role in exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", ""))):
         path, offset = Path(ing[role]), video_offset_s(ing, role)
@@ -177,9 +197,24 @@ def picture(ctx: Ctx) -> None:
                 fix="run the project again: that measures the light anew",
             )
         rows, scenes, most = track.get("light") or [], track.get("scenes") or [], float(P.get("match_max_stops", 0.9))
+        source = fps
+        if role == "cam" and rows and mode != "off" and ctx.edits().get("cut_spans"):
+            try:
+                stream = video_stream(probe(path)) or {}
+                source = float(Fraction(stream.get("avg_frame_rate") or stream.get("r_frame_rate") or 0))
+            except (OSError, subprocess.CalledProcessError, ValueError, ZeroDivisionError):
+                source = 0
+            if source <= 0:
+                warning = "Rushes left the light unchanged because it could not read the camera's frame rate."
+                ctx.events.notice("warning", warning)
+                exposure[role] = dict(
+                    role=role, mode=mode, strength=strength, samples=0, applied=False, stops=0, gain=1, reason=warning
+                )
+                continue
+        left_out = _left_out(ctx, fps, source, offset)
 
-        def plan(how: str, rows=rows, scenes=scenes, most=most, offset=offset) -> dict:  # noqa: ANN001
-            return plan_match(rows, how, strength, most, offset, fps, scenes, left_out, analysis.get("fps"))
+        def plan(how: str, rows=rows, scenes=scenes, most=most, offset=offset, source=source, left_out=left_out) -> dict:  # noqa: ANN001
+            return plan_match(rows, how, strength, most, offset, source, scenes, left_out, analysis.get("fps"))
 
         result = plan(mode)
         record = None

@@ -25,6 +25,7 @@ Invariants:
 - Two colours are compared as a screen shows them, never past the end of red, green or blue. Test: tests/test_light_match.py::test_a_matched_window_of_any_colour_is_no_step
 - A reflection cannot hide a window with one colour at its limit. Test: tests/test_light_match.py::test_a_reflection_cannot_hide_a_change_in_window_tint
 - A second bright area cannot hide a change in a window. Test: tests/test_light_match.py::test_a_larger_bright_area_cannot_hide_a_window_change
+- Measure each pane separately even when a larger window has dividers. Test: tests/test_light_match.py::test_a_divided_window_cannot_hide_a_smaller_window_change
 - Wall colours are compared at the same coordinates outside every window. Test: tests/test_light_match.py::test_shade_and_a_board_cannot_hide_wall_tint
 - Without a common wall the light stays as recorded. Test: tests/test_light_match.py::test_without_a_common_wall_the_light_stays_and_the_step_is_named
 - The brightness and tint of a colour come from one place in the picture. Test: tests/test_light_match.py::test_a_whiteboard_cannot_hide_a_change_in_the_colour_of_the_wall
@@ -43,7 +44,7 @@ from collections.abc import Callable, Iterable
 from itertools import groupby
 
 import numpy as np
-from scipy.ndimage import label
+from scipy.ndimage import label, uniform_filter
 
 from .damage import on_grid
 from .exposure import _crop, _luma, apply_lut, clip_table, filter_for, headroom
@@ -60,13 +61,14 @@ PLACES = (
     "window window_u window_v room beside walls_low walls_high window_high strips lost pane pane_u pane_v wall strip_u strip_v"
 ).split()
 LEVELS = len(FIELDS) + len(SPREAD)
+FIXED = LEVELS + len(PLACES)
 COLOURS = (("wall", "u", "v"), ("window", "window_u", "window_v"), ("pane", "pane_u", "pane_v"))
 WINDOWS = [LEVELS + PLACES.index(key) for keys in COLOURS[1:] for key in keys]
 TOLERANCE = np.array([12, 13, 6, 6])
 # What may stay between two matched parts without a word, in video-range codes: what the planner calls the same light,
 # and for the person, who moves, what QA allows at a cut (qa.max_subject_step).
 STEP = {"subject": 18.0, "background": 13.0, "window": 13.0, "tint": 6.0}
-WINDOW_LIMITS = np.array([STEP["window"], STEP["tint"], STEP["tint"]] * 2)
+WINDOW_LIMITS = [STEP["window"], STEP["tint"], STEP["tint"]]
 MOVING = 24  # codes from one end of a stretch to the other ...
 BLACK = 56  # ... that starts or ends under this level: a fade
 DIM_FACE = 40  # video-range codes above black
@@ -198,15 +200,11 @@ class _Places:
         saturated = self.saturated >= 3
         changes |= saturated & (self.seen - self.saturated >= 3)
         changes &= self.body * 4 <= self.boxes
-        regions, count = label(changes)
-        pane = None
-        if count > 1:
-            sizes = np.bincount(regions.ravel())[1:]
-            second = np.argsort(sizes)[-2]
-            if sizes[second] > SPECKS * changes.size:
-                pane = regions == second + 1
+        regions, _ = label(changes)
+        sizes = np.bincount(regions.ravel())[1:]
+        panes = [np.flatnonzero(regions == i + 1) for i in np.argsort(-sizes) if sizes[i] > SPECKS * changes.size]
         without = lost | bright | saturated | (self.black >= 3)
-        return changes, window, self.side & ~without, window | ((bright | saturated) & nobody), pane
+        return changes, window, self.side & ~without, window | ((bright | saturated) & nobody), panes
 
 
 def _person(shape: tuple[int, int], box: list, whole: bool = False) -> tuple[slice, slice]:
@@ -223,7 +221,7 @@ def _person(shape: tuple[int, int], box: list, whole: bool = False) -> tuple[sli
 def _beside(row: list, rgb: np.ndarray, masks: tuple, box: list | None) -> None:
     """Re-measure the same wall and window coordinates in every light."""
     y = _luma(rgb)
-    lost, window, walls, outside, pane = masks
+    lost, window, walls, outside, panes = masks
     extra = [0.0] * len(PLACES)
     extra[3] = row[1 + FIELDS.index("headroom")]
     extra[8:10] = [row[2], row[1 + FIELDS.index("clipped")]]
@@ -239,14 +237,13 @@ def _beside(row: list, rgb: np.ndarray, masks: tuple, box: list | None) -> None:
     else:
         row[2] = u = v = 0.0
     row[3:5] = [round(u, 3), round(v, 3)]
-    if pane is not None:
-        extra[10:13] = _yuv(np.median(rgb[pane], axis=0)).tolist()
+    for i, pane in enumerate(panes):
+        start = (0, 10)[i] if i < 2 else len(extra)
+        extra[start : start + 3] = _yuv(np.median(rgb.reshape(-1, 3)[pane], axis=0)).tolist()
     if lost.any():  # also where the window is darker than the room for a while: evening, or a blind
-        main = lost if pane is None else lost & ~pane
-        extra[:3] = _yuv(np.median(rgb[main], axis=0)).tolist()
         least, most = (16 + 219 * np.percentile(y[lost], (2, 98)) / 255).tolist()
         extra[7] = most if most - least <= STEP["window"] and (y >= BLOWN).mean() <= SPECKS else 0.0
-    row[1 + LEVELS : 1 + LEVELS + len(extra)] = [round(v, 3) for v in extra]
+    row[1 + LEVELS : -2] = [round(v, 3) for v in extra]
     if not window.any():
         return
     peak = _peak(rgb)
@@ -355,11 +352,18 @@ def _smooth(raw: np.ndarray) -> np.ndarray:
     return np.median(np.lib.stride_tricks.sliding_window_view(padded, 5, axis=0), axis=2)
 
 
+def _window_columns(width: int) -> list[int]:
+    """The first two panes have fixed slots in saved analyses. Any further panes follow the fixed fields."""
+    return [*WINDOWS, *range(FIXED, width)]
+
+
 def _frames(rows: list, fps: float) -> Iterable[int]:
     """Spread five pictures over each steady light, more if they would be over two seconds apart."""
     spacing = max(1, int(2 * fps))
     values = _smooth(np.array([r[1:-2] for r in rows]))
-    trace = np.column_stack((_light(values), values[:, WINDOWS])) / [*TOLERANCE, 13, 13, *WINDOW_LIMITS]
+    columns = _window_columns(values.shape[1])
+    limits = WINDOW_LIMITS * (len(columns) // 3)
+    trace = np.column_stack((_light(values), values[:, columns])) / [*TOLERANCE, 13, 13, *limits]
     a = 0
     for b in range(1, len(rows) + 1):
         if b == len(rows) or np.max(abs(trace[b] - trace[a])) > SMALL:
@@ -870,18 +874,23 @@ def _part(rgb: np.ndarray, box: list, shirt: bool) -> np.ndarray:
 
 
 def _align_face(old: np.ndarray, want: np.ndarray) -> np.ndarray:
-    """Allow a small movement only when the recorded pattern of light and shade has one clear match."""
+    """Match local detail so that broader shading on a cheek does not mask a small movement."""
     radius = max(1, round(min(old.shape[:2]) / 10))
+
+    def detail(rgb: np.ndarray) -> np.ndarray:
+        y = _luma(rgb)
+        return y - uniform_filter(y, size=2 * radius + 1, mode="nearest")
+
     padded = np.pad(want, ((radius, radius), (radius, radius), (0, 0)), mode="edge")
-    patches = np.lib.stride_tricks.sliding_window_view(_luma(padded), old.shape[:2])
-    face = _luma(old)
+    patches = np.lib.stride_tricks.sliding_window_view(detail(padded), old.shape[:2])
+    face = detail(old)
     axes = (-2, -1)
     contrast = np.maximum(FAINT, face.std()) * np.maximum(FAINT, patches.std(axis=axes))
     correlation = ((face - face.mean()) * (patches - patches.mean(axis=axes, keepdims=True))).mean(axis=axes) / contrast
-    matches = np.argwhere(correlation >= STILL_VIEW)
-    if len(matches) != 1:
+    second, best = np.sort(correlation.ravel())[-2:]
+    if best < 0.9 or best - second <= max(0.01, 1 - best):
         return want
-    y, x = matches[0]
+    y, x = np.unravel_index(correlation.argmax(), correlation.shape)
     return padded[y : y + len(old), x : x + old.shape[1]]
 
 
@@ -947,7 +956,7 @@ def _fallback(rows: np.ndarray, weights: np.ndarray, group: list[int], strength:
     """Fit the previous matcher’s curve to its own side strips, reference and highlight limit."""
     original = rows[:, :LEVELS].copy()
     original[:, 1] = rows[:, LEVELS + PLACES.index("strips")]
-    original[:, 2:4] = rows[:, -2:]
+    original[:, 2:4] = rows[:, FIXED - 2 : FIXED]
     ref, _ = _reference(original, weights)
     part = original[group[0] : group[-1] + 1]
     row = np.median(part, axis=0)
@@ -959,13 +968,19 @@ def _fallback(rows: np.ndarray, weights: np.ndarray, group: list[int], strength:
     )
 
 
+def _pane_keys(i: int) -> tuple[str, str, str]:
+    return f"pane{i}", f"pane{i}_u", f"pane{i}_v"
+
+
 def _stats(row: np.ndarray, params: tuple = IDENTITY, limit_colour: bool = False) -> dict:
     levels = dict(zip(FIELDS, row[: len(FIELDS)], strict=True))
     levels["wall"] = row[LEVELS + PLACES.index("wall")] or levels["background"]
     for key in ("subject", "face", "surround", "background"):
         levels[key] = _level(levels[key], params)
-    for keys, colour in zip(COLOURS, ((levels["wall"], *row[2:4]), *row[WINDOWS].reshape(-1, 3)), strict=True):
+    windows = row[_window_columns(len(row))].reshape(-1, 3)
+    for i, colour in enumerate(((levels["wall"], *row[2:4]), *windows)):
         if colour[0]:
+            keys = COLOURS[i] if i < len(COLOURS) else _pane_keys(i)
             levels.update(
                 zip(keys, colour if params == IDENTITY else _preview(np.rint(colour), params, limit_colour), strict=True)
             )
@@ -1004,7 +1019,8 @@ def _size(params: tuple) -> float:
 
 def outdated(rows: list[list]) -> bool:
     """Whether the light was measured by an older Rushes, in rows this planner cannot read."""
-    return bool(rows) and len(rows[0]) != LEVELS + len(PLACES) + 3
+    extra = len(rows[0]) - FIXED - 3 if rows else 0
+    return extra < 0 or extra % 3 != 0
 
 
 def plan_match(
@@ -1159,18 +1175,23 @@ def _plan_setup(
         # Two parts a little off to either side of the reference are far from each other.
         sustained = sustained or bool(_sharp(trace[:, 1:], duration, tolerance[1:], 2))
     outside = False  # the window alone changes: nothing to match, but to name
+    pane_edges = []
     if ref is not None and smooth[:, LEVELS].any():
-        window = smooth[:, WINDOWS]
-        over = np.max(abs(window - ref[WINDOWS]) / WINDOW_LIMITS, axis=1) > 1
+        columns = _window_columns(len(ref))
+        window = smooth[:, columns]
+        limits = np.tile(WINDOW_LIMITS, len(columns) // 3)
+        over = np.max(abs(window - ref[columns]) / limits, axis=1) > 1
         outside = any(over[a] and duration[a:b].sum() >= 2 - 1e-6 for a, b in _runs(over))
         if outside:
-            trace, tolerance = np.concatenate((trace, window), axis=1), np.r_[tolerance, WINDOW_LIMITS]
+            pane_edges = _sharp(window, duration, limits * SMALL)
+            trace, tolerance = np.concatenate((trace, window), axis=1), np.r_[tolerance, limits]
     knots, sharp = [0], []
     if sustained or outside:
-        # The person moves, so only the room and the window tell a small jump.
-        small = tolerance * np.where(np.arange(len(tolerance)) == 0, 1.0, SMALL)
-        sharp = _sharp(trace, duration, small)
-        edges = sorted({0, *sharp, len(trace)})
+        # A window can mark a warning boundary, but only the room and person can switch the correction.
+        small = tolerance[:6].copy()
+        small[1:] *= SMALL
+        sharp = _sharp(trace[:, :6], duration, small)
+        edges = sorted({0, *sharp, *pane_edges, len(trace)})
         for a, b in zip(edges, edges[1:]):
             knots += [a + k for k in _knots(trace[a:b], times[a:b], tolerance)]
         knots = sorted(set(knots))
@@ -1369,7 +1390,10 @@ def _differs(after: dict, ref: dict, person: str | None = None) -> dict:
     Colours are compared as a screen shows them."""
     out: dict = {}
     after = dict(after)
-    for level, u, v in COLOURS:
+    colours = list(COLOURS)
+    while f"pane{len(colours)}" in after:
+        colours.append(_pane_keys(len(colours)))
+    for level, u, v in colours:
         if level in after and level in ref:
             after[level], after[u], after[v] = _as_shown(*((look[level], look[u], look[v]) for look in (after, ref)))
         if u in ref and u in after:
