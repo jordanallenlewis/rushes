@@ -142,6 +142,27 @@ def test_a_restored_part_can_be_removed_again_without_repeating_other_cuts(it):
     assert approve.load(it.run) == doc
 
 
+def test_the_studio_chat_can_remove_a_restored_part_again(it, tmp_path, monkeypatch):
+    from rushes import conversation, review_pack
+    from rushes.pipeline import Ctx
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    _, doc = _remove_second_part(it)
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    it.do({"do": "bring_back", "part": B})
+    for n, key in [(2, C), (1, B), (2, C)]:
+        cut = review_pack.build(it.run, take=it.take)["cuts"][n]
+        reply = conversation.turn(ctx, "change", "remove this", None, cut["id"], None)["reply"]
+        assert reply["status"] == "applied" and reply["undoable"]
+        assert json.loads((it.take / "edits.json").read_text())["cut"] == [n]
+        assert conversation.turn(ctx, "change", "remove this", None, cut["id"], None)["reply"]["status"] == "unchanged"
+        conversation.turn(ctx, "undo", "Undo", None, None, reply["id"])
+        assert [p["id"] for p in it.view()["parts"]] == [A, B, C, D]
+        assert conversation.turn(ctx, "change", "remove this", None, cut["id"], None)["reply"]["status"] == "applied"
+        assert it.do({"do": "bring_back", "part": key})["parts"] == 4
+    assert approve.load(it.run) == doc
+
+
 def test_a_piece_without_words_is_left_out_by_its_source_time(it, monkeypatch):
     from rushes.artifacts import write_artifact
 
