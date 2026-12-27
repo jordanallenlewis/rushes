@@ -411,6 +411,21 @@ def _key(ctx):
     return T._key_values(ctx.for_stage("transcribe"), {})
 
 
+def test_an_unchecked_transcript_is_not_reused_with_a_voice_detector(take, monkeypatch):
+    ctx, _, said = take
+    voice = _voice(6, 1)
+    _record(ctx, a=voice)
+    said["voice"] = None
+    monkeypatch.setattr(T.voice_activity, "has_detector", lambda: False)
+    _look(ctx)
+    unchecked = _key(ctx)
+    said |= {"voice": [(2.05, 5.6)], "speech": [(1.7, 4.3)]}
+    monkeypatch.setattr(T.voice_activity, "has_detector", lambda: True)
+    assert _key(ctx) != unchecked
+    words, record = _edit(ctx, voice)
+    assert "from" not in record and [w["w"] for w in words] == SAID[4:]
+
+
 def test_an_approved_storyboard_made_after_the_edit_makes_it_take_its_words(take):
     ctx, asked, said = take
     voice = _voice(6, 1)
