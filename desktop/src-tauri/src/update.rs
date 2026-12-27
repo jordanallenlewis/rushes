@@ -707,7 +707,9 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
     if *told == version {
         return;
     }
-    while !shared.idle_for_update() || window::is_away(app) {
+    // without an engine nothing goes on, and an update may be what repairs one that cannot start
+    let no_engine = || shared.ready().is_none();
+    while !(no_engine() || shared.idle_for_update()) || window::is_away(app) {
         if page_shows_updates(app) {
             return;
         }
@@ -721,7 +723,7 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
     if ask(app, "Update Rushes", &text, "Restart now", "Later") {
         let _one = lock(&updates.working);
         match still_offered(app) {
-            Still::There if may_restart(app) => install_found(app),
+            Still::There if no_engine() || may_restart(app) => install_found(app),
             Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
             Still::Gone => {}
         }

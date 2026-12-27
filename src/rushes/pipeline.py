@@ -1503,11 +1503,12 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
 
 def _under_review(ctx: Ctx, records: dict[str, dict]) -> bool:
     """Whether a person is in the middle of approving this edit: a step waits for them, or they approved the storyboard or
-    signed a part and the video is not made yet, also when a step failed or the run was stopped since. An ordinary build
-    after the render follows the current source again."""
-    if any(r.get("status") == "held" for r in records.values()):
+    signed a part and the edit is not finished, also when a step failed or the run was stopped since. An ordinary build
+    of a finished edit follows the current source again."""
+    now_at = {n: records[n].get("status") for n in STAGE_NAMES if n in records}
+    if "held" in now_at.values():
         return True
-    if (records.get("render") or {}).get("status") == "done":
+    if "render" in now_at and all(s in ("done", "skipped") for s in now_at.values()):
         return False
     if (ctx.outdir / importlib.import_module("rushes.storyboard.approve").FILE).is_file():
         return True
@@ -1515,6 +1516,14 @@ def _under_review(ctx: Ctx, records: dict[str, dict]) -> bool:
         return bool(importlib.import_module(".signoff", __package__).load(ctx.outdir)["signoffs"])
     except (OSError, ValueError, RushesError):  # the gate says what is wrong with it
         return False
+
+
+def keep_reviewed(ctx: Ctx) -> None:
+    """Before a run or a draft: what is in place of an edit under review is checked against the build that made it
+    (``finished_key``), as long as ``ctx`` runs."""
+    records = load_state(ctx)["stages"]
+    if _under_review(ctx, records):
+        ctx._shared["review_keys"] = {n: finished_record(r).get("key") for n, r in records.items()}
 
 
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
@@ -1577,9 +1586,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
             # A sign-off starts a new process. Snapshot before planning or lifting the storyboard hold.
-            records = load_state(ctx)["stages"]
-            if _under_review(ctx, records):
-                ctx._shared["review_keys"] = {n: finished_record(r).get("key") for n, r in records.items()}
+            keep_reviewed(ctx)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
             if ok:

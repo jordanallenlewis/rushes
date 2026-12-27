@@ -2980,6 +2980,8 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
     else:  # with the means to look at a mouth more joins may be split
         values = {**values, "mouth": sync_probe.no_mouth() is None}
+    if ctx.edits().get("keep"):  # since 0.4.0-beta.2 the trims leave a kept sentence in: only such an edit is cut again
+        values = {**values, "keeps_sentences": True}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values

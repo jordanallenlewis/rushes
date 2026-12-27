@@ -441,7 +441,7 @@ paths:
         schema: {type: integer, enum: [1]}
         description: >-
           Only on this device. Include edits waiting for a storyboard or sign-off in the edit count and busy flag,
-          even across server restarts. Both methods return edits with take, name (what the studio calls the project), profile, reason (running, storyboard
+          even across server restarts, but not one that nobody touched for a week. Both methods return edits with take, name (what the studio calls the project), profile, reason (running, storyboard
           or signoff) and steps (finished stage names in pipeline order). The app checks again with closed set
           before installing and reopens the server if it is busy.
     get:

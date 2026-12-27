@@ -405,6 +405,26 @@ def test_a_filler_before_the_sentence_of_the_restart_does_not_end_the_search(gon
     assert link and link["text"] == "We're seeing impacts"
 
 
+def test_words_that_are_cut_are_not_said_to_be_kept_as_well(tmp_path):
+    """The look for a list and the look for a restart can both find them: what happened counts."""
+    words = _w("I was at the harbour, I was um. The harbour opens at seven.", 1.0)
+    ctx = _sidecar(tmp_path, [(w["w"], w["t0"], w["t1"]) for w in words], **{"cut.false_starts": "remove"})
+    said = [t["says"] for t in rp.build(ctx.outdir, take=ctx.take)["trims"] if t["reason"] == "false_start"]
+    assert said == [FALSE_START]
+
+
+def test_only_an_edit_that_keeps_a_sentence_is_cut_again_for_the_new_rule(tmp_path):
+    """A trim leaves a sentence in that a person kept. An edit under review made before that has to be cut again."""
+    from rushes.stages.cut import _cut_key_values
+
+    words = _w("We went out. Um. The boat is red.", 1.0)
+    spec = [(w["w"], w["t0"], w["t1"]) for w in words]
+    keys = [
+        _cut_key_values(_sidecar(tmp_path / str(n), spec, edits=e), {}) for n, e in enumerate((None, {"cut": [0]}, {"keep": [1]}))
+    ]
+    assert keys[0] == keys[1] == {k: v for k, v in keys[2].items() if k != "keeps_sentences"} and keys[2]["keeps_sentences"]
+
+
 def test_every_place_says_the_same_sentence(tmp_path):
     take, run, p = _edit(tmp_path)
     said = {e["id"]: e["says"] for e in [*p["removed"], *p["trims"]]}

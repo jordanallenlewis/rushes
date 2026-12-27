@@ -35,7 +35,7 @@ from .draft_held import DIR, HELD, draft_dir
 from .fonts import BOLD, REGULAR, covering_font
 from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
-from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
+from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, keep_reviewed, load_state, run_lock, state_path
 from .profiles import Profile
 from .util import jsave, log, now, put_in_place
 
@@ -375,6 +375,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
         for stale in (VIDEO, RECORD, "qa.json"):  # a failed draft leaves no older proxy (or its record) behind as if current
             (dctx.outdir / stale).unlink(missing_ok=True)
         t, c = time.perf_counter(), cpu_seconds()
+        keep_reviewed(sctx)  # a draft between two sign-offs leaves what is signed as it is, also after an update
         ok = _run(sctx, None, None, force, list(SHARED_STAGES))
         ctx.failed = sctx.failed
         if not ok:

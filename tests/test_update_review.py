@@ -2,10 +2,12 @@
 
 import dataclasses
 import json
+import os
+import time
 
 import pytest
 
-from rushes import cache, newest, pipeline, projects, runplan, signoff
+from rushes import cache, draft, newest, pipeline, projects, runplan, signoff
 from rushes.artifacts import write_artifact
 from rushes.cache import RunLock
 from rushes.cli import main
@@ -152,7 +154,7 @@ def _sign_all(ctx):
         signoff.save(ctx.outdir, signoff.sign(signoff.load(ctx.outdir), group, keys, at="now"))
 
 
-def _breaks(ctx):
+def _breaks(*ctx):
     raise pipeline.StageFailed("the disk is full")
 
 
@@ -187,6 +189,33 @@ def test_a_step_that_fails_after_the_storyboard_was_approved_keeps_the_ones_befo
     assert pipeline._under_review(ctx, state["stages"])
     state["stages"]["render"] = {"status": "done", "key": "x"}
     assert not pipeline._under_review(ctx, state["stages"])
+
+
+@pytest.mark.parametrize("group", ["qa", "shorts"])
+def test_a_step_after_the_render_that_fails_does_not_undo_the_signoffs(edit, monkeypatch, group):
+    run, calls, source = edit
+    ctx = run()
+    _sign_all(ctx)
+    run(wait=None)
+    state = pipeline.load_state(ctx)
+    state["stages"][group] = {"status": "failed", "error": "the disk is full"}
+    pipeline.state_path(ctx).write_text(json.dumps(state))
+    source.write_text("BUILD = 22\n")
+    run(wait=None)
+    assert not calls and not signoff.holding(ctx)
+
+
+def test_a_draft_between_two_signoffs_keeps_what_is_signed(edit, monkeypatch):
+    run, calls, source = edit
+    ctx = run()
+    _sign_all(ctx)
+    source.write_text("BUILD = 22\n")
+    monkeypatch.setattr(draft, "SHARED_STAGES", ["transcribe"])
+    monkeypatch.setattr(draft, "seed", _breaks)  # the rest of a draft is made in a folder of its own
+    calls.clear()
+    with pytest.raises(pipeline.StageFailed, match="disk is full"):
+        draft.run_draft(ctx)
+    assert not calls and not signoff.holding(ctx)
 
 
 def test_an_edit_nobody_reviews_follows_the_new_build(edit, monkeypatch):
@@ -370,6 +399,49 @@ def test_update_calls_a_project_what_the_studio_calls_it(edit, tmp_path, capsys)
     assert "My garden film (base) is still in progress" in capsys.readouterr().out
     ctx.take.rename(tmp_path / "Greenhouse")
     assert _names(tmp_path) == [("Greenhouse", "My garden film", "base")]
+
+
+def test_a_review_left_alone_for_a_week_holds_no_update_back(edit, tmp_path):
+    run, calls, source = edit
+    ctx = run()
+    old = time.time() - 8 * 24 * 3600
+    for name in ("state.json", "signoff.json"):
+        if (ctx.outdir / name).exists():
+            os.utime(ctx.outdir / name, (old, old))
+    assert newest.pending_edits(tmp_path) == []
+    with RunLock(ctx.outdir):
+        assert [e["reason"] for e in newest.pending_edits(tmp_path)] == ["running"]  # but one that goes on does
+    signoff.save(ctx.outdir, signoff.sign({}, "cut", signoff.fingerprints(pipeline.load_state(ctx)["stages"]), at="now"))
+    assert len(newest.pending_edits(tmp_path)) == 1  # a person went on with it
+    source.write_text("BUILD = 22\n")
+    run()
+    assert not calls  # and its steps were kept all the while
+
+
+def test_a_draft_that_runs_is_one_edit(edit, tmp_path):
+    run, _, _ = edit
+    ctx = run()
+    inner = ctx.outdir / "work/draft"
+    inner.mkdir(parents=True)
+    (inner / "state.json").write_text((ctx.outdir / "state.json").read_text())
+    with RunLock(ctx.outdir), RunLock(inner):
+        assert _names(tmp_path) == [("Talk", "Talk", "base")]
+
+
+def test_a_run_the_studio_started_behind_a_link_is_waited_for(tmp_path):
+    (tmp_path / "Talk/_rushes").mkdir(parents=True)
+    assert newest.pending_edits(tmp_path, {("Talk", "base")}) == [
+        {"take": "Talk", "name": "Talk", "profile": "base", "reason": "running", "steps": []}
+    ]
+
+
+def test_a_record_nobody_can_read_does_not_stop_the_look(edit, tmp_path):
+    run, _, _ = edit
+    ctx = run()
+    ctx.w("events.ndjson").write_text("[" * 200_000)
+    (tmp_path / "Other/_rushes/base").mkdir(parents=True)
+    (tmp_path / "Other/_rushes/base/state.json").write_text("[" * 200_000)
+    assert [p for _, _, p in _names(tmp_path)] == ["base"]
 
 
 def test_a_renamed_project_keeps_its_finished_steps_through_an_update(edit, tmp_path):

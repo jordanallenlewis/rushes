@@ -8,6 +8,7 @@ studio is open if they switched that on. It is off at first. The request says no
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.metadata
 import json
@@ -34,6 +35,7 @@ RELEASES = f"{PROJECT}/releases"
 MAX_BYTES = 1 << 20
 AUTO_EVERY_S = 24 * 3600
 SUMMARY_MAX = 240
+LEFT_S = 7 * 24 * 3600  # a review nobody touched for this long holds no update back; its steps are kept all the same
 
 HOW = {
     "menu": ("Rushes updates itself.", ""),
@@ -192,6 +194,12 @@ def _update_runs(root: Path) -> Iterator[Path]:
     """A projects folder can itself be a take. Custom --out folders have no fixed name."""
     for folder, dirs, files in os.walk(root):
         here = Path(folder)
+        if (
+            here.name == "work"
+            and "draft" in dirs
+            and (here.parent.parent.name == "_rushes" or (here.parent / "state.json").exists())
+        ):
+            dirs.remove("draft")  # the draft of the run above: one edit, not two
         if here.name == "_rushes" and ".trash" in dirs:
             dirs.remove(".trash")
         if ".stages" in dirs and (here.name == "_rushes" or "state.json" in files):
@@ -209,7 +217,7 @@ def _begun(root: Path, run: Path) -> tuple[PurePosixPath, PurePosixPath] | None:
         rel = (run / "work/events.ndjson").relative_to(root).as_posix()
         with open(open_beneath(root, rel), encoding="utf-8") as f:
             start = json.loads(f.readline(MAX_BYTES))
-    except (Refused, OSError, ValueError):
+    except (Refused, OSError, ValueError, RecursionError):
         return None
     if not isinstance(start, dict) or start.get("type") != "run_start":
         return None
@@ -217,6 +225,15 @@ def _begun(root: Path, run: Path) -> tuple[PurePosixPath, PurePosixPath] | None:
     if not isinstance(take, str) or not take or not isinstance(out, str) or not out:
         return None
     return PurePosixPath(take.replace("\\", "/")), PurePosixPath(out.replace("\\", "/"))
+
+
+def _touched(run: Path) -> float:
+    """When the edit last went on: a step, a sign-off, an approval or a new storyboard."""
+    last = 0.0
+    for name in ("state.json", "signoff.json", "storyboard.json", "work/storyboard/proposal.json"):
+        with contextlib.suppress(OSError):
+            last = max(last, (run / name).lstat().st_mtime)
+    return last
 
 
 def _has_footage(folder: Path) -> bool:
@@ -263,14 +280,16 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
 
     edits = []
     live = live or set()
+    seen = set()
     for run in _update_runs(root):
         standard = run.parent.name == "_rushes" and not name_problem(run.name)
         take, profile = run.parent.parent.name, run.name
+        seen.add((take, profile))
         active = (standard and (take, profile) in live) or (not (run / ".lock").is_symlink() and _lock_held(run))
         try:
             with open(open_beneath(root, (run / "state.json").relative_to(root).as_posix()), encoding="utf-8") as f:
                 state = json.load(f)
-        except (Refused, OSError, ValueError):
+        except (Refused, OSError, ValueError, RecursionError):
             state = {}
         if not isinstance(state, dict):
             state = {}
@@ -303,10 +322,14 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
                 continue
         else:
             continue
+        if not active and time.time() - _touched(run) > LEFT_S:
+            continue
         steps = [n for n, r in records.items() if finished_record(r)]
         # the studio lists a project by the name a person or its video gave it, and so does this
         name = projects.display_name(take, run)["name"] if standard and folder == run.parent.parent else take
         edits.append({"take": take, "name": name, "profile": profile, "reason": reason, "steps": steps})
+    # a project behind a link is not looked into, but the studio knows that it runs
+    edits += [{"take": t, "name": t, "profile": p, "reason": "running", "steps": []} for t, p in sorted(live - seen)]
     return edits
 
 

@@ -355,6 +355,8 @@ def detect(
             candidate = _cand(words, "false_start", w0, w1)
             if w0 != original:
                 candidate["restart_t0"] = float(words[original]["t0"])
+            # the same words were listed as items of a list above, which they are not then
+            found = [t for t in found if t.get("why") != "parallel_list" or t["w1"] < w0 or t["w0"] > w1]
             found.append(candidate)
             covered.update(range(w0, w1 + 1))
     if fillers:

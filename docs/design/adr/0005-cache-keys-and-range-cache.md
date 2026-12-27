@@ -22,8 +22,8 @@ input files made of size plus the first and last MiB. Three gaps appear once pic
   hash (ADR 0004); the external tool fingerprint the engine reports (for example `ffmpeg -version` first line); the
   profile subset it declared; the input fingerprints.
 - **Resuming review** (#1045). A finished step records the source fingerprint used in its key. While a person is
-  approving an edit (a step waits for the storyboard or a sign-off, or one of them is given and the video is not made
-  yet, also after a step failed or the run was stopped), the next run checks the results already in place with their
+  approving an edit (a step waits for the storyboard or a sign-off, or one of them is given and the edit is not finished,
+  also after a step failed or the run was stopped), the next run or draft checks the results already in place with their
   original source fingerprints. Their stage versions, engines, tools, settings and inputs must still match, and the
   usual output checks still apply. Bump the stage `version` when a new build makes another result that an edit under
   review must have: the step then runs again, and so does everything made from it. New work always uses the current
