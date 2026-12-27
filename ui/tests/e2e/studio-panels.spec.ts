@@ -1,18 +1,21 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle, submitChange } from './util';
+import { waitIdle } from './util';
 
 const run = '#/take/sample-take/talking-head/run';
 
-test('thread keeps a note across reloads', async ({ page }) => {
+test('an unrecognised request can be kept as a review note across reloads', async ({ page }) => {
   await page.goto(run);
   await waitIdle(page); // during a run the message waits in the queue until the run ends
   const message = page.getByLabel('Message to Rushes');
   await expect(message).toBeVisible();
   await message.fill('Remember the opening shot');
-  await submitChange(page, () => message.press('Enter'));
-  await expect(page.getByTestId('thread-message').last()).toContainText('Saved as a note. The video has not changed.');
+  await message.press('Enter');
+  await page.getByRole('button', { name: 'Keep as note' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Kept as a note. The video has not changed.' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  await expect(page.locator('.save-state')).toHaveText('Saved');
   await page.reload();
-  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Remember the opening shot');
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remember the opening shot');
 });
 
 test('setup opens the doctor checklist', async ({ page }) => {

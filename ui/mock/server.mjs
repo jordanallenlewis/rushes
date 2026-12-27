@@ -1748,6 +1748,7 @@ route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
   // like the server's grammar, the WHOLE direction must match (after "please" and end punctuation); a question never does
   const low = b.text.toLowerCase().trim().replace(/[.!]+$/, '').replace(/^please,? |,? please$/, '').trim();
   const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
+  if (low === 'no music') return ok([{ stage: 'audio', say: 'Remove the music', profile: { 'sound.music': 'none' } }]);
   if (low.startsWith('captions: key lines only')) return ok([{ stage: 'captions', say: 'Caption key lines only', profile: { 'captions.mode': 'emphasis' } }]);
   const sel = all.find((x) => x.id === b.id);
   const m = low.match(/^(?:(?:move|put) )?(?:the )?captions (?:to|at|in) the (top|middle|bottom)$/);

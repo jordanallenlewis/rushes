@@ -11,6 +11,7 @@
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
   import ProjectMenu from '../../components/ProjectMenu.svelte';
+  import PageHead from '../../components/PageHead.svelte';
   import Toolbar from '../../components/Toolbar.svelte';
   import FirstStyle from '../../components/styles/FirstStyle.svelte';
   import HubTrouble from '../../components/styles/HubTrouble.svelte';
@@ -84,13 +85,20 @@
 </Toolbar>
 
 <main class="find" bind:this={pane} onscroll={() => { if (all && pane) hub.scroll = pane.scrollTop; }}>
-  <div class="wrap">
-    <header>
-      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Only you see this list. It is kept on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, for you to try on your own video.'}</p>{/if}</div>
+  <PageHead {title}>
+    {#snippet facts()}
+      {#if hub.forTake}For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a>
+      {:else if saved}Only you see this list. It is kept on this computer.
+      {:else if person}Styles shared by {person}.
+      {:else}Try a shared style on your own video.{/if}
+    {/snippet}
+    {#snippet action()}
       {#if all && !wrong && !nobody}
-        <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
+        <form role="search" onsubmit={find}><input class="input" type="search" aria-label="Search styles" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /><button class="btn primary">Search</button></form>
       {/if}
-    </header>
+    {/snippet}
+  </PageHead>
+  <div class="wrap">
     {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
     <SignedOutHere />
     {#if !person && !hub.elsewhere}<nav class="seg which" aria-label="Which styles"><a href={styleHref()} aria-current={saved ? undefined : 'page'}>All styles</a><a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved{#if hub.saved?.length}<span class="n num">{hub.saved.length}</span>{/if}</a></nav>{/if}
@@ -135,16 +143,10 @@
 </main>
 
 <style>
-  .find { flex: 1; min-height: 0; overflow: auto; padding: var(--s-9) var(--s-9) var(--s-11); }
-  .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-7); max-width: 1280px; margin: 0 auto; }
-  header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: var(--s-6); }
-  header > div { min-width: 0; }
-  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); overflow-wrap: anywhere; }
-  header p { margin-top: var(--s-2); color: var(--c-muted); overflow-wrap: anywhere; }
-  header p a { color: var(--c-text); }
-  form { position: relative; flex: 0 1 280px; }
-  form :global(svg) { position: absolute; top: 50%; left: var(--s-4); translate: 0 -50%; color: var(--c-faint); pointer-events: none; }
-  form .input { width: 100%; padding-left: var(--s-9); }
+  .find { flex: 1; min-height: 0; overflow: auto; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-7); padding: 0 var(--s-8) var(--s-11); }
+  form { display: flex; align-items: center; gap: var(--s-4); flex: 0 1 360px; }
+  form .input { flex: 1; min-width: 0; }
   .shelves { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-9) var(--s-7); }
   .shelf { grid-column: 1 / -1; align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); min-width: 0; }
   .other { margin-top: var(--s-5); }
@@ -184,7 +186,7 @@
   .next, .acts { display: flex; justify-content: center; gap: var(--s-4); }
   .acts { margin-top: var(--s-6); }
   @media (max-width: 600px) {
-    .find { padding: var(--s-7) var(--s-6) var(--s-10); }
+    .wrap { padding: 0 var(--s-6) var(--s-10); }
     form { flex: 1 0 100%; }
     fieldset { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--s-6) * -1); padding: var(--s-2) var(--s-6); scrollbar-width: none; }
     fieldset label { flex: none; }

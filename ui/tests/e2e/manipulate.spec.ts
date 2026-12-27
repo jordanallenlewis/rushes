@@ -158,6 +158,7 @@ test.describe('iPad', () => {
     await touch('touchStart', [{ x: mx - 50, y: my }, { x: mx + 50, y: my }]);
     for (let k = 1; k <= 8; k++) await touch('touchMove', [{ x: mx - 50 - 10 * k, y: my + 3 * k }, { x: mx + 50 + 10 * k, y: my + 3 * k }]);
     await touch('touchEnd', []);
+    await page.locator('.view-menu summary').tap();
     const zoom = page.getByRole('button', { name: /^Fit the picture \(0\); zoom \d+%/ });
     const pct = async () => Number(/zoom (\d+)%/.exec((await zoom.getAttribute('aria-label'))!)![1]);
     await expect.poll(pct).toBeGreaterThan(150);
@@ -176,6 +177,7 @@ test('Ctrl + wheel (a trackpad pinch) and the keys zoom the picture', async ({ p
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -60);
   await page.keyboard.up('Control');
+  await page.locator('.view-menu summary').click();
   const zoom = page.getByRole('button', { name: /^Fit the picture/ });
   await expect(zoom).not.toHaveText('100%');
   await page.keyboard.press('0');

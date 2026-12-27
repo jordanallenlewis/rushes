@@ -9,6 +9,7 @@ import AgentPanel from '../../../src/components/AgentPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
 import { autonomy } from '../../../src/lib/autonomy.svelte';
 import type { RunSummary } from '../../../src/lib/runState';
+import { keepWaiting } from '../../../src/lib/conversation';
 import { Session } from '../../../src/lib/session.svelte';
 import type { ThreadMessage } from '../../../src/lib/types';
 
@@ -18,6 +19,7 @@ const original = app.caps;
 beforeEach(() => {
   app.caps = { ...original, thread: true, signoff: true, feedback: true };
   saved.length = 0;
+  keepWaiting('take', 'profile', { queue: [], undecided: null });
   vi.spyOn(app.client, 'thread').mockImplementation(async () => ({ messages: saved.slice() }));
   vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => {
     const message: ThreadMessage = { id: 'm' + (saved.length+1), text: body.words ?? body.text, from: 'you', at };
@@ -61,11 +63,13 @@ it('queues changes with Cancel but sends questions immediately past them', async
 it('confirms expensive changes before writing and undoes a saved turn after remount', async () => {
   const { s, panel } = open();
   s.lastSecs = { render: 100 };
-  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, message: '', via: null });
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [{ stage: 'audio', say: 'Remove the music', t: null }], understood: true, message: '', via: 'rules' });
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ cuts: [] } as never);
   await send('No music');
   expect(await screen.findByText(/about 2 min/)).toBeVisible();
   expect(app.client.say).not.toHaveBeenCalled();
-  await fireEvent.click(screen.getByRole('button', { name: 'Go ahead' }));
+  expect(screen.getByTestId('understood')).toHaveTextContent('Remove the music');
+  await fireEvent.click(screen.getByRole('button', { name: 'Make change' }));
   expect(await screen.findByText('Changed the music.')).toBeVisible();
   panel.unmount();
   open();
@@ -417,6 +421,10 @@ it('plays and requests a scripted take by line number without sending the score'
   expect(play).toHaveBeenCalledOnce();
   expect((screen.getByLabelText('Take 1') as HTMLVideoElement).currentTime).toBe(3);
   expect(screen.getByLabelText('Take 1')).toHaveAttribute('src', expect.stringContaining('source/take.mp4'));
+  const position = screen.getByRole('slider', { name: 'Position' });
+  expect(position).toHaveAttribute('max', '2');
+  await fireEvent.input(position, { target: { value: '1.25' } });
+  expect((screen.getByLabelText('Take 1') as HTMLVideoElement).currentTime).toBe(4.25);
   expect(screen.getByText('Recommended')).toBeVisible();
   expect(screen.getByText(/score: 0.4$/)).not.toBeVisible();
   await send('Use take 1');
@@ -509,7 +517,10 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   await fireEvent.click(screen.getByText('Cancel'));
   vi.mocked(app.client.parseDirection).mockResolvedValue({ understood: false, via: null, message: '', changes: [] });
   await send('Make it feel warmer');
-  expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
+  expect(await screen.findByTestId('understood')).toHaveTextContent('Keep it as a note?');
+  expect(screen.queryByText('Make change')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Keep as note' }));
+  expect(s.fb.notes).toContainEqual(expect.objectContaining({ text: 'Make it feel warmer' }));
   expect(app.client.say).not.toHaveBeenCalled();
 });
 

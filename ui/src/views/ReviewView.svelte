@@ -4,7 +4,8 @@
   import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
   import { saidOf, withCut } from '../lib/words';
-  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
@@ -293,7 +294,12 @@
     }
   }
   // before there is a video there is nothing to save, apply or pick: the toolbar keeps its own Start
-  $effect(() => { shell.slots = packError && !pack ? {} : { actions, item }; });
+  // On a laptop the decisions and the inspector share the same space beside the picture.
+  const laptop = new MediaQuery('(min-width: 1100px) and (max-width: 1399px)');
+  const docked = $derived(laptop.current && shell.inspector('review'));
+  let details = $state<HTMLDialogElement>();
+  let viewer = $state<HTMLElement>();
+  $effect(() => { shell.slots = packError && !pack ? {} : { actions, item, decisions: docked && pack ? decisionList : undefined }; });
   onMount(() => {
     load();
     // the arrow keys step the playhead unless the focus is in something the arrows already work (tabs, a slider, the picture)
@@ -419,6 +425,18 @@
     openRequest.take('decision');
     untrack(() => pick(d, true));
   });
+  function inspect(d: Decision) {
+    pick(d);
+    if (docked) shell.setTab('item');
+    if (details) {
+      viewer?.scrollIntoView({ block: 'start' });
+      details.showModal();
+    }
+  }
+  function changeFilter(value: FilterId) {
+    filter = value;
+    if (shownList[0]) pick(shownList[0]);
+  }
   function pick(d: Decision, focus = false) {
     video?.pause();
     playing = false;
@@ -927,18 +945,42 @@
   <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
-{#snippet tools()}
-  <div class="seg tools" role="group" aria-label="Tools">
-    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
-    <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
-  </div>
-  <div class="sp"></div>
+{#snippet decisionList()}
+  <DecisionList applied={s.applied} next={s.nextVideo} {list} current={cur} fb={s.fb} bind:filter={() => filter, changeFilter} agent={joined} {worth} picture={pictureOf} onseek={inspect} {onvote} />
+{/snippet}
+
+{#snippet zoomTools()}
   <div class="zoom" role="group" aria-label="Picture zoom">
     <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
     <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
     <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
   </div>
+{/snippet}
+
+{#snippet tools(controls: Snippet)}
+  <div class="history-tools">
+    <button class="btn sm icon ghost" data-command="review.undo" aria-label="Undo" title="Undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}><Icon name="undo" /></button>
+    <button class="btn sm icon ghost" data-command="review.redo" aria-label="Redo" title="Redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}><Icon name="redo" /></button>
+  </div>
+  <div class="seg tools" role="group" aria-label="Tools">
+    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
+  </div>
+  <div class="sp"></div>
+  {@render controls()}
+  {#if shell.phone}
+    {@render zoomTools()}
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="view-menu" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}
+      onkeydown={(e) => { if (e.key === 'Escape') { e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus(); } }}>
+      <summary class="btn sm ghost">View</summary>
+      <div class="panel">
+        {@render zoomTools()}
+        <button class="btn sm ghost" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
+      </div>
+    </details>
+  {/if}
   {#if source === 'ba'}
     <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
   {/if}
@@ -975,10 +1017,16 @@
         {/each}
       </details>
     {/if}
-    <div class="top">
-      <DecisionList applied={s.applied} next={s.nextVideo} {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+    <div class="top" class:docked>
+      {#if !docked}{@render decisionList()}{/if}
+      {#if shell.phone}
+        <dialog class="decision-sheet" bind:this={details} aria-label="Decision details">
+          <button class="btn ghost" onclick={() => details?.close()}>Close</button>
+          {@render item()}
+        </dialog>
+      {/if}
 
-      <div class="viewer">
+      <div class="viewer" bind:this={viewer}>
         <div class="stagewrap">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH} class:arranging={arrange} class:zoomed={view.z > 1} onpointerdown={stageDown} onpointermove={stageMove} onpointerup={stageUp} onpointercancel={stageUp} onwheel={stageWheel}>
@@ -1084,17 +1132,20 @@
           </div>
         </div>
 
-        <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
-          {#if shell.phone}
-            <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
-            <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
-          {:else}{@render tools()}{/if}
-        </Transport>
+        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek}>
+          {#snippet transport(controls)}
+            <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
+              {#if shell.phone}
+                <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
+                <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools(controls)}</div>
+              {:else}{@render tools(controls)}{/if}
+            </Transport>
+          {/snippet}
+        </ShapePanel>
 
         {#if source === 'live' && (missing.length || later)}
           <p class="standins" role="status" data-testid="stand-ins">{[later, ...missing].filter(Boolean).join(' ')}</p>
         {/if}
-        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
@@ -1126,7 +1177,7 @@
     onlayer={canEdit ? onlayer : undefined}
     onmarker={(id) => {
       const d = list.find((x) => x.id === id);
-      if (d) pick(d);
+      if (d) inspect(d);
     }}
   />{/if}
 </div>
@@ -1143,11 +1194,12 @@
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }
-  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-bg); }
+  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-media-bg); container-type: inline-size; }
+  .viewer > :global(.ctrl) { border-top: 0; }
   .viewer > :global(.shape) { background: var(--c-surface); }
   /* the picture is the largest 16:9 box the pane has room for */
   .stagewrap { flex: 1 1 0; min-height: 0; display: grid; place-items: center; padding: var(--s-4); container-type: size; }
-  .stage { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: var(--c-surface); touch-action: none; }
+  .stage { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: var(--c-media-bg); touch-action: none; }
   .stage :global(.ba) { margin: 0; height: 100%; }
   .stage :global(.ba .stack) { height: 100%; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; outline: none; }
@@ -1204,10 +1256,20 @@
   .zlabel { min-width: 52px; }
   .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
-  @media (max-width: 1399px) {
-    .top { grid-template-columns: 320px minmax(0, 1fr); }
-    /* the toolbar is short of room: "Save" says enough (its full name stays for assistive technology) */
+  .top.docked { grid-template-columns: minmax(0, 1fr); }
+  .history-tools { display: flex; }
+  .view-menu { position: relative; }
+  .view-menu .panel { position: absolute; z-index: 3; right: 0; bottom: calc(100% + var(--s-2)); display: grid; gap: var(--s-3); padding: var(--s-4); box-shadow: var(--e-pop); }
+  .view-menu [aria-pressed='true'] { background: var(--c-hover); }
+  @container (max-width: 940px) {
+    .viewer :global(.ctrl) { column-gap: var(--s-2); }
+    .viewer :global(.ctrl .kbd) { display: none; }
+    .seg button { padding-inline: var(--s-3); }
   }
+  @container (max-width: 820px) { .viewer :global(.tc span) { display: none; } }
+  .decision-sheet { position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: none; max-height: 50dvh; overflow: auto; padding: 0 0 env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-text); }
+  .decision-sheet::backdrop { background: transparent; }
+  .decision-sheet > button { display: flex; margin-left: auto; }
   @media (pointer: coarse) {
     .zoom { gap: var(--s-4); }
     .zoomer .btn { min-width: 44px; min-height: 44px; }
@@ -1228,7 +1290,6 @@
   }
   @media (max-width: 600px) {
     .sp { display: none; }
-    .skim { display: none; }
     .open-tools { margin-left: auto; }
     .toolbox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); flex: 1 0 100%; padding: 0 var(--s-2) var(--s-2); }
     .toolbox[hidden] { display: none; }

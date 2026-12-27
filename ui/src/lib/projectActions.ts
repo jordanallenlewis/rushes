@@ -5,9 +5,10 @@ import type { DeleteResult } from './types';
 
 export interface DeleteTarget {
   take: string;
+  name?: string;
   profiles: string[];
 }
-/** One project the delete dialog lists. */
+/** One edit of a project the delete dialog lists. */
 export interface DeleteItem {
   take: string;
   profile: string;
@@ -17,42 +18,49 @@ export interface DeleteItem {
 
 /** One delete per take, in the order the takes first appear. */
 export function groupTargets(items: DeleteItem[]): DeleteTarget[] {
-  const by = new Map<string, string[]>();
-  for (const i of items) by.set(i.take, [...(by.get(i.take) ?? []), i.profile]);
-  return [...by].map(([take, profiles]) => ({ take, profiles }));
+  const by = new Map<string, DeleteTarget>();
+  for (const { take, name, profile } of items) {
+    const target = by.get(take) ?? { take, name, profiles: [] };
+    target.profiles.push(profile);
+    by.set(take, target);
+  }
+  return [...by.values()];
 }
 
 /** Delete each target's projects (one call per take); toasts the outcome, with Undo where a trash keeps them. The results that went through. */
 export async function deleteProjects(targets: DeleteTarget[], after: () => void = () => undefined, hide = false): Promise<DeleteResult[]> {
   const done: DeleteResult[] = [];
+  const names: string[] = [];
   for (const t of targets) {
     if (!t.profiles.length) continue;
     try {
-      done.push(await app.client.deleteProjects(t.take, t.profiles, hide ? { hide: true } : {}));
+      const result = await app.client.deleteProjects(t.take, t.profiles, hide ? { hide: true } : {});
+      done.push(result);
+      if (result.projects.length) names.push(t.name ?? result.projects[0].name);
     } catch (e) {
       app.error(e, `Could not delete ${t.take}`);
     }
   }
-  const names = done.flatMap((d) => d.projects.map((p) => p.name));
   if (names.length) app.toast('ok', deletedText(names), undefined, done.some((d) => !d.permanent) ? { label: 'Undo', run: () => void restoreProjects(done, after) } : undefined);
   after();
   return done;
 }
 
 export async function restoreProjects(results: DeleteResult[], after: () => void = () => undefined): Promise<void> {
-  let n = 0;
+  const restored = new Set<string>();
   for (const d of results) {
     if (d.hidden) await app.client.hideTake(d.take, false).catch((e) => app.error(e, `Could not bring ${d.take} back to the list`));
     for (const p of d.projects) {
       if (!p.trash_id) continue;
       try {
         await app.client.restore(d.take, p.trash_id);
-        n++;
+        restored.add(d.take);
       } catch (e) {
         app.error(e, `Could not restore ${p.name}`);
       }
     }
   }
+  const n = restored.size;
   if (n) app.toast('ok', n === 1 ? 'Restored the project' : `Restored ${n} projects`);
   after();
 }

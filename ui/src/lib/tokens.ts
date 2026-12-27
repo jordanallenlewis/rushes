@@ -151,6 +151,7 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   v['--c-focus'] = 'var(--c-you)';
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
+  v['--c-media-bg'] = '#0b0c0f';
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';
   v['--c-on-media'] = 'oklch(0.97 0 0)';
   // the close button of a Windows title bar the page draws: the system's own red, the same in both themes

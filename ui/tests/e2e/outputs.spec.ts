@@ -71,6 +71,8 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   expect(link).not.toMatch(/[?&]t=/);
 
   await expect(list.locator('details.checks summary')).toHaveText(/\d+ of \d+ checks passed/);
+  await expect(row(/timeline\.edl/)).toBeHidden();
+  await list.getByText('More files').click();
   await expect(row(/timeline\.edl/)).toBeVisible();
   await page.keyboard.press('1');
   await expect(page.getByRole('tab', { name: /Run/ })).toHaveAttribute('aria-selected', 'true');

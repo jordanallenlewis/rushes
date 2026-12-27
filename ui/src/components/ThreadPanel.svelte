@@ -10,6 +10,7 @@
   import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
   import { openRequest } from '../lib/openRequest.svelte';
+  import { addNote } from '../lib/reviewModel';
   import { cost } from '../lib/remedies';
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
@@ -262,6 +263,15 @@
     queue.splice(i, 1);
     if (turn.about) onsent?.(turn.about);
   }
+  function keepNote() {
+    if (!s || !pending) return;
+    const turn = pending;
+    // Never submit an unrecognised direction as an edit a second time.
+    s.edit((fb, changes) => ({ fb: addNote(fb, turn.point?.at ?? 0, turn.text), changes }));
+    minutes = 0;
+    done(turn);
+    app.toast('ok', 'Kept as a note. The video has not changed.');
+  }
   async function deliver(turn: Pending, confirmed = false) {
     if (turn.mode === 'ask') asking = turn;
     else sending = turn;
@@ -283,9 +293,9 @@
           const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
             const pack = parsed?.understood ? await app.client.reviewPack(take, profile).catch(() => null) : null;
-            understood = understoodLine(parsed, pack);
+            unsure = parsed?.understood === false && !turn.about;
+            understood = understoodLine(parsed, pack) || turn.text;
             minutes = Math.ceil(duration / 60);
-            unsure = parsed?.understood === false; // the server reads it again and may find a change
             return;
           }
         }
@@ -335,7 +345,7 @@
       {#if enabled && phase === 'loading'}
         <p class="quiet">Loading messages…</p>
       {:else if phase === 'error'}
-        <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
+        <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details</summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
       {:else if !rows.length && !filled && !queue.length}
         <p class="quiet">Say what to change, or ask about the edit.</p>
       {/if}
@@ -361,7 +371,7 @@
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}
                 {#if m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
-                  <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary><p>{m.text} {m.decisions?.join(', ')}</p>
+                  <details class="more"><summary>Details</summary><p>{m.text} {m.decisions?.join(', ')}</p>
                     {#if m.status === 'applied'}<small>Applied{m.rerun_from ? ' · re-runs from ' + stepInSentence(m.rerun_from) : ''}</small>{/if}
                   </details>
                 {/if}
@@ -403,10 +413,18 @@
       {/if}
       {#if !undecided && (failed || minutes)}
         <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
-          {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
-          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          {#if failed}
+            <p>{interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.'}</p>
+          {:else if unsure}
+            <p data-testid="understood">I can’t make that change yet. Keep it as a note?</p>
+          {:else}
+            <p data-testid="understood">{understood}</p>
+            <p>Updating the video could take about {minutes} min. Make this change?</p>
+          {/if}
           <div class="acts">
-            <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
+            {#if failed}<button class="btn sm" onclick={() => (failed = null)}>{interrupted ? 'Send again' : 'Try again'}</button>
+            {:else if unsure}<button class="btn sm" disabled={!pending || s?.fbAvailable === false || s?.feedbackFailed} onclick={keepNote}>Keep as note</button>
+            {:else}<button class="btn sm" disabled={!pending} onclick={() => { if (pending) { minutes = 0; void deliver(pending, true); } }}>Make change</button>{/if}
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : pending ? queue.indexOf(pending) : 0)}>Cancel</button>
           </div>
         </div>
@@ -455,7 +473,6 @@
   .log :global(small) { display: block; color: var(--c-muted); font-size: var(--fs-sm); }
   .log :global(details.more) { color: var(--c-muted); font-size: var(--fs-sm); }
   .log :global(details.more > summary) { display: inline-flex; gap: var(--s-1); align-items: center; min-height: var(--h-xs); padding: 0 var(--s-3); border-radius: var(--r-xs); cursor: pointer; list-style: none; }
-  .log :global(details.more > summary::-webkit-details-marker) { display: none; }
   .log :global(details.more > summary:hover) { background: var(--c-hover); color: var(--c-text); }
   .log :global(details.more[open]) { flex-basis: 100%; }
   .log :global(details.more > :not(summary)) { margin-top: var(--s-2); padding-left: var(--s-3); }

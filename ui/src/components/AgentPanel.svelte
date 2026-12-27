@@ -14,6 +14,7 @@
   import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
   import type { Change, Operation } from '../lib/editLog';
+  import Player from './Player.svelte';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ThreadPanel from './ThreadPanel.svelte';
@@ -37,7 +38,6 @@
   const closed = $derived(s.answers.closed);
   const answered = $derived(s.answers.count);
   let playing = $state('');
-  let player = $state<HTMLVideoElement>();
   let expanded = $state('');
   let unavailable = $state(false);
   let open = $state<string[]>([]);
@@ -220,6 +220,14 @@
     s.point = { at: d.video_t ?? 0, ...(d.decision ? { id: d.decision } : {}), label: decisionQuestion(d).label };
     thread?.focus();
   }
+  // The phone shows the open question under the video. The sheet owns the answer.
+  export function nextQuestion() {
+    if (blocking) return '';
+    if (offer) return `Always use “${offer.chosen}” for ${offer.about}?`;
+    if (plan) return plan.ask;
+    if (ask) return wording(ask);
+    return doubt ? decisionQuestion(doubt).ask : '';
+  }
   export function reveal(focus = false) { thread?.reveal(focus); }
   export function hide() { playing = expanded = ''; menu = false; }
   function given(id: string) { return s.changes.find(c => c.id === id && c.answer); }
@@ -401,9 +409,7 @@
       {#if onclose && expanded === key(d)}
         {#if unavailable}<small>This preview isn’t available yet.</small>
         {:else if s.review}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video aria-label="Preview at {fmtTime(at)}" src={s.review.src} controls playsinline preload="metadata"
-            onloadedmetadata={e => e.currentTarget.currentTime = at + (s.review?.off ?? 0)} onerror={() => unavailable = true}></video>
+          <Player label="Preview at {fmtTime(at)}" src={s.review.src} start={at + (s.review?.off ?? 0)} onerror={() => unavailable = true} />
         {:else}
           <img class="preview" src={app.client.beforeAfter(s.take, s.profile, 'render', at, 'after')} alt="Preview at {fmtTime(at)}"
             onload={() => thread?.reveal()} onerror={e => {
@@ -470,27 +476,17 @@
         {#if cand.source && cand.start != null && cand.start >= 0 && cand.duration != null && cand.duration > 0 && app.caps.source_media}
           {@const start = cand.start}
           {@const end = start + cand.duration}
-          <button class="btn sm ghost play" aria-label="Play {name} at {fmtTime(start)}, {cand.duration.toFixed(1)} seconds long" onclick={() => {
-            playing = playId;
-            void tick().then(() => {
-              if (player) {
-                player.currentTime = start;
-                void player.play().catch(() => {});
-              }
-            });
-          }}>
+          <button class="btn sm ghost play" aria-label="Play {name} at {fmtTime(start)}, {cand.duration.toFixed(1)} seconds long" onclick={() => (playing = playId)}>
             <Icon name="play" size={14} />{fmtTime(start)} · {cand.duration.toFixed(1)} s
           </button>
           {#if playing === playId}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={player} controls playsinline aria-label={name} src={app.client.source(s.take, cand.source)}
-              ontimeupdate={e => { if (e.currentTarget.currentTime >= end) { e.currentTarget.pause(); e.currentTarget.currentTime = start; } }}></video>
+            <Player src={app.client.source(s.take, cand.source)} label={name} {start} {end} autoplay />
           {/if}
         {/if}
       </div>
     {/each}
     {#if c.criteria.length || c.candidates.some(cand => cand.score != null)}
-      <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>
+      <details class="more"><summary>Details</summary>
         {#if c.criteria.length}<p>{c.question} {c.criteria.join(', ')}</p>{/if}
         {#each c.candidates.filter(cand => cand.score != null) as cand (cand.id)}<p>{candidateLabel(cand.label)}, score: {cand.score}</p>{/each}
       </details>
@@ -643,12 +639,12 @@
   .play { justify-self: start; padding-inline: 0; }
   /* its middle on the middle of the first line of text, whatever its height */
   .dots { align-self: flex-start; margin-block: calc((var(--lh-md) - var(--h-sm)) / 2); }
-  .cand video { grid-column: 1 / -1; }
+  .cand :global(.player) { grid-column: 1 / -1; }
   .facts { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
 
   .moment { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-touch); padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
   .moment img { width: 30%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
-  .preview, video { width: 100%; aspect-ratio: 16 / 9; max-height: 30dvh; object-fit: contain; border-radius: var(--r-sm); }
+  .preview { width: 100%; aspect-ratio: 16 / 9; max-height: 30dvh; object-fit: contain; border-radius: var(--r-sm); }
   .moment:hover { text-decoration: underline; }
 
   /* a quiet line that opens: routine choices, finished steps */

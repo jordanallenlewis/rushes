@@ -36,6 +36,50 @@ test.describe('Review on a phone', () => {
     await expect(page.getByRole('tablist', { name: 'Picture' })).toBeHidden();
   });
 
+  test('tapping a decision opens its answers on screen below the picture', async ({ page }) => {
+    await page.locator('li.dec .body').first().tap();
+    const sheet = page.getByRole('dialog', { name: 'Decision details' });
+    await onScreen(sheet.getByRole('button', { name: 'Reject', exact: true }));
+    const picture = (await page.locator('.viewer .stage').boundingBox())!;
+    expect(picture.y).toBeGreaterThanOrEqual(0);
+    expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+    await sheet.getByRole('button', { name: 'Close' }).tap();
+    await expect(sheet).toBeHidden();
+  });
+
+  test('Outputs reserves the video above the file list while it loads', async ({ page }) => {
+    await page.addInitScript(() => {
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+          if (!entry.hadRecentInput) document.documentElement.dataset.shift = String(Number(document.documentElement.dataset.shift ?? 0) + entry.value);
+        }
+      });
+      observer.observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.goto(review.replace('/review', '/outputs'));
+    await page.reload();
+    await expect(page.locator('.outputs video')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.phone-item')).toContainText('master.mp4');
+    await page.waitForFunction(() => document.querySelector('video')?.readyState);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await page.evaluate(() => Number(document.documentElement.dataset.shift ?? 0))).toBeLessThan(0.05);
+  });
+
+  test('Run shows the next question below the video and keeps the name on one line', async ({ page }) => {
+    await page.goto(review.replace('/review', '/run'));
+    const video = page.locator('.preview video.master');
+    await expect(video).toBeVisible();
+    const box = (await video.boundingBox())!;
+    expect(Math.abs((box.width / box.height) / (16 / 9) - 1)).toBeLessThan(0.02);
+    await expect(page.locator('.status-strip h1')).toHaveCSS('font-size', '22px');
+    expect((await page.locator('.c.here').boundingBox())!.height).toBe(18);
+    const prompt = page.getByRole('button', { name: 'Which lines should have captions?' });
+    await onScreen(prompt);
+    expect((await prompt.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+    await prompt.tap();
+    await expect(page.getByRole('dialog', { name: 'Agent' }).getByTestId('agent-question')).toBeFocused();
+  });
+
   test('one button opens every tool, the zoom, the versions, the note and the look', async ({ page }) => {
     await button(page).tap();
     await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
@@ -277,7 +321,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
 
   test('the focus ring is whole on the steps and the main action over the picture', async ({ page }) => {
     await page.goto(run);
-    for (const el of [page.locator('.run-view .top .btn.primary'), page.locator('.phases button').first(), page.locator('.phases button').last()]) {
+    for (const el of [page.locator('.status-strip.run .btn.primary'), page.locator('.phases button').first(), page.locator('.phases button').last()]) {
       await tabTo(page, el);
       expect(await ringCut(el), await el.innerText()).toBe(0);
     }
@@ -326,7 +370,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
     await expect(time).toBeVisible();
     // it stands in the line of text: no padding of its own, no taller than the line
     expect(await time.evaluate((n) => { const p = n.parentElement!; return [getComputedStyle(n).paddingLeft, Math.round(n.getBoundingClientRect().left - p.getBoundingClientRect().left), n.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight)]; })).toEqual(['0px', 0, true]);
-    expect(await page.locator('.run-view h1').first().evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toBe('tabular-nums');
+    expect(await page.locator('.status-strip.run h1').evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toBe('tabular-nums');
   });
 
   test('a link that looks like a button has a button’s pointer', async ({ page }) => {

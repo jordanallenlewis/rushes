@@ -99,9 +99,12 @@ test.describe('hardware', () => {
     expect(await numbers.first().evaluate((e) => getComputedStyle(e).fontFamily)).toContain('JetBrains Mono');
 
     // another program on the GPU is one warning line on the row, not a paragraph
-    await expect(state(page, 'nvidia-0')).toHaveText('Ready');
+    await expect(state(page, 'nvidia-0')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Ready to edit');
     const warning = device(page, 'nvidia-0').getByTestId('device-warning');
     await expect(warning).toHaveText('example-game uses 4.2 GB');
+    await expect(warning.locator('svg')).toBeVisible();
+    await expect(warning).toHaveCSS('font-size', '13px');
     const colours = await warning.evaluate((e) => {
       const probe = document.createElement('i');
       probe.style.color = 'var(--c-warning)';
@@ -115,9 +118,8 @@ test.describe('hardware', () => {
     await expect(page.getByRole('switch', { name: 'Use Example GPU 16 for Rushes' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('switch', { name: 'Use Example GPU 24 for Rushes' })).toHaveAttribute('aria-checked', 'true');
     await expect(device(page, 'cpu').getByRole('switch')).toHaveCount(0);
-    // adding a worker is a secondary action: this screen has no primary button
     await expect(page.getByRole('button', { name: 'Add device' })).toBeVisible();
-    await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
+    await expect(page.locator('#app .btn.primary:visible')).toHaveText('Add device');
   });
 
   test('rename on a phone, cancel and restore the default', async ({ page }) => {
@@ -163,6 +165,7 @@ test.describe('hardware', () => {
       expect(await worker(page, 'offline')).toBe(true);
       await expect(state(page, 'worker')).toHaveText(/^Offline since \d\d:\d\d$/, { timeout: 5000 });
       await expect(state(page, 'worker')).toHaveClass(/danger/);
+      await expect(page.locator('.page-head h1')).toContainText('Offline');
       await expect(device(page, 'worker').getByRole('meter')).toHaveCount(0);
       await device(page, 'worker').getByRole('button', { name: /^Example GPU 24/ }).click();
       await expect(details(page)).toContainText('It did not answer: no answer in 2 s');
@@ -208,6 +211,8 @@ test.describe('hardware', () => {
     await expect(device(page, 'nvidia-0').locator('.pick')).toBeFocused();
     await expect(details(page).getByRole('heading', { name: 'Editing desk · Example GPU 16' })).toBeVisible();
     const jobs = details(page).locator('.jobs li');
+    await expect(jobs).toHaveCount(5);
+    await details(page).getByRole('button', { name: 'Show all' }).click();
     await expect(jobs).toHaveCount(10);
     for (const t of await jobs.locator('.num').allInnerTexts()) expect(t).toMatch(/^(\d+ s|\d+ min \d\d s)$/);
     await expect(details(page)).toContainText('Reserved for Rushes while a run is active');
@@ -448,6 +453,7 @@ test.describe('hardware', () => {
     await page.reload();
     const here = page.locator('[data-computer="local"] .readiness');
     await expect(here.getByLabel(/Finds where every word starts and ends/)).toBeChecked();
+    await expect(page.locator('.btn.primary:visible')).toHaveText('Add device');
     await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();
     await expect(here).toContainText('Free 160 MB more on this computer');
     await expect(here).toContainText('What has arrived is kept');
@@ -466,7 +472,7 @@ test.describe('hardware', () => {
     await expect(box).toContainText('Not shared yet');
     await expect(box).toContainText('Windows PowerShell');
     await expect(sw).toHaveAttribute('aria-checked', 'false');
-    await expect(share.locator('.btn.primary')).toHaveCount(1);
+    await expect(page.locator('.btn.primary:visible')).toHaveText('Continue');
     await box.getByRole('button', { name: 'Continue' }).click();
     await expect(box).toContainText('Windows did not get your permission');
     await expect(sw).toHaveAttribute('aria-checked', 'false');
@@ -586,7 +592,7 @@ test.describe('settings', () => {
     // help is a 12 px muted line under the label
     const help = await rows.first().locator('small').evaluate((e) => { const s = getComputedStyle(e); const probe = document.createElement('i'); probe.style.color = 'var(--c-muted)'; document.body.append(probe); const muted = getComputedStyle(probe).color; probe.remove(); return [s.fontSize, s.color === muted, e.getBoundingClientRect().y > e.previousElementSibling!.getBoundingClientRect().y]; });
     expect(help).toEqual(['12px', true, true]);
-    await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
+    await expect(page.locator('#app .btn.primary:visible')).toHaveText('Done');
 
     // the arrow keys move along the parts
     await parts(page).getByRole('link', { name: 'General' }).focus();
@@ -668,10 +674,9 @@ test.describe('settings', () => {
     await expect(openai).toHaveAttribute('aria-checked', 'true');
     await expect(local).toHaveAttribute('aria-checked', 'false');
     // one that is not ready cannot be turned on: its row says what to do first
-    const missing = page.getByRole('switch', { name: 'Use Anthropic API' });
-    await expect(missing).toHaveAttribute('aria-disabled', 'true');
-    await missing.click({ force: true });
-    await expect(missing).toHaveAttribute('aria-checked', 'false');
+    await expect(row('provider:anthropic')).toBeHidden();
+    await page.getByText('Add a service', { exact: true }).click();
+    await expect(row('provider:anthropic').getByRole('switch')).toHaveCount(0);
     await expect(row('provider:anthropic').getByRole('button', { name: 'Install: Anthropic API' })).toBeVisible();
     await local.click();
     await expect(row('local')).toContainText('In use');
@@ -780,7 +785,7 @@ test('while nobody collects usage reports the settings say so, and no notice ope
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto('#/settings');
   const block = page.getByRole('region', { name: 'Usage reports' });
-  await expect(block).toContainText('Not switched on yet. Nobody collects reports, so nothing is sent.');
+  await expect(block).toContainText('Nothing is sent yet. When reports start, this switch decides.');
   await block.getByRole('switch').click();
   await expect(block.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
 });

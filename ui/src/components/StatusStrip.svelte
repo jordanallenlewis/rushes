@@ -21,6 +21,8 @@
     readOnly?: boolean;
   } = $props();
   const finalCheck = $derived(!!summary.failure?.checks);
+  // Review owns Apply, Outputs owns Export, and the storyboard owns its build action.
+  const main = $derived(!s || app.route.view === 'run');
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
   const progress = $derived(summary.progress);
@@ -81,11 +83,11 @@
   }
 </script>
 
-<section class="status-strip {summary.kind}">
+<section class="status-strip {summary.kind}" class:run={app.route.view === 'run'}>
   <div class="top" role="status">
     <div class="line">
       {#if summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'failed'}<span class="status-pill">{summary.pill.label}</span>{/if}
-      <h1 role={summary.failure ? 'alert' : undefined} title={title}>{title}{#if !unmade && summary.checks?.length}. <a
+      <h1 class="num" role={summary.failure ? 'alert' : undefined} title={title}>{title}{#if !unmade && summary.checks?.length}. <a
         href={`#/take/${encodeURIComponent(s?.take ?? '')}/${encodeURIComponent(s?.profile ?? '')}/outputs`}
         onclick={() => { if (s) s.openChecks = true; }}>{summary.pill.label.slice('Ready. '.length)}</a>{/if}</h1>
       {#if why && !(detailsOpen && summary.failure)}<span class="why" title={why}>{why}</span>{/if}
@@ -95,31 +97,31 @@
     {#if onanswer}<button class="btn" onclick={onanswer}>Answer</button>{/if}
     {#if going}
       {#if summary.eta.text}<span class="eta num">{summary.eta.text.charAt(0).toLowerCase()}{summary.eta.text.slice(1)}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} aria-disabled={busy} onclick={() => !busy && oncontrol?.()}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
+      {#if oncontrol}<button class="btn going" class:primary={main && summary.kind === 'paused'} aria-disabled={busy} onclick={() => !busy && oncontrol?.()}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
       {#if summary.kind === 'paused' && oncancel}<button class="btn ghost" aria-disabled={busy} onclick={() => !busy && oncancel?.()}>Cancel</button>{/if}
     {:else if unmade && !readOnly}
-      <button class="btn primary" disabled={busy} onclick={onretry}>Try again</button>
+      <button class="btn" class:primary={main} disabled={busy} onclick={onretry}>Try again</button>
     {:else if fresh && s}
       {#if s.ready}<button class="btn ghost" onclick={() => { if (s) s.compare = true; onreview(); }}>Compare with before</button>{/if}
       <button class="btn" onclick={onoutputs}>Watch</button>
       <button class="btn ghost icon" aria-label="Dismiss new video" onclick={() => { if (s) s.ready = null; }}><Icon name="x" /></button>
     {:else if summary.kind === 'done' && (!s || app.route.view === 'run')}
-      <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
+      <button class="btn" class:primary={main} onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
-      <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
+      <button class="btn" class:primary={main} disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-      {#if summary.needsYou.next === 'sign'}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
-      {:else if summary.needsYou.next === 'build'}<button class="btn primary" disabled={busy} onclick={onresume}>Build</button>
-      {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
+      {#if summary.needsYou.next === 'sign'}<button class="btn" class:primary={main} disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if summary.needsYou.next === 'build'}<button class="btn" class:primary={main} disabled={busy} onclick={onresume}>Build</button>
+      {:else}<button class="btn" class:primary={main} onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
       {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
       {:else if summary.failure.remedy && !readOnly}
-        <button class="btn primary" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}>{summary.failure.remedy.primary.label}</button>
+        <button class="btn" class:primary={main} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}>{summary.failure.remedy.primary.label}</button>
       {:else if finalCheck}
-        <button class="btn primary" onclick={onreview}>Review the edit</button>
+        <button class="btn" class:primary={main} onclick={onreview}>Review the edit</button>
       {:else if !readOnly}
-        <button class="btn primary" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
+        <button class="btn" class:primary={main} disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
       {/if}
     {/if}
   </div>
@@ -150,17 +152,17 @@
     {/if}
     {#if finalCheck || summary.failure.remedy}
       <div class="actions">
-        {#if watch}<button class="btn primary" onclick={onoutputs}><Icon name="play" />Watch the video</button>{/if}
+        {#if watch}<button class="btn" class:primary={main} onclick={onoutputs}><Icon name="play" />Watch the video</button>{/if}
         {#if summary.failure.remedy && !readOnly}
-          <button class="btn" class:primary={!watch} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
+          <button class="btn" class:primary={main && !watch} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
           {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
         {:else if repair}
           <details class="repair">
-            <summary class="btn" class:primary={!watch}>See the repair step</summary>
+            <summary class="btn" class:primary={main && !watch}>See the repair step</summary>
             <p class="why">{repair.fix ?? repair.command}</p>
           </details>
         {:else if finalCheck}
-          <button class="btn" class:primary={!watch} onclick={onreview}>Review the edit</button>
+          <button class="btn" class:primary={main && !watch} onclick={onreview}>Review the edit</button>
         {/if}
         {#if finalCheck && changed && onretry && !readOnly}
           <button class="btn" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
@@ -195,6 +197,7 @@
   .line { flex: 1; display: flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
   .line a { color: var(--c-text); overflow: hidden; text-overflow: ellipsis; }
   h1 { flex: none; max-width: 100%; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
+  .run h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
   .top .btn { flex: none; min-height: var(--h-sm); height: var(--h-sm); }
   .top .btn:focus-visible { outline-offset: -3px; }
   .status-pill, .effect, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
@@ -209,12 +212,14 @@
     .top .btn { min-height: var(--h-touch); min-width: var(--h-touch); }
   }
   @media (max-width: 760px) {
-    .top { flex-wrap: wrap; height: 76px; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
-    .line { flex: 1 0 100%; height: var(--h-xs); align-items: center; }
+    .top { flex-wrap: wrap; min-height: var(--h-touch); height: auto; gap: 0 var(--s-3); padding-inline: var(--s-4); align-content: center; }
+    .line { flex: 1 0 12em; min-height: var(--h-md); align-items: center; }
     .top .btn { padding-inline: var(--s-3); max-width: 60%; white-space: normal; }
     .eta, .effect { flex: 1; min-width: 0; }
     .effect { white-space: normal; }
-    .failed .status-pill { display: none; }
+    .failed .status-pill, .run .status-pill { display: none; }
+    .run:not(.done) .line { flex-basis: 100%; }
+    .run h1 { white-space: normal; overflow-wrap: anywhere; }
   }
   .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why, .meta { margin-top: var(--s-4); }

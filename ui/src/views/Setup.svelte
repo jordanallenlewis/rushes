@@ -306,9 +306,6 @@
   .note a { color: var(--c-text); }
   .fold { border-top: 1px solid var(--c-line); }
   .fold summary { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--s-3); min-height: var(--h-sm); font-weight: 550; list-style: none; cursor: pointer; }
-  .fold summary::-webkit-details-marker { display: none; }
-  .fold summary::after { content: '▾'; color: var(--c-muted); font-size: var(--fs-sm); }
-  .fold[open] summary::after { content: '▴'; }
   .fold summary small { order: 1; margin-left: auto; color: var(--c-muted); font-weight: var(--fw-md); }
   .fold[open] { padding-bottom: var(--s-5); }
   .fold h3 { font-size: var(--fs-md); }

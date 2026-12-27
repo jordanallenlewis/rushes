@@ -1,5 +1,6 @@
 // The app shell's own state: the sidebar (open, or a rail of icons), the inspector (open or not per view, its tab and
 // its width), what the status bar says, and the lists the sidebar shows (recent projects, runs that are going).
+import { MediaQuery } from 'svelte/reactivity';
 import type { Snippet } from 'svelte';
 import { app, type View } from './app.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
@@ -15,7 +16,8 @@ export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
 export const RAIL_BELOW = 1280;
 /** At this width and above the inspector is open the first time a view is shown. */
 export const INSPECTOR_FROM = 1400;
-export type InspectorTab = 'item' | 'agent' | 'history';
+const compact = new MediaQuery(`(max-width: ${INSPECTOR_FROM - 1}px)`);
+export type InspectorTab = 'decisions' | 'item' | 'agent' | 'history';
 
 const STORE = { sidebar: 'rushes.sidebar', inspector: 'rushes.inspector', width: 'rushes.inspector.width', tab: 'rushes.inspector.tab' };
 const read = readJsonPref;
@@ -51,14 +53,14 @@ class Shell {
   /** The profile whose AI service the settings show: the default one, or the one the profile editor asked for. */
   aiProfile = $state('talking-head');
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
-  slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
+  slots = $state.raw<{ actions?: Snippet; item?: Snippet; decisions?: Snippet }>({});
   /** Counts the requests to put the caret in the agent's message box; the project page opens the panel and answers. */
   talkAsk = $state(0);
   talk(): void { this.talkAsk++; }
   private users = 0;
   private stop: (() => void) | null = null;
 
-  /** Watch the window's width (the rail under 1100 px, the phone layout under 600). */
+  /** Watch the window's width. */
   init(): () => void {
     if (typeof matchMedia !== 'function') return () => undefined;
     const narrow = matchMedia(`(max-width: ${RAIL_BELOW - 1}px)`);
@@ -75,19 +77,22 @@ class Shell {
     return () => { narrow.removeEventListener('change', sync); phone.removeEventListener('change', sync); };
   }
 
+  private get useRail(): boolean {
+    return this.narrow || (app.route.view === 'review' && compact.current);
+  }
   get rail(): boolean {
-    return this.narrow ? !this.narrowOpen : this.railChosen;
+    return this.useRail ? !this.narrowOpen : this.railChosen;
   }
   toggleSidebar(): void {
     if (this.phone) return void (this.navOpen = !this.navOpen);
-    if (this.narrow) return void (this.narrowOpen = !this.narrowOpen);
+    if (this.useRail) return void (this.narrowOpen = !this.narrowOpen);
     this.railChosen = !this.railChosen;
     write(STORE.sidebar, this.railChosen);
   }
 
   /** Open or not for a view: what was chosen for that view, else open when the window has the room. */
   inspector(view: View = app.route.view): boolean {
-    return this.opened[view] ?? (typeof innerWidth !== 'number' || innerWidth >= INSPECTOR_FROM);
+    return this.opened[view] ?? !compact.current;
   }
   setInspector(open: boolean, view: View = app.route.view): void {
     this.opened = { ...this.opened, [view]: open };

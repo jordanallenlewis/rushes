@@ -2,7 +2,6 @@
   import { fmtTime } from '../lib/runModel';
   import type { NoticeEntry } from '../lib/noticeLines';
   import { stepName } from '../lib/stepNames';
-  import Icon from './Icon.svelte';
   let { entry, show }: { entry: NoticeEntry; show: (at: number) => void } = $props();
 </script>
 
@@ -14,7 +13,7 @@
       <button class="btn sm ghost" onclick={() => show(at)}>Watch {fmtTime(at)}</button>
     {/each}
     <details class="more">
-      <summary>Details <Icon name="chevron-down" size={12} /></summary>
+      <summary>Details</summary>
       {#each entry.notices as notice, i (i)}
         <p>{stepName(notice.stage)}{notice.video_t != null ? ` at ${fmtTime(notice.video_t)}` : ''} · {notice.message}</p>
         {#if notice.fix && notice.fix !== entry.notices[i + 1]?.fix}<code class="mono">{notice.fix}</code>{/if}

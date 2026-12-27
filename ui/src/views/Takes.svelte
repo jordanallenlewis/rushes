@@ -27,8 +27,8 @@
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import SkimThumb from '../components/SkimThumb.svelte';
-  import SourceList from '../components/SourceList.svelte';
   import DropZone from '../components/start/DropZone.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   // `behind`: the list is the backdrop of the first-run sheet, which then owns the page title and the keys.
@@ -68,7 +68,9 @@
   let trash = $state<TrashEntry[]>([]);
   async function loadTrash() { if (!app.caps.projects) return; try { trash = (await app.client.trash()).trash.filter((e) => !e.expired); } catch { /* an older serve: no trash */ } }
   const refresh = () => { void load(); void loadTrash(); };
-  const itemsOf = (t: Take): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({ take: t.take, profile: r.profile, name: projectName(t.take, r).name, running: !!r.running }));
+  const itemsOf = ({ t, named }: Row): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({
+    take: t.take, profile: r.profile, name: named.name, running: !!r.running,
+  }));
   function toggle(take: string) { selected = selected.includes(take) ? selected.filter((x) => x !== take) : [...selected, take]; }
   function stopSelecting() { selecting = false; selected = []; }
   function selectAll() { selecting = true; selected = shown.filter((r) => r.t.runs.length).map((r) => r.t.take); }
@@ -171,7 +173,7 @@
       ...(!run && app.caps.start && !t.videos.length && !t.sources?.length && t.name ? [{ label: 'Delete', icon: 'trash', danger: true, run: () => void discard(t, named.name) }] : []),
       ...((run || (app.caps.start && t.name)) && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
       t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
-      ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
+      ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(r)) }] : []),
     ];
   }
   const canSelect = $derived(!!app.caps.projects && !!takes?.some((t) => t.runs.length));
@@ -200,7 +202,6 @@
 
 {#snippet trailing()}
   {#if takes?.length && listMenu.length}<ProjectMenu label="List options" items={listMenu} down />{/if}
-  {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
 {/snippet}
 {#snippet status(state: ProjectState)}
   <span class="state {stateTone(state.kind)}"><ProjectMark kind={state.kind} /><span data-testid="project-status">{state.label}</span></span>
@@ -226,22 +227,26 @@
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
 <!-- the row is there while the list loads: the cards do not move down when it has come -->
 {#if takes?.length || (takes === null && (!failed || app.offline))}
-  <div class="display">
-    <div class="filters" role="group" aria-label="Show">
-      {#each HOME_FILTERS as f (f.id)}
-        <button class="chip" aria-pressed={filter === f.id} data-filter={f.id} onclick={() => (filter = f.id)}>{f.label}{#if f.id !== 'all' && counts[f.id]}<span class="num n">{counts[f.id]}</span>{/if}</button>
-      {/each}
-      {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
+  <PageHead title="Projects" facts={takes ? `${shown.length} ${shown.length === 1 ? 'project' : 'projects'}` : 'Loading projects…'}>
+    {#snippet action()}
+      {#if app.caps.new_take}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
+    {/snippet}
+    <div class="display">
+      <div class="filters" role="group" aria-label="Show">
+        {#each HOME_FILTERS as f (f.id)}
+          <button class="chip" aria-pressed={filter === f.id} data-filter={f.id} onclick={() => (filter = f.id)}>{f.label}{#if f.id !== 'all' && counts[f.id]}<span class="num n">{counts[f.id]}</span>{/if}</button>
+        {/each}
+        {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
+      </div>
+      <label class="sort"><span class="sr-only">Sort by</span>
+        <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
+      </label>
+      <div class="seg" role="group" aria-label="Layout">
+        <button aria-pressed={layout === 'grid'} aria-label="Grid" title="Grid" onclick={() => setLayout('grid')}><Icon name="grid" size={14} /></button>
+        <button aria-pressed={layout === 'list'} aria-label="List" title="List" onclick={() => setLayout('list')}><Icon name="list" size={14} /></button>
+      </div>
     </div>
-    <span class="count num" aria-live="polite">{#if takes}{shown.length} {shown.length === 1 ? 'project' : 'projects'}{/if}</span>
-    <label class="sort"><span class="sr-only">Sort by</span>
-      <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
-    </label>
-    <div class="seg" role="group" aria-label="Layout">
-      <button aria-pressed={layout === 'grid'} aria-label="Grid" title="Grid" onclick={() => setLayout('grid')}><Icon name="grid" size={14} /></button>
-      <button aria-pressed={layout === 'list'} aria-label="List" title="List" onclick={() => setLayout('list')}><Icon name="list" size={14} /></button>
-    </div>
-  </div>
+  </PageHead>
 {/if}
 <main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
   {#if takes === null && (!failed || app.offline)}
@@ -268,7 +273,6 @@
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
   {:else if takes}
-    <h1 class="sr-only">Projects</h1>
     {#if app.capsLoaded && !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     {#if !shown.length}
       <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
@@ -283,7 +287,6 @@
               <div class="head">{@render title(r, i)}{@render status(r.state)}</div>
               {@render meta(r)}
               {@render progress(r)}
-              {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
             </div>
             <div class="actions">{@render actions(r)}</div>
           </article>
@@ -313,7 +316,7 @@
   {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to start a project with this footage</p></div>{/if}
 </main>
 {#if selecting}
-  {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}
+  {@const picked = rows.filter((r) => selected.includes(r.t.take))}
   <div class="select-bar popover" role="region" aria-label="Selected projects">
     <span class="num">{picked.length ? `${picked.length} selected` : 'Select projects to delete'}</span>
     <button class="btn" onclick={stopSelecting}>Cancel</button>
@@ -325,25 +328,24 @@
 
 <style>
   /* the display row: what is shown, in which order, as a grid or as rows */
-  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 36px; padding: 0 var(--s-8); border-bottom: 1px solid var(--c-line); }
+  .display { display: flex; align-items: center; gap: var(--s-5); min-width: 0; max-width: 65%; }
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
   .chip:focus-visible { outline-offset: -2px; }
   .chip[aria-pressed='true'] { background: var(--c-hover); color: var(--c-text); }
   .chip .n { color: var(--c-faint); }
-  .count { flex: none; color: var(--c-faint); font-size: var(--fs-sm); }
   .sort .input { height: var(--h-xs); padding: 0 var(--s-2); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
   .sort .input:hover { color: var(--c-text); }
   .display .seg { height: var(--h-xs); padding: 0; background: transparent; }
   .display .seg > button { width: var(--h-xs); height: var(--h-xs); padding: 0; justify-content: center; }
 
-  .home { position: relative; flex: 1; overflow: auto; padding: var(--s-6) var(--s-8) var(--s-11); }
+  .home { position: relative; flex: 1; overflow: auto; padding: 0 var(--s-8) var(--s-11); }
   .cap-note, .none { color: var(--c-muted); margin: 0 0 var(--s-6); }
   .none { display: flex; align-items: center; gap: var(--s-5); margin-top: var(--s-6); }
 
   /* cards: no border and no fill until pointed at; the picture carries the card */
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
   .card, .row { cursor: pointer; }
   .card { position: relative; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--c-surface); transition: background-color var(--m-fast) var(--ease); }
   .card:hover, .card:focus-within { background: var(--c-raised); }
@@ -355,6 +357,7 @@
   h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
   /* large text: a card's name and dates wrap instead of being cut */
   .card .body { container-type: inline-size; }
+  .card .head { flex-wrap: wrap; }
   @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
@@ -366,9 +369,9 @@
   .state.run { white-space: normal; flex-shrink: 1; }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
-  .sources { margin-top: var(--s-4); }
+  .card h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
   .actions { display: flex; align-items: center; gap: var(--s-2); }
-  .card .actions { margin-top: auto; }
+  .card .actions :global(.btn) { height: var(--h-sm); }
 
   /* rows: 56 px, the actions appear on the row that is pointed at or holds the focus */
   .list { margin: 0 calc(-1 * var(--s-4)); }
@@ -418,11 +421,12 @@
     .filters { gap: var(--s-4); }
     .display { height: auto; min-height: var(--h-touch); padding-top: var(--s-4); padding-bottom: var(--s-4); gap: var(--s-4); }
     .actions { gap: var(--s-4); }
+    .card .actions :global(.btn) { height: var(--h-touch); }
   }
+  @media (max-width: 760px) { .display { order: 1; flex: 1 0 100%; max-width: 100%; padding: 0; } }
   @media (max-width: 600px) {
     .home { padding: var(--s-5) var(--s-6) var(--s-10); }
-    .display { padding: 0 var(--s-6); }
-    .count, .sort { display: none; }
+    .sort, .take-id { display: none; }
     .grid { grid-template-columns: 1fr; }
     .first { margin-top: var(--s-9); }
     .first h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }

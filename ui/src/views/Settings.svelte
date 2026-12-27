@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
+  // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 720 px wide. Every
   // change applies at once. The devices themselves are on the Hardware screen.
   import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -19,6 +19,7 @@
   import Icon from '../components/Icon.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
   import UsageReports from '../components/UsageReports.svelte';
@@ -80,6 +81,9 @@
 </script>
 
 <Toolbar crumbs={[{ label: 'Settings' }, ...(section === 'general' ? [] : [{ label: here.label }])]} />
+<PageHead title="Settings" facts="Changes take effect as you make them.">
+  {#snippet action()}<a class="btn" class:primary={section !== 'updates'} href="#/">Done</a>{/snippet}
+</PageHead>
 <div class="settings">
   <nav class="parts" aria-label="Settings" bind:this={row}>
     {#each listed as x, i (x.id)}
@@ -88,7 +92,6 @@
   </nav>
   <main class="pane">
     <div class="form" data-section={section}>
-      <h1 class="sr-only">Settings</h1>
       <h2 id="settings-title">{here.label}</h2>
 
       {#if section === 'general'}
@@ -129,7 +132,6 @@
         <Appearance />
 
       {:else if section === 'ai'}
-        <p class="lede">Rushes works without AI. A service you turn on gets only what its row says.</p>
         <AiChoice />
 
       {:else if section === 'models'}
@@ -197,11 +199,10 @@
   .parts { flex: none; display: flex; flex-direction: column; gap: var(--s-1); width: 200px; padding: var(--s-5) var(--s-4); border-right: 1px solid var(--c-line); overflow-y: auto; }
   .part { display: flex; align-items: center; gap: var(--s-4); height: var(--h-sm); padding: 0 var(--s-4); border-radius: var(--r-sm); color: var(--c-muted); text-decoration: none; white-space: nowrap; }
   .part:hover, .part[aria-current='page'] { background: var(--c-hover); color: var(--c-text); }
-  .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-11); }
+  .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-5) var(--s-8) var(--s-11); }
   .form { max-width: 640px; }
-  h2 { margin-bottom: var(--s-5); font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
+  h2 { margin-bottom: var(--s-5); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   h3 { margin: var(--s-8) 0 var(--s-3); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
-  .lede { margin: calc(-1 * var(--s-3)) 0 var(--s-6); color: var(--c-muted); }
   .dim { color: var(--c-muted); }
   .set-row > .btn { text-decoration: none; }
   .check { list-style: none; margin: var(--s-5) 0 0; padding: 0; }

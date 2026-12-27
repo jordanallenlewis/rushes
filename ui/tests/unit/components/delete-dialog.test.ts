@@ -25,6 +25,17 @@ it('says everything is gone for good where the server keeps no trash', async () 
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
+it('counts the selected projects even when one has two edits', async () => {
+  vi.spyOn(app.client, 'deleteProjects').mockResolvedValue(answer(false));
+  render(DeleteDialog, { items: [
+    { take: 'one', profile: 'vlog', name: 'One' },
+    { take: 'one', profile: 'talking-head', name: 'One' },
+    { take: 'two', profile: 'vlog', name: 'Two' },
+  ], onconfirm: vi.fn(), oncancel: vi.fn() });
+  expect(await screen.findByRole('alertdialog', { name: 'Delete 2 projects?' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Delete 2 projects' })).toBeEnabled();
+});
+
 it('offers Undo only for what a trash keeps', async () => {
   const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined as never);
   const call = vi.spyOn(app.client, 'deleteProjects').mockResolvedValue(answer(true));

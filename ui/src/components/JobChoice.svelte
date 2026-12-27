@@ -56,13 +56,11 @@
     {/each}
   </div>
   {#if mode !== 'local'}
-    <div class="set-row">
+    <div role="group" aria-labelledby="{uid}-allow">
       <div class="set-what"><span id="{uid}-allow">Services you allow</span><small>They receive the text of the jobs below, never sound. Your account limits and charges apply.</small></div>
-      <div class="allow" role="group" aria-labelledby="{uid}-allow">
-        {#each outside as service (service)}
-          <label><input type="checkbox" bind:group={services} value={service} /> {serviceName(service)}</label>
-        {:else}<small>None yet. Sign in to a program or choose an API below first.</small>{/each}
-      </div>
+      {#each outside as service (service)}
+        <label class="set-row"><span>{serviceName(service)}</span><input type="checkbox" bind:group={services} value={service} /></label>
+      {:else}<small>None yet. Sign in to a program or choose an API below first.</small>{/each}
     </div>
   {/if}
   <div class="set-row">
@@ -88,11 +86,9 @@
 
 <style>
   .jobs { margin-bottom: var(--s-6); }
-  h3 { font-size: var(--fs-md); }
-  .pick { cursor: pointer; justify-content: flex-start; }
+  h3 { font-size: var(--fs-lg); }
+  .pick { cursor: pointer; flex-direction: row-reverse; }
   input { accent-color: var(--c-text); margin: 0; flex: none; }
-  .allow { display: grid; gap: var(--s-2); }
-  .allow label { display: flex; align-items: center; gap: var(--s-3); }
   small { color: var(--c-muted); font-size: var(--fs-sm); }
   summary { cursor: pointer; padding: var(--s-4) 0; }
   .jobs > small { display: block; min-height: var(--lh-sm); }

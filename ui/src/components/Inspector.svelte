@@ -5,8 +5,9 @@
   import type { Snippet } from 'svelte';
   import { INSPECTOR, shell, type InspectorTab } from '../lib/shell.svelte';
 
-  let { label = 'Inspector', fallback = 'agent', item, agent, history }: { label?: string; fallback?: InspectorTab; item?: Snippet; agent: Snippet; history?: Snippet } = $props();
+  let { label = 'Inspector', fallback = 'agent', decisions, item, agent, history }: { label?: string; fallback?: InspectorTab; decisions?: Snippet; item?: Snippet; agent: Snippet; history?: Snippet } = $props();
   const tabs = $derived<{ id: InspectorTab; label: string }[]>([
+    ...(decisions ? [{ id: 'decisions' as const, label: 'Decisions' }] : []),
     ...(item ? [{ id: 'item' as const, label: 'Item' }] : []), { id: 'agent', label: 'Agent' }, ...(history ? [{ id: 'history' as const, label: 'History' }] : []),
   ]);
   const tab = $derived.by(() => { const want = shell.tab(undefined, fallback); return tabs.some((x) => x.id === want) ? want : item ? fallback : 'agent'; });
@@ -51,7 +52,7 @@
     </div>
   {/if}
   <div class="pane" id="insp-pane" role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? `insp-tab-${tab}` : undefined}>
-    {#if tab === 'item' && item}{@render item()}{:else if tab === 'history' && history}{@render history()}{/if}
+    {#if tab === 'decisions' && decisions}{@render decisions()}{:else if tab === 'item' && item}{@render item()}{:else if tab === 'history' && history}{@render history()}{/if}
     <div class="conversation" hidden={tab !== 'agent'}>{@render agent()}</div>
   </div>
 </aside>
@@ -66,7 +67,7 @@
   .edge:focus-visible::after { background: var(--c-focus); }
   .tabs { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); }
   .tabs .seg { width: 100%; }
-  .tabs .seg button { position: relative; flex: 1; }
+  .tabs .seg button { position: relative; flex: 1; padding-inline: var(--s-2); }
   /* a 24 px tab in a 44 px row is pressed on 40 px */
   .tabs .seg button::before { content: ''; position: absolute; inset: -8px 0; }
   .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

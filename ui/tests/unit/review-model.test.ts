@@ -138,6 +138,8 @@ describe('trims and camera moves (W1, MV1)', () => {
     const mv = list.find((d) => d.kind === 'move')!;
     expect(mv).toMatchObject({ t0: 12.4, t1: 13.4, label: 'Camera zoom', votable: true });
     expect(mv.text).toBe('Zoom 100% to 112%');
+    const held = decisions({ ...p, moves: [{ ...p.moves![0], scale0: 1.18, scale1: 1.18 }] });
+    expect(held.find(d => d.kind === 'move')?.text).toBe('Zoom held at 118%');
     expect(mv.reason).toBe('covers the jump cut');
   });
   it('a move vote is valid feedback; trims never count as open', () => {

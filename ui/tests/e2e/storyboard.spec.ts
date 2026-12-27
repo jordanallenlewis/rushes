@@ -311,12 +311,23 @@ test('a newer version waits until it is asked for, and can be undone', async ({ 
 
 test('the toolbar has room for the four views on a small laptop', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await open(page);
+  await open(page, { approves: true });
   const lead = (await page.locator('.crumb').boundingBox())!;
   const tabs = (await page.getByRole('tablist', { name: 'Views of this project' }).boundingBox())!;
   const run = (await page.locator('.crumb .sw').boundingBox())!;
   expect(Math.max(lead.x + lead.width, run.x + run.width)).toBeLessThanOrEqual(tabs.x);
   await expect(page.getByTestId('project-name')).toBeInViewport();
+  for (const name of ['.crumb .here', '.cur .p']) {
+    expect(await page.locator(name).evaluate(e => e.clientWidth >= e.scrollWidth)).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Show the inspector' }).click();
+  const panel = (await page.locator('.inspector').boundingBox())!;
+  const approve = page.getByRole('button', { name: 'Approve and build', exact: true });
+  await approve.click({ trial: true });
+  for (const part of [page.locator('.board .screen'), approve]) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(panel.x);
+  }
 });
 
 test('a failed one says why and can be tried again', async ({ page }) => {
@@ -330,7 +341,7 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   const page = await context.newPage();
   await page.goto('');
   const s = await open(page);
-  const rows = page.locator('.line');
+  const rows = page.locator('.board .line');
   await expect(rows).toHaveCount(4);
   await rows.nth(2).tap();
   await expect(page.getByText('Then the water went down in one night.')).toBeVisible();

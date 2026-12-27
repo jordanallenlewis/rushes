@@ -106,8 +106,8 @@
           </button>
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
-              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
-              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
+              <button class="yn" aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
+              <button class="yn" aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
           </span>
         </li>
@@ -117,7 +117,7 @@
 </section>
 
 <style>
-  .dl { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
+  .dl { flex: 1; container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
   header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
   /* larger text: the counts go under the heading instead of out of the pane */
   header { flex-wrap: wrap; column-gap: var(--s-4); row-gap: 0; }
@@ -163,8 +163,7 @@
   }
   .yn:active { transform: scale(0.94); }
   .yn:hover { background: color-mix(in oklch, var(--c-text) 12%, transparent); color: var(--c-text); }
-  .yn.yes { color: var(--c-text); background: color-mix(in oklch, var(--c-text) 12%, transparent); }
-  .yn.no { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
+  .yn[aria-pressed='true'] { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-text); }
   .ro { padding: 0 var(--s-3); color: var(--c-faint); font-size: var(--fs-sm); }
   .empty { padding: var(--s-6) var(--s-5); color: var(--c-muted); }
   @media (pointer: coarse) {

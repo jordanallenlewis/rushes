@@ -111,7 +111,7 @@
       {#if !readOnly}<p class="next">The picture, the progress and your choices appear here while it runs.</p>{/if}
       {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
     {:else if summary.kind === 'done'}
-      <p class="next">{summary.headline}</p>
+      <p class="next num">{summary.headline}</p>
       {#if offer?.topic === 'models' && offer.main && !offer.answered}
         <p class="next offer">
           {offer.title} · {offer.fix}
@@ -136,7 +136,7 @@
 </div>
 
 <style>
-  h1 { font-size: var(--fs-xl); }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
   .next { margin: var(--s-2) 0 var(--s-5); color: var(--c-muted); }
   .sources { max-width: 44rem; }
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
@@ -145,5 +145,11 @@
   /* it scrolls, so it clips what is outside it: the focus ring of a button at its edge is drawn inside the button */
   .top :global(.btn:focus-visible) { outline-offset: -2px; }
   .top :global(.btn.primary:focus-visible) { outline-offset: -4px; outline-color: var(--c-accent-text); }
-  .preview { min-height: 0; }
+  .preview { display: flex; min-height: 0; background: var(--c-media-bg); }
+  @media (max-width: 600px) {
+    .run-view { display: flex; flex-direction: column; flex: none; container-type: inline-size; }
+    .top { max-height: none; }
+    .preview { flex: none; }
+    .preview :global(.frame) { height: auto; aspect-ratio: 16 / 9; }
+  }
 </style>

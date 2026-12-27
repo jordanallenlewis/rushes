@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -22,6 +22,7 @@
     takeMark,
     folded = false,
     onunfold,
+    transport,
   }: {
     s: Session;
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
@@ -35,6 +36,7 @@
     /** A phone: the bar is put away with the picture's tools (what is pending stays); a note asked for opens them. */
     folded?: boolean;
     onunfold?: () => void;
+    transport?: Snippet<[Snippet]>;
   } = $props();
 
   const kept = untrack(() => s.note);
@@ -105,11 +107,18 @@
   ]);
 </script>
 
-<section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
-  <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
-    {#if !editing}
-      <button type="button" class="btn sm" bind:this={opener} data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
-    {:else}
+{#snippet controls()}
+  {#if !editing}
+    <button type="button" class="btn sm" bind:this={opener} data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
+  {/if}
+  <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
+{/snippet}
+
+{@render transport?.(controls)}
+<section class="shape" class:bare={(folded || (transport && !editing && !lookOpen)) && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
+  <form class="bar" hidden={folded || (!!transport && !editing)} onsubmit={(e) => (e.preventDefault(), submit())}>
+    {#if !transport}{@render controls()}{/if}
+    {#if editing}
       <span class="label-note num"><Icon name="note" size={14} />{fmtTime(noteAt, true)}</span>
       <input
         bind:this={field}
@@ -128,7 +137,6 @@
       {/if}
       <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
     {/if}
-    <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
   {#if lookOpen && !folded}
@@ -186,7 +194,6 @@
   .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
-  input[type='range'] { accent-color: var(--c-accent); width: 100%; }
   .soon { margin-left: var(--s-3); font-size: var(--fs-sm); color: var(--c-warning); }
   .pending { display: flex; flex-direction: column; gap: var(--s-3); max-height: 84px; overflow: auto; padding: var(--s-2) var(--s-5) var(--s-4); }
   .proposed { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-3) var(--s-4); }
@@ -202,8 +209,6 @@
     .bar { height: auto; gap: var(--s-4); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .bar input { height: var(--h-touch); }
     .bar .kbd { display: none; }
-    /* the native track is thin: the whole height takes the finger */
-    .slider input { height: var(--h-touch); margin: 0; }
     .pending { max-height: 160px; }
     .proposed { gap: var(--s-4); }
     .proposed li { gap: var(--s-4); }

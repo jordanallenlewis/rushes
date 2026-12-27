@@ -18,7 +18,7 @@
   <div class="lead">
     <button class="btn icon ghost side-toggle" data-command="view.sidebar" aria-label="{shell.rail ? 'Show' : 'Hide'} the sidebar" aria-expanded={!shell.rail} title="{shell.rail ? 'Show' : 'Hide'} the sidebar ({keys})" onclick={() => shell.toggleSidebar()}><Icon name="sidebar" /></button>
     <button class="btn icon ghost nav-open" aria-label="Open navigation" onclick={() => (shell.navOpen = true)}><Icon name="sidebar" /></button>
-    <nav class="crumb" aria-label={label}>
+    <nav class="crumb" class:project={!!tail} aria-label={label}>
       {#each crumbs as c, i (i)}
         {#if i}<Icon name="chevron-right" size={12} />{/if}
         {#if c.href && i < crumbs.length - 1}<a class="c" href={c.href} title={c.title}>{c.label}</a>
@@ -57,6 +57,10 @@
   :global(html[data-material='mica']) .toolbar { background: transparent; }
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
+  @media (min-width: 1100px) and (max-width: 1399px) {
+    .toolbar { grid-template-columns: minmax(0, 1fr) auto max-content; }
+    .project a:first-child, .project a:first-child + :global(svg) { display: none; }
+  }
   @media (max-width: 1099px) {
     .toolbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
     .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
@@ -65,11 +69,9 @@
   }
   @media (max-width: 600px) {
     .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
-    /* where you are takes the lines it needs, and larger text sends the buttons under it */
     .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
-    .lead { flex: 1 1 0; min-width: min(100%, min-content); }
-    .crumb { min-width: min-content; }
-    .c.here { min-width: min-content; white-space: normal; }
+    .lead { flex: 1; }
+    .c.here { min-width: 0; }
     .trail { margin-left: auto; }
     .side-toggle, .centre, .crumb .c:not(.here), .crumb > :global(svg) { display: none; }
     .nav-open { display: inline-flex; }

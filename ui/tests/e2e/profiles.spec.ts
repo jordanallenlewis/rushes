@@ -38,6 +38,25 @@ const saveAs = async (page: Page, name: string, button: 'Save' | 'Replace' = 'Sa
   await expect(dialog(page)).toBeHidden();
 };
 
+test('a duplicate opens its sliders at 1280 and Undo restores the discarded changes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole('button', { name: 'Show the inspector' }).click();
+  await expect(word(page, 'sound')).toHaveText('On');
+  const room = await slider(page, 'Room sound').inputValue();
+  await page.getByRole('button', { name: 'Hide the inspector' }).click();
+  await page.getByRole('button', { name: 'Duplicate to edit' }).click();
+  await expect(slider(page, 'Pacing')).toBeInViewport();
+  await expect(word(page, 'sound')).toHaveText('On');
+  await expect(slider(page, 'Room sound')).toHaveValue(room);
+  await slider(page, 'Pacing').press('End');
+  const value = await slider(page, 'Pacing').inputValue();
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(slider(page, 'Pacing')).toBeEnabled();
+  await expect(slider(page, 'Pacing')).toHaveValue(value);
+});
+
 test('the built-in profiles are listed and are never changed in place', async ({ page }) => {
   const saves: Request[] = [];
   page.on('request', (r) => { if (r.url().includes('/api/profile/save')) saves.push(r); });
@@ -371,14 +390,14 @@ test('duplicate starts with typed values from the selected profile', async ({ pa
   });
 });
 
-test('on a phone the profile sits under the picker, at the full width', async ({ page }) => {
+test('on a phone the profile title starts the page above the picker', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('#/profiles/vlog');
   const at = await page.getByRole('heading', { name: 'Vlog', exact: true }).boundingBox();
   const picker = page.getByRole('combobox', { name: 'Profile', exact: true });
   await expect(picker).toBeVisible();
   const above = await picker.boundingBox();
-  expect(at!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
+  expect(at!.y + at!.height).toBeLessThanOrEqual(above!.y);
   expect(at!.x + at!.width).toBeLessThanOrEqual(390);
   expect(at!.width).toBeGreaterThan(20);
 });

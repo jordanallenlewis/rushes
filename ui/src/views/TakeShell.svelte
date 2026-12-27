@@ -373,11 +373,11 @@
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
           {#if hasRun && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
-          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
-          <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
+          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
+          {#if app.caps.projects && row}<button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
         </div>
       {/if}
     </div>
@@ -406,7 +406,12 @@
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
-      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />
+      {#if shell.phone}
+        {@const next = panel?.nextQuestion()}
+        {#if next}<button class="next-question btn ghost" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{next}<Icon name="chevron-right" /></button>{/if}
+      {/if}
+    {/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
@@ -415,7 +420,7 @@
   {#snippet past()}<EditHistory {s} {readOnly} onupdate={() => { pastSheet?.close(); void startRun(); }} onclose={shell.phone ? () => pastSheet?.close() : undefined} />{/snippet}
   {#if shell.phone}
     <dialog bind:this={pastSheet} onclose={() => (pastOpen = false)} tabindex="-1" aria-label="History of the edit" style:--keyboard="{keyboard}px">{#if pastOpen}{@render past()}{@render question()}{/if}</dialog>
-    {#if (onReview || onOutputs) && shell.slots.item}
+    {#if onOutputs && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
     <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
@@ -423,7 +428,7 @@
     </dialog>
   {:else}
     <div class="side" class:open={inspectorOpen}>
-      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} history={historyTab ? past : undefined} />
+      <Inspector label="Run assistant" decisions={shell.slots.decisions} fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} history={historyTab ? past : undefined} />
     </div>
   {/if}
 </div>
@@ -462,7 +467,7 @@
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
-  .menu button.danger { color: var(--c-danger); }
+  .menu button.danger { margin-top: var(--s-2); border-top: 1px solid var(--c-line); color: var(--c-danger); }
   .menu button:disabled { opacity: 0.45; }
   .menu button .kbd { margin-left: auto; }
   .mode-row { margin-bottom: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--c-line); }
@@ -471,6 +476,7 @@
   .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-6); }
   /* Review fills the pane: its own panes meet the toolbar and the inspector along hairlines */
   .view.flush { padding: 0; }
+  .view.run { height: 100%; min-height: 0; }
   .side { display: none; min-width: 0; min-height: 0; }
   .side.open { display: flex; }
   .agent-panel { flex: 1; min-height: 0; }
@@ -480,10 +486,6 @@
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
   @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
-  @media (max-width: 1399px) {
-    /* no room beside the view: the inspector opens over it, from the right */
-    .side.open { position: fixed; z-index: 30; top: calc(var(--w-toolbar) + var(--h-md)); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
-  }
   @media (max-width: 1099px) {
     .body { display: block; overflow: auto; }
     .view { min-height: 100%; }
@@ -495,14 +497,14 @@
     .menu button { height: var(--h-touch); }
     .mode-row { margin: 0; }
   }
-  @media (pointer: coarse) and (max-height: 900px) {
-    .side.open { bottom: 0; }
-  }
   @media (max-width: 600px) {
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
+    .view.run { flex: none; height: auto; }
+    .next-question { margin-top: var(--s-6); height: auto; white-space: normal; text-align: left; }
+    .next-question :global(svg:last-child) { margin-left: auto; }
 
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
     .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
@@ -512,8 +514,6 @@
     .phone-bar button.attention::after { content: ''; position: absolute; top: var(--s-3); left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
   }
-  .view.run ~ .side.open { position: static; box-shadow: none; }
-  .view.run { height: 100%; min-height: 0; }
   @media (max-width: 1099px) {
     .body.editing { display: flex; flex-direction: column; }
     .editing .side.open { position: static; flex: 0 0 36%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }

@@ -16,7 +16,12 @@ test('keep, reject, undo and note at the playhead, then autosave', async ({ page
   const second = list.locator('li.dec').nth(1);
   await second.getByRole('button', { name: /^Reject/ }).click();
   await expect(list).toContainText('1 rejected');
-  // undo lives in the toolbar's "more" menu (and on Ctrl+Z and U)
+  const transport = page.locator('.viewer .ctrl');
+  await transport.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(list).toContainText('0 rejected');
+  await transport.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(list).toContainText('1 rejected');
+  // The project menu still offers the same action.
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /^Undo/ }).click();
   await expect(list).toContainText('0 rejected');
@@ -169,8 +174,11 @@ test('a Review direction uses the picked decision in a normal change', async ({ 
 test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
   const box = await direct(page);
   await box.fill('Make it feel more cinematic');
-  await submitChange(page, () => box.press('Enter'));
-  await expect(page.getByTestId('thread-message').last()).toContainText("I can't change that yet.");
+  await box.press('Enter');
+  await expect(page.getByTestId('understood')).toContainText('Keep it as a note?');
+  await page.getByRole('button', { name: 'Keep as note' }).click();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Make it feel more cinematic');
+  await expect(page.locator('.save-state')).toHaveText('Saved');
 });
 
 // Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.

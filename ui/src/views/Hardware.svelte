@@ -17,6 +17,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   const KEEP = 'Keep the GPU reserved while the studio is open';
@@ -45,6 +46,14 @@
   const pairedOf = $derived(current?.worker && current.worker !== 'env' ? paired.find((w) => w.id === current.worker) ?? null : null);
   const open = $derived(shell.inspector('hardware'));
   const jobs = $derived(current ? lastJobs(live, current.id) : []);
+  let showAll = $state(false);
+  const problem = $derived(rows.find(r => r.on && r.state.tone === 'danger'));
+  const gpu = $derived(rows.find(r => r.toggles === 'gpu' && r.on && r.state.tone !== 'danger'));
+  const remote = $derived(rows.some(r => r.worker && r.on && (r.state.tone === 'ready' || r.state.tone === 'busy')));
+  const device = $derived(gpu?.name ?? 'the processor');
+  const facts = $derived(!hw ? 'Devices available to Rushes'
+    : shell.phone ? [gpu?.name ?? 'Processor', remote && 'Remote help'].filter(Boolean).join(' · ')
+    : `Heavy steps run on ${device}${remote ? ' and on another computer when it helps' : ''}.`);
   const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
   const canKeep = $derived(!!hw && hw.gpu.available && choice.gpu && hw.gpu.missing === null);
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
@@ -165,6 +174,13 @@
     finally { sharingBusy = false; }
   }
   const firewall = $derived(sharing?.firewall);
+  const mainAction = $derived.by(() => {
+    if (adding) return null;
+    if (firewall?.state && firewall.state !== 'open' && !firewall.reached && (!sharing?.on || firewall.state === 'ask')) return 'permission';
+    if (sharing?.on && sharing.preparation?.state === 'waiting') return 'download';
+    if (sharing?.on && !sharing.code) return 'code';
+    return 'add';
+  });
   /** The paired devices that tried and got no answer from this one, as the start of a sentence. */
   const keptOut = $derived(sharing?.on && firewall?.kept_out?.length ? `${firewall.kept_out.join(' and ')} ${firewall.kept_out.length > 1 ? 'get' : 'gets'} no answer` : '');
   let asking = $state(false); // the system shows its own question now, perhaps behind this window
@@ -408,10 +424,11 @@
           <h3 class="label" id="hw-jobs">Last jobs</h3>
           {#if jobs.length}
             <ol class="jobs">
-              {#each jobs as j, i (i)}
+              {#each showAll ? jobs : jobs.slice(0, 5) as j, i (i)}
                 <li><span class="what">{stepName(j.what)}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
+            {#if jobs.length > 5}<button class="btn sm" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : 'Show all'}</button>{/if}
           {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}
         </section>
       {/if}
@@ -423,13 +440,17 @@
 
 <Toolbar crumbs={[{ label: 'Hardware' }]}>
   {#snippet trailing()}
-    {#if app.caps.setup || app.has('setup')}<button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('hardware')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
 <div class="hardware">
   <main class="pane">
-    <h1 class="sr-only">Hardware</h1>
+    <PageHead title={!app.caps.setup ? 'Hardware' : failed ? 'Hardware check failed' : !hw ? 'Checking hardware…' : problem ? `${problem.name} · ${problem.state.text}` : 'Ready to edit'}
+      {facts}>
+      {#snippet action()}
+        {#if app.caps.setup || app.has('setup')}<button class="btn" class:primary={mainAction === 'add'} data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>{/if}
+      {/snippet}
+    </PageHead>
     {#if !app.caps.setup && app.capsLoaded}
       <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>There are no devices to choose here.</p></EmptyState>
     {:else if hw}
@@ -441,15 +462,11 @@
           <p><b>{a.name}</b> asks that you may use each other. It uses this device already. Only agree when its screen shows <b class="mono">{a.number}</b>.</p>
           <p class="note">Steps of your edits, with the footage they need, may then run there. <span class="mono">{a.address}</span></p>
           <div class="acts">
-            <button class="btn primary" disabled={sharingBusy} onclick={() => answer(a.id, true)}>Agree</button>
+            <button class="btn" disabled={sharingBusy} onclick={() => answer(a.id, true)}>Agree</button>
             <button class="btn" disabled={sharingBusy} onclick={() => answer(a.id, false)}>Not now</button>
           </div>
         </section>
       {/each}
-      <header class="mesh">
-        <h2>Device mesh</h2>
-        <p class="note">{paired.some((w) => w.source === 'paired') ? 'This device and the ones paired with it. The heavy steps of an edit run on those you leave switched on.' : 'This device, and every device you pair with it. The heavy steps of an edit can then run on any of them.'}</p>
-      </header>
       <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
         {#each groups as group (group.id)}
@@ -464,8 +481,8 @@
                   {#if [...draft].length > 60}<span class="note bad" role="alert">Use up to 60 characters.</span>{/if}
                 </form>
               {:else}
-                <h2>{group.name}</h2>
-                <span class="now {group.state.tone}">{group.state.text === 'Offline' && missingSince[group.id] ? `Offline since ${clock(missingSince[group.id])}` : group.state.text}</span>
+                <h2>{group.devices.some(r => r.name === group.name) ? group.id === 'local' ? 'This computer' : 'Other computer' : group.name}</h2>
+                {#if group.id !== 'local' || !group.devices.some(r => r.name === group.name)}<span class="now {group.state.tone}">{group.state.text === 'Offline' && missingSince[group.id] ? `Offline since ${clock(missingSince[group.id])}` : group.state.text}</span>{/if}
                 {#if app.caps.workers && (group.id !== 'env' || hw.worker?.address)}
                   <button class="btn sm ghost" data-rename={group.id} aria-label="Rename {group.name}" onclick={() => edit(group.id, group.name)}>Rename</button>
                 {/if}
@@ -485,8 +502,8 @@
                   {@render meter(r.util, `Load of ${r.name}`, '')}
                   <span class="temp num mono">{r.temp ?? ''}</span>
                   <div class="state">
-                    <span class="now {r.state.tone}" data-testid="device-state">{r.state.text}</span>
-                    {#if r.warning}<span class="warn" data-testid="device-warning" title="Rushes never closes another program, so close it yourself if you want the room.">{r.warning}</span>{/if}
+                    {#if !r.warning || r.state.tone !== 'ready'}<span class="now {r.state.tone}" data-testid="device-state">{#if r.state.tone === 'danger'}<Icon name="warn" />{/if}{r.state.text}</span>{/if}
+                    {#if r.warning}<span class="warn" data-testid="device-warning" title="Rushes never closes another program, so close it yourself if you want the room."><Icon name="warn" />{r.warning}</span>{/if}
                   </div>
                   {#if r.toggles}<button class="switch" role="switch" aria-checked={r.on} aria-label="Use {r.name} for Rushes" data-command="hardware.toggle-{r.toggles}" onclick={() => toggle(r)}></button>{:else}<span class="noswitch"></span>{/if}
                 </li>
@@ -515,7 +532,7 @@
               </div>
               {#if !sharing.on || firewall.state === 'ask'}
                 <div class="acts">
-                  <button class="btn primary" disabled={sharingBusy} data-testid="sharing-allow" onclick={() => share(true, firewall?.state === 'ask' && firewall.id)}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
+                  <button class="btn" class:primary={mainAction === 'permission'} disabled={sharingBusy} data-testid="sharing-allow" onclick={() => share(true, firewall?.state === 'ask' && firewall.id)}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
                   {#if !sharing.on}<button class="btn" disabled={sharingBusy} onclick={() => share(false)}>Not now</button>{/if}
                 </div>
               {/if}
@@ -534,7 +551,7 @@
               <div class="srow">
                 <span class="what">Pairing code</span>
                 <div class="says">{#if sharing.code}<span data-testid="sharing-code" aria-live="polite"><b class="mono code">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></span>{/if}<small data-testid="sharing-both">{sharing.code ? '' : 'Open one when the other device asks for it. '}Both devices may then use each other.</small></div>
-                <button class="btn" class:primary={!sharing.code && request?.state !== 'waiting' && firewall?.state !== 'ask'} data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button>
+                <button class="btn" class:primary={mainAction === 'code'} data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button>
               </div>
               {#if firewall && !keptOut && (firewall.reached || firewall.state === 'open')}
                 <div class="srow" role="status" aria-live="polite" data-testid="sharing-firewall">
@@ -555,7 +572,7 @@
                     <div class="says">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired device'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB<small>{request.parts.map(p => p.does).filter(Boolean).join('. ')}</small></div>
                     <div class="acts">
                       <button class="btn" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: false })}>Not now</button>
-                      <button class="btn primary" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: true })}>Allow</button>
+                      <button class="btn" class:primary={mainAction === 'download'} disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: true })}>Allow</button>
                     </div>
                   </div>
                 {:else if request?.state === 'downloading' || request?.state === 'paused'}
@@ -616,7 +633,9 @@
 
 <style>
   .hardware { flex: 1; min-height: 0; display: flex; }
-  .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-4) var(--s-6) var(--s-8); }
+  .pane { flex: 1; min-width: 0; overflow: auto; padding: 0 var(--s-5) var(--s-8); container-type: inline-size; }
+  .pane > :global(*) { max-width: 1080px; }
+  .pane > :global(.page-head) { padding-inline: var(--s-5); }
   .side { flex: none; display: flex; min-height: 0; }
   .cols, .drow { display: grid; grid-template-columns: minmax(168px, 1.2fr) 176px 112px 56px minmax(168px, 1fr) 28px; align-items: center; column-gap: var(--s-6); padding: 0 var(--s-5); }
   .cols { height: var(--h-sm); color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); font-weight: var(--fw-micro); letter-spacing: 0.04em; text-transform: uppercase; }
@@ -624,7 +643,6 @@
   .devices { list-style: none; margin: 0; padding: 0; }
   .computer, .computer form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
   .computer { margin-top: var(--s-4); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-line); }
-  .devices .devices .name, .devices .devices .kind { padding-left: var(--s-4); }
   .computer h2 { font-size: var(--fs-lg); overflow-wrap: anywhere; }
   .computer .now { font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .computer > button { margin-left: auto; }
@@ -653,7 +671,8 @@
   .now { color: var(--c-muted); }
   .now.busy, .facts .busy { color: var(--c-text); }
   .now.danger, .facts .danger { color: var(--c-danger); }
-  .state .warn { position: relative; z-index: 1; color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .state .warn, .state .danger { display: flex; align-items: center; gap: var(--s-4); font-weight: 600; }
+  .state .warn { color: var(--c-warning); }
   /* on a lit row the amber alone is under 4.5 : 1 in the light theme */
   .drow:hover .warn, .drow.on .warn { color: light-dark(color-mix(in srgb, var(--c-warning) 85%, var(--c-text)), var(--c-warning)); }
   .switch { position: relative; z-index: 1; }
@@ -663,7 +682,6 @@
   .ask { margin: var(--s-4) 0; padding: var(--s-5); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); }
   .acts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); }
   .ask .acts { margin-top: var(--s-5); }
-  .mesh { padding: var(--s-2) var(--s-5) var(--s-5); }
   .share { margin-top: var(--s-7); }
   .share .about { padding: var(--s-3) var(--s-5) 0; }
   .share .ok { display: flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
@@ -675,7 +693,7 @@
   .srows { margin: var(--s-3) 0 0; }
   .srow { position: relative; display: grid; grid-template-columns: minmax(168px, 1.2fr) 176px 112px 56px minmax(168px, 1fr) 28px; align-items: center; column-gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-5); }
   .srow + .srow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
-  .srow .what, .srow .who { padding-left: var(--s-4); font-weight: 550; }
+  .srow .what, .srow .who { font-weight: 550; }
   .srow .who { display: grid; min-width: 0; font-weight: inherit; }
   .srow .says { grid-column: 2 / 6; grid-row: 1; min-width: 0; max-width: 68ch; margin: 0; overflow-wrap: anywhere; }
   .srow small { display: block; color: var(--c-muted); }
@@ -714,9 +732,6 @@
   .result.bad { color: var(--c-danger); }
   .more { margin-top: var(--s-4); }
   .more summary { display: inline-flex; align-items: center; min-height: var(--h-sm); color: var(--c-muted); font-size: var(--fs-sm); list-style: none; }
-  .more summary::-webkit-details-marker { display: none; }
-  .more summary::after { content: '▾'; margin-left: var(--s-2); }
-  .more[open] summary::after { content: '▴'; }
   .more summary:hover { color: var(--c-text); }
   .opt { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-md); }
   .jobs { container-type: inline-size; list-style: none; margin: 0; padding: 0; }
@@ -734,7 +749,7 @@
     .side :global(.inspector) { width: 100%; border-left: 0; }
     .side :global(.edge) { display: none; }
   }
-  @media (max-width: 859px) {
+  @container (max-width: 859px) {
     .cols { display: none; }
     .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; }
     .meter, .temp { display: none; }
@@ -748,11 +763,10 @@
   }
   @media (max-width: 600px) {
     .pane { padding-inline: var(--s-2); }
-    .computer { padding-inline: var(--s-3); }
     .computer input { flex-basis: 100%; }
     .computer > button:not(.switch) { min-height: var(--h-touch); }
-    .drow { column-gap: var(--s-2); padding-inline: var(--s-3); }
-    .mesh, .pad, .pcols, .srow, .share .about { padding-inline: var(--s-3); }
+    .drow { column-gap: var(--s-2); }
+    .pad, .pcols, .srow, .share .about { padding-inline: var(--s-5); }
     .firewall { margin-inline: var(--s-3); padding: var(--s-5); }
     .srow > .btn { min-height: var(--h-touch); }
   }

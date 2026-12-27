@@ -51,6 +51,7 @@ for (const [width, height] of [[1024, 768], [390, 844]] as const) {
     expect((await box(video)).y).toBeLessThan((await box(files)).y);
     // no list inside the page: every file is there, one after the other
     expect(await files.locator('.scroll').evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    await files.getByText('More files').click();
     const last = files.locator('.orow').last();
     await last.click();
     await expect(last).toHaveAttribute('aria-current', 'true');
@@ -68,9 +69,9 @@ test('Profiles on a phone: one picker holds every profile', async ({ page }) => 
   await expect(picker).toBeInViewport({ ratio: 1 });
   expect((await box(picker)).height).toBeGreaterThanOrEqual(44);
   await expect(page.getByRole('navigation', { name: 'Profiles' })).toBeHidden(); // one way, not two
-  const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.pane .head'))];
+  const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.page-head'))];
   expect(pick.height).toBeLessThan(110);
-  expect(head.y - pick.y - pick.height).toBeLessThan(8);
+  expect(head.y + head.height).toBe(pick.y);
   await expect(picker.locator('option')).toHaveCount(KNOWN.length);
   await picker.selectOption('travel-day');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Travel day');
@@ -103,7 +104,8 @@ test.describe('New project, the styles', () => {
   test('a style of your own comes first, and two that read the same say which is which', async ({ page }) => {
     await withProfiles(page, ['talking-head', 'my-show', 'my_show']);
     await page.goto('#/new/sample-take');
-    await expect(page.locator('.group h3')).toHaveText(['Yours', 'Someone talking']);
+    await expect(page.locator('.group h3')).toHaveCount(0);
+    await expect(page.locator('.group .option').first()).toContainText('My Show');
     await expect(page.locator('.group .id')).toHaveText(['my-show', 'my_show']);
   });
 });

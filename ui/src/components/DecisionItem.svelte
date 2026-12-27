@@ -113,7 +113,7 @@
 
     {#if d.votable}
       <div class="pair">
-        <button class="btn primary" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
+        <button class="btn" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
         <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
       </div>
     {:else}
@@ -165,7 +165,8 @@
   .alt small { color: var(--c-muted); font-size: var(--fs-sm); }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
   .pair .btn { height: var(--h-md); }
-  .pair .btn[aria-pressed='true']:not(.primary) { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
+  .pair:has([aria-pressed='true']) .btn[aria-pressed='false'] { color: var(--c-muted); }
+  .pair .btn[aria-pressed='true'] { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
   .nudge div { display: flex; gap: var(--s-4); }
   details { margin-top: auto; padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   summary { color: var(--c-muted); font-size: var(--fs-sm); }

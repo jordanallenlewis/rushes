@@ -205,7 +205,7 @@ describe('Program sign-in', () => {
       agent({id:'codex', installed:false}),
     ]}));
     render(AiChoice);
-    await fireEvent.click(await screen.findByText('Not installed', {selector:'summary'}));
+    await fireEvent.click(await screen.findByText('Add a service', {selector:'summary'}));
     expect(screen.getByRole('link', {name:'Install: codex'})).toHaveAttribute('href','https://developers.openai.com/codex/cli/');
     await fireEvent.click(screen.getByRole('button', {name:'Sign in: claude-code'}));
     expect(screen.getByText(/\/login/)).toBeVisible();

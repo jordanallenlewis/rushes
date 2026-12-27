@@ -8,6 +8,9 @@ const runs = (page: Page, data: () => object[]) => page.route('**/api/runs', (ro
 test('messages that wait in line survive a reload and go out once the run has ended', async ({ page }) => {
   let going = true;
   await runs(page, () => (going ? [running] : []));
+  // Both queued directions have a named change before the server starts work.
+  await page.route('**/feedback/parse*', route => route.fulfill({ json: { rushes_json: 1, command: 'feedback parse', ok: true,
+    data: { understood: true, via: 'rules', changes: [{ say: route.request().postDataJSON().text, stage: 'cut' }] }, warnings: [] } }));
   const sent: string[] = [];
   await page.route('**/api/takes/*/thread*', async (route) => {
     const at = new Date().toISOString();
@@ -33,7 +36,7 @@ test('messages that wait in line survive a reload and go out once the run has en
   await expect(queued.first()).toContainText('No music');
   expect(sent).toEqual([]);
   going = false;
-  const confirm = page.getByRole('button', { name: /^(Make change|Go ahead)$/ });
+  const confirm = page.getByRole('button', { name: 'Make change' });
   await expect.poll(async () => { if (await confirm.isVisible()) await confirm.click(); return sent; }, { timeout: 15_000 }).toEqual(['No music', 'Shorter opening']);
   await expect(queued).toHaveCount(0);
 });

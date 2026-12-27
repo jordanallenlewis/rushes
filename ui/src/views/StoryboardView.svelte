@@ -8,6 +8,7 @@
   import BoardStrip from '../components/BoardStrip.svelte';
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Transport from '../components/Transport.svelte';
   import Icon from '../components/Icon.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
@@ -373,13 +374,11 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
-        <div class="controls">
-          <button class="btn play" class:primary={!deciding_} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
-          <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
+        <Transport {playing} {time} duration={b.now!.seconds} format={clock} primary={!deciding_} command="board.play" ontoggle={toggle}>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
           <button class="btn icon ghost" data-command="board.redo" aria-label="Redo" title="Redo ({redoKeys})" disabled={!b.steps.redo} onclick={redo}><Icon name="redo" /></button>
-        </div>
+        </Transport>
       </div>
 
       <aside class="pane" aria-label="Details">
@@ -472,13 +471,9 @@
   /* the picture as large as it fits, the words right beside it */
   .fit { display: grid; grid-template-columns: min(100cqw - 340px, (100cqh - 40px) * var(--ratio, 1.78)) minmax(300px, 1fr); gap: var(--s-8); height: 100cqh; }
   .watch { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; min-height: 0; }
-  .screen-wrap { flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
-  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: black; cursor: pointer; } /* isolate: the player's layers stay under every dialog */
+  .screen-wrap { background: var(--c-media-bg); flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
+  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: var(--c-media-bg); cursor: pointer; } /* isolate: the player's layers stay under every dialog */
   .stand { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-lg); }
-  .controls { display: flex; align-items: center; gap: var(--s-4); }
-  .play { min-width: 92px; }
-  .tc { white-space: nowrap; }
-  .tc span { color: var(--c-faint); }
   .last { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .pane { display: flex; flex-direction: column; gap: var(--s-7); min-width: 0; min-height: 0; }
   .pane .seg { align-self: stretch; }
@@ -506,8 +501,7 @@
     /* no room for the last edit beside the time: History has it. Why an edit was refused gets a line of its own. */
     .last:not(.refused) { opacity: 0; }
     .last.refused { order: 9; flex: 1 0 100%; padding-bottom: var(--s-3); text-align: left; }
-    .controls:has(.refused) { flex-wrap: wrap; }
-    .controls:has(.refused) .tc { flex: 1; }
+    .watch :global(.ctrl:has(.refused) .tc) { flex: 1; }
     .board { gap: var(--s-5); padding: 0; }
     .top { gap: var(--s-4); }
     .promise { flex-basis: 100%; }
@@ -523,7 +517,7 @@
     .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0 calc(-1 * var(--s-6)); padding: 0 0 var(--s-3); background: var(--c-bg); }
     .screen { width: min(100cqw, 38dvh * var(--ratio, 1.78)); margin: 0 auto; border-radius: 0; }
     .screen-wrap { place-items: center; }
-    .controls { padding: 0 var(--s-6); }
+    .watch :global(.ctrl) { padding: 0 var(--s-6); }
     .list li + li { border-top: 1px solid var(--c-line); }
     .line { scroll-margin-top: calc(min(38dvh, 100vw / var(--ratio)) + 64px); display: flex; align-items: center; gap: var(--s-5); width: 100%; padding: var(--s-4) 0; border: 0; background: transparent; text-align: left; }
     .line img, .line .skeleton { flex: none; width: 104px; height: 58px; border-radius: var(--r-sm); object-fit: cover; }

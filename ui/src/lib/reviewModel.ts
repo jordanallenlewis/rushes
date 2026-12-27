@@ -61,7 +61,9 @@ export function decisions(pack: ReviewPack): Decision[] {
   }
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
     if (typeof m?.out0 !== 'number') continue;
-    const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? `Zoom ${Math.round(m.scale0 * 100)}% to ${Math.round(m.scale1 * 100)}%` : '';
+    const from = Math.round(Number(m.scale0) * 100), to = Math.round(Number(m.scale1) * 100);
+    const zoom = typeof m.scale0 !== 'number' || typeof m.scale1 !== 'number' ? ''
+      : from === to ? `Zoom held at ${from}%` : `Zoom ${from}% to ${to}%`;
     out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: /^(punch-in|region-punch-in|reaction-punch-in|push-in|pull-out|screen-zoom|ken-burns)$/.test(m.kind) ? 'Camera zoom' : 'Camera movement', text: zoom, reason: m.reason, stale: !!m.stale, votable: true });
   }
   for (const c of pack.chapters)

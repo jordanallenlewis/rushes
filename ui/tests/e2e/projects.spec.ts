@@ -44,17 +44,19 @@ test('delete one project from its menu, with the space it frees, and undo', asyn
   await card.getByRole('button', { name: `More for ${TITLE}` }).click();
   await page.getByRole('menuitem', { name: /^Delete/ }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('Delete 2 projects?');
+  await expect(dialog).toHaveAccessibleName(`Delete ${TITLE}?`);
+  await expect(dialog).toContainText('This removes its 2 edits');
+  await expect(dialog).not.toContainText('2 projects');
   await expect(dialog).toContainText(TITLE);
   await expect(dialog.getByTestId('delete-frees')).toContainText(/Frees \d/);
   await expect(dialog).toContainText('The footage is kept. You can undo this for 7 days.');
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Deleted 2 projects' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete project' }).click();
+  await expect(page.getByRole('status').filter({ hasText: `Deleted ${TITLE}` })).toBeVisible();
   await expect(page.locator('details.trash summary')).toContainText('Recently deleted');
   await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Restored 2 projects' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored the project' })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
   await expect(page.locator('details.trash')).toHaveCount(0);
 });
@@ -68,7 +70,7 @@ test('select several projects and delete them; restore from Recently deleted', a
   const bar = page.getByRole('region', { name: 'Selected projects' });
   await expect(bar).toContainText('1 selected');
   await bar.getByRole('button', { name: /Delete/ }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 projects' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete project' }).click();
   await expect(bar).toHaveCount(0);
   const trash = page.locator('details.trash');
   await trash.locator('summary').click();
@@ -102,10 +104,10 @@ test('delete with "also remove from the list" hides the card; Undo brings runs a
   await page.getByRole('menuitem', { name: /^Delete/ }).click();
   const dialog = page.getByRole('alertdialog');
   await dialog.getByRole('checkbox', { name: /Also remove from the project list/ }).check();
-  await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
+  await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(card).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Restored 2 projects' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored the project' })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
 });
 

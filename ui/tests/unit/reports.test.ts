@@ -23,7 +23,7 @@ describe('usage reports', () => {
     expect(reportsOn(status())).toBe(true);
     expect(reportsLine(status())).toBe('');
     expect(reportsOn(status({ notice_due: true, sending: false }))).toBe(false);
-    expect(reportsLine(status({ collecting: false, sending: false }))).toContain('Not switched on yet');
+    expect(reportsLine(status({ collecting: false, sending: false }))).toContain('Nothing is sent yet. When reports start, this switch decides.');
     expect(reportsLine(status({ sending: false, why: 'DO_NOT_TRACK is set, so nothing is sent.' }))).toContain('DO_NOT_TRACK');
     expect(reportsLine(status({ enabled: false, sending: false, why: 'You switched reports off.' }))).toBe('');
   });

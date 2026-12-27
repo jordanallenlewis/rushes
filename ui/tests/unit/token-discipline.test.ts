@@ -49,6 +49,13 @@ describe('token discipline', () => {
   );
   const allowed = (f: (typeof found)[number]) => ALLOWED.some((a) => a.file === f.file && a.property === f.property && a.value === f.value);
 
+  it('uses the shared player controls, range appearance and disclosure arrow', () => {
+    for (const file of sourceFiles(root).filter(path => path.endsWith('.svelte'))) {
+      const source = readFileSync(file, 'utf8');
+      expect(source, relative(root, file)).not.toMatch(/<video\b[^>]*\scontrols\b|::-(?:webkit-slider|moz-range)-(?:thumb|track)|[▾▸]/);
+    }
+  });
+
   it('no raw radius or font size in any component or stylesheet', () => {
     expect(found.filter((f) => !allowed(f)).map((f) => `${f.file}: ${f.property}: ${f.value}`)).toEqual([]);
   });

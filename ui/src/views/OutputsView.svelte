@@ -19,9 +19,8 @@
   import Icon from '../components/Icon.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
-  import FirstPicture from '../components/FirstPicture.svelte';
+  import Player from '../components/Player.svelte';
   import ShortsChooser from '../components/ShortsChooser.svelte';
-  import Transport from '../components/Transport.svelte';
 
   let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
@@ -87,6 +86,8 @@
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
   const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
+  let moreFiles = $state(false);
+  $effect(() => { if (current?.group === 'Files') moreFiles = true; });
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -105,6 +106,7 @@
     sub = hit.sub;
   });
   function select(id: string, focus = false) {
+    if (items.find(i => i.id === id)?.group === 'Files') moreFiles = true;
     if (id !== current?.id) sub = 0;
     pick = id;
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
@@ -130,8 +132,8 @@
   });
 
   // ---- the player: the same transport as Review, with a scrubber
-  let video = $state<HTMLVideoElement | null>(null);
-  let playing = $state(false); let t = $state(0); let duration = $state(0); let muted = $state(false);
+  let player = $state<Player>();
+  let duration = $state(0); let muted = $state(false);
   // picture sizes, read from each picture or video as it loads
   let dims = $state<Record<string, { w: number; h: number }>>({});
   const natural = $derived(dims[file?.path ?? current?.id ?? ''] ?? null);
@@ -139,12 +141,7 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master', { run: s.video || undefined }) : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
-  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
-  let untouched = $state(true);
-  $effect(() => { if (playing || t > 0) untouched = false; });
-  function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
-  function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
+  $effect(() => { void videoUrl; duration = 0; });
 
   // ---- the words
   const meta = $derived.by(() => {
@@ -272,7 +269,7 @@
       { id: 'outputs.reveal', title: 'Reveal the selected output in its folder', group: 'Outputs', keys: 'Mod+Shift+R', icon: 'folder', aliases: ['open folder', 'finder', 'explorer'], when: () => !!file && (app.caps.open_folder || !!nativeShell?.reveal), run: () => void reveal() },
       { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', icon: 'copy', when: () => !!file, run: () => void copyPath() },
       { id: 'outputs.copy-link', title: 'Copy a link to the selected output', group: 'Outputs', icon: 'link', when: () => !!file && canServe(file), run: () => void copyLink() },
-      { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },
+      { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => player?.toggle() },
       { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek && !exporting, run: () => (peek = true) },
     ]);
     return () => { clearInterval(timer); off(); shell.slots = {}; };
@@ -336,18 +333,25 @@
         {#each GROUPS as group (group)}
           {@const rows = items.filter((i) => i.group === group)}
           {#if rows.length}
-            <p class="label">{group}</p>
-            <ul>
-              {#each rows as it (it.id)}
-                <li>
-                  <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
-                    <span class="name">{it.label}</span>
-                    <span class="size num">{itemSize(it)}</span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
+            {#snippet links()}
+              <ul>
+                {#each rows as it (it.id)}
+                  <li>
+                    <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
+                      <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'file'} size={14} />{/if}</span>
+                      <span class="name">{it.label}</span>
+                      <span class="size num">{itemSize(it)}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/snippet}
+            {#if group === 'Files'}
+              <details bind:open={moreFiles}><summary class="label">More files</summary>{@render links()}</details>
+            {:else}
+              <p class="label">{group}</p>
+              {@render links()}
+            {/if}
           {/if}
         {/each}
         {#if !items.length && live}<p class="dim pad">The master appears here when the render writes it.</p>{/if}
@@ -402,19 +406,10 @@
       {:else if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
-        <div class="stage">
-          {#key videoUrl}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
-              onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
-              onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
-            <FirstPicture src={videoUrl} shown={untouched} />
-          {/key}
-        </div>
-        <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>
-          <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
-          <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
-        </Transport>
+        {#key videoUrl}
+          <Player bind:this={player} src={videoUrl} label={current.label} first bind:muted bind:duration command="outputs.play"
+            onsize={(w, h) => { if (current) dims[file?.path ?? current.id] = { w, h }; }} />
+        {/key}
         {#if shortBody}
           <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
         {/if}
@@ -500,6 +495,7 @@
   .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); container-type: inline-size; }
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4); }
   .olist .label { margin: var(--s-5) var(--s-4) var(--s-2); }
+  .olist summary { min-height: var(--h-sm); }
   .olist .label:first-child { margin-top: var(--s-2); }
   ul { list-style: none; margin: 0; padding: 0; }
   .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
@@ -520,7 +516,6 @@
   /* the checks: one line, which opens by itself when one failed */
   .checks { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .checks summary { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); padding: 0 var(--s-6); color: var(--c-muted); list-style: none; }
-  .checks summary::-webkit-details-marker { display: none; }
   .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
   .checks.bad summary { color: var(--c-danger); }
@@ -547,7 +542,7 @@
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
   .emenu small { flex: none; color: var(--c-warning); font-size: var(--fs-micro); }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
-  .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
   /* place-items also centres the children of a block box: back to normal for the panes that scroll */
   .stage.scrolls { display: block; place-items: normal; overflow: auto; padding: var(--s-8); }
   .stage.text { background: var(--c-surface); }
@@ -620,7 +615,7 @@
     .pane { flex: none; }
     .stage { min-height: 240px; }
     /* never so tall that the first files are below the screen */
-    .stage:has(video) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
+    .pane :global(.player .stage) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
     .stage.scrolls { overflow: visible; padding: var(--s-6); }
   }
   @media (max-width: 600px) {
