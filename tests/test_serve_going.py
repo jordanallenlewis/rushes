@@ -81,6 +81,7 @@ def test_an_edit_also_when_it_is_paused(c):
     [
         ("take1/_rushes/base", False),
         ("take1/_rushes/base", True),
+        ("Exports/_rushes/base", False),
         ("Other output", True),
         ("take1/_rushes", False),
         ("take1/_rushes/Exports/First", True),

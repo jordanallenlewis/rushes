@@ -261,7 +261,7 @@ def turn(
         problem = ""
         try:
             style = style_mentions.resolve(text, profile, profile_dirs) if mode != "undo" else None
-            opening = style.opening_change() if mode == "change" and style else None
+            opening = style.opening_change(ctx.outdir / "work/edl.json") if mode == "change" and style else None
         except style_mentions.Unavailable as error:
             style, problem = None, str(error)
         if style:

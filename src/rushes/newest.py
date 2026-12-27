@@ -229,9 +229,12 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
         known = state.get("schema") in (STATE_SCHEMA, 2)
         if not standard and not active and not known:
             continue
-        if not standard or (known and state.get("profile") and state["profile"] != profile):
-            take = Path(str(state.get("take") or "").replace("\\", "/")).name or run.name
-            profile = state.get("profile")
+        if known or not standard:
+            # A custom --out can also end in _rushes/<profile>.
+            recorded = state.get("take")
+            name = Path(recorded.replace("\\", "/")).name if isinstance(recorded, str) else ""
+            take = name or (take if standard else run.name)
+            profile = state.get("profile") or (profile if standard else "custom")
             if name_problem(profile):
                 profile = "custom"
         stages = state.get("stages", {})

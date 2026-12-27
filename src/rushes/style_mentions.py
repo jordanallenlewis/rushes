@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from . import directions, notes, profiles, share
+from .artifacts import read_artifact
 from .contract import RushesError
 from .setkeys import SAFE_SET_KEYS
 
@@ -48,15 +50,18 @@ class Mention:
         values["style.notes"] = "\n".join(dict.fromkeys(filter(None, rules)))
         return replace(current, name=self.name, values=values)
 
-    def opening_change(self) -> dict | None:
+    def opening_change(self, edl: Path) -> dict | None:
         text, _ = directions._words(self.text)
         if not _CUT_OPENING.match(text):
             return None
         if not _CUT_OPENING.fullmatch(text.rstrip(",")):
             raise Unavailable("I’m not sure which part to cut, so I left the video unchanged.")
         timing = {k: v for k, v in self.settings.items() if k in ("cut.lead_in", "cut.lead_pad", "intro.place")}
+        # The output time is always zero. The transcript number distinguishes successive openings in the feedback log.
+        sid = notes.first_sentence(read_artifact(edl, "edl")["pieces"]) if edl.is_file() else None
+        note = f"{notes.CUT_FIRST} [{sid}]" if sid is not None else notes.CUT_FIRST
         return {
-            "note": {"text": notes.CUT_FIRST, "scope": "video", "t": 0.0},
+            "note": {"text": note, "scope": "video", "t": 0.0},
             "profile": timing,
             "say": notes.CUT_FIRST + (f" and use the opening timing from #{self.name}" if timing else ""),
             "stage": "cut",

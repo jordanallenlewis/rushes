@@ -895,7 +895,7 @@ def build_app(cfg: Config) -> Starlette:
                 ctx, _ = history_mod.context(t, run, prof, dirs)
                 try:
                     style = style_mentions.resolve(text, ctx.profile, dirs)
-                    if style and (opening := style.opening_change()):
+                    if style and (opening := style.opening_change(in_run(run, "work/edl.json"))):
                         return {"understood": True, "changes": [opening], "via": "rules", "message": opening["say"]}
                 except style_mentions.Unavailable as error:
                     return {"understood": False, "refused": True, "changes": [], "via": "rules", "message": str(error)}
@@ -1027,6 +1027,7 @@ def build_app(cfg: Config) -> Starlette:
 
                 _, run = run_dir(take, prof)
                 in_run(run, "work/draft/review.json")
+                in_run(run, "work/edl.json")
                 in_run(run, "work/ai_jobs.json")
                 in_run(run, "feedback_log.json")
                 in_run(run, "work/events.ndjson")

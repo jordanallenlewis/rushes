@@ -334,6 +334,14 @@ def test_first_sentence_uses_the_edit_order_but_a_playhead_in_silence_still_need
     assert notes.resolve(_n("Cut this", 0), pack, sentences, BASE.get)["status"] == "needs_pick"
 
 
+def test_a_first_sentence_note_with_a_transcript_number_never_cuts_a_different_sentence():
+    note = _n("Cut the first sentence [3]", 0)
+    pack = {"cuts": [{"out0": 0, "out1": 3, "sids": [3, 4]}]}
+    assert notes.resolve(note, pack, None, BASE.get)["cut"] == [3]
+    pack["cuts"][0]["sids"] = [4]
+    assert notes.resolve(note, pack, None, BASE.get)["status"] == "no_target"
+
+
 @pytest.mark.parametrize("cuts", [[], [{"sids": []}], [{"sids": [3], "cold_open": True}, {"sids": [0, 1]}]])
 def test_first_sentence_needs_a_clear_target(cuts):
     result = notes.resolve(_n("Cut the first sentence", 0), {"cuts": cuts}, None, BASE.get)

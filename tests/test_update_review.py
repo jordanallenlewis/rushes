@@ -96,6 +96,8 @@ def test_update_between_two_signoffs_runs_no_finished_step_again(edit):
     [
         ("f74da0ee4c10af6d",) * 3,  # 882f21a9c
         ("f39854b2a385b4df",) * 3,  # 671a81f0a
+        ("5d18ae5577bb098b",) * 3,  # 2cc453fdd
+        ("7109509a3a23995b", "7109509a3a23995b", "37c660ab93988671"),  # 40005ad76
         ("1f16a95299ade4c4", "1f16a95299ade4c4", "6affd81753f01efd"),  # 0.4.0-beta.2
         ("7b3bb6d5fca3ddf8", "fefbcdb114d8ec1f", "22cf98d85eb740c6"),  # 0.4.0-beta.1
     ],
@@ -214,6 +216,7 @@ def test_update_waits_for_the_lock_then_the_signoff(tmp_path, capsys, monkeypatc
     "path",
     [
         "Talk/_rushes/base",
+        "Exports/_rushes/base",
         "Export",
         "Talk/Custom edit",
         ".",

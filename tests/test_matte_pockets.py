@@ -117,10 +117,11 @@ def _moving_gap(step=4, noise=1.0, **colours):
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("soft, dark", [(False, False), (True, False), (True, True)])
-@pytest.mark.parametrize("noise", [1, 12])
-def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise):
+@pytest.mark.parametrize("noise, peak", [(1, HALF[3]), (12, HALF[3]), (12, 0.80)])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise, peak):
     colours = {"sleeve": (60, 59, 58), "room": (16, 16, 16), "shirt": (70, 66, 63)} if dark else {}
     pictures, model, gaps = _moving_gap(noise=noise, **colours)
+    model[15][gaps[15]] = peak
     if soft:
         model = [ndi.gaussian_filter(a, 0.65) for a in model]
     out, decoded = _render_gap(tmp_path, stride, pictures, model)
@@ -135,17 +136,30 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise):
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("opening", [[13, 14, 14, 15, 16], [13, 14, 15, 17, 18]])
 def test_a_widening_gap_keeps_the_newly_visible_room(tmp_path, stride, opening):
-    widths = [12] * 12 + opening + [opening[-1]] * 13
-    pictures, model, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=1)
-    strip = gaps[-1] & ~gaps[0]
-    strip[:, 287:] = False
-    for i in OPENING:
-        model[i][strip] = HALF[i - OPENING.start]
-    out, _ = _render_gap(tmp_path, stride, pictures, model)
+    out, gaps, strip = _widening_gap(tmp_path, stride, opening, 4)
     assert out[OPENING[-1]][gaps[-1] & ~gaps[0]].mean() < 0.2
     assert out[OPENING[-1]][strip].mean() < 0.2
     for i in OPENING:
         assert out[i][gaps[0]].mean() < 0.05
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [2, 3])
+def test_a_strip_that_narrows_between_blended_frames_stays_open(tmp_path, stride):
+    out, _, strip = _widening_gap(tmp_path, stride, [13, 14, 15, 17, 18], 3)
+    for i in range(15, 18):
+        assert out[i][strip].mean() < 0.2, i
+
+
+def _widening_gap(tmp_path, stride, opening, width):
+    widths = [12] * 12 + opening + [opening[-1]] * 13
+    pictures, model, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=1)
+    strip = gaps[-1] & ~gaps[0]
+    strip[:, 283 + width :] = False
+    for i in OPENING:
+        model[i][strip] = HALF[i - OPENING.start]
+    out, _ = _render_gap(tmp_path, stride, pictures, model)
+    return out, gaps, strip
 
 
 def _render_gap(tmp_path, stride, pictures, model):

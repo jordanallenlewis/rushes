@@ -26,6 +26,7 @@ from typing import Any
 
 SCOPES = ("video", "always")
 CUT_FIRST = "Cut the first sentence"
+_FIRST = re.compile(rf"{CUT_FIRST.lower()}(?: \[(\d+)\])?")
 
 # (intent, pattern): the first match wins, so specific phrases come before general ones.
 PHRASES: tuple[tuple[str, str], ...] = (
@@ -185,6 +186,11 @@ def _removed_at(pack: dict, t: float) -> list[dict]:
     return [r for r in said if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
 
 
+def first_sentence(pieces: list[dict]) -> int | None:
+    first = next((p for p in pieces if p.get("sids")), None)
+    return int(first["sids"][0]) if first and not first.get("cold_open") else None
+
+
 def resolve(
     note: dict,
     pack: dict,
@@ -208,11 +214,11 @@ def resolve(
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
-        if normal(note["text"]) == CUT_FIRST.lower():
-            first = next((p for p in pack.get("cuts") or [] if p.get("sids")), None)
-            if not first or first.get("cold_open"):
+        if opening := _FIRST.fullmatch(normal(note["text"])):
+            sid = first_sentence(pack.get("cuts") or [])
+            if sid is None or (opening[1] and opening[1] != str(sid)):
                 return out | {"status": "no_target", "why": "I couldn’t tell which sentence opens the edit."}
-            return out | {"status": "applied", "cut": [int(first["sids"][0])]}
+            return out | {"status": "applied", "cut": [sid]}
         cands, _p = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
             return out | {"status": "applied", "cut": [int(cands[0]["id"])]}

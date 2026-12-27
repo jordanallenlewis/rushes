@@ -1,1 +1,1 @@
-With background blur, a narrow gap beside a moving arm no longer flickers half see-through when the chair behind it has a soft edge in the matte.
+With background blur, a narrow gap beside a moving arm flickers less as it widens, even with camera noise or soft edges.

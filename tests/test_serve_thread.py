@@ -183,7 +183,7 @@ def test_styled_opening_cuts_the_first_sentence_even_when_it_names_a_word(root, 
     _cut_opening(root, request_text, 2.2)
 
 
-def _spoken_edit(root, first, pause=1.22, last="Here are the roots."):
+def _spoken_edit(root, first, pause=1.22, last="Here are the roots.", kept=(0, 1, 2)):
     from rushes.artifacts import write_artifact
     from rushes.stages import cut
 
@@ -199,15 +199,15 @@ def _spoken_edit(root, first, pause=1.22, last="Here are the roots."):
         )
     take = root / "take1"
     run = take / "_rushes" / "talking-head"
-    edit = _write_run(run, (words, sentences, 6.0, 30.0, 30.0, [0, 1, 2], [], []))
+    edit = _write_run(run, (words, sentences, 6.0, 30.0, 30.0, list(kept), [], []))
     if pause < 0.6:
-        pieces = cut.build_pieces(words, {0, 1, 2}, sentences, {"max_pause": 0.6, "pre_roll": 0.3, "post_roll": 0.1})
+        pieces = cut.build_pieces(words, set(kept), sentences, {"max_pause": 0.6, "pre_roll": 0.3, "post_roll": 0.1})
         cut.snap(pieces, 30, 6)
         pieces = cut.place(pieces, 30)
-        assert len(pieces) == 1 and pieces[0]["sids"] == [0, 1, 2]
+        assert len(pieces) == 1 and pieces[0]["sids"] == list(kept)
         edit["edl"].update(pieces=pieces, runtime=pieces[-1]["out1"], chapters=[], source="take.mp4", reject=[], warnings=[])
         write_artifact(run / "work/edl.json", "edl", edit["edl"])
-    (root / "profiles").mkdir()
+    (root / "profiles").mkdir(exist_ok=True)
     (root / "profiles/plain-spoken.toml").write_text('extends = "talking-head"\n[cut]\nlead_in = 0.6\nmax_pause = 1.2\n')
 
 
@@ -224,6 +224,34 @@ def _cut_opening(root, request_text, at):
 def test_styled_opening_in_continuous_speech(root):
     _spoken_edit(root, "Welcome to my greenhouse.", pause=0.3)
     _cut_opening(root, "Cut the intro in #plain-spoken", 2.2)
+
+
+@pytest.mark.parametrize("pause", [0.3, 1.22])
+@pytest.mark.parametrize("style, lead", [("vlog", 0.25), ("plain-spoken", 0.6)])
+def test_styled_opening_after_a_recut_targets_the_new_first_sentence(root, pause, style, lead):
+    first = "Welcome to my greenhouse."
+    _spoken_edit(root, first, pause)
+    _cut_opening(root, "Cut the intro in #plain-spoken", 2.2)
+    client = make_client(root)
+    body = {"text": f"Remove the opening in #{style}", "at": 0.8}
+    change = {**body, "mode": "change", "run": False}
+    endpoint = "/api/takes/take1/thread"
+    edits = root / "take1/edits.json"
+    before = json.loads(edits.read_text())
+    repeat = client.post(endpoint, json=change, headers=AUTH).json()["data"]
+    assert repeat["reply"]["status"] == "unchanged" and not repeat["next"]
+    assert json.loads(edits.read_text()) == before
+
+    _spoken_edit(root, first, pause, kept=(1, 2))
+    preview = client.post("/api/takes/take1/feedback/parse", json=body, headers=AUTH).json()["data"]
+    assert preview["understood"] and "first sentence" in preview["changes"][0]["say"]
+    result = client.post(endpoint, json=change, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "applied" and f"#{style}" in result["reply"]["text"]
+    assert json.loads(edits.read_text())["cut"] == [0, 1]
+    assert json.loads(edits.read_text())["profile"] == {"cut.lead_in": lead}
+    undo = {"mode": "undo", "undo": result["reply"]["id"], "text": "Undo"}
+    assert client.post(endpoint, json=undo, headers=AUTH).json()["ok"]
+    assert json.loads(edits.read_text()) == before
 
 
 def test_styled_opening_preview_matches_the_cut(root):

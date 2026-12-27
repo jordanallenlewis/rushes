@@ -44,8 +44,9 @@ Hair, soft outlines and the thin soft rim of a real opening are left to the mode
 `rushes.picture.dropout`.
 
 Invariants:
-- A gap whose uncertain area grows with the opening stays open even with camera noise or a soft rim. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
+- A noisy opening stays open even when the model leans towards the sleeve on one frame. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
 - A thick strip with clear room on one or both sides can be part of a widening gap. Test: tests/test_matte_pockets.py::test_a_widening_gap_keeps_the_newly_visible_room
+- Clear room on both sides of a narrow strip does not split a moving patch in time. Test: tests/test_matte_pockets.py::test_a_strip_that_narrows_between_blended_frames_stays_open
 - A narrow sliver is judged only as part of a thicker patch on another frame. Test: tests/test_matte_pockets.py::test_the_first_sliver_belongs_to_the_same_gap
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
 - A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
@@ -70,7 +71,7 @@ from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distan
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "enclosed", "half_open", "plan"]
 
-POCKET_VERSION = 9  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 10  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: half the minimum width of a patch
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
@@ -148,6 +149,8 @@ def half_open(alpha: np.ndarray) -> np.ndarray | None:
     # Keep the first and last sliver of a moving gap, but not the soft corners of an already clear opening.
     # Only once the whole run is known can `_decide` check that the patch gets thick.
     core = _squares(half & _erode(alpha >= CLEAR_ALPHA, max(1, r - 1)))
+    # With clear room on both sides, erosion leaves just one column of a three-pixel strip.
+    core |= _squares(_squares(half))
     if not core.any():
         return None
     margin = max(1.0, 0.015 * min(alpha.shape))  # the outline's own soft edge, as the final check leaves it out
@@ -447,6 +450,9 @@ def _answers(
     if noisy:
         # Average the same pixels in each picture, leaving the sleeve's soft rim out of the room.
         core = here & (alphas[i][box] <= LEANS)
+        # A high alpha across most of the patch is not a rim. The whole sequence decides the lean.
+        if np.count_nonzero(core) * 2 < np.count_nonzero(here):
+            core = here
         weight = _smooth(core.astype(np.float32), size)[core, None]
 
     def compare(rgb: np.ndarray) -> np.ndarray:
