@@ -364,6 +364,18 @@ _ALL = [
         stdin=lambda a: _feedback(a) if a.get("action", "save") == "save" else None,
     ),
     StudioTool(
+        "rushes_export_timeline",
+        "Continue an edit in Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive. Check first for missing files "
+        "and limits. Export saves a local zip with the timeline and media, and returns its size and opening steps.",
+        "export",
+        {
+            "format": _pick("Which editor to open it in.", "premiere", "resolve", "fcp", "kdenlive"),
+            "check": _flag("Only check the project and explain what will transfer, without making the zip."),
+        },
+        lambda a: [a["take"], *_options(a, "format", "check")],
+        ("format",),
+    ),
+    StudioTool(
         "rushes_look",
         "Look at the video. Without `at` one sheet of evenly spaced frames; with it those moments. of: video (default), draft, "
         "storyboard (its pictures, or all of one part), recording (a `file` of the project), thumbnails, or vertical (a "
@@ -602,6 +614,8 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/qa": "rushes_qa_result",
     "GET /api/takes/{take}/data/{name}": _PAGE,
     "GET /api/takes/{take}/outputs": "rushes_project",
+    "GET /api/takes/{take}/export": "rushes_export_timeline",
+    "POST /api/takes/{take}/export": "rushes_export_timeline",
     "GET /api/takes/{take}/frames": "pictures a step shows while it works, for the page; rushes_look shows what it made",
     "GET /api/takes/{take}/compare": "one step before and after, for the page to slide between; rushes_look shows both videos",
     "GET /api/profiles": "rushes_styles",
@@ -660,6 +674,7 @@ _ASKS_ITSELF = "a language model would read the words a second time; the agent i
 # Per action a tool does: every field of its request (docs/reference/serve-api.yaml) -> the argument, as ``tool:argument``,
 # or why an agent has none. ``profile`` is the argument of the same name everywhere.
 FIELDS: dict[str, dict[str, str]] = {
+    "POST /api/takes/{take}/export": {"format": "rushes_export_timeline:format"},
     "POST /api/profile/draft": {"answers": "rushes_style_change:text", "set": "rushes_style_change:settings"},
     "POST /api/profile/save": {
         "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",

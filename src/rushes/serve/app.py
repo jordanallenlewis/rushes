@@ -1,7 +1,8 @@
 """The ``rushes serve`` application (Starlette): routes, the guard middleware and the events WebSocket.
 
-Every endpoint that mirrors a CLI command builds that command's argv and answers with ``cli.call``: the envelope
-``rushes <cmd> --json`` prints. docs/reference/serve-api.yaml is the spec; docs/reference/serve.md the guide.
+Endpoints that mirror CLI commands return the envelope printed by ``rushes <cmd> --json``. They use ``cli.call``
+or, for project export progress, call the same packer with a callback. See docs/reference/serve-api.yaml and
+docs/reference/serve.md.
 """
 
 from __future__ import annotations
@@ -1035,12 +1036,66 @@ def build_app(cfg: Config) -> Starlette:
         ]
         return _ok("serve outputs", {"take": take, "profile": prof, "running": runs.live_for(run) is not None, "files": files})
 
+    exporting: dict[tuple[Path, str], dict] = {}
+
+    @handle("export")
+    async def export_ep(request: Request) -> Response:
+        from .. import nle  # noqa: PLC0415
+        from ..cache import RunLock  # noqa: PLC0415
+
+        take = request.path_params["take"]
+        check = request.method == "GET"
+        body = {} if check else await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        fmt = request.query_params.get("format") or body.get("format")
+        if not isinstance(fmt, str) or fmt not in nle.FORMATS:
+            raise RushesError("usage", "Unknown editor.", fix="Choose an editor from " + ", ".join(nle.FORMATS))
+        t, run = run_dir(take, prof)
+        key = (run, fmt)
+        if check and request.query_params.get("progress"):
+            return _ok("export", exporting.get(key, {}))
+        name = f"timeline-{fmt}.zip"
+        for path in (".lock", "work", "state.json", f"out/{name}"):
+            if in_run(run, path) != run / path:
+                raise _NotFound(path)
+
+        def progress(done: int, total: int) -> None:
+            exporting[key] = {"done": done, "total": total}
+
+        def make() -> dict:
+            profile = _load_profile(prof)
+            ctx = nle.project(t, run, profile)
+            with contextlib.nullcontext() if check else RunLock(run):
+                try:
+                    info = nle.export_zip(ctx, fmt, ctx.o(name), check=check, progress=progress, confine_to=profile)
+                finally:
+                    if not check:
+                        exporting.pop(key, None)
+            for key_name in ("missing", "withheld"):
+                info[key_name] = [Path(m).name for m in info.get(key_name, [])]
+            if not check:
+                info["file"] = f"out/{name}"
+            return info
+
+        async with heavy:
+            with runs.hold(take):
+                try:
+                    return _ok("export", await anyio.to_thread.run_sync(make))
+                except OSError as e:
+                    raise RushesError("usage", "Could not save the project.", fix="Check free space and file permissions.") from e
+
     @handle("serve media")
     async def file_ep(request: Request) -> Response:
         take, prof, run = _media(request)
         name = request.path_params["name"]
         if not safe_name(name) or name.startswith("."):
             raise _NotFound(f"file {name!r}", "a file name directly under out/")
+        if name.startswith("timeline-") and name.endswith(".zip"):
+            from .. import nle  # noqa: PLC0415
+
+            # The project may have been redacted since this zip was made.
+            if nle.restricted(nle.project(take_dir(take), run, _load_profile(prof))):
+                raise _NotFound(name, "Save the finished video to keep hidden material out.")
         headers = {"Cache-Control": "no-store"}
         if request.query_params.get("download"):
             headers["Content-Disposition"] = f'attachment; filename="{name}"'
@@ -3093,6 +3148,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/versions/compare", versions_compare_ep),
         Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
+        Route("/api/takes/{take}/export", export_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/compare", compare_ep),
         Route("/api/takes/{take}/keep", keep_ep, methods=["GET", "POST"]),

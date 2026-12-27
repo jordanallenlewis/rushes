@@ -4,6 +4,7 @@ OpenTimelineIO JSON and Final Cut Pro 7 XML, packed in a zip with relative media
 from __future__ import annotations
 
 import json
+import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -19,8 +20,11 @@ LEAD = 0.5  # held lead-in picture: master time = edit time + 15 frames
 OFF = round(LEAD * FPS)
 
 
-def _run(ctx_factory, **over):
-    ctx = ctx_factory(**({"render.export_timeline": "layered", "sound.library": ""} | over))
+def _run(ctx_factory, profile="t", **over):
+    ctx = ctx_factory(
+        **({"render.export_timeline": "layered", "sound.library": "", "render.width": 320, "render.height": 180} | over)
+    )
+    ctx.outdir = ctx.outdir.with_name(profile)
     ctx.work.mkdir(parents=True, exist_ok=True)
     ctx.o("x").parent.mkdir(parents=True, exist_ok=True)
     src = ctx.take / "take.mp4"
@@ -147,9 +151,10 @@ def test_a_restricted_project_is_not_exported(ctx_factory, tmp_path):
     assert not (tmp_path / "x.zip").exists()
 
 
-def test_premiere_zip_xmeml_with_relative_media_and_srt(ctx_factory, tmp_path):
+@pytest.mark.parametrize("fmt", ["premiere", "resolve"])
+def test_premiere_zip_xmeml_with_relative_media_and_srt(ctx_factory, tmp_path, fmt):
     ctx = _run(ctx_factory)
-    info = nle.export_zip(ctx, "premiere", tmp_path / "p.zip")
+    info = nle.export_zip(ctx, fmt, tmp_path / "p.zip")
     assert info["missing"] == [] and info["captions"]
     z = zipfile.ZipFile(tmp_path / "p.zip")
     names = set(z.namelist())
@@ -190,10 +195,9 @@ def test_premiere_zip_xmeml_with_relative_media_and_srt(ctx_factory, tmp_path):
     assert float(lv.findtext("value")) == pytest.approx(0.1, abs=1e-4)  # -20 dB
 
 
-@pytest.mark.parametrize("fmt", ["resolve", "kdenlive"])
-def test_otio_zip_for_resolve_and_kdenlive(ctx_factory, tmp_path, fmt):
+def test_otio_zip_for_kdenlive(ctx_factory, tmp_path):
     ctx = _run(ctx_factory)
-    nle.export_zip(ctx, fmt, tmp_path / "r.zip")
+    nle.export_zip(ctx, "kdenlive", tmp_path / "r.zip")
     z = zipfile.ZipFile(tmp_path / "r.zip")
     doc = json.loads(z.read("timeline.otio"))
     urls = [
@@ -226,6 +230,9 @@ def test_layered_rekeys_the_render_only(ctx_factory):
     for value in (True, "layered"):
         ctx.profile.values["render.export_timeline"] = value
         keys[value] = cache_key(ctx, stages["cut"]), cache_key(ctx, stages["render"])
+        ctx.profile.values["audio.duck_attack"] = 0.1
+        assert (cache_key(ctx, stages["render"]) != keys[value][1]) == (value == "layered")
+        del ctx.profile.values["audio.duck_attack"]
     assert keys[True][0] == keys["layered"][0]  # the cut, and so everything after it, stays
     assert keys[True][1] != keys["layered"][1]  # the render writes the layered file
 
@@ -257,7 +264,7 @@ def _fcpxml_spans(root: ET.Element, fps: float) -> dict:
 
 
 def test_fcp_zip_fcpxml_round_trip_with_relative_media(ctx_factory, tmp_path):
-    ctx = _run(ctx_factory)
+    ctx = _run(ctx_factory, **{"render.width": 1920, "render.height": 1080})
     info = nle.export_zip(ctx, "fcp", tmp_path / "f.zip")
     assert info["timeline"] == "timeline.fcpxml" and info["missing"] == []
     z = zipfile.ZipFile(tmp_path / "f.zip")
@@ -315,7 +322,7 @@ def test_finished_master_round_trip(ctx_factory, tmp_path, fps, fmt):
     rate = Fraction(30000, 1001) if fps == 29.97 else Fraction(30)
     outro = tmp_path / "end.mov"
     outro.touch()
-    ctx = _run(ctx_factory, **{"render.outro": str(outro)})
+    ctx = _run(ctx_factory, **{"render.outro": str(outro), "render.width": 320, "render.height": 180})
     edl = json.loads(ctx.w("edl.json").read_text())
     edl.update(out_fps=fps, runtime=float(1200 / rate))
     write_artifact(ctx.w("edl.json"), "edl", edl)
@@ -341,10 +348,13 @@ def test_finished_master_round_trip(ctx_factory, tmp_path, fps, fmt):
     info = nle.export_zip(ctx, fmt, tmp_path / "edit.zip")
     with zipfile.ZipFile(info["file"]) as z:
         data = z.read(info["timeline"])
+        if fmt == "kdenlive":
+            mlt = ET.fromstring(z.read("timeline.kdenlive"))
         assert b"media/master.mp4" in data and b"media/end.mov" in data
         assert str(tmp_path).encode() not in data
     expected = _spans(nle.build(ctx))
-    if fmt in ("resolve", "kdenlive"):
+    expected["V6 styled captions"] = [(30, 90)]
+    if fmt == "kdenlive":
         expected["V5 baked moves"] = [(317, 60)]
     assert expected["V1 cut"] == [(0, 17), (17, 600), (617, 600), (1217, 9), (1226, 51)]
     assert expected["A1 voice"] == [(17, 1200), (1226, 51)]
@@ -355,7 +365,7 @@ def test_finished_master_round_trip(ctx_factory, tmp_path, fps, fmt):
         root = ET.fromstring(data)
         assert Fraction(root.find("resources/format").get("frameDuration")[:-1]) == 1 / rate
         got = _fcpxml_spans(root, rate)
-    elif fmt == "premiere":
+    elif fmt in ("premiere", "resolve"):
         seq = ET.fromstring(data).find("sequence")
         assert seq.findtext("rate/ntsc") == ("TRUE" if fps == 29.97 else "FALSE")
         expected.pop("Captions")
@@ -368,7 +378,23 @@ def test_finished_master_round_trip(ctx_factory, tmp_path, fps, fmt):
     else:
         doc = json.loads(data)
         assert doc["metadata"]["rushes"]["fps"] == float(rate)
-        got = _otio_spans(doc)
+        assert _otio_spans(doc) == expected
+        expected.pop("Captions")  # native subtitles live in the matching ASS file
+        profile = mlt.find("profile")
+        assert Fraction(int(profile.get("frame_rate_num")), int(profile.get("frame_rate_den"))) == rate
+        got = {}
+        for track in mlt.findall("tractor"):
+            if name := track.findtext("property[@name='kdenlive:track_name']"):
+                playlist = track.find("track").get("producer")
+                at = 0
+                got[name] = []
+                for entry in mlt.find(f"playlist[@id='{playlist}']"):
+                    if entry.tag == "blank":
+                        at += int(entry.get("length"))
+                    else:
+                        length = int(entry.get("out")) - int(entry.get("in")) + 1
+                        got[name].append((at, length))
+                        at += length
     assert got == expected
 
 
@@ -389,7 +415,7 @@ def test_otio_move_fallback_is_a_disabled_master_slice(ctx_factory, tmp_path):
     master = ctx.o("master.mp4")
     master.touch()
     write_artifact(ctx.o("master.json"), "master", {"file": str(master), "runtime": 40.5, "intro_frames": 15, "frames": 1215})
-    info = nle.export_zip(ctx, "resolve", tmp_path / "edit.zip")
+    info = nle.export_zip(ctx, "kdenlive", tmp_path / "edit.zip")
     with zipfile.ZipFile(info["file"]) as z:
         doc = json.loads(z.read("timeline.otio"))
     assert _otio_spans(doc)["V5 baked moves"] == [(315, 60)]
@@ -427,3 +453,195 @@ def test_media_on_another_drive_has_no_relative_path(tmp_path, monkeypatch):
 
     monkeypatch.setattr(nle.os.path, "relpath", other_drive)
     assert nle._relative(str(media), tmp_path / "out") is None
+
+
+def test_music_ducks_across_loops(ctx_factory, tmp_path):
+    bed = tmp_path / "short.wav"
+    sf.write(bed, np.zeros(2 * 8000), 8000)
+    ctx = _run(ctx_factory, **{"audio.music": str(bed)})
+    write_artifact(ctx.w("words_out.json"), "words_out", [[1.5, 2.5, "hello"]])
+    audio = json.loads(ctx.w("audio.json").read_text())
+    audio["stages"] = {"music": {"gain_db": -8, "duck_db": 12, "fade_out": [39, 40]}}
+    write_artifact(ctx.w("audio.json"), "audio", audio)
+    tl = nle.build(ctx)
+    music = next(t for t in tl.tracks if t.name == "A2 music")
+    first, second = music.clips[:2]
+    assert first.start == OFF and first.volume[0] == (0, -8)
+    assert first.volume[-1] == (60, -20) and second.volume[0] == (0, -20)
+    assert second.volume[-1][1] > -10
+    assert music.clips[-1].fade_out == 30
+    otio = json.loads(nle.otio_json(tl))
+    track = next(t for t in otio["tracks"]["children"] if t["name"] == "A2 music")
+    keys = track["children"][1]["metadata"]["rushes"]["volume_keyframes"]
+    assert keys[-1] == {"frame": 60, "gain_db": -20}
+    xml = ET.fromstring(nle.xmeml(tl))
+    levels = xml.findall(".//audio/track[name='A2 music']/clipitem")[0].findall("filter/effect/parameter/keyframe")
+    assert float(levels[-1].findtext("value")) == pytest.approx(0.1)
+    fcp = ET.fromstring(nle.fcpxml(tl))
+    k = fcp.find(".//asset-clip[@audioRole='music']/adjust-volume/param/keyframeAnimation")
+    assert k[-1].attrib == {"time": "2s", "value": "-20dB"}
+
+
+def test_kdenlive_project(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory, **{"render.width": 320, "render.height": 180})
+    audio = json.loads(ctx.w("audio.json").read_text())
+    audio["sound"]["levels"]["music"]["duck_db"] = 9
+    write_artifact(ctx.w("audio.json"), "audio", audio)
+    write_artifact(ctx.w("words_out.json"), "words_out", [[4, 6, "hello"]])
+    info = nle.export_zip(ctx, "kdenlive", tmp_path / "k.zip")
+    with zipfile.ZipFile(info["file"]) as z:
+        root = ET.fromstring(z.read("timeline.kdenlive"))
+        for resource in root.findall("chain/property[@name='resource']"):
+            assert resource.text in z.namelist()
+        caps = root.findtext(".//property[@name='av.filename']")
+        assert b"Hello there" in z.read(caps)
+        tracks = {t.findtext("property[@name='kdenlive:track_name']"): t for t in root.findall("tractor")}
+        assert tracks["V6 styled captions"].find("track").get("hide") == "both"
+        lane = tracks["A2 music"].find("track").get("producer")
+        playlist = root.find(f"playlist[@id='{lane}']")
+        assert playlist.find("blank").get("length") == str(OFF)
+        assert sum(int(c.get("out")) - int(c.get("in")) + 1 for c in playlist.findall("entry")) == 1200
+        keys = playlist.findtext("entry/filter/property[@name='level']")
+        assert keys.startswith("0=-100") and "=-29.00" in keys and "=-20.00" in keys
+
+
+@pytest.mark.parametrize("fmt", ["premiere", "resolve", "fcp", "kdenlive"])
+def test_caption_picture(ctx_factory, tmp_path, fmt):
+    import pysubs2
+
+    ctx = _run(ctx_factory, **{"render.width": 160, "render.height": 90})
+    subs = pysubs2.SSAFile()
+    subs.append(pysubs2.SSAEvent(start=500, end=1500, text="Hello there"))
+    subs.save(str(ctx.w("captions.ass")))
+    info = nle.export_zip(ctx, fmt, tmp_path / "cap.zip")
+    with zipfile.ZipFile(info["file"]) as z:
+        assert b"Hello there" in z.read("captions.srt")
+        data = z.read(info["timeline"])
+        assert b"media/captions.mov" in data
+        if fmt == "kdenlive":
+            doc = json.loads(data)
+            t = next(t for t in doc["tracks"]["children"] if t["name"] == "V6 styled captions")
+            assert not t["enabled"] and _otio_spans(doc)[t["name"]] == [(OFF, 1200)]
+        elif fmt == "fcp":
+            clip = ET.fromstring(data).find(".//asset-clip[@name='Styled captions']")
+            assert clip.get("enabled") == "0"
+        else:
+            clip = ET.fromstring(data).find(".//clipitem[name='Styled captions']")
+            assert clip.findtext("enabled") == "FALSE" and int(clip.findtext("start")) == OFF
+        if fmt == "resolve":
+            movie = z.extract("media/captions.mov", tmp_path)
+            raw = subprocess.check_output(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    movie,
+                    "-vf",
+                    "select=not(mod(n\\,30)),alphaextract",
+                    "-fps_mode",
+                    "passthrough",
+                    "-frames:v",
+                    "2",
+                    "-pix_fmt",
+                    "gray",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ]
+            )
+            assert not any(raw[: 160 * 90]) and max(raw[160 * 90 :]) > 200
+
+
+def test_after_hook_and_internal_hold_do_not_shift_the_voice(ctx_factory, tmp_path):
+    intro = tmp_path / "intro.mov"
+    intro.touch()
+    ctx = _run(ctx_factory, **{"render.intro": str(intro)})
+    edl = json.loads(ctx.w("edl.json").read_text())
+    edl["intro"] = {
+        "place": "after_hook",
+        "at_frame": 600,
+        "frames": 30,
+        "requested": "after_hook",
+        "fallback": False,
+        "reason": "test",
+        "duration": 1.0,
+    }
+    edl["pieces"][0]["hold"] = [[180, 195]]
+    edl["pieces"][1].update(f0=630, out0=21, src0=25)
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    master = ctx.o("master.mp4")
+    master.touch()
+    write_artifact(
+        ctx.o("master.json"),
+        "master",
+        {
+            "file": str(master),
+            "runtime": 40.5,
+            "frames": 1215,
+            "intro_frames": 15,
+            "timeline_intro_frames": 30,
+        },
+    )
+    tl = nle.build(ctx)
+    assert _spans(tl)["V1 cut"] == [(0, 15), (15, 180), (195, 15), (210, 405), (615, 30), (645, 570)]
+    assert tl.tracks[0].clips[2].src_in == 195 and tl.tracks[0].clips[4].media == str(intro)
+    assert _spans(tl)["A1 voice"] == [(15, 1200)]
+
+
+def test_studio_checks_exports_and_blocks_a_stale_zip(ctx_factory, tmp_path):
+    from rushes.cache import RunLock
+
+    from .test_serve_api import AUTH, make_client
+
+    ctx = _run(ctx_factory, profile="talking-head")
+    ctx.o("captions.srt").unlink()
+    (ctx.take / "take.mp4").unlink()
+    endpoint = "/api/takes/take/export?profile=talking-head"
+    dst = ctx.o("timeline-resolve.zip")
+    with make_client(tmp_path) as client:
+        client.headers.update(AUTH)
+        assert client.post(endpoint, json={"format": "unknown"}).status_code == 400
+        plan = client.get(endpoint + "&format=resolve").json()
+        assert plan["ok"], plan
+        assert plan["data"]["missing"] == ["take.mp4"]
+        assert "timeline.xml" in plan["data"]["steps"][1] and not dst.exists()
+        with RunLock(ctx.outdir):
+            assert client.post(endpoint, json={"format": "resolve"}).status_code == 409
+        result = client.post(endpoint, json={"format": "resolve"}).json()
+        assert result["ok"], result["error"]
+        assert result["data"]["file"] == "out/timeline-resolve.zip"
+        assert result["data"]["size"] == dst.stat().st_size
+        download = "/media/take/talking-head/file/timeline-resolve.zip?download=1"
+        assert client.get(download).content == dst.read_bytes()
+        assert client.get(endpoint + "&format=resolve&progress=1").json()["data"] == {}
+        outside = tmp_path / "outside.mp4"
+        outside.write_bytes(b"outside")
+        (ctx.take / "take.mp4").symlink_to(outside)
+        assert client.post(endpoint, json={"format": "resolve"}).status_code == 400
+        assert dst.read_bytes() == client.get(download).content
+        ctx.w("scan.json").write_text('{"dropped_sentences": [0]}')
+        for response in (client.get(endpoint + "&format=resolve"), client.post(endpoint, json={"format": "resolve"})):
+            assert "hidden" in response.json()["error"]["fix"]
+        assert client.get(download).status_code == 404
+
+
+def test_agent_can_check_and_save_a_project(ctx_factory, tmp_path):
+    from rushes.agent import tools
+
+    ctx = _run(ctx_factory, profile="talking-head")
+    ctx.o("captions.srt").unlink()
+    write_artifact(ctx.w("sentences.json"), "sentences", [])
+    (ctx.outdir / "state.json").write_text(json.dumps({"profile_values": {"render.intro": str(ctx.take / "opening.mp4")}}))
+    args = {"take": "take", "profile": "talking-head", "format": "fcp"}
+    dst = ctx.o("timeline-fcp.zip")
+    tool = "rushes_export_timeline"
+    assert not tools.call_tool(tool, args | {"zip": "other.zip"}, root=tmp_path)["ok"]
+    check = tools.call_tool(tool, args | {"check": True}, root=tmp_path)
+    assert check["ok"], check["error"]
+    assert "timeline.fcpxml" in check["data"]["steps"][1] and not dst.exists()
+    assert any(p.endswith("opening.mp4") for p in check["data"]["missing"])
+    result = tools.call_tool(tool, args, root=tmp_path)
+    assert result["ok"], result["error"]
+    assert result["data"]["size"] == dst.stat().st_size
+    assert "timeline.fcpxml" in zipfile.ZipFile(dst).namelist()

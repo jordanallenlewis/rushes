@@ -18,6 +18,7 @@ from .test_serve_api import make_client, root  # noqa: F401 - the fixture
 
 CALLS = {
     "rushes_projects": [{}],
+    "rushes_export_timeline": [{"format": "fcp", "check": True}, {"format": "resolve"}],
     "rushes_project": [
         *({"action": a} for a in ("show", "new", "example", "delete", "trash", "hide", "unhide")),
         {"action": "add", "file": ["a.mp4", "b.mp4"]}, {"action": "rename", "name": "--trip"}, {"action": "restore", "id": "x1"},

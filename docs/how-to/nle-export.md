@@ -1,90 +1,100 @@
-# Finish an edit in Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive
+# Continue in another editor
 
-Rushes can hand over every decision it made as editable layers, so a manual polish step in your editor starts from the
-finished edit instead of from the bare cuts.
+In the studio, open **Outputs → Master → Continue in another editor**. You can also reach it through **Export…**.
+Choose your editor. Read the limits and any missing filenames, then press **Save project** once. The studio shows
+progress, starts the ZIP download and leaves a link with its size.
 
-## Export
+If Rushes hid part of a picture or removed material in a scan, the originals would reveal it. Save the finished
+video instead. This restriction applies to the studio, command line and MCP.
 
-After a run (the master does not need to be rendered again):
+## Open the project
+
+Unzip the whole folder first. Keep `media/` and the subtitle files beside the timeline. If the editor asks for
+a location, point it at `media/`. Relink any missing files to the originals.
+
+| Editor | Open the timeline | Edit the words |
+| --- | --- | --- |
+| Premiere Pro | **File → Import**, choose `timeline.xml`. | Import `captions.srt` and drag it to the very start of the sequence. |
+| DaVinci Resolve | **File → Import → Timeline**, choose `timeline.xml`. | Add `captions.srt` to the media pool and drag it to a subtitle track at the timeline start. |
+| Final Cut Pro | **File → Import → XML**, choose `timeline.fcpxml`. | Select a caption on the SRT caption lane. |
+| Kdenlive | **File → Open**, choose `timeline.kdenlive`. Leave the matching `.ass` file in place. | Edit the cues on the subtitle track. |
+
+For the finished lettering and highlighting, hide the text captions and enable **V6 styled captions**.
+This transparent movie starts switched off. Changes to the words only affect the editable text. If the run has
+only an SRT file, the picture uses plain captions.
+
+## What comes across
+
+- **V1 cut** contains the kept shots, intro and outro. A held picture comes from the finished video, with everything
+  visible in those frames. The ZIP includes the master when it needs these frames. Bumper joins keep their timing
+  but lose their transition. Export after rendering so Rushes knows the final holds and outro length.
+- **V2 B-roll**, **V3 inserts** and **V4 graphics** carry rendered clips. Overlapping clips get extra tracks.
+  You can move a graphic or replace it. Its design is part of the clip.
+- **A1 voice** carries the processed voice, or the cut source sound when there is no voice track. **A2 music**
+  has volume keyframes that lower the bed under speech, including across loops. **A3 SFX** has the individual
+  sound cues. The final loudness limiter is part of the master.
+- **Premiere Pro and Resolve** use [Final Cut Pro 7 XML](https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/FinalCutPro_XML/Elements/Elements.html)
+  with scale, position, opacity and audio level keyframes. Resolve now gets these moves and fades in XML by default.
+- **Final Cut Pro** gets [FCPXML](https://developer.apple.com/documentation/professional-video-applications/fcpxml-reference)
+  1.9 with a primary storyline, connected clips, transform and opacity keys, and Dialogue, Music and Effects roles.
+  Check relative paths on import.
+- **Kdenlive** opens a native project. Picture fades and camera motion are not editable here. Check the placement
+  of smaller overlays. If the edit has moves, **V5 baked moves** offers the corresponding master frames, switched
+  off. They include any graphics and burned-in captions. Hide duplicates before using them.
+- **Files and credits** travel with the project. Rushes removes device, location and time details from recordings
+  without re-encoding. If it cannot do that, it names the omitted files after packing. Keep any `credits.txt`
+  with the project and include the credits when publishing.
+
+## Command line and MCP
+
+Run these from the parent folder of the take. Replace `resolve` with `premiere`, `fcp` or `kdenlive` as needed.
 
 ```bash
-rushes export my-take --format premiere   # or resolve, fcp, kdenlive
+rushes export my-take --profile talking-head --format resolve --check
+rushes export my-take --profile talking-head --format resolve
 ```
 
-This writes `my-take/_rushes/<profile>/out/timeline-<format>.zip` (`--zip PATH` puts it elsewhere). Unzip it anywhere
-and open the timeline in the editor; every path in it is relative to the zip's folder:
+The check lists limits, missing files and opening steps without writing a ZIP. The second command writes
+`my-take/_rushes/talking-head/out/timeline-resolve.zip`. Use `--zip PATH` for another local destination.
+With MCP, call `rushes_export_timeline` with `take`, `profile`, `format` and `check: true` for the same preview.
+Omit `check` to save the ZIP on the machine running Rushes and get its path and size.
 
-| In the zip | What it is |
-| --- | --- |
-| `timeline.xml` (premiere), `timeline.fcpxml` (fcp) or `timeline.otio` (resolve, kdenlive) | the sequence |
-| `media/` | the source footage, the rendered B-roll, inserts and graphics clips, the processed voice, the music and every sound effect |
-| `captions.srt` | the captions, in master time |
+For a timeline alongside each render, `render.export_timeline = "layered"` writes `out/timeline-layered.otio`
+with references to local media. The default `true` exports only the cuts as OTIO or EDL.
 
-The copies of your recordings in `media/` carry no location, device, owner, recording time or timecode: picture and
-sound are copied as they are, without a new encode. A recording that cannot be cleaned this way is left out and named;
-relink the original in the editor.
+## Editor checks
 
-To get a layered timeline with every run, set `render.export_timeline = "layered"`: the render then also writes
-`out/timeline-layered.otio`, using paths relative to the timeline. `true` (the default) keeps writing only the cut
-(`out/timeline.otio` or `out/timeline.edl`).
+**Kdenlive 26.12.0 on Linux** opened the unzipped project without relinking. This was a 59.033-second
+talking-head run at 640 × 360, 30 fps, using the [sample take](../../examples/sample-take/MANIFEST.md) with
+cuts disabled, four-second intro and outro plates, a label, colour bars, speech, music and a sound effect.
+The saved project contained all nine media files by reference. V1, V2, V4, V6, A1, A2 and A3 were present,
+both music clips retained volume keys, V6 was hidden and the subtitle document contained all 26 cues.
+The sample had no picture-in-picture or camera moves. Audio was checked from the saved tracks and keys.
 
-## Tracks
+The left column shows the finished video. The right column shows the Kdenlive Project Monitor with editable
+captions on. Frames are zero-based, from the positions saved by Kdenlive.
 
-| Track | Holds |
-| --- | --- |
-| `V1 cut` | each kept piece of the source, plus a joined intro, holds and outro; camera moves as scale and centre keyframes |
-| `V2 B-roll` | the B-roll inserts, with their fades (an overlapping insert goes on `V2 B-roll 2`) |
-| `V3 inserts` | the camera picture-in-picture and layout clips |
-| `V4 graphics` | graphics, cards and the chapter strip, as rendered clips with alpha, at their box |
-| `V5 baked moves` | OTIO only, with a finished master. Enable this track for the rendered camera moves. |
-| `Captions` | (OTIO and FCPXML) one text clip or caption per cue; `captions.srt` is the same captions as a subtitle file |
-| `A1 voice` | the cleaned, levelled voice |
-| `A2 music` | each music section with its gain and fades; loops sit back to back and crossfades overlap on a second lane |
-| `A3 SFX` | each placed sound at its frame, with its gain |
+| Frame | Time at 30 fps | Comparison |
+| ---: | --- | --- |
+| 61 | 00:02:01 | Intro title in both pictures. |
+| 166 | 00:05:16 | Both source clocks read 1.533 seconds. The editable words are smaller, lower and lack highlighting. |
+| 509 | 00:16:29 | The label, square and source clock agree. |
+| 1050 | 00:35:00 | Colour bars and caption words agree. Text styling differs. |
+| 1705 | 00:56:25 | Outro title in both pictures. |
 
-Every clip carries what Rushes knows about it (decision id, reason, kind, box) in its metadata: in OTIO under
-`metadata.rushes`, in the Premiere XML as the clip's first comment, in FCPXML as the clip's note (with the
-track name as `timeline_track`).
+![Five pairs of master frames and Kdenlive screenshots showing the intro, captions, graphic, B-roll and outro](../assets/nle/kdenlive.webp)
 
-## Per editor
+**Premiere Pro, DaVinci Resolve and Final Cut Pro were not tried.** These applications were unavailable on the
+test machine. Automated tests read back the timelines at 30 and 30000/1001 fps. Import behavior, media linking
+and five-frame comparisons in those three editors remain unverified.
 
-**Premiere Pro.** File > Import, choose `timeline.xml` (Final Cut Pro 7 XML). Camera moves are Motion keyframes
-(Scale, Position), sampled every 4 frames so the ease survives; fades are Opacity and Audio Level keyframes. Import
-`captions.srt` and drag it onto the sequence for a caption track. If Premiere asks for media, point it at `media/`
-once and it finds the rest.
+## Other editors
 
-**DaVinci Resolve.** File > Import > Timeline, choose `timeline.otio`. Resolve reads the clips and their positions;
-keyframes and fades stay in the clip metadata only (see the limits). Import `captions.srt` from the media pool onto a
-subtitle track. Resolve also imports Final Cut Pro 7 XML and FCPXML, so the Premiere or Final Cut zip is a second way in
-(with the moves and fades applied).
+These import routes are documented by the editors. Neither was tested with this project.
 
-**Final Cut Pro.** File > Import > XML, choose `timeline.fcpxml` (FCPXML 1.9, Final Cut Pro 10.5 or later). `V1 cut`
-is the primary storyline; every other track is a lane of connected clips (video lanes above, audio lanes below,
-with the roles Dialogue, Music and Effects), and the captions are an SRT caption role. Camera moves are Transform
-keyframes (Position, Scale), sampled every 4 frames; fades are Compositing opacity keyframes and volume fades. Media
-paths are relative to the file: keep `timeline.fcpxml` next to `media/`, or relink to `media/` if Final Cut asks.
-
-**Kdenlive.** Use Kdenlive's OpenTimelineIO import on `timeline.otio` (it needs the `opentimelineio` Python module). Clips and positions come in; moves and fades are in the metadata only.
-
-The XML writers follow Apple's [Final Cut Pro 7 XML element catalog](https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/FinalCutPro_XML/Elements/Elements.html)
-and [FCPXML reference](https://developer.apple.com/documentation/professional-video-applications/fcpxml-reference).
-
-## Known limits
-
-- Tests read back JSON and XML at 30 and 30000/1001 fps. The native OpenTimelineIO check requires its optional Python package. Editor screenshots are still to come.
-- The FCPXML is checked against the public format description and read back, not yet opened in Final Cut Pro;
-  Final Cut's support for relative media paths in a plain `.fcpxml` is to be confirmed (relink to `media/` if needed).
-- Captions are a subtitle file and (OTIO) text clips, not a rendered alpha track with the burned-in look.
-- After rendering, lead and tail holds use video from the finished master. The zip includes the full master
-  when needed for these frames. Its composited holds cannot be separated into layers. Intro and outro clips
-  use the original media, without the bumper transition. Before rendering, the lead hold is a gap and the
-  tail hold and outro are unavailable.
-- Missing media retain relative targets for relinking. Check the export's `missing` list before moving the zip.
-- An overlay smaller than the frame is shown at 100 % with its centre on its box: Rushes renders it at the box's size.
-- OpenTimelineIO has no keyframe or fade schema: in `timeline.otio` they are clip metadata
-  (`metadata.rushes.keyframes`, `fade_in_frames`, `fade_out_frames`, `gain_db`), which Resolve and Kdenlive do not
-  apply. The disabled baked moves track points to the corresponding video frames in the full master, which
-  the zip includes. Those frames also contain any graphics and burned captions. Check track visibility after
-  import and hide duplicate layers when using the baked picture. Use the Premiere or Final Cut zip for editable keys.
-- Music under speech is ducked in the master; on `A2 music` it plays at its section level (the ducking is not keyframed).
-- A project with a redaction or a scan drop is not exported: the timeline would point at the original media.
+- [VEGAS Pro 22](https://help.magix-hub.com/video/vegas/22/en/content/topics/3-projects/importing_and_exporting_projects.htm)
+  accepts `timeline.xml` through **File → Import → Final Cut Pro 7/DaVinci Resolve** and `timeline.fcpxml` through
+  **Final Cut Pro X**.
+- [Blender 5.3 Video Sequencer](https://docs.blender.org/manual/en/latest/video_editing/interchange/opentimelineio.html)
+  can import `timeline.otio` from the Kdenlive ZIP. OTIO describes tracks, media and timing. Rushes stores moves,
+  fades and levels in clip metadata, so expect to adjust effects and import the SRT separately.

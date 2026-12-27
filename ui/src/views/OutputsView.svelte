@@ -15,6 +15,7 @@
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
+  import EditorExport from '../components/EditorExport.svelte';
   import Icon from '../components/Icon.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
@@ -211,6 +212,7 @@
   }
 
   // ---- Quick Export: a menu of what can be saved from this row
+  let editor = $state<{ open(): Promise<void> } | undefined>();
   let exporting = $state(false); let exportButton = $state<HTMLButtonElement | null>(null); let exportMenu = $state<HTMLElement | null>(null);
   const choices = $derived(current ? exportChoices(current, out?.files ?? []).filter((c) => c.soon || !c.files.length || c.files.every(canServe)) : []);
   async function openExport() {
@@ -378,6 +380,9 @@
             {#if exporting}
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
               <div class="menu-list emenu popover" role="menu" aria-label="Quick export" tabindex="-1" bind:this={exportMenu} onkeydown={exportKey} in:popIn out:popOut>
+                {#if editor}
+                  <button role="menuitem" onclick={() => { closeExport(false); void editor?.open(); }}>Continue in another editor</button>
+                {/if}
                 {#each choices as c (c.id)}
                   <button role="menuitem" aria-disabled={c.soon || !c.files.length ? 'true' : undefined} onclick={() => { if (!c.soon && c.files.length) save(c); }}>
                     <span class="what">{c.label}</span><span class="detail">{c.detail}</span>{#if c.soon}<small>soon</small>{/if}
@@ -407,6 +412,9 @@
           <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
           <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
         </Transport>
+        {#if current.id === 'out/master.mp4' && !live && !readOnly && out?.text}
+          {#key [take, profile].join('/')}<EditorExport bind:this={editor} {take} {profile} />{/key}
+        {/if}
         {#if shortBody}
           <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
         {/if}

@@ -2364,6 +2364,36 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/export:
+    get:
+      tags: [serve]
+      summary: "Check a project before export. Returns steps, limits and missing filenames. With progress=1 returns the file counts done and total while packing."
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: format, in: query, required: true, schema: {type: string, enum: [premiere, resolve, fcp, kdenlive]}}
+        - {name: progress, in: query, schema: {type: integer, enum: [1]}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Pack the timeline and media. Returns the check plus file (under out/), size in bytes, tracks and withheld filenames. Download through the file endpoint."
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              properties:
+                format: {type: string, enum: [premiere, resolve, fcp, kdenlive]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/frames:
     get:
       tags: [serve]

@@ -2594,18 +2594,22 @@ def cmd_footage(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from . import nle  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
+    from . import nle, origin  # noqa: PLC0415
+    from .cache import RunLock  # noqa: PLC0415
 
     take = Path(args.take).resolve()
-    prof = _load(args)
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    if not ctx.w("edl.json").exists():
-        raise RushesError(
-            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --profile {prof.name}"
-        )
+    prof = _load(args) if origin.guarded() else _load_to_read(args, take)[0]
+    confined = prof if origin.guarded() else None
+    ctx = nle.project(take, _outdir(take, prof.name, args.out), prof)
     dst = Path(args.zip).resolve() if args.zip else ctx.o(f"timeline-{args.format}.zip")
-    info = nle.export_zip(ctx, args.format, dst)
+    if confined and (not dst.resolve().is_relative_to(take) or (ctx.outdir / ".lock").is_symlink()):
+        raise RushesError("usage", "The export folder is linked outside this project.", fix="Check the project folder.")
+    if args.check:
+        info = nle.export_zip(ctx, args.format, dst, check=True, confine_to=confined)
+        _out(args, info, "\n".join([*info["limits"], *(f"Missing {m}" for m in info["missing"]), *info["steps"]]))
+        return 0
+    with RunLock(ctx.outdir):
+        info = nle.export_zip(ctx, args.format, dst, confine_to=confined)
     tracks = ", ".join(f"{k} ({v})" for k, v in info["tracks"].items())
     warn = f"; {len(info['missing'])} media file(s) missing, left offline" if info["missing"] else ""
     if info["withheld"]:
@@ -3973,6 +3977,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("take")
     common(p)
     p.add_argument("--format", required=True, choices=["premiere", "resolve", "fcp", "kdenlive"], help="the NLE to open it in")
+    p.add_argument("--check", action="store_true", help="list missing media, limits and opening steps without writing a zip")
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
     p.set_defaults(fn=cmd_export)

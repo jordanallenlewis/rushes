@@ -165,6 +165,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/@found/{id}/{what}", None),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
+    ("GET", "/api/takes/{take}/export", "export"),
+    ("POST", "/api/takes/{take}/export", "export"),
     ("GET", "/api/takes/{take}/frames", None),
     ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),

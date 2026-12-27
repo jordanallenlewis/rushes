@@ -297,7 +297,7 @@ def required_guide(tool: str, args: dict) -> str | None:
         return "storyboard"
     if tool == "rushes_say" and args.get("action", "say") == "say" or tool == "rushes_feedback" and args.get("action") != "show":
         return "feedback"
-    if tool == "rushes_export":
+    if tool == "rushes_export" or (tool == "rushes_export_timeline" and not args.get("check")):
         return "export"
     if tool in ("rushes_run", "rushes_run_stage"):
         return "edit"

@@ -24,6 +24,7 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("stages", None): ("rushes_stages", {}),
     ("doctor", None): ("rushes_doctor", {}),
     ("run", None): ("rushes_run", {}),
+    ("export", None): ("rushes_export_timeline", {}),
     ("status", None): ("rushes_status", {}),
     ("qa", None): ("rushes_qa_result", {}),
     ("review", None): ("rushes_review", {}),
