@@ -9,6 +9,66 @@ built-in compositor. Either way it writes `out/thumbnail_1.jpg`, `out/thumbnail_
 
 Presenter source frames receive the same measured, take-wide camera exposure curve recorded by the picture stage before matting and composition. Screen and context frames do not, so a presenter does not become darker merely because the shot is used in a thumbnail or cut-out.
 
+## From ideas to a shortlist
+
+Before drawing, Rushes compares at least eight written directions in pairs. Each comparison sees the title, question,
+words and layout, with no author or earlier score. `out/thumbnails.json` records the `ideas`, the evidence from the
+kept edit and each win count. A silent edit can suggest a revealing detail, a close view or a moment to show without
+making a claim. Automatic words must make sense on their own as a question, a claim or a number with its meaning.
+“Only 10 degrees” keeps the qualifier and unit. “Other direction” and “higher baseline” need the rest of the sentence.
+
+The seven designs are a large number, two contrasting words, before and after, a marked detail, one object, a staged
+scene and a frame without words. `design` identifies the composition and `layout` the renderer. Automatic choices
+must differ in both idea and design. The stage keeps explicit series words and checks the resulting pictures too.
+
+Rushes measures the finished pictures at 168 pixels wide, with room for the duration in the lower right.
+Before comparisons, `one_promise` checks each rendered version once, even when there is only one candidate.
+It uses the visible subject, the final words and the video title. The words must add to the title and fit the
+staged scene’s claim or the passage that goes with the chosen shot. A picture can also stand alone.
+
+Rushes tries two rounds of changes before the final selection. It can move type off a face, tighten the crop
+or try another idea. Each `rounds` entry names faults, the action taken and any votes. A 448-pixel study gets a cheap
+comparison first. A challenger has to pass and win both ways round at delivery quality. When picture sharing is
+enabled, the judge gets one side-by-side feed image with the duration on each tile. A split vote leaves the original
+in place. The `steps` timings are in seconds. Review includes the two repair rounds.
+
+Only passing pictures reach `out/`. A score below 0.5, a lost subject, covered type or another failed check can leave
+fewer pictures, even none. The report gives the reason in `summary` and `missing`. To change one result, see
+[Edit one thumbnail](../how-to/titles-and-thumbnails.md#edit-one-thumbnail).
+
+The `frames` list in `out/thumbnails.json` offers up to six ranked moments in recording seconds, inside
+kept shots and clear of damaged or private spans. Rushes saves the ranked measurements in
+`work/thumbs/picks.json` before applying manual choices. Changing `thumbnail.text` or an individual
+`thumbnail.items` entry reuses them. A new recording, cut or privacy decision invalidates them.
+
+### Blind comparison on six recordings
+
+The revised sets won five comparisons and tied one against `f92ecb489` on the 0.4 branch. One reader saw the
+title and both sets side by side at 168 px per picture, with a duration label in the corner. The order of
+recordings and the A/B assignments were random. A win required the same preference on a second sheet with
+both orders reversed, before revealing the key. The questions were which set read clearly, gave a stranger
+a reason to click and offered different promises the recording could keep.
+
+| Recording | Title | Ideas | Kept | Review (s) | Result and deciding detail |
+| --- | --- | ---: | ---: | ---: | --- |
+| product-bottle | Will this water bottle leak? | 17 | 3 | 1.37 | Win. The lost weight and dry paper show two outcomes. |
+| product-lamp | Testing a folding desk lamp | 16 | 3 | 0.88 | Win. The weak point and the folded thickness give the test stakes. |
+| screen-sheet | Finding a mistake in my invoice sheet | 16 | 3 | 1.35 | Win. The marked spike draws the eye to the missed payment error. |
+| screen-slow-page | Why this web page loads slowly | 16 | 2 | 1.54 | Win. The image size explains the delay. The nearly blank chart was dropped. |
+| talk-bridge | Why the footbridge swayed | 16 | 3 | 0.94 | Tie. The damper count won one reading and the earlier view along the crowded deck won the other. |
+| vlog-lighthouse | A walk to the lighthouse | 16 | 3 | 1.22 | Win. The closure gives the walk a twist and the padlock reads small. |
+
+Both versions used the six [scripted recordings](../../scripts/taste/made.py), each recording's CPU profile,
+the supplied words and one kept piece per view from `speak` (`crc32` of the recording name as seed).
+The title above went in `meta.json`. Each version ran the thumbnails stage separately on the same 1280×720
+recording with two CPU cores, 36 frame candidates, 360-line picker previews, OCR off and no models.
+Review time covers both repair rounds and selection, excluding frame picking and the final ranking.
+
+This was a development comparison. The same reader saw earlier drafts and the styles were distinguishable.
+The first reading gave four wins and two losses. It exposed misplaced words and an unhelpful detail mark.
+The recordings have synthetic voices and drawn scenes. The comparison measures preference on these examples.
+It cannot establish audience click rates or how real presenters will fare.
+
 ## Flow
 
 0. Optional: `thumbnails.subject_still` names one or more approved stills of the presenter (a deliberate thumbnail photo).
@@ -24,13 +84,14 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
    not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
-1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
-   whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
-   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
-   picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
-   passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
-   fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
-   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
+1. `pick_frame_scores` chooses only moments in the edit. The same rule applies when moving to a pause or a nearby
+   frame, and to frames chosen in Review or the storyboard. Private spans, damaged frames and pictures replaced by
+   holds are excluded, even when the edit keeps their audio. The picker checks the uncropped picture for black blocks
+   and compares nearby frames for frozen regions and dissolves. A portrait needs room for the whole head and hair.
+   The last pass still rejects blinks, half-closed eyes and cropped heads. An automatic portrait needs measured
+   open eyes, a closed mouth or a smile, and a sharp face (`frame_flattering`). If no portrait qualifies, Rushes
+   leaves the speaker out. A staged scene can then use the whole frame. On a locked-off camera, two distinct
+   expressions can qualify even if the rest of the picture looks the same. A frame shows once:
    when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
    `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
@@ -68,7 +129,8 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
    check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
-   passes every option check rather than a raw chunk. The model does not choose plates or panels.
+   passes every option check. Prefer a complete short question from the edit or a concrete result. Leave out
+   abstract labels and fractions without a unit. The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -83,12 +145,9 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 7. The stage saves `work/thumbs/brief_N.json` beside its candidate work and records creative attempts, compositor
    metrics, independent gates and human-readable review reasons in `out/thumbnails.json`.
 
-**Headline order.** Both styles take the same deterministic order (`band.fallback_headlines`): the edit's own stat
-card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
-tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
-also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
-order (wrapping; without a person on camera each line once), set in reading order, so a take with a stat card gets its first headline from it and a take
-without one falls back to its title card or title.
+**Headline order.** The edit's own stat and title cards and complete phrases spoken near the chosen moment
+supply possible headlines. Each automatic line adds to the title and appears once. With no suitable line, the
+picture stands alone. Stat cards also go to the creative tier as evidence.
 
 **No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
 name never goes on a cover: without a title, a card or words of your own the cover is a whole frame without words, in
@@ -103,9 +162,9 @@ inserts as background plates; when no generated plate is used, a usable B-roll p
 and the procedural plate, rotating by candidate. `false` leaves B-roll out of the face-led design. The deprecated
 `thumbnails.broll_backgrounds` stays ignored with a warning.
 
-When no creative model answers, the result is deliberately plain: the first headline of that order and the selected
-real frame over a real or procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
-or optional OCR support also degrades without aborting the stage; the item explains the fallback.
+When no creative model answers, the first draft uses a local headline and a real frame over a real or procedural
+plate. It still has to pass the feed checks. Missing face, landmark, matte, panel, provider or optional OCR support
+can lead to a fallback. The item explains what happened.
 
 ## Staged scenes
 
@@ -126,22 +185,19 @@ three large words, check, then rank.
    provider's no-real-person, no-text clause, seed = candidate number. A before/after concept generates both panels
    with the same seed. Every generated scene is checked for a face with the face engine; a scene that shows one is never
    used (another seed, then the next concept). Prompt, provider, model and seed are in each card's `staged.scenes`, in
-   `work/thumbs/staged_N.json` and, as for every generated asset, in `work/decisions.json`.
+   the file named by `brief` and, as for every generated asset, in `work/decisions.json`.
 4. **Placement** ([compositor](thumbnail-compositor.md#staged-scenes)). The candidate frame's real cut-out, never
    generated, reshaped or retouched by a model, stands on the side the concept left free (moved to the other side
    when the scene put its hero there), face 36 % of the frame high, bust running off the bottom edge. The scene's light
    is matched with bounded moves that the face takes less of, and the edge is cleaned.
 5. **Words and checks.** At most three words, real type, near the top; then the gates below; then the rank.
 
-Each accepted concept is used once, in proposal order. A concept with `person = "none"` and every before/after
-is the scene alone. If ideas or generated scenes run out, completed cards stay. The remaining slots use the local
-frame-and-plate recipe without another provider call. If that fails too, Rushes reuses the highest-scoring completed
-scene with the next presenter frame when available. All cards are ranked together.
+The stage compares the written proposals before paying for scenes and attempts one successful scene per layout.
+A concept with `person = "none"` and every before/after shows the scene alone. If ideas or scenes run out, the
+remaining slots use the local frame-and-plate recipe. Each staged card records its `staged.concept`.
+The `creative.attempts` entries include the concept rounds and their rejections.
 
-Each staged card records its `staged.concept`. A plate card has no staged concept. The card's `notices` explain
-plate fills and last-resort repeats, and `creative.attempts` includes the concept rounds and their rejections.
-
-Staged gates (each a `gates` entry; a failure makes the card `needs_a_look`): `text_readable_at_320` (every line at
+The staged checks include `text_readable_at_320` (every line at
 least `thumbnails.score.min_text_px_320` px x-height and 3:1 contrast at 320 px wide; no words passes),
 `face_not_covered` (at most 2 % of the face under the words), `face_not_burnt_out` (at most 0.5 % of face pixels at
 252 or above, mean face L* at most 88), `no_cutout_halo` (`thumbnails.max_edge_halo`), `words_within_limit` (at most
@@ -160,12 +216,12 @@ face is inside the edit, when the faces there are a weak and rare glimpse (every
 samples), or when nobody speaks and faces look at the camera in under 5 % of the samples.
 
 The default (`face`) design is built around a person who is cut out. Without one, and without a `subject_still` that
-passes, the stage uses the headline-band style: the picture fills the thumbnail, never a frame on a drawn background.
+passes, the stage uses the poster style and the picture fills the thumbnail.
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
-  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+  least a tenth of the picture tall. The picker can compare a small sample of outtakes separately. When one is
+  substantially stronger, a notice gives its time in the recording. To use it, keep that moment in the edit.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
@@ -183,10 +239,9 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
 - **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
   the subject, and off anything that may be a face (a visor, a mask). Over a portrait the letters shrink to fit the free
   edge before they move beside the face.
-- **The headline** must be clear to someone who has not seen the video (`phrases.needs_context`): a title that a person gave
-  always is; one taken from the talk or written by a model is left out with an unexplained abbreviation, a word that
-  points back ("this", "they"), an opening of talk ("so", "roger") or little else than a number. Each line is on one thumbnail
-  only, and the others are pictures without words, which is no fault. Text you fix yourself is on all of them.
+- **The headline** must be clear to someone who has not seen the video (`phrases.needs_context`). Rushes drops
+  unexplained abbreviations, phrases that point back to earlier words and bare numbers. Text you fix yourself
+  can appear on every thumbnail.
 - **With a model:** it gets the whole transcript, what is measured in the picture (where the eye goes, the colours, the
   loudest moment) and the earlier headlines. Its lines must pass the same test and say something new.
 - **Different covers:** one per camera shot first (an edit cuts one camera shot into many pieces), then one per piece, then a
@@ -204,9 +259,8 @@ When `band.series_text` or `poster.text` fixes the words, no language model is a
 
 ## Fewer rather than a weak one
 
-A thumbnail far weaker than the best one is left out (`rushes.thumbs.offer`). At least one is always made, and the frame or
-still that a person chose is never left out, never exchanged for another frame and comes first. It takes two things at
-once to be left out:
+Before the feed comparison, Rushes can drop a picture far weaker than the best one (`rushes.thumbs.offer`).
+This relative check spares a frame or still that a person chose and requires both conditions in the table.
 
 | Thumbnail | Measured by | Not good in itself | Far behind the best |
 | --- | --- | --- | --- |
@@ -235,7 +289,7 @@ never enlarged, and without a reader the whole screen is shown and `notices` say
 
 `thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
 reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. The default is `face`,
-which takes the band when nobody presents the video; `auto` also takes it when no presenter frame passes the face gates.
+which uses a poster when nobody presents the video. `auto` uses a band when no presenter frame passes the face gates.
 
 - **Frame:** one real frame per candidate, full bleed, cover-cropped to the canvas with a light grade (contrast 1.08,
   saturation 1.12). Presenter picks (only frames that pass `frame_flattering`, a medium close-up framed on the face)
@@ -253,7 +307,7 @@ which takes the band when nobody presents the video; `auto` also takes it when n
 
 Band gates: one line, at most two accent words, no face box and no burned-in text under the band, text contrast at least 7:1, and the
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
-A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
+A failed gate requires a repair or a new picture. The brief is `rushes.thumb-band/1`.
 
 Words never ship over a face, in this style or the poster's. When the band or the words would cover one, the stage tries,
 in this order: the other edge, the words stacked beside the face, the same on the next ranked frames nobody shows, and at
@@ -272,7 +326,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 | `thin` | dimmed to 62 %, a little desaturated, a vignette | light, widely spaced type (Inter regular) under a thin accent rule |
 
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
-  the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
+  the headline (asterisks mark accent words); otherwise the creative headline, else the edit’s own cards or spoken words. A
   longer headline gives a complete phrase around its accent words, or no words.
 - **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
@@ -296,15 +350,16 @@ The retained gates are independent of the deleted layout system:
 - face present and eyes open on the selected source frame;
 - source time outside every redaction window and fail-closed privacy checks for screen panels;
 - smallest headline type legible at 320 px;
-- no clipped skin or clipped text, no long straight vertical source-frame edge inside the canvas, and no bright halo
-  around the cut-out (`max_edge_halo`);
+- no clipped skin or text, long straight source edges or bright halos around the cut-out (`max_edge_halo`).
+  After placement, the final crop must keep each visible head whole and the matte must cover the face without
+  gaps. A failed head or edge check sends the slot back to the next ranked frame.
 - no unintended subject bleed;
 - perceptual distance from earlier candidates.
 
 ### Feed-size score
 
 Every face-led and staged candidate is also scored the way a feed shows it (`rushes.thumbs.score`, deterministic, no
-model), and each measurement is a gate. `band` and `poster` cards have their own gates above and no `score`:
+model), and each measurement is a gate. `band` and `poster` cards use the gates above and score light, focus and any type at feed size.
 
 | Gate | Measures | Limit key |
 | --- | --- | --- |
@@ -332,12 +387,11 @@ The feed-size `total` also counts an **expression** term when the candidate show
 less 0.3 for a mouth open mid-word, counting fully at 0.9. It is a term in the score, not a gate; a scene, a faceless
 take or the reference renders leave it out.
 
-Each card's `concept_key` records its source frame time, plate or panel (a staged card's scene prompt), headline and
+A composed card's `concept_key` records its source frame time, plate or panel (a staged card's scene prompt), headline and
 layout side. Gate `distinct_concept`: every candidate differs from each earlier one in at least two of the four
-(reordered words count as the same headline). A candidate that does not fails the gate and needs a look, naming the
-candidate it is too close to.
+(reordered words count as the same headline). A near duplicate must be repaired or left out.
 
-A face-led or staged run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
+The run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
 judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
 
 Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
@@ -354,12 +408,13 @@ feed-size total and is flagged as too close to call. King of the hill: the curre
 `n` candidates need `n - 1` comparisons.
 
 With `thumbnails.judge.provider = "auto"`, each pair is also put to the model tiers (a detected local server first,
-then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
-reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
+then a configured hosted one). The judge gets the title, headlines, gate results and measurements. When pictures
+stay local, the judge gets the staged scene description if available. The reply must match a strict schema
+(`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
 candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
 goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies. With saved
 job choices (`llm.routing`, [models](../models.md#choosing-services-by-job)) `llm.frames` decides instead: the judge job
-needs it and then sends both pictures.
+needs it and then sends the pair at feed size.
 
 `out/thumbnails.json` `judge` records every pair (the rules' verdict and measurements, any model verdict, the
 attempts), the `method` that decided, the `best` index and `flags`. Each item's `judged_best` marks the choice. When
@@ -392,7 +447,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.min_eye_open` | `0.92` | Relative open-eye floor used by the picker and item gate. |
 | `thumbnails.max_pucker`, `max_mouth_open` | `0.15`, `0.08` | Expression limits used by the picker. |
 | `thumbnails.min_face_sharpness` | `0.85` | Relative face-sharpness floor. |
-| `thumbnails.skin_finish` | `0.18` | Faint texture-preserving finish in the existing cut-out path. |
+| `thumbnails.skin_finish` | `0.18` | Retained for profile compatibility. Thumbnails leave the real face unretouched. |
 | `thumbnails.defringe_px` | `40` | Matte-edge cleanup width at 2160 lines. |
 | `thumbnails.max_edge_halo` | `3.0` | Most brightness a bright rim around the cut-out may add. |
 | `thumbnails.creative.provider` | `auto` | `auto`, `none`, or `cli:codex`. |

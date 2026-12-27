@@ -7,19 +7,24 @@ Invariants:
 - A step is taken while a run holds the take. Test: tests/test_serve_edits.py::test_undo_while_a_run_is_working
 - An undo never leaves a storyboard nobody can play. Test: tests/test_undo_storyboard.py::test_an_undo_never_leaves_a_storyboard_nobody_can_play
 - Two pages at once: a step names its change, so the second page never undoes another one. Test: tests/test_serve_edits.py::test_two_pages_at_once
+- Thumbnail previews draw without changing the edit or its history. Test: tests/test_serve_edits.py::test_preview_one_thumbnail_does_not_save_or_pick
 """
 
 from __future__ import annotations
 
+import base64
+import io
+import json
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import edit_effects, edit_history, edit_log, origin, shorts_view
+from .. import artifacts, edit_effects, edit_history, edit_log, origin, shorts_view
 from ..contract import RushesError
 from ..pipeline import Ctx
-from ..profiles import Profile, load
-from . import storyboard
+from ..profiles import Profile, load, with_take_values
+from . import guard, media, storyboard
 
 OP = re.compile(r"[A-Za-z0-9_-]{1,64}")
 AGREED_MOST = 5000
@@ -80,6 +85,78 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
     before, after = done.pop("before"), done.pop("after")
     effect = edit_effects.step(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None
     return done | {"effect": effect, "edits": show(take, run, prof, dirs)}
+
+
+def _thumbnail_slot(body: dict) -> int:
+    slot = body.get("slot")
+    if body.keys() - {"profile", "slot", "change"} or type(slot) is not int or "change" not in body:
+        raise RushesError("usage", "Choose a thumbnail and the fields to change.", fix="Supply slot and change.")
+    part = {"items": {str(slot): body["change"]}}
+    artifacts._check("edits", {"schema": artifacts.schema_id("edits"), "thumbnail": part}, "thumbnail")
+    return slot
+
+
+def thumbnail(take: Path, body: dict) -> dict:
+    """Save a partial change, or restore this slot with an empty change."""
+    slot = _thumbnail_slot(body)
+    return {"written": edit_history.choose_thumbnail(take, slot, body["change"], origin.who())}
+
+
+def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """Draw the current fields at feed size without saving an edit or running the stage."""
+    from ..stages import thumbnails as stage  # noqa: PLC0415
+    from ..thumbs import rounds  # noqa: PLC0415
+
+    slot, change = _thumbnail_slot(body), body["change"]
+    try:
+        for name in ("edl", "ingest", "analysis", "scan", "redact", "screen", "thumbs/originals"):
+            guard.confine(run, f"work/{name}.json")
+        edits = guard.confine(take, "edits.json")
+        values = artifacts.read_artifact(edits, "edits").get("profile", {}) if edits.exists() else {}
+        profile = with_take_values(load(prof, dirs), values, "edits.json")
+        ctx = Ctx(take, run, profile, apply_take_profile=False)
+        work = guard.confine(run, "work/thumbs")
+        saved = json.loads((work / "originals.json").read_text())
+        card = saved["cards"][slot - 1]
+        text = change.get("text", card["text"]).strip()
+        if not stage._cleared(ctx, text):
+            raise RushesError("usage", "These words failed the privacy check.", fix="Try different words.")
+        design = rounds.edit_design(change.get("layout", card["design"]), text, change)
+        width = rounds.PREVIEW
+        height = round(width * profile.get("thumbnails.height") / profile.get("thumbnails.width"))
+        at = change.get("frame", card.get("take_t"))
+        edl = artifacts.read_artifact(ctx.w("edl.json"), "edl")
+        redacted = stage.redaction_windows(ctx, edl["pieces"])
+        if at is not None and any(start - 0.2 <= at <= end + 0.2 for start, end in redacted):
+            raise RushesError("usage", "This frame is in a private moment.", fix="Try a suggested frame.")
+        photo = None
+        if at is None or at == card.get("take_t"):
+            raw = card["_photo"]
+            name = Path(raw["path"]).relative_to(work).as_posix()
+            raw["path"] = guard.confine(work, name)
+            photo = rounds.Photo(**raw)
+        elif saved.get("measurements"):
+            photo = stage.cached_choice(work / f"chosen-{at:.6f}.png", saved["measurements"], at)
+        with tempfile.TemporaryDirectory() as tmp:
+            if not photo:
+                ingest = artifacts.read_artifact(ctx.w("ingest.json"), "ingest")
+                analysis = artifacts.read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
+                role = stage.presenter_role(ctx, ingest, analysis)
+                ingest[role] = str(media._source(take, run, ingest[role]))
+                presenter = (analysis.get("rushes") or {}).get(role) or {"offset": stage.video_offset_s(ingest, role)}
+                photo = stage.chosen_photo(
+                    ctx, at, Path(tmp) / "frame.png", edl, ingest, role, presenter, redacted, height, preview=True
+                )
+                if not photo:
+                    raise RushesError("usage", "Choose a clear frame inside a kept shot.", fix="Try a suggested frame.")
+            made = rounds.draw(photo, design, text, (width, height), "auto", final=False)
+            if not made.gates["whole_head"]:
+                raise RushesError("usage", "This crop cuts through a head.", fix="Try a suggested frame.")
+            jpg = io.BytesIO()
+            made.image.save(jpg, format="JPEG", quality=90)
+            return {"jpeg": base64.b64encode(jpg.getvalue()).decode("ascii")}
+    except (guard.Refused, media.NotThere, OSError, KeyError, IndexError, ValueError, TypeError):
+        raise RushesError("usage", "This thumbnail preview is unavailable.", fix="Make the thumbnails again.") from None
 
 
 def shorts(take: Path, run: Path, prof: str, dirs: list[str], body: dict | None = None) -> dict:

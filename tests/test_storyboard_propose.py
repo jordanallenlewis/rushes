@@ -237,7 +237,8 @@ def test_the_sketch_comes_first_and_is_on_disk(maker, monkeypatch):
     m, told = maker
     answers(monkeypatch)
     doc = m.make()
-    assert [k for k, _ in told] == ["sketch", "sketch", "done"]
+    assert [k for k, _ in told[:2]] == ["sketch", "sketch"] and told[-1][0] == "done"
+    assert doc["made"]["ideas"] >= 3 and not doc["made"]["ready"]
     assert json.loads((m.dir / "proposal.json").read_text())["beats"] == doc["beats"] and doc["made"]["by"] == "rules"
     assert not (m.run_dir / "work" / "sentences.json").exists()  # the light words never pass for the run's own
 

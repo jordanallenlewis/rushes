@@ -24,8 +24,7 @@ With a face track (the ``analyze`` stage):
    come from a sparse sample of ``SAMPLE`` face frames plus the candidates. A candidate with EAR under ``EAR_REJECT``
    x median is rejected (a blink or a squint), the rest are weighted by ``clip(EAR / median, 0, 1)``; MAR above
    the fixed closed-mouth limit is rejected. Each candidate first moves to the best of ``NUDGE_S`` offsets by this
-   weight. If every flattering expression fails, the last resort relaxes brow, blink and eye-contact gates across the
-   take's time bins and pauses, but still requires the best **closed-mouth** frame; a mid-syllable frame is never returned.
+   weight. The last resort can relax brow and eye contact, but never blink, eye openness or headroom.
    Eyes are also held against the take's **open-eye level** (the 75th percentile of EAR): under ``MIN_EYE_OPEN`` of
    it is a squint and is rejected; ``mouthPucker`` / ``mouthFunnel`` over ``MAX_PUCKER`` (pursed lips mid-word) is
    rejected like an open mouth (``thumbnails.min_eye_open`` / ``max_pucker``). Among the frames that pass, less
@@ -34,7 +33,7 @@ With a face track (the ``analyze`` stage):
    the **face's own focus**: the variance of the Laplacian on the face crop (landmark box, else the track's box) over
    the take's sharp-face level (90th percentile). A face under ``MIN_FACE_SHARPNESS`` of it ranks below every sharp
    one, a face smeared along one axis (motion blur) loses a little, and a frame whose eyes were not measured ranks
-   below every measured one. ``frame_flattering(record)`` is the thumbnail stage's gate on the result. The
+   below every measured one. ``frame_flattering(record)`` requires measured eyes and mouth for a portrait. The
    first pass keeps expressions apart by a normalised landmark/blendshape embedding as well as ``MIN_GAP_S``; only
    when the take has no three distinct expressions does it fill from the remaining flattering frames. Each pick is
    then refined to the best of the ``REFINE`` source frames on either side by EAR (mouth penalty kept).
@@ -61,9 +60,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from ..damage import take_spans
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import fitting_command, log
-from . import burned, pictures
+from . import burned, integrity, pictures
 
 MIN_GAP_S = 2.0
 POSE_FLOOR = 0.06  # pose proxies are 0..1: at least this much spread before a deviation counts
@@ -73,8 +73,9 @@ SAMPLE = 32  # uniformly spaced face frames for take-relative expression scales
 SCORE_W = 320  # sharpness is measured at this width
 PRESELECT_W = 320  # cheap candidate metrics never decode wider than this
 PICTURE_W = 640  # pictures of the edit are judged at this width: enough for a face and for a sign's words
+PICTURE_GAIN = 1.3  # an outtake needs 30% more picture strength to warrant a suggestion
+PORTRAIT_GAIN = 1.5  # portrait_rank_score points, roughly the gain from a genuine smile
 STORY = 0.15  # a named moment of the edit wins between about equal pictures, not over a clearly better one
-OUTSIDE_EDIT = 0.9  # a portrait from outside the edit loses to an equal picture the video shows
 MEASURE_W = 960  # frames are decoded this wide for the landmarker
 EAR_REJECT = 0.75
 MOUTH_SPREAD_FLOOR = 0.005  # landmark noise must not make a nearly constant mouth's MAD hypersensitive
@@ -125,7 +126,7 @@ LIMITS = {
     "max_mouth_open": MAX_MOUTH_OPEN,
 }
 # When a take cannot give enough frames at the limits, they relax toward these in RELAX_STEPS steps (recorded).
-LOOSEST = {"min_eye_open": 0.85, "max_pucker": 0.35, "min_face_sharpness": 0.7, "max_mouth_open": MAR_OPEN}
+LOOSEST = {"max_pucker": 0.35, "min_face_sharpness": 0.7, "max_mouth_open": MAR_OPEN}
 RELAX_STEPS = 3
 
 
@@ -710,28 +711,31 @@ def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
 def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[bool, str | None]:
     """The thumbnail gate on a picked frame's record (`pick_frame_scores`): eyes measured and open against the take,
     mouth closed or smiling (not open, not pursed) and the face at least ``min_face_sharpness`` of the take's
-    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) is the user's call and passes. When
+    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) has already passed ``clean_frame``. When
     the picker had to relax its limits for this take, the record's own ``limits`` apply (the stage records a notice)."""
     lim = {**LIMITS, **(limits or {}), **((record or {}).get("limits") or {})}
     if not record:
         return False, "no frame"
-    if record.get("manual"):
-        return True, None
     expr = record.get("expression") or {}
     eye_open = record.get("eye_open")
-    if eye_open is None:
+    if integrity.blinked(expr) or integrity.blinked(record):
+        return False, "eyes narrowed or closed"
+    if record.get("manual") and eye_open is None:
+        return True, None
+    if eye_open is None or record.get("eyes_measured") is False:
         return False, "eyes not measured (no face landmarks on this frame)"
     if eye_open < float(lim["min_eye_open"]):
         return False, f"eyes narrowed: {eye_open:.2f} of the take's open-eye level (min {float(lim['min_eye_open']):.2f})"
-    if expr.get("mouth_open") is None:
-        return False, "mouth not measured"
+    # The eye-only fallback cannot tell a closed mouth from a syllable.
     mar_v = expr.get("mar")
+    if expr.get("mouth_open") is None or mar_v is None:
+        return False, "mouth not measured"
     if expr.get("mouth_open") or (
-        mar_v is not None
-        and mar_v > float(lim["max_mouth_open"])
-        and not real_smile(expr.get("smile"), mar_v, expr.get("jaw_open"))
+        mar_v > float(lim["max_mouth_open"]) and not real_smile(expr.get("smile"), mar_v, expr.get("jaw_open"))
     ):
-        return False, f"mouth open mid-word (MAR {mar_v if mar_v is not None else 'n/a'}, max {float(lim['max_mouth_open']):.2f})"
+        return False, f"mouth open mid-word (MAR {mar_v}, max {float(lim['max_mouth_open']):.2f})"
+    if expr.get("pass") is False:
+        return False, "expression failed the face checks"
     pucker = record.get("pucker")
     if pucker is not None and pucker > float(lim["max_pucker"]):
         return False, f"lips pursed (pucker {pucker:.2f} > {float(lim['max_pucker']):.2f})"
@@ -802,7 +806,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
         surprise = (eye_wide + jaw_open) / 2  # raised brows alone are not an expressive thumbnail
         pucker = max(blend.get("mouthPucker", 0.0), blend.get("mouthFunnel", 0.0))
         squint = (blend.get("eyeSquintLeft", 0.0) + blend.get("eyeSquintRight", 0.0)) / 2
-        blink = (blend.get("eyeBlinkLeft", 0.0) + blend.get("eyeBlinkRight", 0.0)) / 2
+        blink = max(blend.get("eyeBlinkLeft", 0.0), blend.get("eyeBlinkRight", 0.0))
     centre = (points[33] + points[263]) / 2
     scale = max(1e-6, float(np.linalg.norm(points[33] - points[263])))
     brow_distance = float(np.linalg.norm(points[107] - points[336])) / scale
@@ -1016,8 +1020,9 @@ def whole_head_visible(row: dict, step: int = 0) -> bool:
         width > 0
         and height > 0
         and y - top_face_heights * height >= top_margin
-        and x >= side_margin
-        and x + width <= 1.0 - side_margin
+        and y + height < 1.0
+        and x >= max(0.01, side_margin)
+        and x + width <= 1.0 - max(0.01, side_margin)
     )
 
 
@@ -1096,7 +1101,7 @@ def expression_score(
     open_level: float | None = None,
     limits: dict | None = None,
 ) -> dict:
-    """Hard expression gate. Smiles win; the last resort may relax every gate except an open mouth. ``open_level``:
+    """Hard expression gate. Smiles win; the last resort may relax the brow gate. ``open_level``:
     the take's open-eye EAR (75th percentile); an EAR under ``min_eye_open`` of it is a squint and is rejected like a
     blink. Pursed lips (``pucker`` over ``max_pucker``) are rejected like an open mouth."""
     lim = {**LIMITS, **(limits or {})}
@@ -1115,7 +1120,7 @@ def expression_score(
     eyes = 1.0
     if ear and m.get("ear") is not None:
         r = m["ear"] / ear[0] if ear[0] > 1e-9 else 1.0
-        if r < EAR_REJECT and not closed_mouth_fallback:
+        if r < EAR_REJECT:
             return {
                 "pass": False,
                 "score": 0.0,
@@ -1144,7 +1149,6 @@ def expression_score(
     pucker = m.get("pucker")
     pursed = pucker is not None and float(pucker) > float(lim["max_pucker"])
     blink = m.get("blink")
-    blinked = blink is not None and float(blink) > 0.35
     eye_open = None
     if open_level and m.get("ear") is not None:
         eye_open = float(m["ear"]) / open_level
@@ -1173,9 +1177,9 @@ def expression_score(
         return {"pass": False, "score": 0.0, **common, "reason": "open_mouth"}
     if pursed:
         return {"pass": False, "score": 0.0, **common, "reason": "pursed_lips"}
-    if blinked and not closed_mouth_fallback:
+    if integrity.blinked(m):
         return {"pass": False, "score": 0.0, **common, "reason": "blink"}
-    if eye_open is not None and eye_open < float(lim["min_eye_open"]) and not closed_mouth_fallback:
+    if eye_open is not None and eye_open < float(lim["min_eye_open"]):
         return {"pass": False, "score": 0.0, **common, "reason": "squint"}
     if not brow_state["pass"] and not closed_mouth_fallback:
         return {"pass": False, "score": 0.0, **common, "reason": "brow_furrow"}
@@ -1282,6 +1286,45 @@ def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None, spoke
     return boxes
 
 
+def clear(t: float, excluded: list[tuple[float, float]]) -> bool:
+    return not any(a - 0.2 <= t <= b + 0.2 for a, b in excluded)
+
+
+def kept(t: float, windows: list[tuple[float, float]]) -> bool:
+    """Keep the middle of very short shots too. Piece ends are exclusive."""
+    return any(a <= t < b and min(t - a, b - t) >= min(0.2, (b - a) / 4) for a, b in windows)
+
+
+def exclusions(rush: dict) -> list[tuple[float, float]]:
+    return take_spans(rush) + [(s["t"], s["t"]) for s in rush.get("scenes") or []]
+
+
+def clean_frame(rush: Path | str, t: float, face: list[float] | None = None) -> bool:
+    """Check a hand-picked frame or screen panel that bypassed the automatic search."""
+    t = round(t, 3)
+    if t < 0 or (face and not whole_head_visible({"box": face}, -1)):
+        return False
+    frames = {
+        at: rgb
+        for times, rgb in grab_many(rush, [max(0, t - 0.2), t, t + 0.2], MEASURE_W if face else PRESELECT_W)
+        if rgb is not None
+        for at in times
+    }
+    views = {at: integrity.sample(rgb) for at, rgb in frames.items()}
+    if t not in views or integrity.broken(views[t], face) or t in integrity.transitions(views):
+        return False
+    if face:
+        if not (measure := default_measure()):
+            return False
+        try:
+            m = measure(t, frames[t]) or {}
+            return m.get("ear") is not None and m.get("mar") is not None and expression_score(m, None, None)["pass"]
+        finally:
+            if close := getattr(measure, "close", None):
+                close()
+    return True
+
+
 def pick_frame_scores(
     analysis: dict,
     rush: Path,
@@ -1308,9 +1351,11 @@ def pick_frame_scores(
     screens: list[tuple[float, float]] | None = None,
     unusable: list[dict] | None = None,
     loud: list[tuple[float, float]] | None = None,
+    outside: list[float] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
-    For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
+    ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy and holds) are take-time spans.
+    ``outside`` receives a clearly stronger outtake's time for a notice only. It never competes for a slot.
     ``position`` locates the headline, ``minimum`` is the perceptual hash distance between views and ``view(rgb, face
     boxes)`` gives the part of a frame that the cover shows (the whole frame by default): a picture is judged on that part.
     ``pictures_only``: no search for a presenter's portrait; the edit's pictures and portraits of whoever is in them
@@ -1323,13 +1368,33 @@ def pick_frame_scores(
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
     decoder's threads (0 = ffmpeg's own). ``on_progress(fraction, what)``: called as frames are read and measured.
     ``work_height`` (``thumbnails.work_height``): every frame decoded for scoring is at most this tall (0 = no limit)."""
-    if n <= 0:
+    if n <= 0 or windows == []:
         return []
     r = _rush_entry(analysis, rush)
     off = float(r.get("offset") or 0.0)
+    excluded = [*(excluded or []), *exclusions(r)]
+    scenes = [float(scene["t"]) for scene in r.get("scenes") or []]
+
+    def allowed(t: float) -> bool:
+        t = round(t + off, 3) - off
+        return t + off >= 0 and clear(t, excluded) and (windows is None or kept(t, windows))
+
     track = list(r.get("faces") or [])
     faces = [] if pictures_only else presenter_faces(r, windows)
     if faces:
+        other = []
+        if outside is not None and windows:
+            other = [
+                f
+                for f in faces
+                if f["t"] + off >= 0
+                and clear(f["t"], excluded)
+                and pictures.outside_edit(f["t"], windows) > 0.2
+                and whole_head_visible(f)
+            ]
+        faces = [f for f in faces if allowed(f["t"])]
+        if not faces:
+            return []
         meas = default_measure() if measure is True else (measure or None)
         try:
             picked = _pick_faces(
@@ -1348,6 +1413,9 @@ def pick_frame_scores(
                 decode_args,
                 work_height,
                 steps_s,
+                allowed=allowed,
+                other=other,
+                outside=outside,
             )
             summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
             if summary:
@@ -1361,38 +1429,60 @@ def pick_frame_scores(
         times = [float(s["t"]) for s in [*track, *(r.get("activity") or [])]]
         windows = [(min(times), max(times))] if times else []
     plan = pictures.samples(windows, moments or [], excluded or [], max_candidates, off)
-    scenes = [float(scene["t"]) for scene in r.get("scenes") or []]
     boxed = [sample for sample in track if sample.get("box") and (sample.get("score") or 0) >= pictures.SURE_FACE]
-    clear = [s for s in boxed if not any(a - 0.2 <= float(s["t"]) <= b + 0.2 for a, b in excluded or [])]
-    beside = pictures.portraits(clear, windows, scenes, off) if pictures_only else {}
+    if pictures_only:
+        for t, shot in pictures.portraits([f for f in boxed if allowed(f["t"])], windows, scenes, off).items():
+            plan.setdefault(t, (shot, 0.0))
+    plan = {t: value for t, value in plan.items() if allowed(t - off)}
     inside = set(plan)
-    for t, shot in beside.items():
-        plan.setdefault(t, (shot, 0.0))
-    rows = []
+    if outside is not None:
+        # Compare a bounded sample independently, so no outtake can displace a kept view, even by hash.
+        def away(t: float) -> bool:
+            return t + off >= 0 and clear(t, excluded) and pictures.outside_edit(t, windows) > 0.2
+
+        other = [f for f in boxed if away(f["t"])]
+        extra = pictures.portraits(other, windows, scenes, off, budget=pictures.MAX_FAR)
+        for s in sorted(r.get("activity") or [], key=lambda s: -float(s.get("value") or 0)):
+            if len(extra) >= pictures.MAX_FAR:
+                break
+            if away(s["t"]):
+                extra.setdefault(round(s["t"] + off, 3), -1)
+        plan.update({t: (shot, 0.0) for t, shot in extra.items()})
+    rows: list[dict] = []
+    views = {}
     previews = {}
-    written: dict[tuple[int, int], list[tuple[float, list[burned.Box]]]] = {}  # per camera shot: when looked, what is there
+    written: dict[tuple[bool, int, int], list[tuple[float, list[burned.Box]]]] = {}  # per camera shot: when looked, what is there
     whole: dict[float, np.ndarray] = {}  # two crops of one still scene are no two pictures
     palettes: dict[float, np.ndarray] = {}
     shown: dict[float, bytes] = {}  # each frame, small enough to keep
     cuts = [t + off for t in scenes]
-    meas = default_measure() if boxed and pictures_only and measure is True else None
+    meas = (default_measure() if measure is True else measure or None) if boxed and pictures_only else None
     hint = _face_hints() if pictures_only else None
-    looks_at_faces = getattr(meas, "name", "") == "mediapipe-face-landmarker"
-    for ts, rgb in grab_many(rush, list(plan), PICTURE_W, threads, decode_args, work_height):
+    probes = [t for t in integrity.probes(plan) if t >= 0 and clear(t - off, excluded)]
+    for ts, rgb in grab_many(rush, [*plan, *probes], PICTURE_W, threads, decode_args, work_height):
         if rgb is None:
             continue
-        t = ts[0]
+        # Several timestamps can share a decoded frame. A probe must never hide a kept candidate.
+        t = min(ts, key=lambda at: (at not in inside, at not in plan))
+        views[t] = integrity.sample(rgb)
+        if t not in plan:
+            continue
         shot, story = plan[t]
         people = _people_at(boxed, t - off, rgb.shape)
         frame_h, frame_w = rgb.shape[:2]
         sure = [face["box"] for face in people if face["box"][3] >= pictures.SMALL_FACE * frame_h]
-        looks = (meas(t, _around(rgb, sure[0])) or {}) if meas and looks_at_faces and sure else None
+        face = [v / d for v, d in zip(sure[0], (frame_w, frame_h) * 2, strict=True)] if sure else None
+        if integrity.broken(views[t], face) or (face and not whole_head_visible({"box": face}, -1)):
+            continue
+        looks = (meas(t, _around(rgb, sure[0])) or {}) if meas and sure else None
+        if looks and integrity.blinked(looks):
+            continue
         crops = {view(rgb, boxes) for boxes in ([], sure)} if view else {(0, 0, frame_w, frame_h)}
         hints = hint(rgb) if hint else []
         screen = any(a <= t - off <= b for a, b in screens or [])
         text = []
         if pictures_only and not screen:  # a counter stays in its place while a camera shot lasts: not read in every frame
-            reads = written.setdefault((shot, sum(cut <= t for cut in cuts)), [])
+            reads = written.setdefault((t in inside, shot, sum(cut <= t for cut in cuts)), [])
             if len(reads) < burned.LOOKS or t - reads[-1][0] >= TEXT_EVERY_S:
                 reads.append((t, burned.text_boxes(rgb)))
             text = burned.steady([boxes for _t, boxes in reads[-burned.LOOKS :]])
@@ -1433,22 +1523,20 @@ def pick_frame_scores(
         packed = io.BytesIO()
         Image.fromarray(rgb).save(packed, "JPEG", quality=95)
         shown[t] = packed.getvalue()
-        transition = any(abs(cut - t) < 0.2 for cut in cuts)
-        away = 0.0 if t in inside else pictures.outside_edit(t - off, windows)
         for scored, _preview in framings.values():
             scored["strength"] = scored["total"]
-            scored["total"] *= (1 + STORY * story) * (0.1 if transition else 1) * (OUTSIDE_EDIT if away else 1)
+            scored["total"] *= 1 + STORY * story
         (metrics, previews[t]), *others = sorted(framings.values(), key=lambda framing: -framing[0]["total"])
         rows.append(
             {
                 "t": t,
                 "shot": shot,
                 "camera": sum(cut <= t for cut in cuts),
-                "in_edit": not away,
+                "in_edit": t in inside,
                 "screen": screen,
                 "story": story,
                 "loud": any(a <= t - off <= b for a, b in loud or []),
-                "transition": transition,
+                "transition": False,
                 "instead": others[0] if others else None,
                 "pose": None,
                 "eye_contact": None,
@@ -1458,18 +1546,11 @@ def pick_frame_scores(
         )
         if on_progress:
             on_progress(len(rows) / len(plan), "scoring pictures")
-    if meas and hasattr(meas, "close"):
-        meas.close()
+    if close_measure := getattr(meas, "close", None):
+        close_measure()
 
-    # A person from far outside the edit belongs on its cover only when the place is the same (not the room next door).
-    ours = [palettes[row["t"]] for row in rows if row["in_edit"]]
-    rows = [
-        row
-        for row in rows
-        if row["in_edit"]
-        or pictures.outside_edit(row["t"] - off, windows) <= pictures.NEAR_EDIT_S
-        or pictures.resemblance(palettes[row["t"]], ours) >= pictures.SAME_PLACE
-    ]
+    bad = integrity.transitions(views)
+    rows = [row for row in rows if row["t"] not in bad]
 
     def words_factor(row: dict) -> float:
         from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
@@ -1479,7 +1560,22 @@ def pick_frame_scores(
         part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
         return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
 
-    picked = pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
+    kept_rows = [row for row in rows if row["in_edit"]]
+    picked = pictures.distinct(kept_rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
+    if outside is not None:
+        ours = [palettes[row["t"]] for row in kept_rows]
+        alternatives = [
+            row
+            for row in rows
+            if not row["in_edit"]
+            and (
+                pictures.outside_edit(row["t"] - off, windows) <= pictures.NEAR_EDIT_S
+                or pictures.resemblance(palettes[row["t"]], ours) >= pictures.SAME_PLACE
+            )
+        ]
+        best = pictures.distinct(alternatives, previews, 1, minimum, words_factor if pictures_only else None)
+        if best and best[0]["strength"] > PICTURE_GAIN * max((row["strength"] for row in picked), default=0):
+            outside.append(round(best[0]["t"] - off, 3))
     for row in rows:
         row.pop("instead", None)
     return picked
@@ -1540,6 +1636,10 @@ def _pick_faces(
     decode_args: list[str] | None = None,
     work_height: int = 0,
     steps_s: dict[str, float] | None = None,
+    *,
+    allowed: Callable[[float], bool],
+    other: list[dict],
+    outside: list[float] | None,
 ) -> list[dict]:
     all_faces = faces
     whole_head_faces = whole_head_filter(all_faces)
@@ -1550,16 +1650,17 @@ def _pick_faces(
             break
         whole_head_faces = whole_head_filter(all_faces, step)
         log(f"thumbnails: relaxed whole-head filter to step {step} ({len(whole_head_faces)} frames pass)")
-    head_cropped = len(whole_head_faces) < target
-    if head_cropped:
-        log(f"thumbnails: relaxed whole-head filter to step {len(WHOLE_HEAD_STEPS)} (all frames allowed)")
-    faces = all_faces if head_cropped else whole_head_faces
+    faces = whole_head_faces
+    if not faces:
+        return []
     steps = relax_steps(limits)
     lim = steps[0]
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
     all_cand = [(lk, float(s["t"])) for lk, s in zip(looks, faces)]
     for t in pause_candidates(words, t0, t1):
+        if not allowed(t):
+            continue
         j = min(range(len(faces)), key=lambda i: abs(float(faces[i]["t"]) - t))
         all_cand.append((looks[j], t))
     started = time.monotonic()
@@ -1583,15 +1684,12 @@ def _pick_faces(
     # the frame quality (keyed by take time). Frames come in batches from one sequential decode (`grab_many`); a time
     # no batch covered is grabbed on its own. Nothing keeps the frames themselves (a minute of 960 px frames is GBs).
     measured: dict[float, dict | None] = {}
+    views: dict[float, np.ndarray] = {}
+    broken: set[float] = set()
+    boxes: dict[float, list[float]] = {}
     sharp: dict[float, dict | None] = {}
     qual: dict[float, dict | None] = {}  # None: no frame at that time
     per_frame = bool(getattr(meas, "per_frame", False))  # the measure ignores the time: one call per decoded frame
-
-    def track_box(t: float, rgb: np.ndarray) -> list[float]:
-        s = min(faces, key=lambda f: abs(float(f["t"]) - t))
-        x, y, w, h = (float(v) for v in s["box"][:4])
-        H, W = rgb.shape[:2]
-        return [x * W, y * H, (x + w) * W, (y + h) * H]
 
     def fill(t: float, rgb: np.ndarray | None, memo: dict | None = None) -> None:
         key = round(t, 3)
@@ -1604,11 +1702,23 @@ def _pick_faces(
             m = meas(t + off, rgb) if meas else None
             if memo is not None:
                 memo["m"] = m
-        box = (m or {}).get("box") if m else None
+        box = (m or {}).get("box")
+        height, width = rgb.shape[:2]
+        if box:
+            x0, y0, x1, y1 = box
+            boxes[key] = [x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height]
+        else:
+            near = min(all_faces if allowed(t) or not other else other, key=lambda f: abs(float(f["t"]) - t))
+            boxes[key] = list(near["box"][:4])
+        views[key] = integrity.sample(rgb)
+        if not whole_head_visible({"box": boxes[key]}, -1) or integrity.broken(views[key], boxes[key]):
+            measured[key] = sharp[key] = qual[key] = None
+            return
         if m is not None:
             m = {**m, "hand_occluder": hand_occluder(rgb, box)}
         measured[key] = m
-        sharp[key] = face_sharpness(rgb, box or track_box(t, rgb))
+        x, y, w, h = boxes[key]
+        sharp[key] = face_sharpness(rgb, [x * width, y * height, (x + w) * width, (y + h) * height])
         qual[key] = quality(rgb)
 
     seen = [0, 0]  # frames read, frames asked for (progress)
@@ -1622,6 +1732,10 @@ def _pick_faces(
         if not by_rush:
             return
         batch_started = time.monotonic()
+        probes = integrity.probes(by_rush, (round(t + off, 3) for t in views))
+        for probe in probes:
+            if allowed(probe - off):
+                by_rush.setdefault(probe, [])
         seen[1] += len(by_rush)
         for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads, decode_args=decode_args, work_height=work_height):
             seen[0] += len(keys)
@@ -1629,9 +1743,13 @@ def _pick_faces(
                 on_progress(min(0.99, seen[0] / max(1, seen[1])), f"measured {seen[0]} of {seen[1]} candidate frames")
             memo: dict | None = {} if per_frame else None
             for k in keys:
-                for t in by_rush.get(round(k, 3), []):
+                k = round(k, 3)
+                if not by_rush.get(k) and rgb is not None:
+                    views[round(k - off, 3)] = integrity.sample(rgb)
+                for t in by_rush.get(k, []):
                     if round(t, 3) not in qual:
                         fill(t, rgb, memo)
+        broken.update(integrity.transitions(views))
         if steps_s is not None:
             steps_s["measure"] = steps_s.get("measure", 0.0) + time.monotonic() - batch_started
 
@@ -1651,8 +1769,7 @@ def _pick_faces(
     ear = mar = None
     open_level = None
     brow: dict[str, tuple[float, float] | None] | None = None
-    # the take's own baseline (eye openness, mouth, brows) is measured on frames spread over the whole take, not on
-    # whichever frames ranked first (the best-ranked ones are pauses and sharp frames: a biased baseline)
+    # Only kept samples set the baseline for eye openness, mouth and brows. A good outtake cannot change it.
     face_times = sorted(float(row["t"]) for row in faces)
     sample_count = min(SAMPLE, len(face_times))
     sample = [face_times[round(i * (len(face_times) - 1) / max(sample_count - 1, 1))] for i in range(sample_count)]
@@ -1675,7 +1792,11 @@ def _pick_faces(
         }
 
     def scored(t: float, lk: float, *, closed_mouth_fallback: bool = False) -> tuple[float, dict, dict | None]:
+        if round(t, 3) in broken:
+            return 0.0, {}, None
         m = m_at(t)
+        if ear and (not m or m.get("ear") is None):
+            return 0.0, {}, m
         contact = eye_contact(m, lk)
         pause = pause_at(t, words)
         expr = expression_score(
@@ -1712,6 +1833,7 @@ def _pick_faces(
             total *= UNMEASURED
         record = {
             "t": round(t + off, 3),
+            "box": boxes[round(t, 3)],
             "total": round(float(total), 4),
             "pose": round(float(lk), 4),
             "eye_contact": contact,
@@ -1752,10 +1874,11 @@ def _pick_faces(
         # close to the original bounded preselect.
         probe_count = max(24, n * 8)
         probe = {t for _smile, _score, t in sorted(probe_ranked, key=lambda item: (-item[0], -item[1], item[2]))[:probe_count]}
-        prefetch([t + delta for t in probe for delta in NUDGE_S if t0 <= t + delta <= t1])
+        nudges = {t: [t + d for d in NUDGE_S if t0 <= t + d <= t1 and allowed(t + d)] for t in probe}
+        prefetch([u for group in nudges.values() for u in group])
         ranked = []
         for lk, t in cand:
-            options = [t + delta for delta in NUDGE_S if t0 <= t + delta <= t1] if t in probe else [t]
+            options = nudges.get(t) or [t]
             nudged = max(options, key=lambda value: (scored(value, lk)[0], -abs(value - t)))
             total, record, measured_at = scored(nudged, lk)
             if total <= 0:
@@ -1800,25 +1923,34 @@ def _pick_faces(
                     break
         if meas and ear:
             dt = 1.0 / _src_fps(str(rush))
-            prefetch([t + k * dt for t, _record, _lk in picks for k in range(-REFINE, REFINE + 1)])
+            nearby = {t: [t + k * dt for k in range(-REFINE, REFINE + 1) if allowed(t + k * dt)] for t, _, _ in picks}
+            prefetch([u for group in nearby.values() for u in group])
             refined = []
             for t, record, lk in picks:
-                opts = [t + k * dt for k in range(-REFINE, REFINE + 1)]
+                opts = nearby[t]
                 closed_fallback = bool(record.get("expression", {}).get("fallback_closed_mouth"))
                 best = max(opts, key=lambda u: (scored(u, lk, closed_mouth_fallback=closed_fallback)[0], -abs(u - t)))
                 total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
-                refined.append((best, better, lk) if total > 0 else (t, record, lk))
+                if total > 0:
+                    refined.append((best, better, lk))
             picks = refined
         for i, (_t, record, _lk) in enumerate(picks):
             record["expression_distinct"] = proven[i]
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
-            if head_cropped:
-                record["head_cropped"] = True
         good = sum(frame_flattering(record, lim)[0] for _t, record, _lk in picks)
         if good >= want or (not meas and len(picks) >= want) or step_i == len(steps) - 1:
             break
         log(f"thumbnails: {good} of {want} frames meet the face limits {lim}; relaxing them one step")
+    if outside is not None and other:
+        # Only a few outtakes are measured, against the kept shots' baseline, after all automatic picks.
+        trials = sorted(zip(look_scores(other), other), key=lambda pair: -pair[0])[: pictures.MAX_FAR]
+        prefetch([s["t"] for _, s in trials])
+        best = max((record["total"] for _, record, _ in picks), default=0)
+        for score, record, _ in sorted((scored(s["t"], lk) for lk, s in trials), key=lambda r: -r[0]):
+            if score > best + PORTRAIT_GAIN and frame_flattering(record, lim)[0]:
+                outside.append(round(record["t"] - off, 3))
+                break
     debug_t = os.environ.get("RUSHES_THUMB_DEBUG_T")
     if debug_t:
         try:

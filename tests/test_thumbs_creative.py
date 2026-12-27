@@ -337,7 +337,7 @@ def test_topic_label_and_conservative_word_salad_checks(creative_request):
         ],
         claim="winter garden",
     )
-    assert not validate_creative(_response(noun_phrase), creative_request)
+    assert "topic label" in " ".join(validate_creative(_response(noun_phrase), creative_request))
 
 
 def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_reported(creative_request):
@@ -354,14 +354,14 @@ def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_r
 
 
 def test_emphasis_is_corrected_to_the_meaning_bearing_line(creative_request):
-    creative_request.transcript_excerpt += " At moon mission control."
+    creative_request.transcript_excerpt += " Moon is frozen."
     option = _option(
         lines=[
             {"text": "MOON", "emphasis": False, "color": "white"},
-            {"text": "AT", "emphasis": True, "color": "hot"},
-            {"text": "MISSION", "emphasis": False, "color": "white"},
+            {"text": "IS", "emphasis": True, "color": "hot"},
+            {"text": "FROZEN", "emphasis": False, "color": "white"},
         ],
-        claim="moon mission works",
+        claim="moon is frozen",
     )
     assert not validate_creative(_response(option), creative_request)
     selected = select_creative(_response(option), creative_request)
@@ -501,6 +501,9 @@ NASA_LIKE = (
         "12 SAMPLES FROM",
         "1800S PLANET",
         "OVER 2 DEGREES",
+        "GLOBAL WARMING",
+        "ONLY 10",
+        "10 DEGREES COLDER",
     ],
 )
 def test_headline_fragments_are_named(headline):
@@ -517,7 +520,9 @@ def test_headline_fragments_are_named(headline):
         "20TH CENTURY CHANGED CLIMATE",
         "WE WARMED THE PLANET",
         "MOON MISSION WORKS",
-        "WINTER GARDEN",
+        "WINTER ENDED",
+        "IS ICE MELTING?",
+        "ICE OR HEAT?",
         "12 RECIPES",
         "RIVER 2 METERS HIGHER",
     ],

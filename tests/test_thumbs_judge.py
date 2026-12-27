@@ -10,7 +10,8 @@ from PIL import Image
 
 from rushes.disclosure import FRAMES_KEY
 from rushes.llm import TierAnswer
-from rushes.thumbs.judge import CRITERIA, JUDGE_SCHEMA, SCHEMA_ID, build_prompt, compare, judge, judge_errors, measure
+from rushes.thumbs import ideas
+from rushes.thumbs.judge import CRITERIA, JUDGE_SCHEMA, SCHEMA_ID, build_prompt, compare, judge, judge_errors, measure, promise
 
 from .conftest import has_ffmpeg
 
@@ -66,6 +67,25 @@ def test_measure_gives_the_four_criteria(strong):
     values = measure(strong)
     assert set(values) == set(CRITERIA)
     assert all(value is not None and 0 <= value <= 1 for value in values.values())
+
+
+def test_one_promise(strong, weak):
+    title = "A walk along the coast"
+    pool = ideas.rank(title, [ideas.Idea("When will the fog lift?", "FOG LIFTS", "object", "The fog lifts.", 1, (0, 4))])
+    card = dict(strong, text="FOG LIFTS", take_t=2, gates={"one_subject": True})
+    assert promise(card, title, pool)
+    assert not promise(card, "The fog lifts", pool)
+    assert not promise(dict(card, take_t=10), title, pool)
+    assert not promise(dict(card, gates={"one_subject": False}), title, pool)
+    assert promise(dict(card, text=""), title, pool)
+
+    concept = {"claim": "The fog lifts", "scene": "a lighthouse emerging from mist"}
+    card.update(title=title, staged={"concept": concept})
+    assert promise(card, title, pool)
+    assert not promise(dict(card, text="ICE MELTS"), title, pool)
+    system, data = build_prompt(card, weak)
+    assert "one promise" in " ".join(system.split())
+    assert all(s in data for s in (title, card["text"], concept["scene"]))
 
 
 def test_compare_decides_each_criterion(strong, weak):

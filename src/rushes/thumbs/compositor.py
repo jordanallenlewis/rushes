@@ -1228,6 +1228,55 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> np
     return alpha
 
 
+def in_corner(mask: np.ndarray | None, *, centre: bool = False) -> bool:
+    """The duration label takes the bottom right 40 by 17 pixels of a 168 by 94 tile."""
+    if mask is None:
+        return False
+    h, w = mask.shape
+    if centre:
+        y, x = np.nonzero(mask > 0.5)
+        return bool(len(x) and x.mean() > 0.76 * w and y.mean() > 0.81 * h)
+    return bool((mask[int(h * 0.81) :, int(w * 0.76) :] > 0.5).any())
+
+
+def ground_shadow(canvas: np.ndarray, alpha: np.ndarray) -> None:
+    """Anchor a visible base only. A bust running off the canvas has no ground in view."""
+    h, w = alpha.shape
+    ys = np.flatnonzero((alpha > 0.5).any(axis=1))
+    if not len(ys) or ys[-1] >= h - 1:
+        return
+    floor = int(ys[-1])
+    footprint = alpha[max(0, floor - h // 40) : floor + 1].max(axis=0)
+    if floor < h * 0.55 or not footprint.any():
+        return
+    shade = np.zeros_like(alpha)
+    shade[floor, :] = footprint
+    shade = cv2.GaussianBlur(shade, (0, 0), max(1, w * 0.025), sigmaY=max(1, h * 0.009))
+    canvas *= 1 - (0.38 / max(float(shade.max()), 1e-6)) * shade[..., None]
+
+
+def match_texture(rgb: np.ndarray, plate: np.ndarray, alpha: np.ndarray, face: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Match fine detail and grain in opaque clothing to the scene, without touching the face or matte ramp."""
+    inside, outside = (alpha > 0.98) & (face < 0.05), alpha < 0.02
+    if not inside.any() or not outside.any():
+        return rgb, {}
+
+    def levels(image: np.ndarray, mask: np.ndarray) -> tuple[float, float]:
+        gray = cv2.cvtColor(np.float32(image), cv2.COLOR_RGB2GRAY)
+        fine = np.abs(gray - cv2.GaussianBlur(gray, (0, 0), 1.0))
+        noise, edge = np.percentile(fine[mask][::4], [50, 95])
+        return float(noise), float(edge)
+
+    grain, sharp = levels(rgb, inside)
+    target, edges = levels(plate, outside)
+    gain = float(np.clip((edges - sharp) / max(0.02, sharp), -0.35, 0.18))
+    noise = min(0.012, max(0.0, target - grain * (1 + gain)))
+    change = gain * (rgb - cv2.GaussianBlur(rgb, (0, 0), 0.9))
+    if noise:
+        change += noise * np.random.default_rng(0).standard_normal((*alpha.shape, 1), dtype=np.float32)
+    return np.clip(rgb + change * inside[..., None], 0, 1), {"grain_added": round(noise, 5), "detail_gain": round(gain, 4)}
+
+
 def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = False) -> RenderResult:
     """Validate and render a thumbnail brief, returning its RGB image and quality metrics."""
     _validate(brief)
@@ -1239,7 +1288,7 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         panel_alpha = _put_panel(canvas, _panel(panel, base), panel)
     layers = [_text_layer(size, line) for line in brief["headline"]["lines"]]
     canvas, plate_text_contrast = _plate_for_type(canvas, layers, brief["headline"]["lines"])
-    if plate_text_contrast < 2.5:
+    if plate_text_contrast < 2.5 and any(line["stroke"] for line in brief["headline"]["lines"]):
         # A bright detail at the subject end can outlast the falloff.
         for index, line in enumerate(brief["headline"]["lines"]):
             size_px = layers[index][2]["font_size"]
@@ -1258,6 +1307,9 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         _subject(brief["subject"], size, base, canvas)
     )
     edge = brief["subject"]["edge_cleanup"]
+    texture = {}
+    if brief["subject"]["grade"].get("match_plate"):
+        subject, texture = match_texture(subject, canvas, alpha, face)
     if edge["contact_shadow"]:
         shadow = cv2.GaussianBlur(alpha, (0, 0), edge.get("shadow_blur", 40))
         dx, dy = (round(value) for value in edge.get("shadow_offset", [40, 30]))
@@ -1268,6 +1320,7 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
             if dx > 0:
                 shadow[:, :dx] = 0
         canvas *= 1 - edge["contact_shadow"] * shadow[..., None]
+        ground_shadow(canvas, alpha)
     plate_only = canvas.copy()
     canvas[:] = canvas * (1 - alpha[..., None]) + subject * alpha[..., None]
     halo = edge_halo(canvas, plate_only, alpha)
@@ -1292,7 +1345,9 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
     else:
         text_width = text_height = text_area = 0.0
     metrics = {
+        **texture,
         "skin_clipped_fraction": skin_clipped,
+        "duration_clear": not in_corner(text_union) and not in_corner(face) and not in_corner(panel_alpha, centre=True),
         "subject_match_gain": match_gain,
         "subject_match_cast": match_cast,
         "face_chroma_shift": face_chroma_shift,

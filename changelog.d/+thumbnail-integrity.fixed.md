@@ -1,0 +1,1 @@
+Thumbnails use only kept footage, skip glitches, dissolves and blinks, and try another frame if the finished picture cuts through a head. A stronger outtake gets a timestamped suggestion. Automatic headlines favour complete questions and results over transcript fragments.

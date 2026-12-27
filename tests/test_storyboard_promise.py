@@ -27,9 +27,11 @@ def test_a_line_that_leans_on_another_is_no_opening(tmp_path):
         "They left.",
         "The other reason is my brother.",
         "We also sail.",
+        "Both are full.",
+        "Neither did the job.",
     ):
         assert promise.leans(text), text
-    for text in ("The gate is shut.", "And so we have already lost two boats.", "Nobody came."):
+    for text in ("The gate is shut.", "And so we have already lost two boats.", "Nobody came.", "I bought this boat."):
         assert promise.leans(text) is None, text
     st, plan = story(tmp_path, spoken(WALK))
     ways = promise.ways(st, plan, 99.0)

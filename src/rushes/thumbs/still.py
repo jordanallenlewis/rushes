@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
+from . import integrity
 from .pick import (
     LIMITS,
     MEASURE_W,
@@ -196,6 +197,8 @@ def score(path: Path, measure: Measure | None, baseline: dict, limits: dict | No
         reasons.append(f"expression: {expr.get('reason', 'rejected')}")
     if not ok:
         reasons.append(why or "failed the flattering-frame gate")
+    if integrity.broken(integrity.sample(rgb), normalised["box"]):
+        reasons.append("black blocks obscure the picture")
     if not head_room:
         reasons.append("the head is cropped or too close to the edge (no room for hair or jaw)")
     if m["hand_occluder"] > MAX_HAND:

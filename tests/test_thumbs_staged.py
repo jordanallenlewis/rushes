@@ -115,15 +115,15 @@ def test_the_checks_fail_what_they_must():
         assert not checks(broken)[gate]
 
 
-def test_type_falls_back_to_a_pill_when_neither_colour_reads(monkeypatch):
+def test_type_shades_the_picture_when_neither_colour_reads(monkeypatch):
     orange = compose_scene(_scene(), None, "it is fine", "none", SIZE)
     assert not orange.metrics["pill"] and orange.metrics["text_contrast_320"] >= 4.5  # navy reads on orange: no box
-    readings = iter([2.0, 2.5, 9.0])  # white, navy, then navy on the pill
+    readings = iter([2.0, 2.5, 9.0])  # white, navy, then white on the shaded picture
     monkeypatch.setattr("rushes.thumbs.staged.text_contrast", lambda tile, mask: next(readings))
     staged = compose_scene(_scene(), None, "it is fine", "none", SIZE)
-    assert staged.metrics["pill"] and staged.metrics["text_contrast_320"] == 9.0
+    assert not staged.metrics["pill"] and staged.metrics["text_contrast_320"] == 9.0
     box = staged.metrics["text_box"]
-    assert np.asarray(staged.image)[box[1] - 2, (box[0] + box[2]) // 2].min() > 240  # white behind the type
+    assert np.asarray(staged.image)[box[1] - 2, (box[0] + box[2]) // 2].max() < 100  # a darker picture behind the type
 
 
 def test_before_after_is_two_panels_and_a_seam():

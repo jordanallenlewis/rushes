@@ -41,6 +41,7 @@ const SCHED = !argv.includes('--no-sched');
 // reviewed key (rushes.setkeys.SAFE_SET_KEYS; it comes with the v03-cam branch). `--cam-corner` acts as a serve that
 // has it, so the studio's corner pinning can be tested before it merges.
 CAPS.outputs = !NO_OUTPUTS;
+CAPS.thumbnail = !NO_OUTPUTS;
 CAPS.shorts = !NO_OUTPUTS; // choose the Shorts by sentence (#1074); in memory only
 const HELD = { waits_for: 'signoff', group: 'look', message: 'the final render needs cut, look and package signed: look (not signed)', fix: 'sign off the look' };
 CAPS.cam_corner = argv.includes('--cam-corner');

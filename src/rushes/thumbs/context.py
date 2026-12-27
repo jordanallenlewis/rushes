@@ -10,6 +10,8 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 
+from . import integrity
+
 BROLL_SAMPLES = 6
 BROLL_SCORE_W = 480
 
@@ -58,15 +60,22 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
         fps = float((metadata.get(name) or {}).get("fps") or broll.get("fps") or 30.0)
         first = float(span.get("clip_f0") or 0)
         last = float(span.get("clip_f1") or first + 1)
+        views, candidates = {}, []
         for index in range(max(1, samples)):
             at = (first + (last - 1 - first) * (index + 0.5) / max(1, samples)) / fps
             rgb = _grab_rgb(path, at, BROLL_SCORE_W)
             if rgb is None:
                 continue
+            views[at] = integrity.sample(rgb)
+            if integrity.broken(views[at]):
+                continue
             stats = frame_stats(rgb)
             score = appeal(stats)
             row = {"insert": name, "file": path, "t": round(at, 3), **stats, "score": round(score, 3)}
             row["generated"] = _generated(span)
-            if name not in best or row["score"] > best[name]["score"]:
+            candidates.append((at, row))
+        bad = integrity.transitions(views)
+        for at, row in candidates:
+            if at not in bad and (name not in best or row["score"] > best[name]["score"]):
                 best[name] = row
     return sorted(best.values(), key=lambda row: -row["score"])

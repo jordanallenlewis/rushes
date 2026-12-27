@@ -13,7 +13,7 @@ from rushes.artifacts import write_artifact
 from rushes.llm import TierAnswer
 from rushes.thumbs.creative import CreativeRequest, select_creative
 
-from .test_thumbs import _stage_ctx, _three_scenes, ffmpeg_only
+from .test_thumbs import _portraits, _stage_ctx, ffmpeg_only
 
 STAT_CARD = {"kind": "stat-card", "params": {"title": "12 samples", "subtitle": "returned"}}
 TITLE_CARD = {"kind": "title-card", "params": {"title": "Moon rocks up close"}}
@@ -62,6 +62,11 @@ def test_the_plain_layout_keeps_the_reading_order(title):
     assert _headline(plain_creative(request)) == title.upper()
 
 
+@pytest.fixture(autouse=True)
+def portraits(monkeypatch):
+    _portraits(monkeypatch)
+
+
 def _take(ctx_factory, tmp_path, cues=(), **values):
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "face", **values})
     ctx.o("meta.json").parent.mkdir(parents=True, exist_ok=True)
@@ -80,12 +85,11 @@ def _cards(ctx):
 
 @ffmpeg_only
 def test_stat_card_headline_without_the_creative_tier(ctx_factory, tmp_path):
-    ctx = _take(ctx_factory, tmp_path, [TITLE_CARD, STAT_CARD])
-    _three_scenes(ctx.take / "take.mp4")
+    ctx = _take(ctx_factory, tmp_path, [TITLE_CARD, STAT_CARD], **{"thumbnails.count": 1})
     cards = _cards(ctx)
-    texts = [card["text"] for card in cards]
-    assert texts[0] == "12 SAMPLES RETURNED"  # stat card, then title card, then title
-    assert texts[1] == "MOON ROCKS UP CLOSE"
+    assert cards[0]["text"] == "12 SAMPLES RETURNED"
+    pool = json.loads(ctx.o("thumbnails.json").read_text())["ideas"]
+    assert "MOON ROCKS UP CLOSE" not in {i["words"] for i in pool}  # too long
 
 
 @ffmpeg_only
@@ -104,9 +108,9 @@ def test_stat_card_headline_with_the_creative_tier(ctx_factory, tmp_path, monkey
 
 
 @ffmpeg_only
-def test_a_take_without_a_stat_card_falls_back_to_the_title(ctx_factory, tmp_path):
+def test_a_take_without_a_stat_card_does_not_repeat_the_title(ctx_factory, tmp_path):
     cards = _cards(_take(ctx_factory, tmp_path, **{"thumbnails.count": 1}))
-    assert cards[0]["text"] == "MOON ROCKS EXPLAINED"
+    assert cards[0]["text"] == "LAYOUTS SAVE TIME"
 
 
 @ffmpeg_only

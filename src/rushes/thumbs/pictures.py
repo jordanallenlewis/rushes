@@ -9,6 +9,8 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 
+from .integrity import blinked, dissolve
+
 # Below these a picture is black, white or empty, or blurred over its whole area. Good shots score 0.2 to 0.7,
 # fog about 0.05.
 MIN_TOTAL = 0.03
@@ -192,8 +194,8 @@ def face_quality(rgb: np.ndarray, face: dict, looks: dict | None = None) -> floa
     if looks is not None:
         if not looks:  # the landmarks found no face where the detector saw one: from behind, behind a visor, or hidden
             good *= 0.6
-        if looks.get("blink") is not None and looks["blink"] > 0.5:
-            good *= 0.3
+        if blinked(looks):
+            return 0.0
         if (looks.get("smile") or 0) < 0.4:  # a half-open mouth reads as mid-word; closed lips measure under 0.05
             good *= 1 - 0.5 * float(np.clip(((looks.get("mar") or 0) - 0.05) / 0.1, 0, 1))
         good *= 1 + 0.3 * float(looks.get("smile") or 0)
@@ -437,9 +439,7 @@ def distinct(
     for left, row, right in zip(rows, rows[1:], rows[2:], strict=False):
         if left["shot"] == right["shot"] and right["t"] - left["t"] <= 2:
             a, b, c = (previews[r["t"]] for r in (left, row, right))
-            delta = c - a
-            mix = float(((b - a) * delta).mean() / max(1, float((delta**2).mean())))
-            if 0.15 < mix < 0.85 and (delta**2).mean() > 400 and ((b - a - mix * delta) ** 2).mean() < 0.04 * (delta**2).mean():
+            if dissolve(a, b, c):
                 row["transition"] = True
                 row["total"] *= 0.1
     usable = [row for row in rows if not row.get("transition") and row["total"] >= MIN_TOTAL]

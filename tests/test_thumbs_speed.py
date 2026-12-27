@@ -196,7 +196,7 @@ def test_picker_hard_filters_cropped_heads_before_expression_ranking(tmp_path, m
 
 
 @ffmpeg_only
-def test_picker_marks_every_fallback_when_no_whole_head_frame_passes(tmp_path, monkeypatch):
+def test_picker_refuses_frames_when_no_whole_head_passes(tmp_path, monkeypatch):
     from rushes.thumbs import pick as P
 
     rush = _ntsc_clip(tmp_path, seconds=6)
@@ -208,9 +208,8 @@ def test_picker_marks_every_fallback_when_no_whole_head_frame_passes(tmp_path, m
         return {"ear": 0.3, "mar": 0.04, "smile": 0.4, "pucker": 0.0}
 
     picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=measure)
-    assert picks and all(pick.get("head_cropped") is True for pick in picks)
+    assert not picks
     assert "relaxed whole-head filter to step 1" in "\n".join(messages)
-    assert "relaxed whole-head filter to step 4" in "\n".join(messages)
 
 
 @ffmpeg_only
@@ -325,7 +324,7 @@ def test_picker_expands_the_reduced_pool_on_the_relax_path(tmp_path, monkeypatch
 
 
 @ffmpeg_only
-def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path):
+def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path, monkeypatch):
     """The stage was silent for 20+ minutes (a stall alarm): it now reports progress while picking frames and for
     every slot attempt, the fraction never running backwards, with an estimate of the time left."""
     import io
@@ -338,6 +337,7 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
 
     from .test_thumbs import _stage_ctx
 
+    monkeypatch.setattr("rushes.thumbs.pick.default_measure", lambda: lambda *_: {"ear": 0.3, "mar": 0.03, "smile": 0.6})
     eng = fake_matte("disc", id="matte/fake-progress")
     MATTE.register(eng)
     try:

@@ -13,6 +13,10 @@
         "type": "object",
         "required": ["file", "brief", "creative", "compositor", "gates", "needs_a_look", "needs_a_look_reasons"],
         "properties": {
+          "take_t": {"type": ["number", "null"]},
+          "slot": {"type": "integer", "minimum": 1},
+          "idea": {"type": "string"},
+          "design": {"enum": ["number", "contrast", "before_after", "detail", "object", "scene", "frame"]},
           "file": {"type": "string"},
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
@@ -159,6 +163,44 @@
     "summary": {
       "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
       "type": "string"
+    },
+    "frames": {
+      "description": "Shortlisted frames available to every thumbnail, best first, in take seconds.",
+      "type": "array",
+      "items": {"type": "number", "minimum": 0},
+      "uniqueItems": true
+    },
+    "ideas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "words", "layout", "evidence", "wins"],
+        "properties": {
+          "question": {"type": "string"},
+          "words": {"type": "string"},
+          "layout": {"enum": ["number", "contrast", "before_after", "detail", "object", "scene", "frame"]},
+          "evidence": {"type": "string"},
+          "at": {"type": ["number", "null"]},
+          "shot": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "wins": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    "rounds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["candidate", "round", "proposal", "design", "score", "pass", "faults", "action"],
+        "properties": {
+          "candidate": {"type": "integer", "minimum": 1},
+          "round": {"type": "integer", "minimum": 1},
+          "faults": {"type": "array", "items": {"type": "string"}},
+          "action": {"type": "string"},
+          "pass": {"type": "boolean"},
+          "accepted": {"type": "boolean"}
+        }
+      }
     },
     "steps": {
       "type": "object",
