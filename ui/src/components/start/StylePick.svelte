@@ -10,7 +10,7 @@
   import Icon from '../Icon.svelte';
   import StyleDrawing from '../styles/StyleDrawing.svelte';
 
-  let { styles, picked, mine, shape, failed, take, onpick, onagain }: { styles: ProfileRow[] | null; picked: string; /** By the person, not only likely: only that is gold. */ mine: boolean; shape: Shape; failed: boolean; take: string; onpick: (name: string) => void; onagain: () => void } = $props();
+  let { styles, picked, mine, shape, failed, take, onpick, onagain }: { styles: ProfileRow[] | null; picked: string; /** By the person, not only likely: only that is in the accent. */ mine: boolean; shape: Shape; failed: boolean; take: string; onpick: (name: string) => void; onagain: () => void } = $props();
   const SAYS: Record<string, string> = {
     'talking-head': 'One person talking to the camera: clean cuts and captions.', 'screen-tutorial': 'A recorded screen with a voice, and a camera if there is one.',
     'short-vertical': 'Short and quick, with every spoken word marked.', 'voiceover-essay': 'A told story over pictures.', 'news-explainer': 'A clear, brisk explanation.',
