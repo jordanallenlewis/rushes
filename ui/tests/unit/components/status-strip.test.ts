@@ -57,7 +57,7 @@ describe('StatusStrip', () => {
   });
   it('shows both plain-language repair choices for failure', () => {
     const action = { label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 10 };
-    const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', eta: { text: '', finish: null }, failure: { title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
+    const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', eta: { text: '', finish: null }, failure: { said: "", title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks, detailsOpen: true });
     expect(screen.getByRole('alert')).toHaveTextContent('The final check failed');
     expect(screen.getByRole('button', { name: 'Re-run with softer blur' })).toHaveClass('primary');

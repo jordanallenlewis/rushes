@@ -12,6 +12,8 @@
   let empty = $state(false);
   $effect(() => { void caption.id; typed = null; empty = false; });
 
+  $effect(() => { s.finish.add(keep); return () => void s.finish.delete(keep); });
+
   function keep() {
     if (typed === null) return;
     const text = oneLine(typed);

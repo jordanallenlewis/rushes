@@ -2,7 +2,7 @@
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, type Change } from './changes';
+import { changesFrom, DECISION_ID, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
@@ -11,6 +11,7 @@ import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './r
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
+import { readKept, rebase, writeKept } from './kept';
 import { LiveEdit } from './live.svelte';
 import type { Waiting } from './livePlan';
 import { whileVisible } from './whileVisible';
@@ -46,8 +47,18 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
   return { title: `The profile ${profile} cannot be used`, text: e.message };
 }
 
+/** Text in a box that was not sent or added yet. */
+interface Typing { message: string; point: import('./conversation').Point | null; note: { at: number; text: string } | null }
+
 export class Session {
+  /** The message in the agent's box. */
   draft = $state('');
+  /** The note in the bar under the picture. */
+  note = $state<{ at: number; text: string } | null>(null);
+  /** Messages that wait in this tab: another one never sends them. */
+  unsent = $state(0);
+  /** A field that adds its words when it is left (a caption) does it before the page goes. */
+  readonly finish = new Set<() => void>();
   // Keep dismissals across desktop and phone layouts for this run only.
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
   point = $state<import('./conversation').Point | null>(null);
@@ -112,6 +123,24 @@ export class Session {
     this.edits = new EditHistory(take, profile);
     this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
     this.edits.onstep = () => void this.board?.refresh();
+    const typed = readKept<Typing>('typing', take, profile);
+    if (typeof typed?.message === 'string') this.draft = typed.message;
+    if (this.draft && typed?.point) this.point = typed.point;
+    if (typeof typed?.note?.text === 'string' && typeof typed.note.at === 'number') this.note = typed.note;
+  }
+
+  /** Something here would be gone, or left behind unsaved, when the page closes. */
+  get unsaved(): boolean { return this.fb.dirty || !!this.draft.trim() || !!this.note?.text.trim() || this.unsent > 0; }
+  /** The browser asks before it closes or reloads the page. */
+  leaving(e: Pick<BeforeUnloadEvent, 'preventDefault'>): void {
+    for (const f of this.finish) f();
+    this.keepTyping();
+    if (this.unsaved) e.preventDefault();
+  }
+  keepTyping(): void {
+    const note = this.note?.text.trim() ? this.note : null;
+    const message = this.draft.trim() ? this.draft : '';
+    writeKept('typing', this.take, this.profile, note || message ? { message, point: message ? this.point : null, note } satisfies Typing : null);
   }
 
   open(): void {
@@ -288,21 +317,19 @@ export class Session {
     this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
     this.keepDraft();
   }
-  /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
-  private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
+  /** What is not saved yet stays in this browser, so neither a reload nor a closed tab loses it (lib/kept.ts). */
   private keepDraft(): void {
-    try {
-      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
-      else sessionStorage.removeItem(this.draftKey);
-    } catch { /* private mode, or no room: Save feedback still keeps it */ }
+    writeKept('unsaved', this.take, this.profile, this.fb.dirty ? { base: this.savedKey, file: this.feedbackFile() } : null);
   }
-  /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
-  private draftOf(base: string): Feedback | null {
+  /** The edits that were not saved when the page closed. `now` is the file as it is: when somebody saved another one
+   * since, both are in what comes back. */
+  private draftOf(now: string): Feedback | null {
+    const kept = readKept<{ base: string; file: Feedback }>('unsaved', this.take, this.profile);
+    if (!kept?.file || typeof kept.base !== 'string') return null;
     try {
-      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback } | null;
-      return kept?.base === base ? kept.file : null;
+      return kept.base === now ? kept.file : rebase(JSON.parse(kept.base) as Feedback, kept.file, JSON.parse(now) as Feedback);
     } catch {
-      return null;
+      return kept.file;
     }
   }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
@@ -361,7 +388,14 @@ export class Session {
     else if (this.canRedo) this.redo();
   }
 
+  private feedbackRead: () => void = () => undefined;
+  /** The feedback file was read (or could not be). */
+  feedbackLoaded: Promise<void> = new Promise((done) => { this.feedbackRead = done; });
   async loadFeedback(changedId?: string): Promise<void> {
+    await this.readFeedback(changedId);
+    this.feedbackRead();
+  }
+  private async readFeedback(changedId?: string): Promise<void> {
     if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
@@ -386,12 +420,32 @@ export class Session {
       } else {
         const draft = this.draftOf(this.savedKey);
         this.settle(saved, changes);
-        if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+        if (draft && JSON.stringify(this.fileOf(fromFeedback(draft), changesFrom(draft))) !== this.savedKey) {
+          this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+          this.cameBack = true;
+        }
       }
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
     }
+  }
+
+  /** Unsaved choices came back from an earlier visit. */
+  private cameBack = false;
+  /** The video may have been made again since that visit. A choice about a part it no longer has cannot be saved or taken
+   * back on the page, and would keep all the others from being saved: it goes, and the page says so. */
+  checkBack(known: Set<string>): void {
+    if (!this.cameBack) return;
+    this.cameBack = false;
+    const saved = new Set((JSON.parse(this.savedKey) as Feedback).decisions?.map((d) => d.id));
+    const gone = (id: string) => DECISION_ID.test(id) && !known.has(id) && !saved.has(id);
+    const votes = Object.fromEntries(Object.entries(this.fb.votes).filter(([id]) => !gone(id)));
+    const changes = this.changes.filter((c) => !gone(c.id));
+    const n = Object.keys(this.fb.votes).length - Object.keys(votes).length + this.changes.length - changes.length;
+    if (!n) return;
+    this.settle({ ...this.fb, votes }, changes);
+    app.toast('info', `${n === 1 ? 'One choice you had not saved was' : `${n} choices you had not saved were`} about a part that is no longer in the video.`);
   }
 
   feedbackFile(): Feedback {

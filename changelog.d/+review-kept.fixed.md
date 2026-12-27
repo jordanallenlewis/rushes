@@ -1,0 +1,1 @@
+What you decide or type in Review is kept until you save it: decisions, changes, notes, a half-typed note and a half-typed message come back after a reload and in a new tab, also when somebody else saved in the meantime. The browser asks before it closes a page with something unsaved.

@@ -13,7 +13,7 @@ async function session() {
 }
 
 describe('Save feedback is unsaved only while something differs from the file', () => {
-  afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
+  afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 
   it('undoing the only pending change clears it, and redo brings it back', async () => {
     const { s } = await session();
@@ -83,7 +83,7 @@ describe('Save feedback is unsaved only while something differs from the file', 
     const undone = new Session('t', 'p');
     await undone.loadFeedback();
     expect(undone.changes).toEqual([]);
-    // another project's edits, or a file changed since, are left alone
+    // another project's edits are left alone; a file that somebody saved since keeps its own and gets these beside it
     s.edit((fb, changes) => ({ fb, changes }));
     const other = new Session('t2', 'p');
     await other.loadFeedback();
@@ -91,7 +91,11 @@ describe('Save feedback is unsaved only while something differs from the file', 
     read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [{ t: 1, text: 'from elsewhere' }] });
     const later = new Session('t', 'p');
     await later.loadFeedback();
+    expect(later.changes).toEqual([{ ...drag, stage: 'cut' }]);
+    expect(later.fb.notes).toEqual([{ t: 1, text: 'from elsewhere' }]);
+    later.undo();
     expect(later.changes).toEqual([]);
+    expect(later.fb.notes).toEqual([{ t: 1, text: 'from elsewhere' }]);
   });
 
   it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -37,9 +37,11 @@
     onunfold?: () => void;
   } = $props();
 
-  let text = $state('');
-  let editing = $state(false);
-  let noteAt = $state(0);
+  // a note that was not added yet is still here after a reload
+  let text = $state(untrack(() => s.note?.text ?? ''));
+  let editing = $state(untrack(() => !!s.note));
+  let noteAt = $state(untrack(() => s.note?.at ?? 0));
+  $effect(() => { s.note = editing && text ? { at: noteAt, text } : null; });
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);

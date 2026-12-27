@@ -267,12 +267,17 @@
     packOf = of;
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
-      (value) => { if (current) pack = value; },
+      (value) => { if (!current) return; pack = value; void back(value); },
       (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
   });
 
+  /** Unsaved choices from an earlier visit are checked against the video as it is, once both are here. */
+  async function back(p: ReviewPack) {
+    await s.feedbackLoaded;
+    s.checkBack(new Set(Object.values(p).flatMap((rows) => (Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === 'string' ? [x.id] : [])) : []))));
+  }
   // asked once the server has said that it has sign-off
   $effect(() => {
     if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));

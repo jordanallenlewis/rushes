@@ -1,5 +1,6 @@
 // Delete projects to the trash with an Undo toast, and restore them (#257). Used by the project list and the studio.
 import { app } from './app.svelte';
+import { dropKept } from './kept';
 import { deletedText, removedText } from './projects';
 import type { DeleteResult } from './types';
 
@@ -29,6 +30,7 @@ export async function deleteProjects(targets: DeleteTarget[], after: () => void 
     if (!t.profiles.length) continue;
     try {
       done.push(await app.client.deleteProjects(t.take, t.profiles, hide ? { hide: true } : {}));
+      for (const p of t.profiles) dropKept(t.take, p);
     } catch (e) {
       app.error(e, `Could not delete ${t.take}`);
     }

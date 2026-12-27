@@ -194,6 +194,8 @@
   $effect(() => {
     if (app.caps.feedback) untrack(() => void s.loadFeedback());
   });
+  // half-typed words stay in this browser as they are typed
+  $effect(() => { void [s.draft, s.note, s.point]; untrack(() => s.keepTyping()); });
   onMount(() => {
     s.open(); runs.open();
     const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
@@ -320,7 +322,7 @@
   });
 </script>
 
-<svelte:window onpointerdown={outside} />
+<svelte:window onpointerdown={outside} onbeforeunload={(e) => s.leaving(e)} />
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}

@@ -170,6 +170,10 @@ on the picture, comparing and zoom; its label says so while one of them is on. T
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
 are at least 44 px.
 
+What you decide or type here is kept until you press **Save feedback**: a reload or a closed tab loses nothing, and the browser
+asks before it closes a page with something unsaved. It is kept in this browser while Rushes goes on running at the same
+address, so save before you quit Rushes.
+
 Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
