@@ -169,6 +169,16 @@ def test_the_preview_is_checked_too(film, tmp_path, monkeypatch):
     assert [p.name for p in (tmp_path / "looks").iterdir()] == ["preview.mp4"]
 
 
+def test_a_browser_can_play_the_preview_of_an_old_film(tmp_path, monkeypatch):
+    film = make_film(tmp_path / "old.mpg", 1, codec=("-c:v", "mpeg2video"))
+    stand_in(monkeypatch, film)
+    preview = fetch.look(row(), LIB, "preview", tmp_path / "preview.mp4")
+    stream = video_stream(probe(preview))
+    assert (stream["codec_name"], stream["pix_fmt"]) == ("h264", "yuv420p")
+    kept, source, _ = fetch.bring(tmp_path, row(), LIB, tmp_path / "s")
+    assert source["copied"] and video_stream(probe(kept))["codec_name"] == "mpeg2video"
+
+
 def scraps(scratch):
     return [p.name for p in scratch.iterdir() if len(p.name) == 32] if scratch.is_dir() else []
 

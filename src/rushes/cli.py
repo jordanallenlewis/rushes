@@ -2557,7 +2557,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
 
 
 def cmd_footage(args: argparse.Namespace) -> int:
-    from .footage import find  # noqa: PLC0415
+    from .footage import find, sources  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
@@ -2581,8 +2581,9 @@ def cmd_footage(args: argparse.Namespace) -> int:
         d = find.find(take, run, prof, args.words, args.kind)
         lines = [f"asked {', '.join(d['asked'])} for “{d['words']}”"]
         for r in d["results"]:
-            size = f"{r['width']}x{r['height']}" if r["width"] else ""
-            facts = [f"{r['seconds']:.0f} s" if r["seconds"] else "", size, r["maker"], r["terms"]["label"], r["library"]]
+            size = f"{r['width']}x{r['height']}" if r["width"] and r["height"] else ""
+            weight = f"{r['bytes'] / 1e6:g} MB" if r["bytes"] else ""
+            facts = [f"{r['seconds']:g} s" if r["seconds"] else "", size, weight, r["maker"], r["terms"]["label"], r["library"]]
             lines += [f"{r['id']}  {r['title']}", f"    {', '.join(f for f in facts if f)}  {r['page']}"]
         lines += [f"left out {n}: {why}" for why, n in d["left_out"].items()] + d["problems"]
         _out(args, d, "\n".join(lines), warnings=d["problems"])
@@ -2591,11 +2592,23 @@ def cmd_footage(args: argparse.Namespace) -> int:
         if not args.id:
             raise RushesError("usage", "Choose a search result with --id.")
         row = find.kept(take, args.id)
-        picture = find.look(take, run, args.id, "picture")
-        _out(args, {"picture": picture, "page": row["page"]}, f"{take / picture}\n{row['page']}")
+        what = "preview" if args.video else "picture"
+        path = find.look(take, run, args.id, what)
+        _out(args, {what: path, "page": row["page"]}, f"{take / path}\n{row['page']}")
         return 0
     if args.id is None or args.part is None:
-        raise RushesError("usage", "use needs --id and --part", fix=f"rushes footage use {args.take} --part 3 --id <from find>")
+        raise RushesError(
+            "usage",
+            f"{args.action} needs --id and --part",
+            fix=f"rushes footage {args.action} {args.take} --part 3 --id <from find>",
+        )
+    if args.action == "save":
+        d = find.get(take, run, prof, args.id, args.part, args.words, seconds=args.seconds, word=args.word or "")
+        lines = [str(sources.folder(take) / d["file"]), d["source"]["credit"] or d["source"]["page"]]
+        for i, s in enumerate(d["stretches"]):
+            lines.append(f"{'Best' if i == 0 else 'Also'} from {s['from']:g} s for {s['seconds']:g} s ({s['why']})")
+        _out(args, d, "\n".join(lines))
+        return 0
     d = find.use(take, run, prof, args.id, args.part, start=args.start, seconds=args.seconds, word=args.word or "")
     at = f" from {d['from']:g} s" if d["kind"] == "clip" else ""
     _out(args, d, "\n".join([f"{d['file']}{at}", *d["change"]["changed"], *filter(None, [d["source"]["credit"]])]))
@@ -4070,21 +4083,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "footage",
-        help="free footage for a part of the storyboard, from public libraries (words: what to search with, asks nobody; find: "
-        "ask the libraries, only the words are sent; preview: save a small picture and show its link; use: bring one in "
-        "with its source and show it on the part; list: what was found for this take and where it is from)",
+        help="find free footage for a storyboard part. Get search words offline with words. Only find sends them to public "
+        "libraries. Save a picture or video with preview, check suggested stretches with save, place it with use and "
+        "review sources with list",
     )
-    p.add_argument("action", choices=["words", "find", "preview", "use", "list"])
+    p.add_argument("action", choices=["words", "find", "preview", "save", "use", "list"])
     p.add_argument("take", help="folder with the recordings")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--part", help="the part of the storyboard: its number or id")
     p.add_argument("--words", help="find: search with these words (default: from what is said in the part)")
     p.add_argument("--kind", choices=["video", "photo"], default="video", help="find: videos (default) or photos")
-    p.add_argument("--id", help="preview or use: the id of a result of find")
+    p.add_argument("--id", help="the search result to preview, save or use")
+    p.add_argument("--video", action="store_true", help="save a playable MP4 with preview (defaults to a small JPEG)")
     p.add_argument("--start", type=float, help="use: the second of the clip to start at (default: the best stretch)")
-    p.add_argument("--seconds", type=float, help="use: how long it shows (default: to the end of the part)")
-    p.add_argument("--word", help="use: the word of the part it starts on (default: the start of the part)")
+    p.add_argument("--seconds", type=float, help="limit how long the picture shows with save or use")
+    p.add_argument("--word", help="start the picture on this word of the part with save or use")
     p.set_defaults(fn=cmd_footage)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent])")

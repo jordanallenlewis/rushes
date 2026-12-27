@@ -68,6 +68,21 @@ def test_the_old_films():
     assert not got.found and got.left_out == {"its terms forbid paid use": 1}
 
 
+def test_the_film_must_be_the_public_domain_entry_the_archive_named(monkeypatch):
+    facts = ANSWERS["prelinger"]["item"]["metadata"]
+    for field, value in (
+        ("identifier", "different"),
+        ("collection", "elsewhere"),
+        ("collection", ["other-prelinger"]),
+        ("licenseurl", "https://creativecommons.org/licenses/by/4.0/"),
+    ):
+        with monkeypatch.context() as local:
+            local.setitem(facts, field, value)
+            assert not search(L.OldFilms())[0].found
+    monkeypatch.setitem(facts, "collection", ["movies", "prelinger"])
+    assert search(L.OldFilms())[0].found
+
+
 @pytest.mark.parametrize(
     ("text", "n"), [("28.53 s", 28.53), ("0:01:25", 85), ("08:48", 528), ("640", 640), ("x", None), (None, None)]
 )
@@ -129,6 +144,8 @@ def test_free_terms_that_still_ask_for_a_name():
     (f,) = _commons(**facts).found
     assert f.terms["credit"] and f.maker == "Jane Doe"
     assert not _commons(**facts, Artist=None, Attribution=None).found
+    (f,) = _commons(LicenseShortName="CC0", LicenseUrl=None, License="cc0", AttributionRequired="true").found
+    assert f.terms["id"] == terms.CC0 and f.terms["credit"] and f.terms["url"].endswith("/zero/1.0/")
 
 
 def test_a_name_too_long_to_keep_whole_is_not_offered():
@@ -226,11 +243,15 @@ def test_a_file_of_more_than_a_gigabyte_says_its_size():
 
 
 def test_what_an_adapter_gives_is_looked_at_too():
+    from dataclasses import replace
+
     class Odd(L.Commons):
         def ask(self, words, kind, get):
             (f, *_) = super().ask(words, kind, get).found
             f.seconds, f.width, f.bytes = float("inf"), float("nan"), -1
-            return L.Answer(found=[f])
+            return L.Answer(
+                found=[f, replace(f, kind=L.PHOTO), replace(f, library="other"), replace(f, key=""), replace(f, maker="")]
+            )
 
     (f,) = Odd().search("walk", L.VIDEO, lambda url: ANSWERS["commons"]).found
     assert (f.seconds, f.width, f.bytes) == (None, None, None) and f.height
@@ -385,3 +406,13 @@ def test_a_photo_needs_a_picture_and_a_video_needs_a_preview():
                 got = Missing().search("ice", kind, lambda url: ANSWERS["commons"])
                 usable = picture if kind == L.PHOTO else preview or (picture and bool(length))
                 assert bool(got.found) == usable
+                if usable and kind == L.VIDEO and not preview:
+                    assert got.found[0].preview == got.found[0].best
+
+
+def test_an_original_too_large_to_preview_needs_a_smaller_copy(monkeypatch):
+    info = ANSWERS["commons"]["query"]["pages"][1]["videoinfo"][0]
+    monkeypatch.setitem(info, "size", L.PREVIEW_MOST + 1)
+    assert _commons().found
+    monkeypatch.setitem(info, "derivatives", [])
+    assert not _commons().found

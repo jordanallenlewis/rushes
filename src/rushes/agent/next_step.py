@@ -517,7 +517,24 @@ class Guide:
                 )
                 for r in d["results"][:2]
             ]
-            return [*use, step("rushes_footage", find, "Or search with other words.", ("words",))]
+            previews = [
+                step(
+                    "rushes_footage",
+                    {**find, "action": "preview", "id": r["id"], "video": bool(r.get("preview"))},
+                    "Save a preview without changing the storyboard.",
+                )
+                for r in d["results"][:2]
+            ]
+            return [*use, *previews, step("rushes_footage", find, "Or search with other words.", ("words",))]
+        if do == "preview":
+            save = {**find, "action": "save", "id": args["id"]}
+            return [step("rushes_footage", save, "Keep this file and see which seconds fit.", () if save["part"] else ("part",))]
+        if do == "save":
+            use_it = {**find, "action": "use", "id": args["id"], "word": args.get("word"), "seconds": args.get("seconds")}
+            return [
+                step("rushes_footage", {**use_it, "start": s.get("from")}, "Show it on the part with its source.")
+                for s in d["stretches"] or [{}]
+            ]
         if do == "use":
             look = step(
                 "rushes_look", {**own, "of": "storyboard", "part": args["part"]}, "Look at the part with its new picture."

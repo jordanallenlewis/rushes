@@ -131,15 +131,22 @@ def test_footage_leads_from_its_words_to_the_picture_on_the_part(ways):
     after = lambda args, d: ways().after("rushes_footage", {**own, **args}, envelope("footage", True, d))  # noqa: E731
     words = after({"action": "words", "part": "2"}, {"words": "old boat"})
     assert words[0]["args"] == {**own, "action": "find", "part": "2", "words": "old boat"}
-    found = after(words[0]["args"], {"results": [{"id": key}]})
+    found = after(words[0]["args"], {"results": [{"id": key, "preview": True}]})
     assert found[0]["args"] == {**own, "action": "use", "part": "2", "id": key} and "fill" not in found[0]
+    assert found[1]["args"] == {**own, "action": "preview", "part": "2", "id": key, "video": True}
+    preview = after(found[1]["args"], {"preview": "preview.mp4"})
+    assert preview[0]["args"] == {**own, "action": "save", "part": "2", "id": key}
+    got = after({**preview[0]["args"], "seconds": 2}, {"stretches": [{"from": 5}, {"from": 0}]})
+    assert [s["args"] for s in got] == [{**found[0]["args"], "start": start, "seconds": 2} for start in (5, 0)]
+    photo = after(preview[0]["args"], {"stretches": []})
+    assert photo[0]["args"] == found[0]["args"]
     loose = after({"action": "find", "words": "boat"}, {"results": [{"id": key}]})
     assert loose[0]["fill"] == ["part"]
     none = after({"action": "words", "part": "2"}, {"words": ""}) + after({"action": "find", "part": "2"}, {"results": []})
     assert [s["fill"] for s in none] == [["words"], ["words"]]
     used = after(found[0]["args"], {"file": "x.mkv"})
     assert used[0]["tool"] == "rushes_look" and used[0]["args"]["part"] == "2"
-    for steps in (words, found, loose, none, used):
+    for steps in (words, found, preview, got, photo, loose, none, used):
         _can_be_called(steps)
 
 

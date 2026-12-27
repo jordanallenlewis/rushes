@@ -258,22 +258,22 @@ _ALL = [
     ),
     StudioTool(
         "rushes_footage",
-        "Free footage for a part of the storyboard, from public libraries, with its source and terms kept. words: what to search "
-        "with, asks nobody. find: sends only the search words. preview: saves a small picture and gives its link. "
-        "use: brings one in and shows it on the part. list: "
-        "what was found and where it is from. Only when the person wants footage of others; refused in a private project.",
+        "Find free footage for a storyboard part only when the person asks. Get search words offline with words. Only find "
+        "sends them to public libraries. Save a picture or video with preview. Choose save to keep the file and see suggested "
+        "stretches before editing, use to place it and list to review files and terms. Private projects stay offline.",
         "footage",
         {
-            "action": _pick("What to do.", "words", "find", "preview", "use", "list"),
+            "action": _pick("What to do.", "words", "find", "preview", "save", "use", "list"),
             "part": _text("The part's number or id.", pattern="^[^-]"),
             "words": _text("find: one to three words that name what is seen (default: from the part).", 80, pattern="^[^-]"),
             "kind": _pick("find: what to look for.", "video", "photo", default="video"),
-            "id": _text("preview or use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
+            "id": _text("The search result to preview, save or use.", 16, pattern="^[0-9a-f]{16}$"),
+            "video": _flag("Save a playable MP4 with preview (defaults to a small JPEG)."),
             "start": {"type": "number", "minimum": 0, "description": "use: second of the clip (default: the best stretch)."},
-            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "use: how long it shows."},
-            "word": _text("use: the word of the part it starts on.", pattern="^[^-]"),
+            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "Limit the length with save or use."},
+            "word": _text("Start the picture on this word of the part with save or use.", pattern="^[^-]"),
         },
-        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "start", "seconds", "word")],
+        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "video", "start", "seconds", "word")],
         ("action",),
     ),
     StudioTool(

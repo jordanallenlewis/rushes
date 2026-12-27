@@ -35,12 +35,13 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
 interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
-async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
+async function open(page: Page, o: Partial<Board> & { footage?: boolean } = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
   await page.route('**/api/contract', async (r) => {
     const got = await (await r.fetch()).json();
     got.data.serve.capabilities.storyboard = true;
+    got.data.serve.capabilities.footage = !!o.footage;
     got.data.serve.capabilities.storyboard_approval = !!s.approves;
     await r.fulfill({ json: got });
   });
@@ -79,7 +80,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     return json(r, { data: { making: s.making } }, 202);
   });
   const media = { mp4: [readFileSync(join(dir, 'light.mp4')), 'video/mp4'], wav: [readFileSync(join(dir, 'voice.wav')), 'audio/wav'], jpg: [readFileSync(join(dir, 'still.jpg')), 'image/jpeg'] } as const;
-  await page.route('**/media/sample-take/@light/**', (r) => {
+  await page.route('**/media/sample-take/@{light,found}/**', (r) => {
     const [body, contentType] = media[new URL(r.request().url()).pathname.split('.').pop() as keyof typeof media];
     const range = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range ?? '');
     if (!range) return r.fulfill({ body, contentType, headers: { 'Accept-Ranges': 'bytes' } });
@@ -349,6 +350,47 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   await expect(line).toBeInViewport();
   expect(await page.locator('.last').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await context.close();
+});
+
+for (const width of [1280, 390]) test(`find footage plays a result and puts the chosen end of the clip on the part at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  const id = '0123456789abcdef', title = 'Old harbour', words = 'harbour';
+  const row = { id, title, kind: 'video', library: 'Commons', maker: 'Example', page: 'https://example.org/harbour', terms: { label: 'CC0' }, preview: true, seconds: 25, width: 640, height: 360 };
+  const clip = { id, file: 'harbour.mkv', kind: 'clip', seconds: 25, source: { title }, stretches: [{ from: 5, seconds: 3, why: 'a steady shot' }] };
+  const calls: string[] = [];
+  await page.route('**/api/takes/sample-take/footage**', (r) => {
+    const action = new URL(r.request().url()).pathname.split('/').pop()!;
+    calls.push(action);
+    const reply = action === 'find' ? { words, results: [row], problems: [], left_out: {} }
+      : action === 'get' ? { coming: { id, state: 'done', file: clip } }
+      : { words, private: false, asked: [{ name: 'Commons', kinds: ['video'] }] };
+    return r.fulfill({ json: { rushes_json: 1, ok: true, data: reply } });
+  });
+  const s = await open(page, { footage: true });
+  await (width < 700 ? page.locator('.line').nth(1) : part(page, TITLES[1])).click();
+  const find = page.getByRole('button', { name: 'Find footage' });
+  await find.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Search words')).toBeFocused();
+  expect(calls).toEqual(['footage']);
+  await page.keyboard.press('Enter');
+  await dialog.getByRole('button', { name: 'Play Old harbour' }).click();
+  const time = () => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
+  await expect.poll(time).toBeGreaterThan(0);
+  if (width === 390) expect((await dialog.locator('video').boundingBox())!.width).toBeGreaterThan(300);
+  await dialog.getByRole('button', { name: 'Use Old harbour' }).click();
+  await expect.poll(time).toBeGreaterThan(5);
+  expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  expect(s.posts).toBe(0);
+  await dialog.getByRole('slider').press('End');
+  await expect.poll(time).toBeGreaterThanOrEqual(24.5);
+  await dialog.getByRole('radio', { name: /steady shot/ }).click();
+  await expect(dialog.getByRole('slider')).toHaveValue('5');
+  await dialog.getByRole('slider').press('End');
+  await dialog.getByRole('button', { name: 'Put it in' }).click();
+  await expect(find).toBeFocused();
+  await expect.poll(() => s.posts).toBe(1);
+  expect(s.ops.at(-1)?.set?.[0]).toMatchObject({ entry: `beats/${data.board.beats[1].id}/seen`, to: { seen: { file: clip.file, from: 24.5, hold: 0.5 } } });
 });
 
 test('footage for a missing shot is added from the part that needs it', async ({ page }) => {
