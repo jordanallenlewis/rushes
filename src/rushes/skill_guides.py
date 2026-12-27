@@ -244,7 +244,7 @@ def context(cfg: dict) -> int | None:
                 if type(size) is int and size > 0:
                     return size
     if answer is not None:  # it was busy at the last look and answers now: its list of models may say the size
-        llm.forget_down(base)
+        llm.forget_down(base, answered=True)
     return llm.model_window(cfg)
 
 
@@ -360,12 +360,16 @@ def fingerprint(job: str, cfg: dict | None = None, *, for_key: bool = False) -> 
     if cfg.get("provider") == "auto" or cfg.get("routing"):
         if url := llm.local_endpoint(cfg):
             cfg = llm.local_cfg(cfg, url, None)
-    forms = [guidance(job, form) for form in ("short", "full")]
     (look_anew if for_key else llm.forget_down)(cfg.get("base_url") or "")
-    return sha256(json.dumps([context(cfg), forms], sort_keys=True).encode()).hexdigest()
+    return _fingerprint(job, context(cfg))
 
 
-def stage_keys(stage: str, values: dict) -> dict:
+def _fingerprint(job: str, size: int | None) -> str:
+    forms = [guidance(job, form) for form in ("short", "full")]
+    return sha256(json.dumps([size, forms], sort_keys=True).encode()).hexdigest()
+
+
+def stage_keys(stage: str, values: dict, *, model_down: bool = False) -> dict:
     from . import llm, roles  # noqa: PLC0415
 
     cfg = {k[4:]: v for k, v in values.items() if k.startswith("llm.")}
@@ -394,5 +398,5 @@ def stage_keys(stage: str, values: dict) -> dict:
             continue
         if cfg.get("provider") == "auto" and services in (["auto"], ["local"]) and not llm.local_endpoint(cfg):
             continue
-        result[key] = fingerprint(key, cfg, for_key=True)
+        result[key] = _fingerprint(key, 0) if model_down else fingerprint(key, cfg, for_key=True)
     return result

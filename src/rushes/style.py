@@ -163,12 +163,14 @@ def scan(folder: Path) -> dict:
 
 
 def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool = False) -> dict:
-    """Write ``brand-<name>.toml``, ``<name>.toml`` and ``<name>.tokens.json`` into ``out``. Returns the tokens and the
+    """Write the profile and tokens into ``out`` and the brand beside the resolved profile. Returns the tokens and the
     warnings. A name whose files exist is refused before anything is written; with ``force`` each existing file is
     first copied to ``<file>.bak-<UTC time>`` (listed under ``backups``)."""
     folder, out = folder.resolve(), out.resolve()
     one_line(name)
-    targets = [out / f"brand-{name}.toml", out / f"{name}.toml", out / f"{name}.tokens.json"]
+    profile = out / f"{name}.toml"
+    brand_file = profile.resolve().with_name(f"brand-{name}.toml")
+    targets = [brand_file, profile, out / f"{name}.tokens.json"]
     there = [t for t in targets if t.exists()]
     if there and not force:
         raise RushesError(
@@ -207,7 +209,6 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     lines = [came, "[brand]"]
     lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
     lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]
-    brand_file = out / f"brand-{name}.toml"  # list_profiles skips brand* files
     prof = [
         came,
         f"description = {_toml(f'{extends} with the {folder.name} brand kit')}",
@@ -216,8 +217,8 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     ]
     if kit["lut"]:
         prof += ["", "[picture]", f"lut = {_toml(kit['lut'])}", "", "[provenance]", f'"picture.lut" = {_toml(rel(kit["lut"]))}']
-    texts = {brand_file: "\n".join(lines) + "\n", out / f"{name}.toml": "\n".join(prof) + "\n"}
-    check_base(out / f"{name}.toml", texts[out / f"{name}.toml"], [str(out)])  # before anything is written
+    texts = {brand_file: "\n".join(lines) + "\n", profile: "\n".join(prof) + "\n"}
+    check_base(profile, texts[profile], [str(out)])  # before anything is written
     keep_what_is_asked(texts)
     out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -226,7 +227,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
         bak = t.with_name(f"{t.name}.bak-{stamp}")
         shutil.copy2(t, bak)
         backups.append(str(bak))
-    snapshot(out / f"{name}.toml", "before rushes style import --force")  # nothing to keep when the profile is new
+    snapshot(profile.resolve(), "before rushes style import --force")  # nothing to keep when the profile is new
     for file, text in texts.items():
         file.write_text(text, encoding="utf-8")
     tokens = {
@@ -246,7 +247,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     return {
         "tokens": tokens,
         "warnings": warnings,
-        "profile": str(out / f"{name}.toml"),
+        "profile": str(profile),
         "brand": str(brand_file),
         "backups": backups,
     }

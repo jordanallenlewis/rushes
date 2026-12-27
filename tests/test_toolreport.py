@@ -155,6 +155,27 @@ def test_this_machine_answers_for_every_first_choice():
     assert set(ready) == set(NAMES) and all(how for _, how in ready.values())
 
 
+def test_thumbnail_notice_considers_other_local_scene_models(ctx_factory, monkeypatch):
+    from rushes import generate
+    from rushes.pipeline import load_stages, run_stage
+
+    ctx = ctx_factory(**{"thumbnails.provider_plate": True, "thumbnails.style": "face"})
+    ctx._shared["tool_ready"] = NONE
+    seen = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: seen.append(message))
+
+    def ready(run, *, local_only, prompted):
+        assert run is ctx and local_only and prompted
+        return "local:diffusers", []
+
+    assert toolreport.preflight(ctx.p, NONE, ["thumbnails"])
+    monkeypatch.setattr(generate, "image_ready", ready)
+    stage = load_stages()["thumbnails"]
+    monkeypatch.setattr(stage, "fn", lambda ctx: seen.append("processed"))
+    run_stage(ctx, stage, force=True)
+    assert seen == ["processed"]
+
+
 def test_the_simple_audio_chain_reports_its_denoise_in_steps(tmp_path):
     """The simple chain writes work/audio.json ``steps`` (a list), the voice chain ``stages`` (a dict)."""
     _put(tmp_path, "work/audio.json", {"steps": ["highpass=f=80:poles=2", "denoise: DeepFilterNet"]})

@@ -915,8 +915,10 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     then = {path: H.version_file(path, n).read_bytes()}
     keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
     if origin.guarded():
-        now, back = (P.load(str(p), args.profile_path, validate_it=False).values for p in (path, H.version_file(path, n)))
-        _agent_keeps_guards(now, back)
+        now = P.load(str(path), args.profile_path, validate_it=False)
+        with P.as_if(then):
+            back = P.load(name, args.profile_path)
+        _agent_keeps_guards(now.values, back.values)
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")

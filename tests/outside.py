@@ -51,6 +51,7 @@ READERS = frozenset(
         "tests/test_brand.py",
         "tests/test_broll_text.py",
         "tests/test_caption_colour.py",
+        "tests/test_check_change.py",
         "tests/test_closed.py",
         "tests/test_command_length.py",
         "tests/test_contract.py",
@@ -79,6 +80,7 @@ READERS = frozenset(
         "tests/test_gen_roadmap.py",
         "tests/test_hub_api_rules.py",
         "tests/test_hub_contract.py",
+        "tests/test_image_context.py",
         "tests/test_lease.py",
         "tests/test_library_telemetry.py",
         "tests/test_live_plan.py",
@@ -88,6 +90,7 @@ READERS = frozenset(
         "tests/test_newest.py",
         "tests/test_numbers_doc.py",
         "tests/test_page_notices.py",
+        "tests/test_pr_review.py",
         "tests/test_procs.py",
         "tests/test_profiles.py",
         "tests/test_projects.py",
@@ -357,13 +360,12 @@ def _is_folder(node: ast.expr, own: set[str]) -> bool:
         and bool(first)
         and not first.startswith("tmp")
         and first not in own
-        and "url" not in ast.unparse(node).lower()
     )
 
 
 @functools.cache
 def named(source: str, imported: bool = False) -> frozenset[str]:
-    """The places in OUTSIDE that a file's text puts after a folder: ``ROOT / "docs" / "a.png"``,
+    """The places in OUTSIDE named relative to the current folder or after a folder: ``ROOT / "docs" / "a.png"``,
     ``HERE.parent.joinpath("docs", "a.png")``, ``os.path.join(root, "docs/a.png")``. The folder can have any name; only
     what a test makes itself (``tmp_path`` and what is set from it) does not count. ``imported``: without the tests of
     the file, which do not run where it is only imported."""
@@ -371,12 +373,20 @@ def named(source: str, imported: bool = False) -> frozenset[str]:
     if imported:
         parts = [n for n in parts if not getattr(n, "name", "").startswith(("test_", "Test"))]
     found = set()
+    joined = set()
     for part, node in ((p, n) for p in parts for n in ast.walk(p)):
+        if isinstance(node, ast.Expr):
+            joined.add(node.value)  # a docstring
+        if isinstance(node, ast.JoinedStr):
+            joined.update(node.values)  # only the start can be a relative path
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            joined.add(node.right)
             left, said = node.left, _text(node.right)
         elif isinstance(node, ast.Call) and node.args and _called(node).endswith(".joinpath"):
+            joined.update(node.args)
             left, said = node.func.value, _text(node.args[0])
         elif isinstance(node, ast.Call) and len(node.args) > 1 and _called(node) in ("join", "path.join", "Path", "pathlib.Path"):
+            joined.update(node.args[1:])
             left, said = node.args[0], _text(node.args[1])
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _text(node.right).startswith("/"):
             if not (isinstance(node.left, ast.Call) and _called(node.left) in ("str", "os.fspath")):
@@ -384,6 +394,13 @@ def named(source: str, imported: bool = False) -> frozenset[str]:
             left, said = node.left, _text(node.right).removeprefix("/")
         elif isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.FormattedValue):
             left, said = node.values[0].value, _text(node.values[1]).removeprefix("/")
+            if re.search(r"(?:^|[._])url(?:\(\))?$", ast.unparse(left), re.I):
+                continue  # f"{base_url}/docs/a" is an address
+        elif isinstance(node, ast.Constant | ast.JoinedStr) and node not in joined:
+            said = _text(node).replace("\\", "/").removeprefix("./")
+            if "/" in said and said.split("/", 1)[0] in TOP and not said.startswith(UNTRACKED):
+                found.add(said)
+            continue
         else:
             continue
         said = re.sub(r"^(\.\.?/)+", "", said)

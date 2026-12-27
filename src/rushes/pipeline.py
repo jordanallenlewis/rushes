@@ -697,7 +697,13 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
     code, inputs, settings. Asks no worker anything."""
     chosen = record.get("chosen")
-    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
+    if record.get("status") != "done" or not record.get("key"):
+        return None
+    # A plain run keeps a result made with the rules, even if the server has started since.
+    model_down = (record.get("without_model") or {}).get("reason") == "down" and not ctx.retry_model
+    if not chosen or not engine_in_use(ctx, st):
+        if model_down and cache_key(ctx, st, model_down=True) == record["key"]:
+            return record["key"]
         return None
     from .engines import builtin_ports  # noqa: PLC0415
     from .engines.ports import material_fingerprint, port  # noqa: PLC0415
@@ -712,7 +718,7 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
     view = ctx.for_stage(st.name)
     view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+    return record["key"] if cache_key(view, st, fp, model_down=model_down) == record["key"] else None
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -966,7 +972,15 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+def cache_key(
+    ctx: Ctx,
+    st: Stage,
+    engine_fp: str | None = None,
+    *,
+    frames_on: str | None = None,
+    asked: bool = False,
+    model_down: bool = False,
+) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
     every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
     values = ctx.profile.subset(st.reads)
@@ -975,7 +989,7 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
     if "llm.provider" in values:
         from .skill_guides import stage_keys  # noqa: PLC0415
 
-        guides = stage_keys(st.name, values)
+        guides = stage_keys(st.name, values, model_down=model_down)
         if guides:
             values["llm.guidance"] = guides
     if values.get("llm.routing"):
@@ -1237,7 +1251,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
-        for message in toolreport.preflight(ctx.p, ready, [st.name]):
+        for message in toolreport.preflight(ctx.p, ready, [st.name], ctx=ctx):
             ctx.events.notice("warning", message)
     skip = ctx.p("stages.skip") or []
     if st.name in skip:
@@ -1345,12 +1359,13 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     info = {**ctx.state["stages"].get(st.name, {}), **info}  # engine, backend, fallbacks recorded by ctx.engines
     if ok:
         # post-run key: a stage may rewrite an input (scan -> edl)
-        key = cache_key(ctx, st)
+        model_down = (info.get("without_model") or {}).get("reason") == "down"
+        key = cache_key(ctx, st, model_down=model_down)
         ran = _ran_engine_fp(ctx, st, info)
         frames_on = info.get("frames_on")
         if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
-            key = cache_key(ctx, st, ran, frames_on=frames_on)
+            key = cache_key(ctx, st, ran, frames_on=frames_on, model_down=model_down)
         elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
@@ -2174,7 +2189,7 @@ def _run(
 
         ready = toolreport.machine(ctx.p, ctx.profile.section)
         ctx._shared["tool_ready"] = ready
-        for message in toolreport.preflight(ctx.p, ready, names):
+        for message in toolreport.preflight(ctx.p, ready, names, ctx=ctx):
             log(f"tools: {message}")
     runplan = importlib.import_module(".runplan", __package__)
     inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen

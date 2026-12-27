@@ -411,6 +411,32 @@ def test_an_agent_is_told_who_can_repair_a_profile_that_does_not_load(tmp_path, 
     assert "yourself" in json.loads(capsys.readouterr().out)["error"]["fix"]
 
 
+def test_an_agent_checks_the_restored_profile_before_replacing_it(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE + "old_key = true\n")
+    file = d / "mine.toml"
+    H.snapshot(file, "older")
+    file.write_text(MINE)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) != 0
+    assert "captions.old_key" in capsys.readouterr().err
+    assert file.read_text() == MINE and len(H.versions(file)) == 1
+
+
+def test_an_agent_checks_the_restored_text_as_a_shared_style(tmp_path, monkeypatch):
+    from rushes.cli import main
+
+    d = _mine(tmp_path)
+    file = d / "show.rushes-profile.toml"
+    file.write_text(MINE)  # valid as a private profile only
+    H.snapshot(file, "older")
+    file.write_text(now := share.export(P.load("mine", [str(d)])).shared.text())
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "show.rushes-profile@1", "--profile-path", str(d)]) != 0
+    assert file.read_text() == now and len(H.versions(file)) == 1
+
+
 def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
     from rushes.cli import main
 
@@ -659,6 +685,26 @@ def test_an_agent_cannot_make_the_base_a_style_waits_for_ask_less(tmp_path, home
     assert main(["profile", "new", "gone", "--extends", "talking-head"]) == 0  # what is asked stays as the files say
 
 
+def test_an_agent_checks_each_unchanged_profile_once(home, monkeypatch):
+    from rushes import profile_proposal
+
+    files = [home / f"show-{i}.toml" for i in range(5)]
+    for i, file in enumerate(files):
+        file.write_text(MINE if i % 2 else 'extends = "builtin:talking-head"\n')
+    seen = []
+    links = P.links
+
+    def count(path, extra):
+        if path in files:
+            seen.append(path)
+        return links(path, extra)
+
+    monkeypatch.setattr(P, "links", count)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    profile_proposal.keep_what_is_asked({home / "another.toml": MINE})
+    assert sorted(seen) == files
+
+
 def test_an_agent_may_write_what_changes_nothing_that_is_asked(tmp_path, home, agent):
     from rushes.cli import main
 
@@ -725,7 +771,11 @@ def test_a_studio_in_an_agent_session_drops_no_level_on_save(home, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     with pytest.raises(RushesError, match="cannot decide what you are asked"):
         save_profile(answers, overwrite=True)
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        save_profile(answers, overwrite=True, keys={"review.level": "hands-off"})
     assert f.read_text() == now and not H.versions(f)
+    save_profile(answers, overwrite=True, keys={"review.level": "hands-on"})
+    assert f.read_text() == now
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
     save_profile(answers, overwrite=True)  # the person at the page may
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")

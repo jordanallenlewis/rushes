@@ -399,3 +399,5 @@ def test_plain_words():
     text = Path(offers.__file__).read_text(encoding="utf-8")
     assert not re.search(r"\bbeat\b", " ".join(re.findall(r'f"([^"]*)"', text.split("def say")[1])))
     assert offers.say([{"file": "a.mp4", "part": 2}]).startswith("1 picture of your style is not in")
+    rows = [{"file": "a (part 9), b.png", "part": 2}, {"file": "c.png", "part": 3}]
+    assert offers.say(rows).endswith('"a (part 9), b.png" (part 2), c.png (part 3)')

@@ -472,8 +472,14 @@ def _wait_awake(url: str, cfg: dict[str, Any], wait_s: float) -> None:
 
     ctx = current()
     state = wake.settle(url, wait_s, ctx.stage if ctx else None, ctx)
-    if state is None and probe(url, detect_timeout(cfg), strict=False) == (True, None) and is_loading(url):
-        wake.start({**cfg, "provider": "openai-compatible", "base_url": url})  # nobody asked it before this question
+    if state != "loading" and is_loopback(url):
+        # Even a server seen awake by the stage key or the run's wake-up may have restarted.
+        key = (url.rstrip("/"), False)
+        with _PROBE_LOCK:
+            if (hit := _PROBES.get(key)) and hit[1]:
+                _PROBES.pop(key)
+    if state != "loading" and probe(url, detect_timeout(cfg), strict=False) == (True, None) and is_loading(url):
+        wake.start({**cfg, "provider": "openai-compatible", "base_url": url})
         state = wake.settle(url, wait_s, ctx.stage if ctx else None, ctx)
     if state == "loading":
         raise ModelLoading(f"the local model at {url} was still loading when the wait for it was over")
@@ -677,11 +683,11 @@ def forget(base_url: str) -> None:
             _PROBES.pop((base_url.rstrip("/"), strict), None)
 
 
-def forget_down(base_url: str) -> None:
-    """Ask this server anew the next time if it did not answer the last time."""
+def forget_down(base_url: str, *, answered: bool = False) -> None:
+    """Forget a refused connection. A silent server still gets its wait unless it has since answered /props."""
     key = (base_url.rstrip("/"), False)
     with _PROBE_LOCK:
-        if (hit := _PROBES.get(key)) and not hit[1]:
+        if (hit := _PROBES.get(key)) and not hit[1] and (answered or not hit[3]):
             _PROBES.pop(key, None)
 
 
