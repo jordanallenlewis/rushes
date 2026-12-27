@@ -55,7 +55,8 @@
 </div>
 
 <style>
-  .sw { position: relative; min-width: 0; }
+  /* a long project name gives way before the style does */
+  .sw { position: relative; flex: none; min-width: 0; max-width: 60%; }
   .cur { max-width: 100%; }
   .p { overflow: hidden; text-overflow: ellipsis; }
   .n { flex: none; }
@@ -79,6 +80,7 @@
     .pop { gap: 8px; }
   }
   .empty { margin: 0; padding: 10px 12px; color: var(--c-muted); font-size: var(--fs-sm); }
+  @media (max-width: 1399px) { .n { display: none; } } /* the list says it; the names need the room */
   @media (max-width: 600px) {
     .cur { max-width: 170px; padding: 0 9px; }
     .cur .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

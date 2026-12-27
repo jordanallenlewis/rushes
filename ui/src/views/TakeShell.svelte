@@ -346,6 +346,7 @@
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
         <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
+          <p class="whole-name">{named.name}</p>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
           {#if app.route.view === 'review'}
             <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
@@ -451,6 +452,7 @@
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
+  .whole-name { display: none; }
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
@@ -495,6 +497,8 @@
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
     .status-pill { display: inline-flex; }
+    /* the toolbar cuts a long name after two lines */
+    .whole-name { display: block; margin: 0; padding: var(--s-4) var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
 

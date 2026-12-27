@@ -58,19 +58,21 @@
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
   @media (max-width: 1099px) {
-    .toolbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
-    .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
+    /* no room for one row: where you are keeps a width that can be read, the buttons go under it when they no longer fit
+       beside it, and the views have a row of their own */
+    .toolbar { display: flex; flex-wrap: wrap; row-gap: var(--s-2); height: auto; min-height: var(--w-toolbar); }
+    .lead { flex: 1 1 400px; }
+    .trail { flex: none; max-width: 100%; margin-left: auto; }
+    .centre { order: 1; flex: 1 0 100%; padding-bottom: var(--s-4); }
     .centre > :global(*) { width: 100%; }
-    .trail { grid-column: 2; grid-row: 1; }
   }
   @media (max-width: 600px) {
     .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
-    /* where you are takes the lines it needs, and larger text sends the buttons under it */
-    .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
-    .lead { flex: 1 1 0; min-width: min(100%, min-content); }
-    .crumb { min-width: min-content; }
-    .c.here { min-width: min-content; white-space: normal; }
-    .trail { margin-left: auto; }
+    /* where you are takes two lines at most (the rest of a long name is in the menu, #1018), and larger text sends the
+       buttons under it */
+    .toolbar { column-gap: var(--s-4); }
+    .lead { flex: 1 1 calc(var(--h-touch) + 7em); }
+    .c.here { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; white-space: normal; }
     .side-toggle, .centre, .crumb .c:not(.here), .crumb > :global(svg) { display: none; }
     .nav-open { display: inline-flex; }
     :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen])) .toolbar { padding-left: 84px; }
