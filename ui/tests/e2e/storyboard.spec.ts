@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
+interface Board { versions?: { rev: string; title: string }[]; ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -49,9 +49,10 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     if (s.deaf && s.ops.length) return; // no answer: what shows is what the page itself knows
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
-    const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
+    const version = [...s.ops].reverse().find((x) => x.say?.startsWith('Switched'))?.set?.find((c) => c.entry === 'storyboard/talking-head')?.to as { rev: string } | undefined;
+    const pinned = version?.rev ?? (s.making ? s.newest : 'aaaaaaaa');
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: pinned, versions: s.versions, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
@@ -299,6 +300,47 @@ test('making one: nothing, then the files, then parts that can be looked at whil
   s.making = { ...s.making, state: 'done', step: 'done' };
   await expect(page.getByRole('button', { name: 'Make again' })).toBeVisible();
   await expect(page.locator('footer').getByText('Making the storyboard')).toHaveCount(0);
+});
+
+const checking = { state: 'running', step: 'story', doing: 'Comparing the stories in both orders', started: 1, files: [], improved: 0, problems: [], error: '' };
+
+test('the best stays playable while comparing, with earlier versions and a stop button', async ({ page }) => {
+  const versions = [{ rev: 'bbbbbbbb', title: 'Start with the harbour wall' }];
+  const s = await open(page, { making: checking, versions });
+  await expect(page.getByText(checking.doing)).toBeVisible();
+  await expect(page.getByLabel('Title of the video')).toBeEditable();
+  await page.getByRole('tab', { name: 'History' }).click();
+  const select = page.getByLabel('Storyboard versions');
+  await select.selectOption('bbbbbbbb');
+  await expect(page.getByText('Rushes has a newer version.')).toBeVisible();
+  await select.selectOption('aaaaaaaa');
+  await expect(page.getByText('Rushes has a newer version.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Stop and keep' }).click();
+  await expect.poll(() => s.making?.state).toBe('stopped');
+  await expect(page.getByText('Ready for you')).toHaveCount(0);
+  await expect(page.getByLabel('Title of the video')).toHaveValue(data.board.title);
+});
+
+test('a clean review says ready once, only on completion', async ({ page }) => {
+  const s = await open(page, { making: checking, board: { ...data.board, made: { by: 'm', ready: true } } });
+  await expect(page.getByText(checking.doing)).toBeVisible();
+  await expect(page.getByText('Ready for you')).toHaveCount(0);
+  s.making = { ...checking, state: 'done', step: 'done' };
+  await expect(page.getByText('Ready for you')).toBeVisible();
+});
+
+test('an unfinished review on a phone names the part and the problem', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const weak = ['Beat 2 needs a shot of the iron ring.'];
+  const s = await open(page, { making: checking, board: { ...data.board, made: { by: 'rules', weak } } });
+  await expect(page.getByText(checking.doing)).toBeVisible();
+  await expect(page.getByText('Still to check', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop and keep' })).toBeInViewport();
+  s.making = { ...checking, state: 'done', step: 'done' };
+  await page.getByText('Still to check', { exact: false }).click();
+  await expect(page.getByText(weak[0])).toBeVisible();
+  await expect(page.getByText('Ready for you')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('a newer version waits until it is asked for, and can be undone', async ({ page }) => {

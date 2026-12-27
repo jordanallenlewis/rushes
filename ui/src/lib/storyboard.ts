@@ -32,6 +32,7 @@ export interface Beat {
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
 export interface BoardDoc {
+  made?: { by: string; ready?: boolean; weak?: string[]; rounds?: number; ideas?: number };
   title: string; point: string; seconds: number;
   beats: Beat[]; left_out: Beat[];
   questions: { beat: number; ask: string }[];
@@ -49,6 +50,7 @@ export interface FileInfo { key: string; kind: string; duration: number; width?:
 /** Whose a found picture is, and its terms. */
 export interface PictureSource { maker: string; terms: string; url: string; page: string; credit: boolean }
 export interface Making {
+  doing?: string;
   state: 'running' | 'done' | 'failed' | 'stopped';
   step: 'speech-model' | 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
   started: number;
@@ -58,6 +60,7 @@ export interface Making {
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
 export interface BoardAnswer {
+  versions?: { rev: string; title: string }[];
   /** The shape the video gets, where it is not simply that of its recording. */
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */

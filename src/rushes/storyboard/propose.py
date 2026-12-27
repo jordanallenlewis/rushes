@@ -4,13 +4,13 @@
 2. ``Story``: a model reads the words (and, with ``llm.frames``, one still per shot). First the promise, the opening and
    the title (``promise``), then the point, what to leave out and what to show. It picks parts by number and writes short texts. Code checks every part of the
    answer on its own; what fails changes nothing and is listed.
-3. ``rushes.storyboard.review`` then looks for one fault at a time.
+3. ``ideas`` and ``review`` compare whole stories and review the winner until a fresh round passes.
 
 The model goes through ``rushes.llm`` with the job ``storyboard``: any provider, a local one by default, and every rule
 of consent and disclosure stays in force.
 
 Invariants:
-- Without a model the rules sketch stands, and says what it is. Test: tests/test_storyboard_propose.py::test_no_model_keeps_the_rules_sketch
+- Without a model the first proposal is the rules sketch, and says what it is. Test: tests/test_storyboard_propose.py::test_no_model_keeps_the_rules_sketch
 - An answer that names an unknown part changes nothing and is reported. Test: tests/test_storyboard_propose.py::test_an_unknown_part_changes_nothing_and_is_reported
 - A text may not hold a number or a name nobody said, showed or briefed. Test: tests/test_storyboard_propose.py::test_a_text_with_an_invented_fact_is_refused
 - No card is proposed unless the person asked for it in words. Test: tests/test_storyboard_propose.py::test_no_card_unless_the_person_asks
@@ -34,7 +34,7 @@ from typing import Any
 from .. import broll, clip_time, edit_log, job_report, loud_moments
 from ..cache import read_text_shared
 from ..contract import RushesError
-from ..llm import ask_tiers, halves
+from ..llm import TEXT_PROGRAMS, TierBudget, ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
 from . import board, fit_length, promise, run_on
@@ -374,10 +374,27 @@ class Story:
         self.no_room = False  # the last question left no room for the editing skills
         self.calls = 0
         self.model_s = 0.0
+        self.deadline = float("inf")
+        self.parallel = False
+        self.small = False
+        self.text_only = False
+        self.incomplete = False
+
+    @property
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
 
     # -- asking
     def ask(
-        self, label: str, user: str, schema: dict, *, most: int = 1500, images: list[str] | None = None, splits: bool = False
+        self,
+        label: str,
+        user: str,
+        schema: dict,
+        *,
+        most: int = 1500,
+        images: list[str] | None = None,
+        splits: bool = False,
+        system: str = SYSTEM,
     ) -> Any:
         """The checked reply, or None with the reason in ``why_not``. ``splits``: the caller asks again for less when the
         editing skills do not fit beside this question (``no_room``)."""
@@ -389,14 +406,25 @@ class Story:
             cfg |= {"images": images}
         assert "storyboard" in roles.JOBS
         t = time.monotonic()
+        if self.expired:
+            self.no_room = False
+            self.why_not = "the time for the storyboard ran out"
+            return None
+        budget = TierBudget(len(roles.SERVICES), self.deadline) if self.deadline != float("inf") else None
         with bound(self.ctx):  # what may leave this computer is checked against this take
-            got = ask_tiers(cfg, SYSTEM, user, schema, label=f"storyboard {label}", splits=splits)
+            got = ask_tiers(cfg, system, user, schema, label=f"storyboard {label}", splits=splits, budget=budget)
         self.no_room = got.no_room
+        self.small |= self.no_room or got.tier == "local"
         self.calls += 1
         self.model_s += time.monotonic() - t
         log(f"storyboard: {label} took {time.monotonic() - t:.1f} s ({'answered' if got.data else got.why})")
-        if got.data is None:
-            self.why_not = got.why
+        if got.data is None or self.expired:
+            self.why_not = got.why if not self.expired else "the time for the storyboard ran out"
+            return None
+        self.text_only = got.provider in TEXT_PROGRAMS
+        self.parallel = got.tier == "hosted" and not self.text_only
+        if images and self.text_only:  # routing may have stripped images for a text program
+            self.why_not = "the model reads text only"
             return None
         self.who = got.model or got.provider
         return got.data
@@ -1304,6 +1332,19 @@ class Maker:
         self.reader = Reader(self.ctx, tell, threads)
         self.tell = self.reader.tell
         self.seconds: dict[str, float] = {}
+        self.versions: list[dict] = []
+        self.source = ""
+
+    def remember(self, doc: dict) -> None:
+        """Save a playable version even if a page never polled between two improvements."""
+        from ..artifacts import write_artifact  # noqa: PLC0415
+
+        rev = board.revision(doc)
+        path = self.dir / "boards" / f"{rev}.json"
+        if not path.is_file():
+            write_artifact(path, "storyboard", doc)
+        label = doc["title"] or doc["point"] or doc["beats"][0]["heard"]["text"] or "First sketch"
+        self.versions = [dict(rev=rev, title=label[:90]), *(v for v in self.versions if v["rev"] != rev)][:40]
 
     def mark(self, name: str) -> None:
         self.seconds[name] = round(time.monotonic() - self.reader.started, 2)
@@ -1316,6 +1357,11 @@ class Maker:
         read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
         took = {**self.reader.seconds, **self.seconds}
         doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
+        if self.source:
+            doc["made"]["source"] = self.source
+        if self.versions:
+            rev = board.revision(doc)
+            doc["made"]["versions"] = [v for v in self.versions if v["rev"] != rev]
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
 
@@ -1359,24 +1405,42 @@ class Maker:
         )
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
-        early: list[dict] = []
+        from ..artifacts import read_artifact  # noqa: PLC0415
+        from ..decision_id import digest  # noqa: PLC0415
+        from ..util import jsonable  # noqa: PLC0415
+        from .ideas import compatible  # noqa: PLC0415
+        from .steer import style_of  # noqa: PLC0415
+
+        self.source, self.versions = "", []
+        try:
+            previous = read_artifact(self.dir / "proposal.json", "storyboard")
+        except (OSError, ValueError, RushesError):
+            previous = None
 
         def on_words() -> None:  # the words are there, some pictures are not: already something to play
-            if any(r["words"] for r in self.reader.rows):
-                early.append(self.sketch({"files": [dict(r, shots=list(r["shots"])) for r in self.reader.rows]})[-1])
+            if not previous and any(r["words"] for r in self.reader.rows):
+                early = self.sketch({"files": [dict(r, shots=list(r["shots"])) for r in self.reader.rows]})[-1]
                 self.mark("sketch")
-                self.tell("sketch", board=self.write(early[0]), complete=False)
+                self.tell("sketch", board=self.write(early), complete=False)
 
         look = self.reader.read(on_words)
         units, plan, story, doc = self.sketch(look)
         self.seconds.setdefault("sketch", self.reader.seconds["read"])
         self.mark("sketch_with_pictures")
-        self.tell("sketch", board=self.write(doc), complete=True)
+        # A software or model update alone does not invalidate a winning edit.
+        files = [(r["name"], Path(r.get("dir", "")).name.split("-")[0]) for r in look["files"]]
+        self.source = digest(jsonable([files, units, story.maker_words, style_of(self.ctx)]))
+        if previous and not compatible(story, previous, self.source):
+            previous = None
+        if previous:
+            previous["made"]["source"] = self.source
+            self.versions = previous["made"].get("versions", [])
+        self.tell("sketch", board=previous or self.write(doc), complete=True)
         self._for_disclosure(look)
         look["counter"] = self._counter(look)
         doc = self.document(look, units, plan)
         if model:
-            doc = self._story(look, units, plan, story, doc, improve)
+            doc = self._story(look, units, plan, story, doc, improve, previous)
         self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
@@ -1415,28 +1479,32 @@ class Maker:
         drawn.scenes_of(doc, said, {}, self.prof, first, True, films.Pictures(self.ctx))
         self.mark("scene_pictures")
 
-    def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:
+    def _story(
+        self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool, previous: dict | None
+    ) -> dict:
         from . import review  # noqa: PLC0415
 
+        if improve:
+            story.deadline = time.monotonic() + float(self.prof.get("llm.timeout", 300))
         story.describe()
         new = story.understand(plan)
-        if new is plan:
-            if plan.waiting:  # the pictures may have been described before the model went away
-                sketch = self.document(look, units, plan)
-            note = f"{board.RULES_NOTE} ({story.why_not})" if story.why_not else board.RULES_NOTE
-            sketch["made"]["note"] = note
-            return sketch
-        new = story.apply_house(story.pictures(new))
-        new = story.wishes(new)
+        if new is not plan:
+            new = story.wishes(story.apply_house(story.pictures(new)))
 
         def document(p: Plan, **extra: Any) -> dict:
-            made = {"by": story.who or "model", "calls": story.calls, "model_seconds": round(story.model_s, 1),
-                    "refused": list(story.refused)}  # fmt: skip
+            made = {
+                "by": (story.who or "model") if p.by == "model" else "rules",
+                "calls": story.calls,
+                "model_seconds": round(story.model_s, 1),
+                "refused": list(story.refused),
+            }
+            if not story.who:
+                made["note"] = f"{board.RULES_NOTE} ({story.why_not})" if story.why_not else board.RULES_NOTE
             return self.document(look, units, p, made=made, **extra)
 
-        doc = document(new)
         self.mark("story")
-        self.tell("story", board=self.write(doc))
         if improve and not new.waiting:
-            doc = review.improve(story, new, document, self)
+            return review.choose(story, plan, new, document, self, previous or sketch)
+        doc = document(new)
+        self.tell("story", board=self.write(doc))
         return doc

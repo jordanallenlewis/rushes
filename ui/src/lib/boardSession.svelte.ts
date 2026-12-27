@@ -68,7 +68,7 @@ export class BoardSession {
   readonly settled = $derived(this.answer?.log?.operations.length === this.operations.length);
   readonly busy = $derived(this.making?.state === 'running');
   /** A better version waits: the page never changes under a person's hands. */
-  readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
+  readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev);
   readonly media: sb.Media = {
     light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
@@ -141,6 +141,7 @@ export class BoardSession {
   }
   async stop(): Promise<void> {
     this.making = (await this.client.storyboardMake(this.take, this.profile, { stop: true })).making;
+    await this.refresh();
   }
 
   /** Approve what the page shows: every edit is sent first, and the server is asked what it adds up to there. */

@@ -216,6 +216,28 @@ def test_a_better_version_never_moves_what_was_edited(client, take):
     assert show(client)["board"] == DATA["board"]
 
 
+def test_progress_and_earlier_versions_are_visible_before_the_last_review(client, take):
+    from rushes.serve.storyboard import Making
+
+    making = Making()
+    making.hear({"step": "reviewing", "doing": "Checking the order"})
+    assert making.view()["doing"] == "Checking the order"
+    making.hear({"step": "done"})
+    assert "doing" not in making.view()
+
+    first = show(client)
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    version = {"rev": first["rev"], "title": "Earlier opening"}
+    doc = {**DATA["board"], "title": "The boat", "made": {"by": "rules", "versions": [version]}}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    now = show(client, stamp=first["stamp"])
+    assert now["versions"] == [version] and show(client, rev=version["rev"])["board"] == first["board"]
+    doc["made"]["ready"] = True
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    final = show(client, stamp=now["stamp"])
+    assert final["rev"] == now["rev"] and final["board"]["made"]["ready"]
+
+
 def test_how_long_it_took_is_no_new_version(client, take):
     first = show(client)["rev"]
     doc = {**DATA["board"], "made": {"by": "local", "seconds": {"done": 12.0}}}

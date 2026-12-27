@@ -860,6 +860,11 @@ JOIN_TEXT = {"none": "", "cut": "Cut", "dissolve": "Soft blend", "dip": "Dip to 
              "slide": "Slide", "end": ""}  # fmt: skip
 
 
+def revision(doc: dict) -> str:
+    """The proposal without timing, generation status or history."""
+    return rev_of({k: v for k, v in doc.items() if k != "made"})
+
+
 def show(doc: dict, width: int = 92) -> str:
     """The storyboard as a page to read: per beat what is heard, what is seen and why."""
 
@@ -936,14 +941,15 @@ def show(doc: dict, width: int = 92) -> str:
     asks = [] if doc.get("waiting") else [q["ask"] for q in doc["questions"]]
     from .strategy import told  # noqa: PLC0415 - it is made of storyboards itself
 
-    for head, rows in (
+    for head, messages in (
         ("DECIDED FOR YOU", told(doc)),
         ("QUESTIONS FOR YOU", asks),
+        ("STILL TO CHECK", doc["made"].get("weak", [])),
         ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)]),
     ):
-        if rows:
+        if messages:
             lines.append(head)
-            for r in rows:
+            for r in messages:
                 lines += textwrap.wrap(r, width, initial_indent="  - ", subsequent_indent="    ")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"

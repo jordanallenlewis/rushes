@@ -8,6 +8,7 @@
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import Select from '../components/Select.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
@@ -58,7 +59,7 @@
   }
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
   const promise = $derived(b.doc && b.now ? promiseOf(b.doc, b.now.title) : null);
-  const general = $derived(autonomy.level === 'hands-off' || b.strategy ? [] // the conversation asks them
+  const general = $derived(b.busy || autonomy.level === 'hands-off' || b.strategy ? [] // the conversation asks them
     : (b.doc?.questions ?? []).filter((q) => !q.beat || b.beats.get(b.doc!.beats[q.beat - 1]?.id ?? '')?.seen?.kind !== 'missing'));
   const last = $derived(b.operations.find((r) => r.op === b.steps.undo));
   const undoKeys = $derived(commands.shown('board.undo', 'Mod+Z'));
@@ -218,7 +219,9 @@
     'speech-model': 'Getting the speech model', files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
-  const doing = $derived(STEPS[b.making?.step ?? 'files']);
+  const doing = $derived(b.making?.doing || STEPS[b.making?.step ?? 'files']);
+  const weak = $derived(b.doc?.made?.weak ?? []);
+  const readyForYou = $derived(b.doc?.made?.ready && !b.newer && !b.busy && (!b.making || b.making.state === 'done') && approval?.state !== 'approved');
   const needsModel = $derived(b.making?.needs === 'speech-model');
   const asked = $derived((typeof b.entries.brief === 'string' ? b.entries.brief : (b.answer?.brief ?? '')).trim()); // what the person said the video should be
   let askedOpen = $state(false); let askedText = $state<HTMLElement>(); let cut = $state(false);
@@ -295,7 +298,7 @@
   {#if asked}<div class="asked" class:whole={askedOpen}><span class="muted">You asked for</span><p data-testid="asked" bind:this={askedText}>{asked}</p>{#if askedOpen || cut}<button class="btn sm ghost" aria-expanded={askedOpen} onclick={() => (askedOpen = !askedOpen)}>{askedOpen ? 'Less' : 'All of it'}</button>{/if}{#if app.caps.start && !readOnly}<a class="btn sm ghost" href="#/new/{encodeURIComponent(take)}">Change</a>{/if}</div>{/if}
 {/snippet}
 {#snippet progress()}
-  <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>Stop</button></div>
+  <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>{b.doc ? 'Stop and keep' : 'Stop'}</button></div>
 {/snippet}
 
 {#if !b.loaded}
@@ -348,15 +351,23 @@
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
         {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
+        {#if readyForYou}
+          <p class="approved" role="status"><Icon name="check" />Ready for you</p>
+        {:else if !b.busy && weak.length}
+          <details class="weak">
+            <summary>Still to check · {weak.length}</summary>
+            {#each weak as issue}<p>{issue}</p>{/each}
+          </details>
+        {/if}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
         {@render decision()}
-        {#if b.busy}{@render progress()}
-        {:else if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
+        {#if b.busy}{@render progress()}{/if}
+        {#if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
         {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={() => make()}>Try again</button></div>
-        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={() => make()}><Icon name="rerun" />Make again</button>{/if}
+        {:else if !readOnly && !shell.phone && !b.busy}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={() => make()}><Icon name="rerun" />Make again</button>{/if}
       </div>
     </header>
 
@@ -383,7 +394,18 @@
           <button role="tab" data-command="board.history" aria-selected={pane === 'history'} onclick={() => (pane = 'history')}>History</button>
         </div>
         <div class="pane-body" role="tabpanel">
-          {#if pane === 'history'}<BoardHistory {b} onundo={undo} onback={(op) => changed(op, () => b.putBack(op))} />
+          {#if pane === 'history'}
+            {#if b.answer?.versions?.length && !readOnly}
+              <label class="versions">Storyboard versions
+                <Select value={b.answer.rev} onchange={(e) => b.edit('Switched storyboard version', { [`storyboard/${profile}`]: { rev: e.currentTarget.value } })}>
+                  <option value={b.answer.newest}>Best so far</option>
+                  {#each b.answer.versions as v, i (v.rev)}
+                    <option value={v.rev}>{i + 1} · {v.title}</option>
+                  {/each}
+                </Select>
+              </label>
+            {/if}
+            <BoardHistory {b} onundo={undo} onback={(op) => changed(op, () => b.putBack(op))} />
           {:else if pane === 'out'}{@render leftOut()}
           {:else if shell.phone}
             <ol class="list">
@@ -458,6 +480,10 @@
   .decide { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); max-width: 340px; text-align: right; text-wrap: pretty; }
   .approved { display: flex; align-items: center; gap: var(--s-3); }
   .approved > :global(svg) { color: var(--c-success); }
+  .weak { color: var(--c-muted); max-height: 7rem; overflow: auto; }
+  .weak summary { cursor: pointer; color: var(--c-warning); }
+  .weak p { margin-top: var(--s-2); }
+  .versions { display: grid; gap: var(--s-2); margin-bottom: var(--s-5); }
   .doing { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); color: var(--c-muted); }
   .spin { width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
 

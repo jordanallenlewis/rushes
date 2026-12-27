@@ -1,4 +1,4 @@
-"""The storyboard checks itself: one fault, one repair, and only a better one is kept."""
+"""The storyboard checks itself: fresh readings, proposed repairs, and only a better one is kept."""
 
 from types import SimpleNamespace
 
@@ -14,15 +14,26 @@ def fault(**more):
             "after": 0, "picture": "", "from_word": "", "say": ""} | more  # fmt: skip
 
 
-def by_label(monkeypatch, look, better, reasons=True):
-    """Answers by kind of question: ``look`` for the second look (a list, the last one repeats), ``better`` for comparisons."""
+def by_label(monkeypatch, look, better):
+    """A fresh editor each round. The repairer gets the faults after all eyes have read the board."""
     looks = list(look)
 
     def reply(req):
-        if "second look" in req["label"]:
-            return looks.pop(0) if len(looks) > 1 else looks[0]
-        if "comparison" in req["label"]:
-            return {"difference": "d", "better": better(req["user"])}
+        label = req["label"].removeprefix("storyboard ")
+        if label == "first lines":
+            return {"about": "The boat", "stay": True, "why": "I want to see it float."}
+        if label.startswith("review "):
+            faults = looks if all(f["fix"] == "ask" for f in looks) else looks[:1]
+            return {
+                "faults": [
+                    {"beat": f["beat"], "what": f["what"]} for f in faults if f["fix"] != "none" and label == "review editor"
+                ]
+            }
+        if label == "repair":
+            f = looks.pop(0) if len(looks) > 1 else looks[0]
+            return {k: f[k] for k in req["schema"]["properties"]}
+        if label == "comparison":
+            return {"difference": "The opening is clearer.", "better": better(req["user"])}
         rows = req["schema"]["properties"]["beats"]["items"]["properties"]["beat"]["enum"]
         return {"beats": [{"beat": i, "title": "The boat", "why": "SECRETREASON of the oak."} for i in rows]}
 
@@ -41,7 +52,11 @@ def setup(tmp_path):
     st.settle(plan)
     told = []
     maker = SimpleNamespace(
-        tell=lambda k, **d: told.append((k, d)), write=lambda d: d, reader=SimpleNamespace(started=0.0), seconds={}
+        tell=lambda k, **d: told.append((k, d)),
+        write=lambda d: d,
+        remember=lambda d: None,
+        reader=SimpleNamespace(started=0.0),
+        seconds={},
     )
     document = lambda p, **extra: board.lay_out(st.look, st.units, p, st.prof, **extra)  # noqa: E731
     return st, plan, maker, document, told
@@ -71,18 +86,18 @@ def test_the_second_look_does_not_see_the_reasons(setup, monkeypatch):
     doc = review.improve(st, plan, document, maker)
     assert any("SECRETREASON" in b["why"] for b in doc["beats"]) or st.refused
     for req in asked:
-        if "second look" in req["label"] or "comparison" in req["label"]:
-            assert "SECRETREASON" not in req["user"] and all(t.split(" ,")[0].split(" .")[0] in req["user"] for t in TEXT)
+        if "review " in req["label"] or "comparison" in req["label"]:
+            assert "SECRETREASON" not in req["user"]
+        if "review truth" in req["label"]:
+            assert all(t.split(" ,")[0].split(" .")[0] in req["user"] for t in TEXT)
 
 
 def test_it_stops_when_nothing_gets_better(setup, monkeypatch):
     st, plan, maker, document, _ = setup
     asked = by_label(monkeypatch, [fault(beat=1, first=99, last=99)], new_one)
-    review.improve(st, plan, document, maker)
-    looks = [r for r in asked if "second look" in r["label"]]
-    assert len(looks) == review.MISSES
-    # a point whose repair did not help is not raised again right away
-    assert "earns its place" not in looks[1]["schema"]["properties"]["check"]["enum"]
+    doc = review.improve(st, plan, document, maker)
+    assert not doc["made"]["ready"] and doc["made"]["weak"]
+    assert not any("comparison" in r["label"] for r in asked)
 
 
 def test_at_most_two_questions(setup, monkeypatch):
@@ -166,7 +181,11 @@ def test_a_title_that_does_not_fit_gets_another_title(setup, monkeypatch):
     plan.title = "The harbour on a yesterday"
     assert any(f["check"] == "promise" for f in review.faults(st, plan))
     names = {"titles": ["This boat was under water for eleven", "This boat was under water for eleven years", "Eleven years under water"], "best": 1}  # fmt: skip
-    base = by_label(monkeypatch, [fault(fix="none")], new_one)
+
+    def likes_name(user):
+        return "A" if "Eleven years under water" in user.split("STORYBOARD B")[0] else "B"
+
+    base = by_label(monkeypatch, [fault(fix="none")], likes_name)
     ask = st.ask
     monkeypatch.setattr(st, "ask", lambda label, *a, **k: names if label == "title" else ask(label, *a, **k))
     doc = review.improve(st, plan, document, maker)
@@ -197,7 +216,7 @@ def test_the_same_fault_is_noted_once(setup, monkeypatch):
     by_label(monkeypatch, looks, new_one)
     doc = review.improve(st, plan, document, maker)
     seen = [(f["check"], f["what"]) for f in doc["review"]]
-    assert len(seen) == len(set(seen)) and "greeting says nothing" not in board.show(doc)
+    assert len(seen) == len(set(seen)) and board.show(doc).count("greeting says nothing") == 1
 
 
 def test_review_cannot_open_on_an_answer(tmp_path):
