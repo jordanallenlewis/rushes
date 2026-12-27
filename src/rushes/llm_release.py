@@ -32,6 +32,8 @@ Several Rushes processes can use one server. Each holds a lock file while it doe
 When a model is in memory changes no result, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- When two names may mean the same model and the server cannot be identified, it stays. Test: tests/test_llm_release.py::test_uncertain_model_names_leave_the_model_alone
+- The last clip to ask an Ollama model sets its release policy under all its names. Test: tests/test_llm_release.py::test_the_last_clip_to_ask_an_ollama_model_decides_whether_it_stays
 - A clip that skips a model leaves its release settings alone. Test: tests/test_llm_release.py::test_a_clip_that_asks_nothing_cannot_change_another_clips_release
 - A custom release address behind a detected tunnel is never asked. Test: tests/test_llm_release.py::test_a_custom_release_url_through_a_tunnel_is_left_alone
 - The model goes after the last step that asks, before a step that waits for that one starts. Test: tests/test_llm_release.py::test_the_model_is_gone_before_the_next_step
@@ -876,7 +878,9 @@ class Run:
         """A question to the server of ``cfg`` is going on."""
         with self._lock:
             self.busy += 1
-            self._used[f"{cfg['base_url']} {cfg.get('model')}"] = self.own(cfg)
+            key = f"{cfg['base_url']} {cfg.get('model')}"
+            self._used.pop(key, None)  # replacing an entry would keep its first position
+            self._used[key] = self.own(cfg)
         try:
             self._take(cfg["base_url"], cfg, lambda: True)
             with self.question(cfg):
@@ -951,16 +955,21 @@ class Run:
         mine = {k: self.ctx.p(f"llm.{k}") for k in KEYS}
         return cfg | {k: v for k, v in mine.items() if v is not None}
 
-    def _targets(self) -> list[dict[str, Any]]:
+    def _targets(self, late: Any = None) -> list[dict[str, Any]]:
         woken, self.woken = self.woken, None
         if woken is not None and woken.still_loading(self):
-            pass  # it goes as soon as it is there (``late``)
-        elif woken is not None and woken.state != "down" and woken.name:
-            cfg = _settings(self.woken_cfg or woken.cfg, woken.base, woken.name)
-            self._used.setdefault(f"{woken.base} {woken.name}", cfg)
-        targets = list(self._used.values())
+            woken = None  # it goes as soon as it is there (``late``)
+        # Only after a question do we know whether the server uses Ollama names.
+        targets = {}
+        for cfg in self._used.values():
+            base, name = cfg["base_url"], str(cfg.get("model") or "")
+            targets[base, _one_name(base, name)] = cfg
+        for model in (woken, late):
+            if model is not None and model.state == "ready" and model.name:
+                cfg = _settings(self.woken_cfg or model.cfg, model.base, model.name)
+                targets.setdefault((model.base, _one_name(model.base, model.name)), cfg)
         self._used.clear()
-        return targets
+        return list(targets.values())
 
     def late(self, model: Any) -> None:
         """``model`` finished loading, or did not, after the last question that could have used it."""
@@ -968,10 +977,7 @@ class Run:
             with self._lock:
                 if self.busy or self.waiting or self._more:
                     return
-                if model.state == "ready" and model.name:
-                    cfg = _settings(self.woken_cfg or model.cfg, model.base, model.name)
-                    self._used.setdefault(f"{model.base} {model.name}", cfg)
-                targets = self._targets() if model.state == "ready" else []
+                targets = self._targets(model) if model.state == "ready" else []
                 if not targets:
                     self._drop_holds()
             self._free(None, targets)
@@ -989,7 +995,7 @@ class Run:
             return
         t0, before = time.monotonic(), available_mib()
         end = t0 + (FREE_S if seconds is None else seconds)
-        rows = [self._free_one(cfg, end, last) for cfg in targets]
+        rows = [self._free_one(cfg, targets, end, last) for cfg in targets]
         done = [r for r in rows if r["released"]]
         after = _settled(end) if done else before
         doc = {"at": now(), "after": stage, "released": bool(done), "secs": round(time.monotonic() - t0, 1), "models": rows}
@@ -1005,7 +1011,7 @@ class Run:
                 self.said = True
                 log(f"llm: the local model {r['model']} stays in memory: {r['why']} ({HELP})")
 
-    def _free_one(self, cfg: dict[str, Any], end: float, last: bool) -> dict[str, Any]:
+    def _free_one(self, cfg: dict[str, Any], targets: list[dict[str, Any]], end: float, last: bool) -> dict[str, Any]:
         from .llm import Provider  # noqa: PLC0415
 
         base, model = cfg["base_url"], str(cfg.get("model") or "")
@@ -1021,6 +1027,12 @@ class Run:
                 hold.drop()
             if gate is None or _others(base):
                 why = BUSY if gate is not None else f"nothing can be locked in {lease.lease_dir()}"
+                return {"model": model, "released": False, "how": None, "why": why}
+            if _KINDS.get(base, (0.0, None))[1] is None and any(
+                other is not cfg and other["base_url"] == base and _ollama_name(other.get("model")) == _ollama_name(model)
+                for other in targets
+            ):
+                why = "Rushes cannot tell whether these names refer to the same model"
                 return {"model": model, "released": False, "how": None, "why": why}
 
             def note(undo: dict) -> None:  # on file before the server is asked: this process may end any moment

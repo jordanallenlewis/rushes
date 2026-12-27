@@ -392,7 +392,31 @@ def test_a_finished_project_wakes_nothing(sleeper, project):
 
 def test_local_only_wakes_no_other_computer(monkeypatch):
     monkeypatch.setattr(wake.Model, "begin", lambda self: pytest.fail(f"asked {self.base}"))
-    wake.start({"provider": "openai-compatible", "base_url": "https://example.invalid/v1", "routing": "local"})
+    wake.start({"provider": "openai-compatible", "base_url": "https://example.invalid/v1", "routing": "local", "local_urls": []})
+
+
+@pytest.mark.parametrize("routing", ["first", "best"])
+@pytest.mark.parametrize("services", [[], ["openai-compatible"]])
+@pytest.mark.parametrize("local", [[], ["http://localhost:8080/v1"]])
+def test_local_ideas_wake_only_a_local_model(tmp_path, monkeypatch, routing, services, local):
+    prof = load("talking-head")
+    prof.values |= {
+        "plan.llm": False,
+        "llm.routing": routing,
+        "llm.provider": "openai-compatible",
+        "llm.base_url": "https://example.invalid/v1",
+        "llm.services": services,
+        "llm.pins": ["ideas=local"],
+        "llm.local_urls": local,
+    }
+    ctx = pipeline.Ctx(take=tmp_path, outdir=tmp_path, profile=prof)
+    probed, woken, logs = [], [], []
+    monkeypatch.setattr(wake, "log", logs.append)
+    monkeypatch.setattr(llm, "probe", lambda url, *a, **kw: probed.append(url) or (True, "demo"))
+    monkeypatch.setattr(wake.Model, "begin", lambda self: woken.append(self.base))
+    wake.for_run(ctx, ["plan"])
+    assert woken == probed == local
+    assert logs == ([] if local else ["Rushes found no model on this computer to wake."])
 
 
 def test_a_model_left_idle_is_woken_again(sleeper, monkeypatch):

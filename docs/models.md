@@ -101,9 +101,10 @@ tier is asked; with no valid proposal the rules result stands. A local endpoint 
 server that is down costs at most `llm.detect_timeout`, not `llm.timeout`.
 
 **A local model that sleeps when idle** (llama.cpp with `--sleep-idle-seconds`) can need minutes to load again. A run
-asks it for one token at its very start, so it loads while the recording is read, and the Run page and the log say
-"loading" with the seconds. A step that needs the model before it is there waits up to `llm.timeout` (300 s): the steps
-before the cut share one such wait, the title, thumbnails and Shorts beside the edit share another. When the wait ends
+asks it for one token at the start so it loads while the recording is read. With job routing on, Rushes sends this
+request only to a server on this computer. The Run page and the log show how long the model has been loading.
+A step that needs the model before it is ready waits up to `llm.timeout` (300 s). The steps before the cut share
+one such wait. The title, thumbnails and Shorts beside the edit share another. When the wait ends
 without the model, the built-in rules do that part, the result names it, and **Repeat these with the model** (or
 `rushes run <take> --retry-model`) makes only those parts again.
 
@@ -148,10 +149,11 @@ after it, or just as Rushes looks who is asking, leaves no trace of its own. It 
 look and the request: a question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
 
 **Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
-after it and the clips of `rushes eval` share a loaded model until the last question. A clip that does not use the model
-leaves the earlier clip's release settings in place. Freeing takes at most
-about 10 seconds, also when the server hangs. Only steps that wait for the step that asked last, or for its place on the
-processor, wait for that.
+after it and the clips of `rushes eval` share a loaded model until the last question. For each model, Rushes uses the
+release settings of the last clip that asked it a question. Ollama treats `llama3.2` and `llama3.2:latest` as the
+same model. If Rushes cannot tell whether two names refer to the same model, it leaves the model loaded and says why.
+Freeing takes at most about 10 seconds, even if the server stops answering. Only steps that wait for the step that
+asked last, or for its place on the processor, wait for that.
 
 **A stopped run** frees the model it loaded. A run that is killed leaves it, and the next run still knows whose it is. With
 `"always"`, a sleeping server is woken when a run is stopped or paused in the studio or by an agent, also when the run has to

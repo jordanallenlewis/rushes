@@ -7,6 +7,7 @@ the run starts, beside the first steps; ``settle`` is where a question waits for
 When and whether a model is awake changes no result by itself, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- A job routed to a local model wakes only a server on this computer. Test: tests/test_model_wake.py::test_local_ideas_wake_only_a_local_model
 - The plan can ask for visual ideas even with rules for chapters. Test: tests/test_model_wake.py::test_the_plan_can_ask_for_ideas_without_asking_for_chapters
 - A model that loads beside the first steps costs the plan no wait. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
 - Waking sends one short word and nothing of the recording. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
@@ -176,15 +177,15 @@ class Model:
 def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None, run: llm_release.Run | None = None) -> None:
     """Ask the local model of ``cfg`` for one token, in the background. Returns at once. With detection the first server
     that is there is asked, as ``llm.detect_local`` picks it. ``run`` frees the model again, asked by a step or not."""
-    if cfg.get("provider") == "openai-compatible" and cfg.get("base_url"):
-        if cfg.get("routing") != "local" or is_loopback(cfg["base_url"]):  # "local" asks no other computer
-            _begin(cfg, cfg["base_url"], tell, run)
-        return
-
-    if cfg.get("provider", "auto") != "none":
+    base = cfg.get("base_url")
+    if cfg.get("provider") == "openai-compatible" and base and (not cfg.get("routing") or is_loopback(base)):
+        _begin(cfg, base, tell, run)
+    elif cfg.get("provider", "auto") != "none":
         url, model, _ = llm.detect_local(cfg, announce=False)
         if url:
             _begin(llm.local_cfg(cfg, url, model), url, tell, run)
+        elif cfg.get("routing") and base and not is_loopback(base):
+            log("Rushes found no model on this computer to wake.")
 
 
 def _begin(cfg: dict[str, Any], url: str, tell: Callable[[str, float], None] | None, run: llm_release.Run | None = None) -> None:

@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -1466,6 +1467,68 @@ def test_a_clip_that_asks_nothing_cannot_change_another_clips_release(monkeypatc
         llm_release.close_run(b)
     (target,) = targets
     assert target["release"] == first and target["release_url"] == url and not target["release_cmd"]
+
+
+@pytest.fixture
+def preloaded_ollama(monkeypatch):
+    base, listed = "http://localhost:11434/v1", f"{MODEL}:latest"
+    asked, freed = [], []
+
+    def reply(req, **kw):
+        if req.selector == "/v1/chat/completions":
+            asked.append(json.loads(req.data)["model"])
+        if req.selector == "/api/generate" and json.loads(req.data).get("keep_alive") == 0:
+            freed.append(json.loads(req.data)["model"])
+        doc = {
+            "/v1/models": {"data": [{"id": listed}]},
+            "/v1/chat/completions": {"choices": [{"message": {"content": '{"topic":"t"}'}}]},
+            "/api/version": {"version": "1"},
+            "/api/ps": {"models": [] if freed else [{"name": listed, "expires_at": "later"}]},
+        }
+        return BytesIO(json.dumps(doc.get(req.selector, {})).encode())
+
+    monkeypatch.setattr(llm._DIRECT, "open", reply)
+    return base, listed, asked, freed
+
+
+@pytest.mark.parametrize("first,last", [("always", "off"), ("off", "always")])
+@pytest.mark.parametrize(
+    "names", [(MODEL, f"{MODEL}:latest"), (MODEL, ""), (MODEL.upper(), MODEL), (MODEL, f"library/{MODEL}", MODEL)]
+)
+def test_the_last_clip_to_ask_an_ollama_model_decides_whether_it_stays(preloaded_ollama, quiet_runs, names, first, last):
+    base, listed, asked, freed = preloaded_ollama
+    with llm_release.in_a_row() as row:
+        for i, name in enumerate(names):
+            row.more = i < len(names) - 1
+            ctx = _run_of(str(i), **{"llm.release": first if row.more else last}).ctx
+            run = llm_release.open_run(ctx, ["plan"])
+            with disclosure.bound(ctx):
+                assert ask(ctx, provider="openai-compatible", base_url=base, model=name).data
+            run.after("plan")
+            llm_release.close_run(ctx)
+    assert asked == [name or listed for name in names]
+    assert freed == ([asked[-1]] if last == "always" else [])
+    (model,) = quiet_runs.records[-1]["models"]
+    assert model["model"] == asked[-1] and model["released"] == (last == "always")
+
+
+def test_uncertain_model_names_leave_the_model_alone(monkeypatch, preloaded_ollama, quiet_runs):
+    base, listed, _, freed = preloaded_ollama
+
+    def unavailable(*a, **kw):
+        raise TimeoutError
+
+    run = _run_of(**ALWAYS)
+    with monkeypatch.context() as patch:
+        patch.setattr(llm_release, "_ask", unavailable)
+        for name, release in ((MODEL, "always"), (listed, "off")):
+            run.ctx.profile.values["llm.release"] = release
+            with run.using(llm_release._settings({}, base, name)):
+                pass
+    run.after("plan")
+    assert not freed
+    (line,) = quiet_runs.logs
+    assert "same model" in line
 
 
 def test_the_clips_of_an_eval_load_the_model_once(server, project, tmp_path, monkeypatch):
