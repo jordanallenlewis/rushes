@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from .. import broll
+from .. import broll, why_cut
 from ..cold_open import points_back
 from ..phrases import is_function
 from . import board
@@ -257,7 +257,7 @@ def open_with(story: Story, plan: Plan, way: dict) -> None:
     for n in part:
         plan.drop.pop(n, None)
     if way["how"] == "start":
-        plan.drop.update(dict.fromkeys([n for n in kept if n < part[0]], "the video starts better on the line after it"))
+        plan.drop.update(dict.fromkeys([n for n in kept if n < part[0]], why_cut.CUT["better_start"]))
         front: list[int] = []
     elif way["how"] == "move":
         front = part

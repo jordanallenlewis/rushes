@@ -161,6 +161,7 @@ def test_the_pick_and_its_reason_are_recorded(tmp_path):
     edl, _, _ = build(ctx)
     (d,) = [d for d in json.loads(ctx.w("decisions.json").read_text())["decisions"] if d["kind"] == "cold_open"]
     assert d["id"] == edl["cold_open"]["id"] and d["sids"] == [6] and "salience 0.65" in d["reason"]
+    assert LINES[6] not in str(d) and "number: 3" not in d["reason"]
 
 
 # --- steering -------------------------------------------------------------------------------------------------------

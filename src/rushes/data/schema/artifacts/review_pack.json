@@ -20,7 +20,39 @@
     "overlays",
     "warnings"
   ],
+  "$defs": {
+    "stays": {
+      "type": "object",
+      "description": "for a repeat, a false start or another take: the words that stayed, and where they are",
+      "required": ["text", "src0", "src1", "out0"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "src0": {"type": "number", "minimum": 0},
+        "src1": {"type": "number", "minimum": 0},
+        "out0": {"type": "number", "minimum": 0, "description": "when they are said, output seconds"}
+      },
+      "additionalProperties": false
+    }
+  },
   "properties": {
+    "gaps": {
+      "type": "array",
+      "description": "every stretch of the recording between two parts of the edit, before the first and after the last, with why it is not in the video",
+      "items": {
+        "type": "object",
+        "required": ["rush", "src0", "src1", "out0", "says", "of"],
+        "properties": {
+          "rush": {"type": "string"},
+          "src0": {"type": "number", "minimum": 0},
+          "src1": {"type": "number", "minimum": 0},
+          "out0": {"type": "number", "minimum": 0, "description": "where the edit jumps over it, output seconds"},
+          "says": {"type": "string", "minLength": 1, "description": "why, in one plain sentence"},
+          "stays": {"$ref": "#/$defs/stays"},
+          "of": {"type": "array", "items": {"type": "string"}, "description": "the removed: and trim: decisions that lie in it; empty for a wait"}
+        },
+        "additionalProperties": false
+      }
+    },
     "findings": {
       "type": "array",
       "items": {
@@ -308,6 +340,14 @@
           "reasons"
         ],
         "properties": {
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "description": "why, in one plain sentence (rushes.why_cut): the same in every place"
+          },
+          "stays": {
+            "$ref": "#/$defs/stays"
+          },
           "id": {
             "type": "string",
             "pattern": "^removed:[0-9a-f]{10,64}(-[0-9]+)?$"
@@ -395,6 +435,14 @@
           "src1"
         ],
         "properties": {
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "description": "why, in one plain sentence (rushes.why_cut): the same in every place"
+          },
+          "stays": {
+            "$ref": "#/$defs/stays"
+          },
           "id": {
             "type": "string",
             "pattern": "^trim:[0-9a-f]{10,64}(-[0-9]+)?$"

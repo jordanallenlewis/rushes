@@ -14,6 +14,7 @@ from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from rushes import review_pack as rp
+from rushes import why_cut
 from rushes.artifacts import SCHEMA_DIR
 from rushes.review_pack import Anchors, caption_cues, decision_key, ms, pack
 from rushes.stages.captions import Reading, _split_point, chunk_words, cue_frames, cue_records, output_words, source_indices
@@ -713,8 +714,7 @@ def test_a_removed_sentence_takes_its_reason_from_the_record_that_knows_it(engin
     edl["warnings"] = [warning] if warning else []
     r = pack(edl, words=words, sentences=sents, **more)["removed"][0]
     assert (r["sid"], r["reasons"]) == (1, [code])
-    said = rp.WHY_REMOVED[code]
-    assert "engine" not in said and "_" not in said
+    assert r["says"] == f"Cut: {why_cut.CUT[code]}" and "engine" not in r["says"] and "_" not in r["says"]
 
 
 def test_a_part_of_a_sentence_and_a_filler_say_so():
@@ -727,12 +727,13 @@ def test_a_part_of_a_sentence_and_a_filler_say_so():
     assert p["removed"][0]["reasons"] == ["filler"]
 
 
-def test_the_studio_says_every_reason_in_the_same_words():
-    ui = (Path(__file__).parents[1] / "ui/src/lib/decisionText.ts").read_text(encoding="utf-8")
-    steps = json.loads((Path(__file__).parents[1] / "ui/src/lib/step-names.json").read_text())
-    ui = ui.replace("`${stepInSentence('scan')} left it out`", f"'the {steps['scan']['name'].lower()} left it out'")
-    for code, said in rp.WHY_REMOVED.items():
-        assert re.search(rf"(?:\b|'){re.escape(code)}'?: '{re.escape(said)}'", ui), (code, said)
+def test_every_reason_is_said_in_the_words_of_the_one_table():
+    """What the studio shows for a removed sentence is the pack's own ``says`` (tests/test_why_cut.py: it has no other words)."""
+    words, sents = _two_piece_take()
+    edl = {"engine": "words", "fps": 30.0, "pieces": make_pieces(sents, [0], 30.0, 4.0), "kept_sentences": [0]}
+    for code, said in why_cut.CUT.items():
+        r = pack(edl | {"cut_reasons": {"1": code}}, words=words, sentences=sents)["removed"][0]
+        assert r["reasons"] == [code] and r["says"] in (f"Cut: {said}", f"Cut: {why_cut.MANY.get(code)}")
 
 
 # ------------------------------------------------------------------------------------------------ schema and content

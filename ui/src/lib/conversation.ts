@@ -10,7 +10,7 @@ import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
 export interface Pending {
-  text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
+  text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo' | 'accept' | 'leave'; undo?: string; /** the answer whose suggestion is taken or left */ offer?: string; cancel?: () => void;
   /** the question this answers, so it is not asked again while the answer waits */
   about?: string;
   /** set when it goes out: how many messages the conversation had then */
@@ -113,7 +113,7 @@ export function nextTurn(queue: Pending[], active: boolean, sending: boolean, du
   if (sending) return undefined;
   const open = queue.filter(turn => !turn.held && !turn.why);
   if (!active) return open[0];
-  return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
+  return open.find(turn => turn.mode === 'ask' || turn.mode === 'leave' || (during && !turn.point?.part));
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you
@@ -151,6 +151,7 @@ export const sentence = (text: string) => {
   return t ? t[0].toUpperCase() + t.slice(1) + (/[?!]$/.test(t) ? '' : '.') : '';
 };
 type Choice = Pick<Decided, 'choice' | 'why' | 'rejected'> & Partial<Decided>;
+const isCut = (d: Choice) => /^(?:removed|trim):/.test(d.decision ?? '') && /^cut\b/.test(d.choice);
 
 function moment(d: Choice) {
   const clock = d.choice.match(/\bat (\d+:\d\d)\b/)?.[1];
@@ -249,6 +250,12 @@ const reasons: [RegExp, string][] = [
 ];
 
 export function spoken(d: Choice): { did: string; why: string } {
+  // something that was cut: its reason is a whole sentence already, the one every place shows (src/rushes/why_cut.py)
+  if (isCut(d)) {
+    const part = d.choice.replace(/^cut(?: at [\d.]+ s)?: /, '').replace(/[\s,.;:]+$/, '');
+    const what = ['a sentence', 'some words', 'a part without words', 'a private sentence'].includes(part) ? part : `“${part}”`;
+    return { did: `I took out ${what}${moment(d)}.`, why: `${d.why}.` };
+  }
   const did = action(d);
   const reason = reasons.find(([pattern]) => pattern.test(d.why.trim()))?.[1];
   if (/keeps breaths/i.test(d.why)) return { did: sentence(did), why: 'I left room for natural breaths.' };
@@ -326,7 +333,7 @@ const isRoutine = (row: { kind: string }): row is Extract<DecisionRow, { kind: '
 const reads = (d: Decided) => JSON.stringify([spoken(d), d.video_t == null ? null : fmtTime(d.video_t), d.takes?.id]);
 
 const LINES: Partial<Record<string, (n: number) => string>> = {
-  camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
+  cuts: (n) => `Made ${n} cuts`, camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
   sound: (n) => `Made ${n} sound choices`, layout: (n) => `Placed ${n} cards and graphics`, titles: (n) => `Wrote ${n} titles and texts`,
   skipped: (n) => `Passed over ${n} options`,
 };
@@ -366,7 +373,7 @@ const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${
 export function readWaiting(take: string, profile: string): Waiting {
   try {
     const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
-    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
+    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo', 'accept', 'leave'].includes(q.mode)) : [];
     return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
   } catch {
     return { queue: [], undecided: null };
@@ -383,6 +390,7 @@ export function keepWaiting(take: string, profile: string, { queue, undecided }:
 /** Whether a message that was on its way when the page closed is in the conversation now. */
 export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {
   if (turn.sent === undefined) return false;
+  if (turn.offer) return messages.some(m => m.id === turn.offer && m.offer?.state !== 'open');
   if (turn.undo) return messages.some(m => m.id === turn.undo && !m.undoable);
   return messages.slice(turn.sent).some(m => m.from === 'you' && m.text.trim() === (turn.words ?? turn.text).trim());
 }

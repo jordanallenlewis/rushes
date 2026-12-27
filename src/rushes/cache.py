@@ -49,6 +49,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.runplan",
         "rushes.wake",
         "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
+        "rushes.cut_events",  # what the cut tells the agent panel, from what it wrote
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )

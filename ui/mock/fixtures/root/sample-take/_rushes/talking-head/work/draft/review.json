@@ -724,7 +724,14 @@
    "reasons": [
     "retake"
    ],
-   "stale": false
+   "stale": false,
+   "says": "Cut: says it again later",
+   "stays": {
+    "text": "The first thing you need to know is",
+    "src0": 12.9,
+    "src1": 15.2,
+    "out0": 7.933
+   }
   },
   {
    "id": "removed:734e3dc8b4",
@@ -742,7 +749,8 @@
    "reasons": [
     "filler"
    ],
-   "stale": false
+   "stale": false,
+   "says": "Cut: filler word"
   },
   {
    "id": "removed:b06157b4f7",
@@ -760,7 +768,14 @@
    "reasons": [
     "retake"
    ],
-   "stale": false
+   "stale": false,
+   "says": "Cut: says it again later",
+   "stays": {
+    "text": "Long silences are tightened, so the pacing",
+    "src0": 31.033,
+    "src1": 33.333,
+    "out0": 13.1
+   }
   },
   {
    "id": "removed:f9e8595043",
@@ -778,7 +793,8 @@
    "reasons": [
     "editor"
    ],
-   "stale": false
+   "stale": false,
+   "says": "Cut: talks about the recording, not to the viewer"
   }
  ],
  "chapters": [],
@@ -1256,5 +1272,97 @@
  "links": {
   "draft": null,
   "review": null
- }
+ },
+ "gaps": [
+  {
+   "rush": "main",
+   "src0": 0.0,
+   "src1": 0.3,
+   "out0": 0.0,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 2.7,
+   "src1": 3.6,
+   "out0": 2.4,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 8.8333,
+   "src1": 12.6,
+   "out0": 7.6333,
+   "says": "Cut: says it again later",
+   "of": [
+    "removed:fac181517e"
+   ],
+   "stays": {
+    "text": "The first thing you need to know is",
+    "src0": 12.9,
+    "src1": 15.2,
+    "out0": 7.933
+   }
+  },
+  {
+   "rush": "main",
+   "src0": 17.7667,
+   "src1": 30.7333,
+   "out0": 12.8,
+   "says": "Cut: says it again later; talks about the recording, not to the viewer; filler word",
+   "of": [
+    "removed:734e3dc8b4",
+    "removed:b06157b4f7",
+    "removed:f9e8595043"
+   ],
+   "stays": {
+    "text": "Long silences are tightened, so the pacing",
+    "src0": 31.033,
+    "src1": 33.333,
+    "out0": 13.1
+   }
+  },
+  {
+   "rush": "main",
+   "src0": 34.6,
+   "src1": 35.2333,
+   "out0": 16.6667,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 40.3,
+   "src1": 40.8,
+   "out0": 21.7334,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 45.5,
+   "src1": 46.4,
+   "out0": 26.4334,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 47.8333,
+   "src1": 48.0,
+   "out0": 27.8667,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  },
+  {
+   "rush": "main",
+   "src0": 49.3,
+   "src1": 51.033333,
+   "out0": 29.1667,
+   "says": "Cut: nobody speaks here",
+   "of": []
+  }
+ ]
 }

@@ -899,7 +899,7 @@ def build_app(cfg: Config) -> Starlette:
 
     async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
         """A change asked for in the conversation while a run works: the run picks it up."""
-        from ..conversation import turn  # noqa: PLC0415
+        from ..conversation import offered, turn  # noqa: PLC0415
         from ..directions import MAX_TEXT, parse_to_run  # noqa: PLC0415
 
         if len(body["text"]) > MAX_TEXT:
@@ -910,7 +910,9 @@ def build_app(cfg: Config) -> Starlette:
         def look() -> set:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             stages = []
-            if body["mode"] == "change":
+            if body["mode"] == "accept":
+                stages = [c.get("stage") for c in offered(t, body.get("offer"), base.name)[1]["changes"]]
+            elif body["mode"] == "change":
                 stages = [c.get("stage") for c in parse_to_run(ctx, base, text, at=at, selected=about).get("changes") or []]
                 if not stages:  # not understood without help: it is read, and answered, when this run ends
                     return set()
@@ -919,7 +921,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, offer=body.get("offer"))
 
         touches = await anyio.to_thread.run_sync(look)
         item = pickup.add(live, "chat", str(words or text), touches, write)
@@ -937,7 +939,21 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         unknown = sorted(
             set(body)
-            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
+            - {
+                "profile",
+                "text",
+                "at",
+                "id",
+                "propose",
+                "signoff",
+                "no_signoff",
+                "run",
+                "mode",
+                "undo",
+                "words",
+                "during",
+                "offer",
+            }
         )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
@@ -957,10 +973,14 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         _, folder = run_dir(take, prof)
-        if body.get("during") is True and body.get("mode") in ("change", "undo") and (live := runs.live_for(folder)) is not None:
+        if (
+            body.get("during") is True
+            and body.get("mode") in ("change", "undo", "accept")
+            and (live := runs.live_for(folder)) is not None
+        ):
             return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
-        with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
+        with contextlib.nullcontext() if body.get("mode") in ("ask", "leave") else runs.hold(take):
             if "mode" in body:
                 from ..conversation import turn  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
@@ -979,8 +999,9 @@ def build_app(cfg: Config) -> Starlette:
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
                     return turn(
-                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
-                    )
+                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words"),
+                        offer=body.get("offer"),
+                    )  # fmt: skip
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))
             else:

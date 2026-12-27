@@ -109,7 +109,7 @@ rushes review first-video --profile talking-head
 ```
 
 Open `first-video/_rushes/talking-head/out/review/review.md`. It has a strip of pictures and the sound at each cut, every
-check, and the transcript with each sentence marked as kept or cut.
+check, and the transcript with what was cut and why.
 
 ## 5. Change one decision
 

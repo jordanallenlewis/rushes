@@ -9,6 +9,7 @@ import pytest
 from rushes import single_words
 from rushes.review_pack import pack as review_pack
 from rushes.stages.cut import build_edl
+from rushes.why_cut import CUT
 
 from .test_edges import _cut_ctx, words_of
 
@@ -130,7 +131,7 @@ def test_the_reason_is_written_and_the_person_can_put_the_word_back(tmp_path):
     words, sents = (json.loads(ctx.w(f"{n}.json").read_text())[n] for n in ("words", "sentences"))
     pack = review_pack(edl, words=words, sentences=sents, edits_cut={1})
     (row,) = [r for r in pack["removed"] if r["sid"] == 2]
-    assert row["reasons"] == [edl["cut_reasons"]["2"]] and "removed sentence" in row["reasons"][0]
+    assert row["reasons"] == [edl["cut_reasons"]["2"]] and row["reasons"][0] == CUT["leftover_end"]
     _, back = _cut(tmp_path, edits={"cut": [1], "keep": [2]})
     assert back["kept_sentences"] == [0, 2, 3] and "cut_reasons" not in back
 

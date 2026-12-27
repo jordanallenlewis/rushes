@@ -132,6 +132,7 @@
             <li class:off={c.state === 'undone'} animate:flip={{ duration: reducedMotion() ? 0 : 180 }}>
               <div class="what">
                 <p class="say">{c.say}</p>
+                {#if c.cut}<p class="quiet">{c.cut}.</p>{/if}
                 {#each c.why as line (line)}<p class="quiet">{line}</p>{/each}
                 <small>{whoMade(c.by)}, <time datetime={c.at}>{when(c.at)}</time>{c.state === 'undone' ? ', undone' : ''}</small>
               </div>

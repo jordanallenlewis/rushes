@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .. import broll
+from .. import broll, why_cut
 from ..cold_open import points_back
 from ..phrases import is_function
 from ..util import log
@@ -236,7 +236,7 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
     span = [n for n in range(first, last + 1) if n in by_n]
     what = no_numbers(" ".join(fault["what"].split()).rstrip("."))
     if story.unconfirmed(what):
-        what = "left out of this sequence"
+        what = why_cut.CUT["sequence"]
     if kind in ("drop", "restore") and not span:
         return None, "there are no such parts"
     if kind == "drop":
@@ -299,7 +299,7 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
             return None, board.NO_END
         if sum(by_n[n]["s"] for n in after) > 0.25 * sum(by_n[n]["s"] for n in order):
             return None, "too much would be lost after it"
-        new.drop |= dict.fromkeys(after, "the ending is stronger one line earlier")
+        new.drop |= dict.fromkeys(after, why_cut.CUT["better_end"])
         did = f'ends on "{_short(by_n, [first])}"'
     elif kind == "retitle":
         title = sentence_case(" ".join(fault["say"].split()).strip(' ."'), story.source())

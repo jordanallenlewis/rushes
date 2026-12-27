@@ -397,6 +397,30 @@ def test_veto_in_edits_keeps_that_filler(tmp_path):
         assert len(edl["pieces"]) == 1 and edl["runtime"] > cut["runtime"] + 0.4
 
 
+def test_a_trim_cannot_erase_a_sentence_asked_for_in_full(tmp_path):
+    from rushes.artifacts import write_artifact
+    from rushes.stages.cut import build_edl
+
+    from .test_edges import _cut_ctx
+
+    spec = [(w, 1 + i * 0.6, 1.3 + i * 0.6) for i, w in enumerate("Here we go. Um. We um went home.".split())]
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], 7.5, edits={"keep": [1, 2]})
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": "sidecar", "language": "en"})
+    assert build_edl(ctx)["trimmed_words"] == [5]
+
+
+def test_a_filler_and_a_restart_cannot_erase_a_kept_sentence_together(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    from .test_why_cut import _sidecar
+
+    text = "Um, I was thinking about lunch. I was thinking about having lunch today."
+    spec = [(w, 1 + i * 0.38, 1.26 + i * 0.38) for i, w in enumerate(text.split())]
+    ctx = _sidecar(tmp_path, spec, {"keep": [0]}, **{"cut.fillers": "remove", "cut.false_starts": "remove"})
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    assert [(t["reason"], t["why"]) for t in items] == [("filler", "veto"), ("false_start", "veto")]
+
+
 def test_keys_off_edl_unchanged(tmp_path, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.stages import cut as cut_mod
@@ -807,6 +831,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.trims",
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.word_cuts",  # the words a person took out: where the cut lands refingerprints cut
+        "rushes.why_cut",  # the reason written into trims.json and edl.json
         "rushes.word_over_scene",  # a word that sounds on over a scene cut keeps its end
         "rushes.same_sound",  # whether what sounds after that cut is still the word
         "rushes.split_edits",  # cut.split_edits: where the sound may lead or trail the picture

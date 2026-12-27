@@ -19,12 +19,12 @@ describe('decision list', () => {
   it('lists pieces and removed parts without words, with their place in the recording and their reason', () => {
     const [a, b] = P.cuts;
     const bare = { ...a, sids: [], text: undefined, sentences: undefined, reason: 'Chosen for its movement: 84 of 100' };
-    const gone = { ...P.removed[0], id: 'removed:00000000ff', sid: undefined, text: '', reasons: ['edits.json'], src0: 1, src1: 2 };
+    const gone = { ...P.removed[0], id: 'removed:00000000ff', sid: undefined, text: '', reasons: ['edits.json'], says: 'Cut: you took it out', src0: 1, src1: 2 };
     const got = decisions({ ...P, cuts: [bare, { ...b, sids: [], text: undefined }], removed: [gone] } as unknown as ReviewPack);
     const by = (id: string) => got.find((d) => d.id === id)!;
     expect(by(a.id)).toMatchObject({ text: 'Chosen for its movement: 84 of 100', votable: true, shot: { t0: a.src0, t1: a.src1 }, t0: a.out0 });
     expect(by(b.id).text).toBe('A piece without words');
-    expect(by(gone.id)).toMatchObject({ text: 'A part without words · you cut it', votable: true, shot: { t0: 1, t1: 2 } });
+    expect(by(gone.id)).toMatchObject({ text: 'A part without words', says: 'Cut: you took it out', votable: true, shot: { t0: 1, t1: 2 } });
     expect(list.every((d) => !d.shot)).toBe(true); // a piece with words needs no picture
   });
 
@@ -120,8 +120,8 @@ describe('trims and camera moves (W1, MV1)', () => {
   const p = {
     ...(pack as unknown as ReviewPack),
     trims: [
-      { id: 'trim:0123456789', rev: 'aaaaaaaa', n: 1, stale: false, reason: 'filler', text: 'um', action: 'cut', why: null, src0: 1.0, src1: 1.3 },
-      { id: 'trim:9876543210', rev: 'bbbbbbbb', n: 2, stale: false, reason: 'repeat', text: 'the the', action: 'keep', why: 'tight', src0: 99, src1: 99.4 },
+      { id: 'trim:0123456789', rev: 'aaaaaaaa', n: 1, stale: false, reason: 'filler', text: 'um', action: 'cut', why: 'filler', says: 'Cut: filler word', src0: 1.0, src1: 1.3 },
+      { id: 'trim:9876543210', rev: 'bbbbbbbb', n: 2, stale: false, reason: 'repeat', text: 'the the', action: 'keep', why: 'tight', says: 'Kept: there is no room for a clean cut beside the next word', src0: 99, src1: 99.4 },
       { id: 'trim:bad', rev: 'cccccccc', n: 3, stale: false, src0: 'x' },
     ],
     moves: [{ id: 'move:5c1e0a9b2d', rev: 'dddddddd', n: 1, stale: false, kind: 'punch-in', out0: 12.4, out1: 13.4, scale0: 1, scale1: 1.12, reason: 'covers the jump cut' }],
@@ -131,8 +131,8 @@ describe('trims and camera moves (W1, MV1)', () => {
     const tr = list.filter((d) => d.kind === 'trim');
     expect(tr.map((d) => d.id)).toEqual(['trim:0123456789', 'trim:9876543210']);
     expect(tr[0].t0).toBeCloseTo(0.7, 5); // the first piece starts at src 0.3, out 0
-    expect(tr[0].text).toBe('Cut “um”');
-    expect(tr[1].text).toBe('Kept repeated “the the”: too close to the next word to cut cleanly');
+    expect(tr[0]).toMatchObject({ label: 'Words cut', text: '“um”', says: 'Cut: filler word' });
+    expect(tr[1]).toMatchObject({ label: 'Words kept', text: '“the the”', says: 'Kept: there is no room for a clean cut beside the next word' });
     expect(tr.every((d) => !d.votable)).toBe(true);
     const mv = list.find((d) => d.kind === 'move')!;
     expect(mv).toMatchObject({ t0: 12.4, t1: 13.4, label: 'Camera zoom', votable: true });

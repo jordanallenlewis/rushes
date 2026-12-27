@@ -69,7 +69,12 @@
         <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
       </div>
     {/if}
-    {#if a}
+    {#if d.says}
+      <div class="why">
+        <p>{d.says}.</p>
+        {#if d.stays}{@const stays = d.stays}<button class="btn sm stays" onclick={() => s.review?.seek(stays.out0)}><Icon name="play" size={12} /><span>What stays: “{stays.text}”</span><span class="num">{fmtTime(stays.out0)}</span></button>{/if}
+      </div>
+    {:else if a}
       {@const words = spoken(a)}
       <div class="why"><p>{words.did} {words.why}</p></div>
     {/if}
@@ -131,6 +136,7 @@
   .word { font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap; }
   .conf.unsure .word { color: var(--c-warning); }
   .why p { text-wrap: pretty; }
+  .stays { max-width: 100%; height: auto; min-height: var(--h-sm); margin-top: var(--s-4); padding-block: var(--s-2); text-align: left; white-space: normal; }
   .instead ul { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
   .instead li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
   .alt { display: flex; flex-direction: column; min-width: 0; }
@@ -147,6 +153,7 @@
   dd { margin: 0; overflow-wrap: anywhere; }
   @media (pointer: coarse) {
     .pair .btn { height: var(--h-touch); }
+    .stays { min-height: var(--h-touch); }
     summary { min-height: var(--h-touch); display: flex; align-items: center; }
   }
 </style>

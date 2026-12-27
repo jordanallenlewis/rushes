@@ -98,8 +98,7 @@ def pick(
                 continue
             value = round(score - SHORT_COST * max(0.0, GOOD_S - dur), 6)
             if best is None or value > best[0]:  # a tie keeps the earlier, shorter line
-                cues = ", ".join(str(c) for c in rows[0].get("cues") or []) or str(rows[0].get("reason", ""))
-                best = (value, ids, f"salience {top:.2f} ({cues}), {dur:.1f} s, stands on its own")
+                best = (value, ids, f"salience {top:.2f}, {dur:.1f} s, stands on its own")
     if best is None:
         why = (
             "no complete line that stands on its own is strong enough" if late else "the edit has nothing later than its opening"
@@ -157,7 +156,7 @@ def choose(
     dur = sum(length[i] for i in ids)
     if dur > max_s:
         return None, f"{what} plays {dur:.1f} s, over cut.cold_open_max_s {max_s:g}", source
-    return ids, f"chosen by {what}", source
+    return ids, "chosen by the phrase you supplied" if source == "phrase" else "chosen in Review", source
 
 
 def record(ids: list[int], why: str, source: str, sents: list[dict], copies: list[dict], fps: float) -> dict:
