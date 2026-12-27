@@ -877,10 +877,16 @@ export interface ThreadMessage {
   changes?: string[];
   decisions?: string[];
   rerun_from?: string | null;
+  /** A change of the storyboard: its edit, which one undo takes back. */
+  op?: string;
+  /** A question about the storyboard: "yes" or "part 5" answers it. */
+  again?: { text: string; options?: string[] };
 }
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
+  /** Said on the storyboard and meant for the finished video: nothing was written. */
+  elsewhere?: boolean;
   message: ThreadMessage;
   reply: ThreadMessage;
   /** Said while a run works: the run picks it up, and the message and its answer come then. */

@@ -109,6 +109,12 @@
   const notices = $derived(s.board ? [] : noticeEntries(r.notices, summary.failure?.checks));
   function activity(name: string) { return headline(name, r.cutMode); }
 
+  /** What an edit is called, with an answer in the person's own words kept whole: the history holds only its beginning. */
+  function called(op: Operation & { set: unknown[]; say: string }): string {
+    const words = (op.set as Change[]).flatMap(c => c.entry.startsWith('strategy/') && 'to' in c ? (c.to as { words?: string }).words ?? [] : [])[0];
+    const at = words ? op.say.indexOf(words.slice(0, 12)) : -1;
+    return op.say.endsWith('…') && at >= 0 ? op.say.slice(0, at) + words : op.say;
+  }
   const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
@@ -147,7 +153,7 @@
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
     if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['Why this order?', 'Which part is weakest?'];
+    if (s.board) return ['Make it shorter', 'Why this order?'];
     if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
     if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
     if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
@@ -237,8 +243,13 @@
     if (d.free === 'title') void settle(say, answer('title', upTo(text, TITLE_MOST)));
     else if (d.free === 'brief') {
       const brief = d.id === 'point' ? text : [d.brief, d.ask + ' ' + text].filter(Boolean).join('\n');
-      void settle(say, answer('brief', brief));
-      if (!strategy?.again) app.toast('info', 'Noted. An AI service is needed to rewrite the storyboard from your own words.');
+      const before = s.board.operations.length;
+      void settle(say, answer('brief', brief)).then(() => {
+        // an answer that names a line which is said opens the video with it
+        const moved = s.board?.operations.slice(before).some(op => 'set' in op && op.set.some(c => c.entry === 'strategy/' + d.id) && op.set.some(c => c.entry.startsWith('order/') && 'to' in c));
+        if (moved) app.toast('ok', 'The video opens with this line now.');
+        else if (!strategy?.again) app.toast('info', 'Noted. An AI service is needed to rewrite the storyboard from your own words.');
+      });
     } else {
       s.board.reopened = null;
       request(d.id, d.ask + ' ' + value, words, { at: 0, id: 'board:' });
@@ -441,7 +452,7 @@
   {:else if item.kind === 'note'}<HealthLine entry={item.notice} {show} />
   {:else if item.kind === 'op'}
     {@const off = s.board?.state.undone.includes(item.op.op)}
-    {@const lines = item.op.say.split('\n')}
+    {@const lines = called(item.op).split('\n')}
     {#if lines.length > 1}<div class="msg you">{lines.slice(0, -1).join('\n')}</div>{/if}
     <div class="msg enter"><p class:off>{lines.at(-1)}.</p>
       <div class="acts"><button class="btn sm" disabled={readOnly} onclick={() => off ? s.board?.putBack(item.op.op) : s.undoOnBoard(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>

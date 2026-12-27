@@ -1055,3 +1055,38 @@ test('a page that was opened again since is not marked on its old line', async (
   await expect(sheet).toBeVisible();
   await expect(box.getByTestId('page-mark')).toHaveCount(0);
 });
+
+test('a change said in plain words shows on the storyboard, a question is answered with one press, and Undo takes it back (#1034)', async ({ page }) => {
+  const s = await open(page);
+  const [, second] = data.board.beats as { id: string }[];
+  const messages: Record<string, unknown>[] = [];
+  const bodies: Record<string, unknown>[] = [];
+  await page.route('**/api/takes/sample-take/thread?**', (r) => {
+    const reply = (data: unknown) => r.fulfill({ json: { rushes_json: 1, command: 'x', ok: true, warnings: [], error: null, data } });
+    if (r.request().method() === 'GET') return reply({ messages });
+    const body = r.request().postDataJSON();
+    bodies.push(body);
+    const at = new Date().toISOString();
+    const mine = { id: `m${messages.length + 1}`, from: 'you', text: body.text, at, decision: body.id };
+    const base = { id: `m${messages.length + 2}`, from: 'rushes', at, reply_to: mine.id };
+    let said: Record<string, unknown> = { ...base, status: 'unchanged', text: '“the water” fits 2 parts. Which do you mean?', again: { text: 'leave out {}', options: ['part 2', 'part 3'], state: {} } };
+    if (body.text === 'part 2') {
+      s.ops.push({ schema: 'rushes.edit_log/1', by: 'person', at, op: 'words1', say: 'Left out “Tied to the wall”', set: [{ entry: `beats/${second.id}/keep`, to: { keep: false } }] } as Op);
+      said = { ...base, status: 'applied', op: 'words1', text: 'Left out part 2, “Tied to the wall”. The video is 0:10 long now.' };
+    }
+    messages.push(mine, said);
+    return reply({ message: mine, reply: said, rerun_from: null, next: null, run: null });
+  });
+  await expect.poll(() => names(page)).toEqual(TITLES);
+  const box = page.getByLabel('Message to Rushes');
+  await box.fill('leave out the water');
+  await box.press('Enter');
+  await page.getByRole('button', { name: 'Part 2', exact: true }).click();
+  await expect.poll(() => names(page)).toEqual(TITLES.filter((_, i) => i !== 1));
+  expect(bodies.map((b) => [b.id, b.board])).toEqual([['board:', { rev: 'aaaaaaaa', ops: 0 }], ['board:', { rev: 'aaaaaaaa', ops: 0 }]]);
+  const log = page.getByRole('log');
+  await expect(log.getByText('Left out part 2')).toHaveCount(1);
+  await log.getByRole('button', { name: 'Undo' }).click(); // one row with one Undo
+  await expect.poll(() => names(page)).toEqual(TITLES);
+  await expect(log.getByRole('button', { name: 'Put back' })).toBeVisible();
+});

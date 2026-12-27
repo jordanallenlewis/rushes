@@ -123,20 +123,66 @@ it('asks once whether to do or explain a request phrased as a question', async (
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
 });
 
-it('uses the selected storyboard part and the existing board undo log', async () => {
+/** A storyboard whose server carries out what is said to it: the edit is in the log when the page looks again. */
+function openBoard(answer: Partial<ThreadMessage>, set: Change[]) {
   const { s } = open();
   const board = new BoardSession(app.client, s.take, s.profile);
-  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  const from = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  board.answer = from;
   vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(board, 'refresh').mockImplementation(async () => {
+    const operations = answer.op ? [{ schema: 'rushes.edit_log/1', op: answer.op, by: 'person', at, say: 'Left it out', set }] : [];
+    (board as unknown as { take_: (x: unknown) => void }).take_({ ...from, log: { start: {}, operations } });
+  });
+  vi.mocked(app.client.say).mockImplementation(async (_, body) => {
+    const message = { id: 'm' + (saved.length+1), text: body.words ?? body.text, from: 'you', at, decision: body.id } as ThreadMessage;
+    const reply = { id: 'm' + (saved.length+2), from: 'rushes', at, reply_to: message.id, text: '', ...answer } as ThreadMessage;
+    saved.push(message, reply);
+    return { message, reply, run: null, next: null, rerun_from: null };
+  });
   s.board = board;
-  const part = board.now!.parts.find(p => p.keep)!;
+  return { s, board };
+}
+
+it('sends a change to the storyboard with the selected part, and undoes it in the same history', async () => {
+  const id = examples.board.beats[0].id;
+  const { s, board } = openBoard({ status: 'applied', text: 'Left out part 1.', op: 'said1' }, [{ entry: `beats/${id}/keep`, to: { keep: false } }]);
+  const part = board.now!.parts.find(p => p.id === id)!;
   s.point = { at: part.from, part: part.id, label: board.names[part.id] };
   await send('Remove this');
-  const undo = await screen.findByRole('button', { name: 'Undo' });
-  expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(false);
-  expect(app.client.say).not.toHaveBeenCalled();
-  await fireEvent.click(undo);
-  expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(true);
+  expect(await screen.findByText('Left out part 1.')).toBeVisible();
+  expect(app.client.say).toHaveBeenCalledExactlyOnceWith('take', expect.objectContaining({ id: 'board:' + id, mode: 'change', board: { rev: 'abc', ops: 0 } }));
+  expect(board.now!.parts.find(p => p.id === id)?.keep).toBe(false);
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' })); // one row, one Undo
+  expect(board.now!.parts.find(p => p.id === id)?.keep).toBe(true);
+  expect(await screen.findByRole('button', { name: 'Put back' })).toBeVisible();
+});
+
+it('answers a question about the storyboard with one press', async () => {
+  openBoard({ status: 'unchanged', text: 'It fits 2 parts.', again: { text: 'leave out {}', options: ['part 1', 'part 3'] } }, []);
+  await send('leave out the water');
+  await fireEvent.click(await screen.findByRole('button', { name: 'Part 3' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ text: 'part 3', id: 'board:', board: { rev: 'abc', ops: 0 } })));
+});
+
+it('sends what is meant for the finished video there, with the question about the time it takes', async () => {
+  const { s } = openBoard({}, []);
+  vi.mocked(app.client.say).mockResolvedValueOnce({ elsewhere: true } as never);
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, message: '', via: null });
+  s.lastSecs = { render: 100 };
+  await send('Bigger captions');
+  expect(await screen.findByText(/about 2 min/)).toBeVisible();
+  expect(app.client.say).toHaveBeenCalledTimes(1);
+  await fireEvent.click(screen.getByRole('button', { name: 'Go ahead' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(app.client.say).mock.calls[1][1]).not.toHaveProperty('id');
+});
+
+it('changes the storyboard while a run works', async () => {
+  const { s } = openBoard({ status: 'applied', text: 'Left out part 1.', op: 'said1' }, []);
+  s.active = { state: 'running' } as never;
+  await send('Leave out part 1');
+  expect(await screen.findByText('Left out part 1.')).toBeVisible();
 });
 
 it('leaves the reader in place when the log grows', async () => {

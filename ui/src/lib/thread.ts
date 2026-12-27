@@ -20,6 +20,8 @@ export interface ThreadSay {
   no_signoff?: true;
   /** While a run works, that run picks the change up. */
   during?: boolean;
+  /** Said on the storyboard: which one was shown. */
+  board?: { rev: string; ops: number };
   /** false: apply only, start no run. */
   run?: boolean;
 }

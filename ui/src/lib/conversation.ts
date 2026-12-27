@@ -17,6 +17,8 @@ export interface Pending {
   sent?: number;
   /** the server's id of a change that a run picks up; it and its answer join the conversation then */
   held?: string;
+  /** a change said on the storyboard, and which one was shown then */
+  board?: { rev: string; ops: number };
   /** why it could not be applied */
   why?: string;
 }
@@ -109,11 +111,12 @@ export function understoodLine(read: DirectionAnswer | null, pack: ReviewPack | 
 }
 
 /** `active`: a run is going; `during`: that run picks changes up, so only a part of the storyboard waits for its end. */
-export function nextTurn(queue: Pending[], active: boolean, sending: boolean, during = false) {
+/** `onBoard`: a change of the storyboard is an edit of its own and waits for no run. */
+export function nextTurn(queue: Pending[], active: boolean, sending: boolean, during = false, onBoard = false) {
   if (sending) return undefined;
   const open = queue.filter(turn => !turn.held && !turn.why);
   if (!active) return open[0];
-  return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
+  return open.find(turn => turn.mode === 'ask' || (onBoard && !!turn.board) || (during && !turn.point?.part));
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you

@@ -13,7 +13,6 @@
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { ThreadMessage } from '../lib/types';
-  import { upTo, place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
@@ -55,14 +54,20 @@
   let following = true;
   let fresh = $state(false);
   let noService = $state(false); let offHere = $state(false);
-  const rows = $derived(merge(items, messages, join));
+  /** A change of the storyboard said here is one row: its answer has the Undo, so the edit's own row is left out. */
+  const told = $derived(new Set(messages.flatMap(m => m.op ? ['op-' + m.op] : [])));
+  const rows = $derived(merge(items.filter(i => !told.has(i.key)), messages, join));
+  const onBoard = $derived(new Set(messages.filter(m => m.decision?.startsWith('board:')).map(m => m.id)));
+  /** What a question of ours can be answered with, as long as nothing was said after it. */
+  const answers = (m: ThreadMessage) => !board?.now || readOnly || queue.length || m !== messages.at(-1) || !m.again?.text ? []
+    : m.again.options?.length === 1 || !m.again.text.includes('{}') ? ['Yes'] : (m.again.options ?? []).slice(0, 4);
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
   const board = $derived(s?.board);
   // After a reload, a change waits until the page knows whether a run is going (and a storyboard change, for its board).
   const unknown = $derived(!!kept.queue.length && !!s && (!s.runKnown || (!!queue[0]?.point?.part && !board?.now)));
   const during = $derived(!!app.caps.live_edit && !!s);
-  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
+  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed, during && !unknown && !board?.busy, !unknown && !board?.busy));
   const said = $derived(messages.length + queue.length > 0 || !!undecided);
   const confirm = $derived(!!undecided || !!minutes || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);
@@ -168,38 +173,10 @@
     scroll.scrollTo({ top: scroll.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
-  // A board part lives only in the sketch. Never resolve it against an unrelated rendered cut.
-  function changeBoard(clean: string, turn: Pending): boolean {
-    if (!board?.now || readOnly || board.busy) return false;
-    const point = turn.point;
-    const title = clean.match(/^(?:change (?:the )?title to|title:|call it)\s+(.+)$/i)?.[1];
-    const part = board.now.parts.find(p => p.id === point?.part);
-    const kept = board.now.parts.filter(p => p.keep);
-    const name = point?.label || 'this part';
-    function edit(description: string, values: Record<string, unknown>) {
-      board?.edit(upTo(clean + '\n' + description, 200), values);
-    }
-    if (title && title.length <= TITLE_MOST) edit(`Changed the title to “${title}”`, { title });
-    else if (part && /^(remove|drop|cut) (this|it|this part)[.!]?$/i.test(clean) && part.keep && kept.length > 1)
-      edit(`Removed “${name}”`, { [`beats/${part.id}/keep`]: { keep: false } });
-    else if (part && /^(restore this|bring it back|put this back)[.!]?$/i.test(clean) && !part.keep)
-      edit(`Restored “${name}”`, { [`beats/${part.id}/keep`]: { keep: true } });
-    else if (part?.keep && /^(shorten (this|it|this part)|make (this|it|this part) shorter)[.!]?$/i.test(clean)) {
-      const beat = board.beats.get(part.id);
-      if (!beat) return false;
-      const end = wordStep(beat, board.answer?.words[part.id], part, 'end', -1);
-      if (end == null) return false;
-      edit(`Shortened “${name}” by one word`, { [`beats/${part.id}/end`]: { t1: end } });
-    }
-    else if (part?.keep && /^(start with this|move (this|it) (first|earlier|later|last))[.!]?$/i.test(clean)) {
-      const i = kept.indexOf(part);
-      const to = /later/i.test(clean) ? i+1 : /earlier/i.test(clean) ? i-1 : /last/i.test(clean) ? kept.length-1 : 0;
-      if (!kept[to] || i === to) return false;
-      edit(`Moved “${name}” to place ${to+1}`, Object.fromEntries(Object.entries(place(board.now.parts, part.id, to)).map(([id, rank]) => [`order/${id}`, { rank }])));
-    } else return false;
-    return true;
-  }
+  /** Which storyboard the person sees while they write: a number means another part once it changed. */
+  const shown = () => board?.now && board.answer?.rev ? { rev: board.answer.rev, ops: board.operations.length } : undefined;
 
+  const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
   function reference(mode: 'ask' | 'change', at: Point | null | undefined): Point | null {
     return board && mode === 'ask' ? { at: at?.at ?? 0, id: 'board:' + (at?.part ?? '') } : at ?? null;
   }
@@ -218,12 +195,12 @@
     }
     if (!point && !confirm && matchTake?.(clean)) return;
     if (mode === 'unsure') undecided = { text: clean, point: point ?? null };
-    else queue.push({ text: clean, point: reference(mode, point), mode });
+    else queue.push({ text: clean, point: reference(mode, point), mode, board: mode === 'change' ? shown() : undefined });
     if (s && !(s.review && point?.id)) s.point = null;
   }
   function decide(mode: 'ask' | 'change') {
     if (!undecided) return;
-    queue.push({ text: undecided.text, point: reference(mode, undecided.point), mode });
+    queue.push({ text: undecided.text, point: reference(mode, undecided.point), mode, board: mode === 'change' ? shown() : undefined });
     undecided = null;
   }
 
@@ -233,7 +210,7 @@
   });
 
   export function request(text: string, words: string, point: Point | null, about: string, cancel: () => void) {
-    queue.push({ text, words, point, mode: 'change', about, cancel });
+    queue.push({ text, words, point, mode: 'change', about, cancel, board: point?.id === 'board:' ? shown() : undefined });
     void tick().then(() => reveal());
   }
 
@@ -247,20 +224,23 @@
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
-        if (changeBoard(turn.text, turn)) {
-          queue.splice(queue.indexOf(turn), 1);
-          return;
-        }
-        if (turn.point?.part) {
-          app.toast('info', 'Select a part and try “move this earlier”, “remove this” or “restore this”.');
-          queue.splice(queue.indexOf(turn), 1);
-          if (!text) text = turn.text;
-          return;
+        if (turn.board && board?.now) {
+          await board.sent; // what was changed by hand just before counts
+          turn.sent = messages.length;
+          const { signoff: _s, no_signoff: _n, at: _a, ...plainBody } = body;
+          const said = await app.client.say(take, { ...plainBody, id: 'board:' + (turn.point?.part ?? ''), mode: 'change', words: turn.words, board: turn.board });
+          if (!said.elsewhere) {
+            messages = appendPair(messages, said.message, said.reply);
+            done(turn);
+            await board.refresh();
+            return;
+          }
+          turn.board = turn.sent = undefined; // it is about the finished video
         }
         if (!confirmed && seconds >= 60 && s && !active) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
-          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
+          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id, ...(run.signoff ? { signoff: true } : {}) }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const known = parsed?.effect?.seconds; // the server knows which pieces it touches, and where the run asks next
           const duration = parsed?.refused ? 0 : typeof known === 'number' ? known : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
@@ -321,9 +301,17 @@
         {:else if row.message}
           {@const m = row.message}
           <div class="msg enter" class:you={m.from === 'you'} data-testid="thread-message">
-            <p>{#if m.from === 'you'}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
+            <p class:off={!!m.op && !!board?.state.undone.includes(m.op)}>{#if m.from === 'you'}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
             {#if m.status === 'noted'}<small>Not applied · kept as a note</small>{/if}
-            {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
+            {#if m.reply_to && onBoard.has(m.reply_to)}
+              {@const off = !!m.op && !!board?.state.undone.includes(m.op)}
+              {#if (m.op && board?.now) || answers(m).length}
+                <div class="acts">
+                  {#if m.op}<button class="btn sm" disabled={readOnly} onclick={() => off ? board?.putBack(m.op!) : s?.undoOnBoard(m.op!)}>{#if !off}<Icon name="undo" size={14} />{/if}{off ? 'Put back' : 'Undo'}</button>{/if}
+                  {#each answers(m) as a (a)}<button class="btn sm" onclick={() => queue.push({ text: a, point: null, mode: 'change', board: shown() })}>{upper(a)}</button>{/each}
+                </div>
+              {/if}
+            {:else if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
                 {#if m.undoable && !readOnly}
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
@@ -406,6 +394,7 @@
   .log :global(.msg) { display: flex; flex-direction: column; gap: var(--s-3); max-width: 100%; }
   .log :global(.msg > p) { text-wrap: pretty; }
   .log :global(.msg.you) { align-self: flex-end; max-width: 86%; padding: var(--s-3) var(--s-5); border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); background: var(--c-raised); white-space: pre-wrap; }
+  .off { color: var(--c-muted); text-decoration: line-through; }
   .log :global(.acts) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
   .log :global(.acts > .btn.ghost) { padding-inline: 0; }
   .log :global(.acts > .btn.ghost:hover), .log :global(.acts > .btn.ghost[aria-expanded='true']) { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
