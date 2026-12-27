@@ -140,6 +140,21 @@ def test_one_sentence_is_enough(rushes):
     assert "only your own words" in d["script"]["note"]
 
 
+def test_a_list_keeps_its_lines_without_a_model(rushes):
+    idea = "Weekend sale!\n- 25% off every bicycle.\n- 10% off every helmet."
+    env = rushes("idea", "new", "sale", "--no-model", "--idea", idea, "--until", "script")
+    doc = env["data"]["script"]
+    assert doc["ready"]
+    assert [ln["say"] for ln in doc["lines"]] == ["Weekend sale!", "25% off every bicycle.", "10% off every helmet."]
+
+
+def test_an_unclear_list_of_temperatures_leaves_no_project(rushes):
+    idea = "Mountain readings:\n- 10 C at dawn\n- 5 C at noon"
+    env = rushes("idea", "new", "winter", "--no-model", "--idea", idea, "--until", "script")
+    assert not env["ok"] and "minus" in env["error"]["message"]
+    assert not (rushes.tmp / "winter").exists()
+
+
 def test_no_voice_is_told(rushes):
     rushes.voice["on"] = False
     env = new(rushes)

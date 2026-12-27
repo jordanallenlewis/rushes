@@ -8,6 +8,8 @@ a sentence. It cannot tell whether a sentence is true, and a name at the very st
 Invariants:
 - The same number in another form is the same number. Test: tests/test_idea_facts.py::test_the_same_number_in_another_form
 - Opposite numbers need separate sources. Test: tests/test_idea_facts.py::test_opposite_numbers_need_a_source
+- A range keeps the sign of each end. Test: tests/test_idea_facts.py::test_a_temperature_range_keeps_both_signs
+- Above and below zero count even for small numbers. Test: tests/test_idea_facts.py::test_readings_above_and_below_zero_have_a_sign
 - The writer and the number check agree on a dash between clauses. Test: tests/test_idea_write.py::test_a_dash_between_clauses_keeps_the_number
 - A number that is ten times as much is another one. Test: tests/test_idea_facts.py::test_another_number_is_found
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from ..contract import RushesError
 from ..phrases import is_function
 
 _ONES: dict[str, int] = {w: n for n, w in enumerate(
@@ -25,13 +28,20 @@ _ONES: dict[str, int] = {w: n for n, w in enumerate(
 _TENS: dict[str, int] = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _SCALE = {"hundred": 100, "thousand": 1000, "million": 10**6, "billion": 10**9, "trillion": 10**12}
 _SMALL = (0, 1, 2, 3)  # "the two of them", "three reasons": counted, not claimed, unless a unit follows
-_BEFORE_VALUE = re.compile(r"(?:[:=(]|\b(?:at|by|of|to|is|was|are|were|reach(?:ed|es)?|reads?|equals?|weighs?))$", re.I)
-_TEMPERATURE = re.compile(r"(?:\d[\d.,]*|[a-z]+(?:[- ][a-z]+)?)\s*(?:°|degrees?\b|celsius\b|fahrenheit\b)", re.I)
+_BEFORE_VALUE = re.compile(
+    r"(?:[:=(]|\b(?:at|by|of|to|is|was|are|were|above|below|reach(?:ed|es)?|reads?|equals?|weighs?))$", re.I
+)
+_NUMBER_WORD = rf"\b(?:{'|'.join(_ONES | _TENS | _SCALE)})\b"
+_SCALE_NAME = r"(?:celsius|fahrenheit|[cf])\b"
+_DEGREE = rf"(?:[℃℉]|(?:°|degrees?\b|deg\b\.?)(?:\s*{_SCALE_NAME})?|{_SCALE_NAME})"
+_TEMPERATURE = re.compile(rf"(?:\d+(?:[.,]\d+)*|{_NUMBER_WORD}(?:[- ]{_NUMBER_WORD})?)\s*{_DEGREE}", re.I)
+_RANGE = re.compile(rf"((?:\d|{_NUMBER_WORD}(?!-))\s*(?:[%‰]|{_DEGREE})?)\s*[-–](?=\s*(?:[$€£]\s*)?(?:\d|{_NUMBER_WORD}))", re.I)
+_FROM_ZERO = re.compile(rf"(?:\s*{_DEGREE})?\s+(above|below)\s+(?:zero|0)\b(?![.,]\d)", re.I)
 _LOOSE = re.compile(
     r"(dozens?|hundreds|thousands|millions|billions|trillions|half|halves|twice|double|triple|thirds?|quarters?|fifths?|tenths?|percent)"
 )
 _UNIT = re.compile(
-    r"(seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur(?:y|ies)|degrees?|celsius|fahrenheit|"
+    r"(seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur(?:y|ies)|degrees?|deg|celsius|fahrenheit|[cf]|"
     r"(?:kilo)?met(er|re)s?|miles?|kilos?|(?:kilo)?gram(?:me)?s?|pounds?|tons?|tonnes?|feet|foot|inch(?:es)?|"
     r"percent(?:ages?)?|lit(er|re)s?|gallons?|times|dollars?|euros?)"
 )
@@ -42,6 +52,8 @@ _CALENDAR = frozenset(
 _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _PARTS = {
     "°": " degrees ",
+    "℃": " degrees C ",
+    "℉": " degrees F ",
     "%": " percent ",
     "‰": " per thousand ",
     "½": " half ",
@@ -88,6 +100,23 @@ def _digits(word: str) -> float:
         return float("inf")
 
 
+def list_marks(text: str) -> str:
+    """Keep list marks distinct from minus signs before the lines are joined."""
+    if "\n" not in text and "\r" not in text:
+        return text.strip()
+    rows = [row.strip() for row in text.splitlines() if row.strip()]
+    marks = {i for i, row in enumerate(rows) if re.match(r"[-–]\s+", row)}
+    for i in marks:
+        item = rows[i][1:].lstrip()
+        if i - 1 not in marks and i + 1 not in marks:
+            if not i or rows[i - 1][-1] not in ".!?" or _TEMPERATURE.match(item):
+                continue
+        elif _TEMPERATURE.match(item):
+            raise RushesError("usage", "For a temperature, use • to start a list item or write “minus” for a negative reading.")
+        rows[i] = "• " + item
+    return " ".join(rows)
+
+
 def clause_dashes(text: str) -> str:
     """Mark breaks like an em dash, keeping a possible minus with the value it introduces."""
 
@@ -102,8 +131,8 @@ def clause_dashes(text: str) -> str:
 def numbers(text: str) -> dict[float | str, str]:
     """Numbers by signed value and loose amounts by name, each with its spelling in the text."""
     out: dict[float | str, str] = {}
-    text = clause_dashes(text.strip())
-    text = re.sub(r"(\d[%‰°])\s*[-–](?=\s*\d)", r"\1 ", text)  # ranges before expanding the symbols
+    text = clause_dashes(list_marks(text))
+    text = _RANGE.sub(r"\1 to ", text)  # keep the ends apart, even in "twenty – five degrees"
     text = re.sub(r"([$€£]\s?\d[\d.,]*)m\b", r"\1M", text)  # "$3m" is money, "3m" a length
     text = re.sub(r"(\d)½", r"\1.5", text).replace("1/2", "½")
     for symbol, said in _PARTS.items():
@@ -115,30 +144,34 @@ def numbers(text: str) -> dict[float | str, str]:
         w = words[k].lower()
         before = text[matches[k - 1].start() if k else 0 : matches[k].start()]
         sign = re.search(r"(?<!\w)(?:[-−–]|minus\b|negative\b)\s*(?:[$€£]\s*)?$", before, re.I)
-        if sign and sign[0][0] in "-–" and re.search(r"\d\s+$", before[: sign.start()]):
-            sign = None  # a range such as 10 - 20
         prefix = sign[0] if sign else ""
+        measured = True
         if w[0].isdecimal():  # not "²", which is no number of its own
             value, j = _digits(words[k]), k + 1
             while j < len(words) and (more := _SCALE.get(words[j].lower()) or _SHORT.get(words[j])):  # "3 million", "5 bn"
                 value, j = value * more, j + 1
-            out.setdefault(-value if sign else value, prefix + " ".join(words[k:j]))
-            k = j
-            continue
-        if w in _ONES or w in _TENS or (w == "a" and k + 1 < len(words) and words[k + 1].lower() in _SCALE):
+        elif w in _ONES or w in _TENS or (w == "a" and k + 1 < len(words) and words[k + 1].lower() in _SCALE):
             value, j = _spoken(words, k)
             after = words[j].lower() if j < len(words) else ""
             gap = text[matches[j - 1].end() : matches[j].start()] if after else ""
-            measured = _UNIT.fullmatch(after) and gap.strip() in ("", "-") and not (value == 1 and after == "day")
-            if sign or value not in _SMALL or measured:
-                out.setdefault(-value if sign else value, prefix + " ".join(words[k:j]))
-            k = j
+            measured = bool(_UNIT.fullmatch(after)) and gap.strip() in ("", "-") and not (value == 1 and after == "day")
+            if after == "to" and gap.isspace() and j + 1 < len(words):
+                measured = bool(_TEMPERATURE.match(text, matches[j + 1].start()))
+        else:
+            if w in _SCALE:
+                out.setdefault(float(_SCALE[w]), words[k])
+            elif m := _LOOSE.fullmatch(w):
+                out.setdefault(m[1].rstrip("s"), words[k])
+            k += 1
             continue
-        if w in _SCALE:
-            out.setdefault(float(_SCALE[w]), words[k])
-        elif m := _LOOSE.fullmatch(w):
-            out.setdefault(m[1].rstrip("s"), words[k])
-        k += 1
+        reading = _FROM_ZERO.match(text, matches[j - 1].end())
+        if reading:
+            while j < len(matches) and matches[j].start() < reading.end():
+                j += 1
+        if sign or reading or value not in _SMALL or measured:
+            negative = sign is not None or (reading is not None and reading[1].lower() == "below")
+            out.setdefault(-value if negative else value, prefix + " ".join(words[k:j]))
+        k = j
     return out
 
 

@@ -2474,7 +2474,7 @@ def cmd_idea(args: argparse.Namespace) -> int:
         return 0
     prof = _load(args)
     film.fits(prof)
-    idea = " ".join((args.idea or "").split())
+    idea = script.clean_idea(args.idea or "")
     text = _read_script(args.script) if args.script else None
     if args.seconds is not None and not 5 <= args.seconds <= 180:
         raise RushesError("usage", "a video from an idea is 5 to 180 seconds long", fix="--seconds 30")

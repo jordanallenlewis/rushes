@@ -81,7 +81,7 @@ def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: 
         raise RushesError("usage", "Choose Hands-on, Guided or Hands-off before starting the video.")
     if set(body) - {"idea", "seconds", "profile", "level"} or not isinstance(idea, str) or NO_TEXT.search(idea):
         raise RushesError("usage", "This is not an idea in words.", fix='send {"idea": "one sentence"}')
-    idea = " ".join(idea.split())
+    idea = script.clean_idea(idea)
     if not idea:
         raise RushesError("usage", "The idea is empty.", fix="Say in one sentence what the video should be.")
     if len(idea) > IDEA_MOST:

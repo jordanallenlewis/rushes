@@ -68,18 +68,27 @@ it('lets the person read a ready script before making a storyboard', async () =>
   expect(screen.getByLabelText('Line 1')).toHaveValue('Two boats.');
 });
 
-it('waits for unsaved words or sources before approving or remaking the storyboard', async () => {
+function openBoard(files = ['line-0100.mov']) {
   app.caps = { ...app.caps, idea: true, storyboard_approval: true };
-  vi.spyOn(player, 'createBoardPlayer').mockReturnValue({ on: vi.fn(), load: vi.fn(), destroy: vi.fn() } as never);
-  const beat = examples.board.beats[0];
-  const board = { ...examples.board, beats: [{ ...beat, at: { ...beat.at, file: 'line-0100.mov' } }] };
+  vi.spyOn(player, 'createBoardPlayer').mockReturnValue({ on: vi.fn(), load: vi.fn(), seek: vi.fn(), destroy: vi.fn() } as never);
+  const beats = examples.board.beats.slice(0, files.length).map((beat, i) => ({ ...beat, at: { ...beat.at, file: files[i] } }));
+  const board = { ...examples.board, beats };
   vi.spyOn(app.client, 'storyboard').mockResolvedValue({
-    ...examples, board, state: 'ready', files: {}, log: { start: {}, operations: [] }, approval: { state: 'waiting' },
+    ...examples, board, state: 'ready', rev: 'abc', newest: 'abc', files: {}, log: { start: {}, operations: [] }, approval: { state: 'waiting' },
   } as never);
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(async (_t, _p, ops) => ({
+    operations: ops.map(op => ({ ...op, schema: 'rushes.edit_log/1', by: 'person', at: new Date().toISOString() })), total: ops.length,
+  }));
   vi.spyOn(app.client, 'idea').mockResolvedValue({ state: 'ready', lines: [
-    { n: 100, line: 1, say: beat.heard.text, source: 'The log', problems: [] },
+    { n: 100, line: 1, say: beats[0].heard.text, source: 'The log', problems: [] },
+    { n: 200, line: 2, say: 'The tide was low.', problems: [] },
   ] } as never);
   render(StoryboardView, { take: 'boat', profile: 'idea' });
+  return beats[0];
+}
+
+it('waits for unsaved words or sources before approving or remaking the storyboard', async () => {
+  const beat = openBoard();
   const says = await screen.findByLabelText('Says');
   const approve = screen.getByRole('button', { name: 'Approve and build' });
   expect(approve).toBeEnabled();
@@ -92,4 +101,28 @@ it('waits for unsaved words or sources before approving or remaking the storyboa
   expect(approve).toBeEnabled();
   await fireEvent.input(screen.getByLabelText('Where it comes from'), { target: { value: '' } });
   expect(approve).toBeDisabled();
+});
+
+it.each(['Says', 'Where it comes from'])('keeps a draft of %s while its part is left out without blocking the film', async (label) => {
+  openBoard(['line-0100.mov', 'line-0200.mov']);
+  await fireEvent.input(await screen.findByLabelText(label), { target: { value: 'Monday morning' } });
+  const approve = screen.getByRole('button', { name: 'Approve and build' });
+  expect(approve).toBeDisabled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  expect(screen.getByLabelText('Says')).toHaveValue('The tide was low.');
+  expect(approve).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Make again' })).toBeEnabled();
+  expect(screen.queryByText(/Save line 1/)).toBeNull();
+  await fireEvent.click(screen.getByRole('tab', { name: /Left out/ }));
+  await fireEvent.click(screen.getByRole('button', { name: /Bring back: Eleven/ }));
+  expect(screen.getByLabelText(label)).toHaveValue('Monday morning');
+  expect(approve).toBeDisabled();
+});
+
+it('still waits for a draft when another part of its line stays in the film', async () => {
+  openBoard(['line-0100.mov', 'line-0100.mov']);
+  await fireEvent.input(await screen.findByLabelText('Says'), { target: { value: 'Monday morning' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  expect(screen.getByRole('button', { name: 'Approve and build' })).toBeDisabled();
+  expect(screen.getByLabelText('Says')).toHaveValue('Monday morning');
 });

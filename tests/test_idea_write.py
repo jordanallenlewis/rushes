@@ -5,7 +5,7 @@ import json
 import pytest
 
 from rushes.contract import RushesError
-from rushes.idea import script, write
+from rushes.idea import facts, script, write
 from tests.fake_llm import FakeLLM
 from tests.idea_help import ctx_of, profile
 
@@ -103,6 +103,43 @@ def test_a_spaced_minus_stays_with_its_temperature():
     idea = "In winter the temperature reaches - 20 degrees by midnight."
     doc = write.by_rule(idea)
     assert [ln["say"] for ln in doc["lines"]] == [idea]
+    assert not script.must(script.problems(doc))
+
+
+@pytest.mark.parametrize(
+    ("reading", "value"), [("- 10 C", 10), ("– 10.5 F", 10.5), ("- ten Celsius", 10), ("- 10 ℃", 10), ("- 10 deg. C", 10)]
+)
+def test_a_short_temperature_unit_keeps_the_minus(reading, value):
+    idea = f"Winter temperatures fall below {reading} in the mountains."
+    doc = write.by_rule(idea)
+    assert [ln["say"] for ln in doc["lines"]] == [idea]
+    assert set(facts.numbers(idea)) == {-value}
+    assert not script.must(script.problems(doc))
+
+
+@pytest.mark.parametrize("heading", ["Weekend sale!\n", "Weekend sale:\n", ""])
+def test_list_marks_leave_the_amounts_alone(heading):
+    idea = heading + "- 25% off every bicycle.\n- 10% off every helmet."
+    doc = write.by_rule(idea)
+    assert not script.must(script.problems(doc))
+    assert [ln["say"] for ln in doc["lines"]][-2:] == ["25% off every bicycle.", "10% off every helmet."]
+    assert facts.unsourced("25% and 10%", doc["idea"]) is None
+    assert facts.unsourced("-25%", doc["idea"])
+
+
+def test_a_single_list_item_after_a_sentence_keeps_the_amount():
+    doc = write.by_rule("New this week!\n- 12 miles of paths.")
+    assert not script.must(script.problems(doc))
+    assert doc["lines"][-1]["say"] == "12 miles of paths."
+
+
+def test_a_long_line_keeps_a_minus_with_its_reading():
+    idea = (
+        "At the top of the mountain the night air can cool down to - 10 C "
+        "even while the sun is still shining on the trees in the valley far below."
+    )
+    doc = write.by_rule(idea)
+    assert any("- 10 C" in line["say"] for line in doc["lines"])
     assert not script.must(script.problems(doc))
 
 

@@ -18,12 +18,14 @@ rushes storyboard approve rain -p idea
 rushes idea film rain
 ```
 
-Leave `--script` out when an AI service or nobody writes. **With nobody, your sentence is the whole script**: one sentence gives a video
-of one line, a few seconds long. Several sentences give several lines.
+Leave `--script` out to start from your idea. Add `--no-model` to **use only your own words**. Rushes gives each sentence
+or list item its own line and splits long sentences into shorter parts. Paste lists with one item per line.
+For temperatures, use a bullet (•) to start each item and write “minus” for a negative reading.
 
 In the studio, choose **New project**, then **No footage?** in the second step. The [interaction level](#3-where-it-stops)
 decides where Rushes pauses. On Hands-on, read the script and choose **Make storyboard** when it is ready.
-Save any changes to words or sources with **Say this instead** before making or approving the storyboard.
+Save changes to words or sources with **Say this instead** before making the storyboard or approving the parts you keep.
+If you remove every part of a line, you can approve the rest. **Bring back** restores the draft while the storyboard stays open.
 Choose **Approve and build** to make the video, the vertical cut and the still. On Hands-on, you first
 [sign off the cut, look and package](sign-off.md) for the main video. The vertical cut follows the approved
 storyboard and keeps its own style’s sign-off setting.

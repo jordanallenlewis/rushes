@@ -116,6 +116,17 @@ def test_a_sentence_becomes_a_storyboard(client, tmp_path):
     ]  # fmt: skip
 
 
+def test_the_page_keeps_list_items_apart(client, monkeypatch):
+    from rushes.idea import write
+
+    args = []
+    monkeypatch.setattr(client.app.state.makers, "start", lambda name, prof, flags, what: args.extend(what))
+    say(client.post(URL, json={"idea": "New paths:\n- 5 miles by the river\n- 3 miles in the woods"}), 202)
+    doc = write.by_rule(next(arg.removeprefix("--idea=") for arg in args if arg.startswith("--idea=")))
+    assert [ln["say"] for ln in doc["lines"]][-2:] == ["5 miles by the river.", "3 miles in the woods."]
+    assert not script.must(script.problems(doc))
+
+
 def test_the_project_is_listed_while_its_script_is_written(client, tmp_path):
     assert client.get("/api/takes").json()["data"] == []
     stand_in(client, tmp_path, "slow")

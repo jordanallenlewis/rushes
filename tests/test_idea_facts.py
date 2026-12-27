@@ -73,12 +73,43 @@ def test_a_minus_is_different_from_a_hyphen():
     assert unsourced("20 to 25 degrees", "20 – 25 degrees") is None
     assert unsourced("20 to 25 degrees", "20°–25°C") is None
     assert unsourced("10 to 20 percent", "10%–20%") is None
+    assert unsourced("$10 to $20", "$10 -$20") is None
     assert unsourced("It fell to 3%.", "It fell to - 3%.")
     assert unsourced("The balance is 30.", "The balance: - 30.")
     assert unsourced("19", "COVID-19") is None
 
 
-@pytest.mark.parametrize("unit", ["degree", "°C", "metre", "percent"])
+@pytest.mark.parametrize("span", ["5°C – 10°C", "5 °F - 10 °F", "5 degrees – 10 degrees", "five C - ten C", "5°–10°C"])
+def test_a_temperature_range_keeps_both_signs(span):
+    idea = f"Show the forecast for tomorrow: {span}."
+    assert unsourced("The forecast calls for -10 degrees.", idea)
+    assert unsourced("The forecast calls for 10 degrees.", idea) is None
+    assert unsourced("The forecast calls for 5 degrees.", idea) is None
+
+
+def test_a_range_can_have_a_negative_end():
+    assert unsourced("-10 degrees", "-15°C – -10°C") is None
+    assert unsourced("10 degrees", "-15°C – -10°C")
+
+
+def test_a_range_can_share_one_unit():
+    assert unsourced("20 and 5 degrees", "twenty – five degrees") is None
+    assert unsourced("1 to 3 degrees", "one – three degrees") is None
+    assert unsourced("one – three degrees", "-1 to 3 degrees")
+
+
+@pytest.mark.parametrize(("word", "value"), [("one", 1), ("two", 2), ("three", 3), ("ten", 10), ("2", 2)])
+def test_readings_above_and_below_zero_have_a_sign(word, value):
+    above = f"The thermometer reads {word} above zero."
+    below = f"The thermometer reads {word} below zero."
+    assert unsourced(above, f"-{value} degrees")
+    assert unsourced(below, f"{value} degrees")
+    assert unsourced(above, f"{value} degrees") is None
+    assert unsourced(below, f"-{value} degrees") is None
+    assert unsourced(f"-{value} degrees", below) is None
+
+
+@pytest.mark.parametrize("unit", ["degree", "°C", "C", "F", "℃", "℉", "metre", "percent"])
 def test_one_with_a_unit_is_a_measurement(unit):
     assert unsourced(f"The reading is one {unit}.", f"It reached -1 {unit}.")
     assert unsourced(f"It rose by 1 {unit}.", f"It rose by one {unit}.") is None

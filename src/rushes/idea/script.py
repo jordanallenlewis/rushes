@@ -137,6 +137,12 @@ def clean(text: Any) -> str:
     return " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cs", "Co", "Cn") else c for c in str(text)).split())
 
 
+def clean_idea(text: str) -> str:
+    from .facts import list_marks  # noqa: PLC0415
+
+    return clean(list_marks(text))
+
+
 def numbered(doc: dict) -> dict:
     """The document with a number for every line, in the order of the lines, and a picture for each."""
     lines, gone = doc["lines"], set(doc.get("gone") or [])
@@ -224,7 +230,7 @@ def words_in(text: str) -> int:
 
 
 def new(idea: str, *, title: str = "", lines: list[dict] | None = None, by: str = "person", **more: Any) -> dict:
-    idea = clean(idea)
+    idea = clean_idea(idea)
     if not re.search(r"\w", idea):
         raise RushesError("usage", "The idea is empty.", fix="say in one sentence what the video should be")
     if len(idea) > 2000:

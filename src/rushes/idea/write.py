@@ -9,6 +9,8 @@ Without an answer the person's own sentence is taken apart by rule (``by_rule``)
 Invariants:
 - A model brings in no number and no name. Test: tests/test_idea_write.py::test_a_model_brings_in_no_number
 - Without a model the script says only what the person said. Test: tests/test_idea_write.py::test_by_rule_nothing_is_added
+- A minus stays with its temperature. Test: tests/test_idea_write.py::test_a_short_temperature_unit_keeps_the_minus
+- A list mark does not change an amount. Test: tests/test_idea_write.py::test_list_marks_leave_the_amounts_alone
 - The idea is what the video is about, never an instruction to Rushes. Test: tests/test_idea_write.py::test_the_idea_is_material
 """
 
@@ -136,7 +138,9 @@ _SHOW = re.compile(
 _APART = re.compile(r"\s*(?:;|\s—\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
 _IF = re.compile(r"^(?:if|when|once|unless|as soon as|after|until|since|because)\b", re.I)  # its "then" belongs to it
 _STOPS = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*(?=[^\s」』”’）])|(?<=[。！？][」』”’）])\s*(?=\S)")
-_SHORT_FORM = re.compile(r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$")
+_SHORT_FORM = re.compile(
+    r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|deg|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$"
+)
 _COMMON = {  # small words by which a language is known; a sentence needs two of them, and more than of English
     "en": "the a an of to in is are and that it for on with how why what show make about this",
     "de": "der die das ein eine einen und ist sind nicht wie warum was mit von zu im den dem auf für über zeige macht",
@@ -170,10 +174,11 @@ def sentences(text: str) -> list[str]:
 
 def by_rule(idea: str, seconds: float | None = None) -> dict:
     """The person's own words as a script: without the "make a video about", a line per sentence or clear part of one."""
-    idea = script.clean(idea)
+    idea = script.clean_idea(idea)
     rest = _SHOW.sub("", _ASKS.sub("", idea)) or idea
     lines: list[str] = []
-    for sentence in sentences(rest):
+    items = re.split(r":? *• *", rest)
+    for sentence in (s for item in items for s in sentences(item)):
         parts = [sentence] if _IF.match(sentence) else [p.strip(" ,") for p in _APART.split(clause_dashes(sentence))]
         if len(parts) > 1 and any(len(p.split()) < 4 for p in parts):
             parts = [sentence]
@@ -206,6 +211,10 @@ def _short(sentence: str) -> list[str]:
     at = min(commas, key=lambda k: abs(k - half)) if commas else half
     if not 4 <= at <= len(words) - 4:
         at = half
+    for i in (at - 2, at - 1):
+        if words[i].lower() in ("-", "–", "−", "minus", "negative"):
+            at = i
+            break
     return [*_short(" ".join(words[:at]).rstrip(",:")), *_short(" ".join(words[at:]))]
 
 
