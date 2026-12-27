@@ -12,7 +12,7 @@
   import { profileStore as store } from '../lib/profiles.svelte';
   import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
-  import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
+  import type { AiServices, KeyValue, LookSaved, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -147,11 +147,14 @@
     select(name);
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
-  async function lookSaved(name: string, open: number) {
+  async function lookSaved({ name, open, brand }: LookSaved) {
     looking = false;
     try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
     select(name);
-    said = `Saved as ${name}.${open ? ` ${open} question${open === 1 ? ' was' : 's were'} left open.` : ''} Choose it when you start a project.`;
+    const count = open.length;
+    const left = count ? ` ${count} question${count === 1 ? ' was' : 's were'} left open.` : '';
+    const fixed = brand?.length ? ` The brand file sets ${new Intl.ListFormat('en').format(brand)}.` : '';
+    said = `Saved as ${name}.${fixed}${left} Choose it when you start a project.`;
   }
   const pacingKeys = macroKeys(MACROS.find((m) => m.id === 'pacing')!);
   function customChoice(id: string, draft: ProfileDraft) {

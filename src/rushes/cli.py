@@ -2997,11 +2997,10 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     from .look import match, read, save  # noqa: PLC0415
 
     look = save.load(prof.path, prof.get)
-    held = save.look_file(Path(prof.path))
-    if look is None and held.is_file():
+    if look is None and (problem := save.problem(prof.path)):
         raise RushesError(
             "usage",
-            f"what was read from the video for {prof.name} is damaged, or belongs to another profile ({held.name})",
+            problem,
             fix="read the video again: rushes profile suggest <video> --look --as my-look",
         )
     if look is None:
@@ -3053,6 +3052,8 @@ def cmd_style_match(args: argparse.Namespace) -> int:
     from .look import save  # noqa: PLC0415
 
     r["has_look"] = save.load(prof.path) is not None
+    if not r["has_look"] and (problem := save.problem(prof.path)):
+        r["look_problem"] = problem
     text = style_match.text_report(r)
     if args.look:
         from .look import match  # noqa: PLC0415

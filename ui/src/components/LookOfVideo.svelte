@@ -10,10 +10,10 @@
   import { nameProblem, profileSlug } from '../lib/profileStyle';
   import { profileName } from '../lib/home';
   import { fmtTime } from '../lib/runModel';
-  import type { LookRead, LookRow, Take } from '../lib/types';
+  import type { LookRead, LookRow, LookSaved, Take } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { bases, taken, onclose, onsaved }: { bases: string[]; taken: () => string[]; onclose: () => void; onsaved: (name: string, open: number) => void } = $props();
+  let { bases, taken, onclose, onsaved }: { bases: string[]; taken: () => string[]; onclose: () => void; onsaved: (saved: LookSaved) => void } = $props();
   let dialog: HTMLDivElement; let picker = $state<HTMLInputElement>();
   let read = $state<LookRead | null>(null);
   let busy = $state(false); let sent = $state(0); let problem = $state(''); let dragging = $state(false);
@@ -65,7 +65,7 @@
     e.preventDefault();
     if (!read || saving || !name.trim() || wrong) return;
     saving = true; said = '';
-    try { const s = await app.client.lookSave(read.id, name.trim(), extend, $state.snapshot(answers) as Record<string, string>); onsaved(s.name, s.open.length); } catch (err) { said = why(err, 'The profile could not be saved.'); } finally { saving = false; }
+    try { onsaved(await app.client.lookSave(read.id, name.trim(), extend, $state.snapshot(answers) as Record<string, string>)); } catch (err) { said = why(err, 'The profile could not be saved.'); } finally { saving = false; }
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }

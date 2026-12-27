@@ -1927,7 +1927,8 @@ paths:
   /api/takes/{take}/style-match:
     get:
       tags: [cli]
-      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack, has_look, look?} (rebuilds the review pack it measures)"
+      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack, has_look, look_problem?, look?} (rebuilds the review pack it measures)"
+      description: "has_look is true when the saved look can be compared. If the file is damaged or belongs to another profile, look_problem names it and the style score is still available."
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}

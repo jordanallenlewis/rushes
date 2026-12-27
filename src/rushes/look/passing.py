@@ -1,11 +1,12 @@
 """Things that come, stand still in one place and go again, found without knowing letters: words in any script do that.
 
 `rushes.look.letters` finds letters by their shape, and shapes that join, hang from a line or fill a square can escape it. So
-before "no words" is said as sure, the pictures are looked at once more, point by point: which points jump, stand still and
+before "no words" is said as sure, the pictures are checked point by point: which points jump, stand still and
 jump again together, in one colour, as thin strokes side by side? Whether that is writing is for the person to say.
 
 Invariants:
 - Captions in a script the reader does not know are noticed. Test: tests/test_look_scripts.py::test_captions_in_other_scripts_are_never_surely_none
+- A column of words counts just like a line. Test: tests/test_look_scripts.py::test_vertical_captions_in_a_wide_video
 - A picture that moves, melts or is cut to another one is none of this. Test: tests/test_look_scripts.py::test_a_video_without_words_is_asked_no_more_than_before
 """
 
@@ -53,11 +54,13 @@ class Thing:
     inks: tuple[tuple[int, int, int], ...]  # of its strokes, and of the edge round them
     points: int
     edges: int  # along one line of it
+    vertical: bool = False  # for a column, places are measured with the axes exchanged
 
     def like(self, o: Thing, anywhere: bool = False) -> bool:
         """On one line with ``o`` (or ``anywhere``), of its height and colour."""
         return (
-            (anywhere or (abs(self.foot - o.foot) <= 0.02 and min(self.x1, o.x1) > max(self.x0, o.x0)))
+            self.vertical == o.vertical
+            and (anywhere or (abs(self.foot - o.foot) <= 0.02 and min(self.x1, o.x1) > max(self.x0, o.x0)))
             and 0.5 <= (self.foot - self.top) / (o.foot - o.top) <= 2
             and any(max(abs(p - q) for p, q in zip(a, b)) <= 36 for a in self.inks for b in o.inks)
         )
@@ -145,16 +148,24 @@ def _together(went: np.ndarray, since: np.ndarray, at: int, pic: np.ndarray, cha
         mine = went & (np.abs(since - t) <= 1)
         # letters and words of one line stand close: they are one thing
         whole = cv2.morphologyEx(mine.view(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-        whole = cv2.dilate(whole, np.ones((max(3, round(0.012 * side)), max(3, round(0.05 * side))), np.uint8))
-        n, names, stats, _ = cv2.connectedComponentsWithStats(whole, connectivity=8)
-        for i in range(1, n):
-            x, y, w, h, area = stats[i].tolist()
-            if area < least or w < 0.6 * h:
-                continue
-            here = slice(y, y + h), slice(x, x + w)
-            if got := _strokes(mine[here] & (names[here] == i), pic[here], side, least, lv):
-                (x0, y0, x1, y1), *rest = got
-                yield Thing(t, at, (y + y0) / side, (y + y1) / side, (x + x0) / side, (x + x1) / side, *rest)
+        if not cv2.countNonZero(whole):
+            continue
+        kernel = np.ones((max(3, round(0.012 * side)), max(3, round(0.05 * side))), np.uint8)
+        # Group along each axis before testing the strokes. Both directions share the same changes over time.
+        for vertical in (False, True):
+            lines = cv2.dilate(whole.T if vertical else whole, kernel)
+            n, names, stats, _ = cv2.connectedComponentsWithStats(lines, connectivity=8)
+            mask, image = (mine.T, pic.swapaxes(0, 1)) if vertical else (mine, pic)
+            for i in range(1, n):
+                x, y, w, h, area = stats[i].tolist()
+                if area < least or w < 0.6 * h:
+                    continue
+                here = slice(y, y + h), slice(x, x + w)
+                if got := _strokes(mask[here] & (names[here] == i), image[here], side, least, lv):
+                    (x0, y0, x1, y1), *rest = got
+                    yield Thing(
+                        t, at, (y + y0) / side, (y + y1) / side, (x + x0) / side, (x + x1) / side, *rest, vertical=vertical
+                    )
 
 
 def _strokes(m: np.ndarray, pic: np.ndarray, side: int, least: float, lv: Levels) -> tuple | None:
@@ -212,35 +223,46 @@ def in_turns(found: list[Thing], anywhere: bool = False) -> list[Thing]:
     return best
 
 
-def seen(v: Video, size: tuple[int, int]) -> list[float]:
+def seen(v: Video, size: tuple[int, int], first: tuple[list[float], bool] | None = None) -> list[float]:
     """The times (s) at which something like words came and went: two and more in turn in one place, or one that is a whole line
-    by itself. Empty where nothing did."""
-    stirs: list[float] = []
-    row = _row(v, size, SHARP, stirs)
-    if not row and stirs and float(np.median(stirs)) <= CALM:
-        row = _row(v, size, FAINT, [])
+    by itself. Reuse the first scan when the reader has already made it."""
+
+    def windows():
+        return ((a, v.each(a, b, STEP_FPS, size)) for a, b in v.windows())
+
+    row, faint = first or scan(windows())
+    if faint:
+        row, _ = scan(windows(), FAINT)
     return row
 
 
-def _row(v: Video, size: tuple[int, int], lv: Levels, stirs: list[float]) -> list[float]:
+def scan(windows: Iterable[tuple[float, Iterable[np.ndarray]]], lv: Levels = SHARP) -> tuple[list[float], bool]:
+    """(Times of possible words, whether to try faint strokes) across the given stretches of pictures."""
+    stirs: list[float] = []
+    changed = False
+
     def watched(pics: Iterable[np.ndarray]) -> Iterable[np.ndarray]:
+        nonlocal changed
         old = None
         for pic in pics:
-            if old is not None:
-                stirs.append(_share(_over(_far(pic, old), 10)))
+            if old is not None and lv == SHARP:
+                diff = _far(pic, old)
+                changed = changed or bool(cv2.countNonZero(diff))
+                stirs.append(_share(_over(diff, 10)))
             old = pic
             yield pic
 
     found: list[Thing] = []
     starts = []
-    for k, (a, b) in enumerate(v.windows()):
+    for k, (a, pics) in enumerate(windows):
         off = k * 10_000  # one line of time for all pieces, each far from the next
         starts.append(a)
-        found += [replace(t, came=t.came + off, went=t.went + off) for t in things(watched(v.each(a, b, STEP_FPS, size)), lv)]
+        found += [replace(t, came=t.came + off, went=t.went + off) for t in things(watched(pics), lv)]
     row = in_turns(found)
     if len(row) < 2:  # single words that look for their place
         row = in_turns(found, anywhere=True)
         row = row if len(row) >= 3 else []
     if not row:
         row = [t for t in found if t.edges >= LINE[0] and t.went - t.came >= LINE[1]][:1]
-    return [starts[t.came // 10_000] + (t.came + t.went) % 20_000 / 2 / STEP_FPS for t in row]
+    times = [starts[t.came // 10_000] + (t.came + t.went) % 20_000 / 2 / STEP_FPS for t in row]
+    return times, not row and changed and float(np.median(stirs)) <= CALM
