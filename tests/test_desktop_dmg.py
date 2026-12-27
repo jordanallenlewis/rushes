@@ -44,11 +44,11 @@ def test_the_names_can_be_read():
         assert (_light(fill) + 0.05) / 0.05 >= 7, fill
 
 
-def test_the_picture_has_no_colour_but_one_gold_arrow():
+def test_the_picture_has_no_colour_but_one_green_arrow():
     colours = re.findall(r'(?:fill|stroke)="(#\w{6})"', SVG)
     grey = [c for c in colours if max(v := [int(c[i : i + 2], 16) for i in (1, 3, 5)]) - min(v) <= 12]
-    assert sorted(set(colours) - set(grey)) == ["#e3b341"]
-    assert colours.count("#e3b341") == 1
+    assert sorted(set(colours) - set(grey)) == ["#4dff4d"]
+    assert colours.count("#4dff4d") == 1
 
 
 def test_the_picture_covers_the_window():

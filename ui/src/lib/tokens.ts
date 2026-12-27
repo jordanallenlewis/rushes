@@ -11,14 +11,14 @@ export type ThemeName = Mode;
 /** The three inputs. The accent is the text colour: Rushes is black, white and grey, so the main button is an inverse fill. */
 export const INPUTS = { hue: 270, chroma: 0.006, accent: 'text' } as const;
 /**
- * The one colour: the gold of GitHub's star. It means you: where the keyboard is, the piece you picked on the
- * timeline, a change of yours that is not applied yet. Everything else is black, white or grey, and red is kept for
- * what failed or destroys (docs/design/DESIGN.md 8.10). No other file names it (tests/unit/one-accent.test.ts).
+ * The one colour: green. It means you: where the keyboard is, the piece you picked on the timeline, a change of yours
+ * that is not applied yet. It never means done: that is the text colour with a tick. Everything else is black, white or
+ * grey, and red is kept for what failed or destroys (docs/design/DESIGN.md 8.10). No other file names it
+ * (tests/unit/one-accent.test.ts).
  */
-export const GOLD = '#e3b341';
-/** Gold on a light pane is too pale to see: the same hue darker, as a line or fill (3:1) and as text (4.5:1). */
-const GOLD_HUE = 85.24;
-const GOLD_ON_LIGHT: Record<'you' | 'youText', Lch> = { you: [0.61, 0.13, GOLD_HUE], youText: [0.53, 0.13, GOLD_HUE] };
+export const YOU = '#4dff4d';
+/** That green is too pale to see on a light pane: there it is this darker one, for lines and fills (3:1) and words (4.5:1). */
+export const YOU_ON_LIGHT = '#0a7a1f';
 
 export interface Palette {
   bg: string;
@@ -100,7 +100,7 @@ export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
     bg: hex(n.bg), surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
     faint: hex(n.faint), muted: hex(n.muted), text: hex(n.text),
     accent: hex(n.text), accentText: hex(mode === 'dark' ? n.bg : n.surface), accentSoft: hex(n.hover),
-    you: mode === 'dark' ? GOLD : hex(GOLD_ON_LIGHT.you), youText: mode === 'dark' ? GOLD : hex(GOLD_ON_LIGHT.youText),
+    you: mode === 'dark' ? YOU : YOU_ON_LIGHT, youText: mode === 'dark' ? YOU : YOU_ON_LIGHT,
     success: hex(s.success), warning: hex(s.warning), danger: hex(s.danger), dangerFill: hex(DANGER_FILL),
     successTint: hex(n.hover), warningTint: hex(n.hover), dangerTint: tint(s.danger),
   };
@@ -226,7 +226,7 @@ export const CONTRAST_PAIRS: Pair[] = [
   ...tints.map((bg) => ['text', bg, 7] as Pair),
   ['#ffffff', 'dangerFill', 4.5],
   ['lineStrong', 'surface', 3],
-  // gold: a ring, an edge or a fill on every pane and on a hovered or selected row; as words on the three panes
+  // the accent: a ring, an edge or a fill on every pane and on a hovered or selected row; as words on the three panes
   ...([...surfaces, 'hover'] as const).map((bg) => ['you', bg, 3] as Pair),
   ...surfaces.map((bg) => ['youText', bg, 4.5] as Pair),
 ];

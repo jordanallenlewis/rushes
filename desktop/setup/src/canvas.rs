@@ -32,7 +32,7 @@ pub struct Colours {
     pub kept: u32,
     /// What is cut out: a dim clip of half the height.
     pub gone: u32,
-    /// The one colour, the gold of ui/src/lib/tokens.ts: what the person did.
+    /// The one colour, the green of ui/src/lib/tokens.ts: what the person did.
     pub you: u32,
     pub high_contrast: bool,
 }
@@ -47,7 +47,7 @@ const RUSHES: Colours = Colours {
     on_main: 0x0b0b0c,
     kept: 0xededef,
     gone: 0x8b8b95,
-    you: 0xe3b341,
+    you: 0x4dff4d,
     high_contrast: false,
 };
 

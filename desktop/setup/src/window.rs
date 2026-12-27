@@ -872,7 +872,7 @@ impl Inside {
     }
 
     /// The timeline. `share` of it is filled; when nothing is going a few clips say what Rushes does: one kept (full,
-    /// in the text colour), one cut out (dim, half as high), one the person changed (gold).
+    /// in the text colour), one cut out (dim, half as high), one the person picked (a green outline).
     fn strip(&self, p: &Canvas, share: f32, top: f32) {
         let c = self.colours.get();
         let (page, job) = (
@@ -913,11 +913,13 @@ impl Inside {
                     }
                     (Page::Start, _) if job == Job::Remove => None,
                     (Page::Start, 3) => Some((c.kept, clip)),
-                    (Page::Start, 6) => Some((c.you, clip)),
                     _ => None,
                 };
                 if let Some((colour, part)) = accent {
                     p.fill(part, 4.0, colour, 1.0);
+                }
+                if page == Page::Start && job != Job::Remove && i == 6 {
+                    p.outline(clip, 4.0, c.you, 2.0);
                 }
             }
             x += w + GAP;
