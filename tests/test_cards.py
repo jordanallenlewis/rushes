@@ -25,6 +25,7 @@ from PIL import Image
 from rushes.captions_place import place_cues
 from rushes.timeline import frame_pieces
 
+from . import programs
 from .conftest import pid_alive
 
 FPS = 30.0
@@ -2132,6 +2133,33 @@ def test_capture_deadline_kills_chromium_started_in_a_detached_group(tmp_path, m
             time.sleep(0.02)
     assert not survivors
     assert not output.exists() and not output.with_suffix(".part.png").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows gives the number of an ended process out again")
+def test_the_end_of_the_browser_stops_only_what_it_started(tmp_path):
+    """It once went by process numbers. One of an ended browser process can by then be anybody's: the test run's, a person's."""
+    from rushes import procs
+    from rushes.cards import _kill_browser_tree
+
+    sleep = "import time; time.sleep(60)"
+    told = tmp_path / "child"
+    starts = f"import pathlib, subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', {sleep!r}])"
+    starts += f"; pathlib.Path({str(told)!r}).write_text(str(p.pid)); time.sleep(60)"
+    stranger = subprocess.Popen([sys.executable, "-c", sleep])
+    browser = subprocess.Popen([sys.executable, "-c", starts], creationflags=procs.start_flags())
+    try:
+        procs.put_in_job(browser)
+        until = time.monotonic() + 30
+        while not (told.is_file() and told.read_text(encoding="utf-8")) and time.monotonic() < until:
+            time.sleep(0.05)
+        child = int(told.read_text(encoding="utf-8"))
+        assert programs.alive(child)
+        _kill_browser_tree(browser, {stranger.pid})
+        assert browser.poll() is not None and programs.gone(child)
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        browser.kill()
 
 
 def test_user_screenshot_is_copied_and_gets_word_timed_marker_boxes(tmp_path):
