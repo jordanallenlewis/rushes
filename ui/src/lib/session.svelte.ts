@@ -148,8 +148,7 @@ export class Session {
   get unsaved(): boolean { return this.fb.dirty || !!this.draft.trim() || !!this.note?.text.trim() || this.unsent > 0; }
   /** The browser asks before it closes or reloads the page. */
   leaving(e: Pick<BeforeUnloadEvent, 'preventDefault'>): void {
-    for (const f of this.finish) f();
-    this.keepTyping();
+    for (const f of this.finish) f(); // everything else was kept as it was typed
     if (this.unsaved) e.preventDefault();
   }
   keepTyping(): void {
@@ -341,6 +340,7 @@ export class Session {
   private fileRead = false;
   /** What is not saved yet stays in this browser, so neither a reload nor a closed tab loses it (lib/kept.ts). */
   private keepDraft(): void {
+    if (this.closed) return; // a save that ends after the project was left: the page that is open now keeps its own
     const drafts = [...this.back, ...(this.fb.dirty ? [{ base: this.savedKey, file: this.feedbackFile() }] : [])];
     writeKept('unsaved', this.take, this.profile, drafts.length ? drafts : null);
   }
@@ -445,7 +445,7 @@ export class Session {
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
       } else {
-        this.cameBack = this.back.length > 0;
+        this.cameBack = this.back.length > 0 || !!this.caption;
         this.back = [];
         this.fileRead = true;
         if (drafts.length) this.undoStack = [];
@@ -456,7 +456,7 @@ export class Session {
         if (clashed) app.toast('info', `Somebody else saved another answer to ${clashed === 1 ? 'one' : clashed} of your unsaved choices. Yours is shown here. Undo shows theirs, Save replaces it.`);
         const typed = this.caption;
         this.caption = null;
-        if (typed) this.edit((fb, now) => ({ fb, changes: withText(now, typed.of, typed.text) }));
+        if (typed?.text.trim()) this.edit((fb, now) => ({ fb, changes: withText(now, typed.of, typed.text) }));
       }
       this.fbAvailable = true;
     } catch (e) {

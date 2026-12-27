@@ -203,6 +203,41 @@ describe('leaving the page', () => {
     expect(again.caption).toBeNull();
   });
 
+  it('an emptied caption, and one the video no longer has, never keep the rest from being saved', async () => {
+    serve(file());
+    const s = await open();
+    const of = { id: caption.id, rev: 'r2', text: 'Old words', t0: 4, t1: 5 };
+    s.caption = { of, text: ' ' };
+    s.keepTyping();
+    closeTab(s);
+    const empty = await open();
+    expect(empty.changes).toEqual([]);
+    empty.caption = { of, text: 'New words' };
+    empty.keepTyping();
+    closeTab(empty);
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    const other = await open();
+    other.checkBack(new Set());
+    expect(other.changes).toEqual([]);
+    expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it('a save that ends after the project was left leaves what is kept alone', async () => {
+    serve(file());
+    let done!: () => void;
+    vi.spyOn(app.client, 'saveFeedback').mockImplementation(() => new Promise((r) => (done = () => r({ rev: 'b' } as never))));
+    const s = await open();
+    s.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    const saving = s.saveFeedback();
+    s.close();
+    const back = await open();
+    back.edit((fb, changes) => ({ fb: vote(fb, caption, 'reject'), changes }));
+    done();
+    await saving;
+    closeTab(back);
+    expect(Object.keys((await open()).fb.votes)).toHaveLength(2);
+  });
+
   it('a field that adds its words when it is left does it first', async () => {
     serve(file());
     const s = await open();
@@ -240,6 +275,11 @@ describe('the storage', () => {
     const mine = file({ decisions: [{ id: 'a', action: 'reject' }], text: 'one\ntwo\nmine', profile: { x: 2, y: 1 } });
     const now = file({ decisions: [{ id: 'a', action: 'change' }, { id: 'b', action: 'approve' }, { id: 'c', action: 'reject' }], text: 'two\ntheirs', profile: { x: 1, y: 3 } });
     expect(clashes(base, mine, now)).toBe(1);
+    const noted = file({ decisions: [{ id: 'c', action: 'reject', note: 'because' }] });
+    expect(rebase(file(), file({ decisions: [{ id: 'c', action: 'reject' }] }), noted)).toEqual(noted); // the same answer: theirs says why
+    expect(clashes(file(), file({ decisions: [{ id: 'c', action: 'reject' }] }), noted)).toBe(0);
+    expect(clashes(file(), file({ profile: { x: 1 } }), file({ profile: { x: 2 } }))).toBe(1);
+    expect(clashes(base, file(), file({ decisions: [{ id: 'a', action: 'reject' }, { id: 'b', action: 'approve' }], profile: { x: 1, y: 1 } }))).toBe(1);
     expect(rebase(base, mine, now)).toEqual(file({
       decisions: [{ id: 'a', action: 'reject' }, { id: 'c', action: 'reject' }], text: 'two\ntheirs\nmine', profile: { x: 2, y: 3 },
     }));

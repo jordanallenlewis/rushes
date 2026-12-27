@@ -124,21 +124,27 @@ export function rebase(base: Feedback, mine: Feedback, now: Feedback): Feedback 
     const added = m.filter((x) => !b.some((y) => same(x, y)) && !n.some((y) => same(x, y)));
     return [...n.filter((x) => m.some((y) => same(x, y)) || !b.some((y) => same(x, y))), ...added];
   }
+  // the same answer, and theirs says why: nothing to choose between
+  const told = Object.fromEntries((now.decisions ?? []).filter((d) => d.note).map((d) => [d.id, d]));
+  const unsaved = (mine.decisions ?? []).map((d) => { const t = told[d.id]; return t && !d.note && same(answered(t), answered(d)) ? t : d; });
   const byId = (f: Feedback) => Object.fromEntries((f.decisions ?? []).map((d) => [d.id, d])) as Record<string, FeedbackDecision>;
   const lines = (f: Feedback) => (f.text ?? '').split('\n').filter(Boolean);
   const text = rows(lines(base), lines(mine), lines(now)).join('\n');
   const profile = keyed(base.profile ?? {}, mine.profile ?? {}, now.profile ?? {});
   return {
     schema: 'rushes.feedback/1',
-    decisions: Object.values(keyed(byId(base), byId(mine), byId(now))),
+    decisions: Object.values(keyed(byId(base), byId({ ...mine, decisions: unsaved }), byId(now))),
     notes: rows(base.notes ?? [], mine.notes ?? [], now.notes ?? []).sort((a, b) => a.t - b.t),
     ...(text ? { text } : {}),
     ...(Object.keys(profile).length ? { profile } : {}),
   };
 }
 
-/** How many decisions both sides answered, and differently. */
+/** A decision without who saw which version of it, and without its reason. */
+const answered = (d: FeedbackDecision | undefined) => d && { ...d, note: undefined, rev: undefined };
+/** How many decisions and values both sides changed since `base`, and differently (an answer taken back is a change too). */
 export function clashes(base: Feedback, mine: Feedback, now: Feedback): number {
-  const answer = (f: Feedback, id: string) => { const d = f.decisions?.find((x) => x.id === id); return d && { ...d, note: undefined }; };
-  return (mine.decisions ?? []).filter(({ id }) => !same(answer(base, id), answer(mine, id)) && !same(answer(base, id), answer(now, id)) && !same(answer(mine, id), answer(now, id))).length;
+  const of = (f: Feedback) => ({ ...Object.fromEntries((f.decisions ?? []).map((d) => [d.id, answered(d)])), ...Object.fromEntries(Object.entries(f.profile ?? {}).map(([k, v]) => [`profile ${k}`, v])) }) as Record<string, unknown>;
+  const [b, m, n] = [of(base), of(mine), of(now)];
+  return [...new Set([...Object.keys(b), ...Object.keys(m), ...Object.keys(n)])].filter((k) => !same(b[k], m[k]) && !same(b[k], n[k]) && !same(m[k], n[k])).length;
 }

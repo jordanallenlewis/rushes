@@ -288,7 +288,8 @@ def _selected_sentence(
 
 def _which(text: str, pack: dict, at: float | None, sentences: list[dict] | None) -> _Question | None:
     """The question for a request to cut that says which sentence, but not clearly, or that has no "this" to point at."""
-    if sentence_ref.asks_to_cut(text) or sentence_ref.says_not_to_cut(text):
+    told = sentence_ref.points_here(text) and sentence_ref.describes(text, pack, sentences)
+    if told or sentence_ref.asks_to_cut(text) or (sentence_ref.says_not_to_cut(text) and not sentence_ref.points_here(text)):
         return _Question(sentence_ref.unclear(text, pack, sentences).ask)
     if at is None and sentence_ref.points_here(text):
         return _Question("Which one? Move the playhead onto it or select it, then say it again.")

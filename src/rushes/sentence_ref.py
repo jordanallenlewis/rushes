@@ -59,21 +59,32 @@ _NAMED = [(kind, re.compile(way.format(which))) for kind, which in _WHICH for wa
 # that says another place ("the sentence at 12 seconds", "it at the end").
 _ORDINAL = rf"(?:{_ORD}|{_LAST}|previous|prior|preceding|next|following|other|opening|closing|middle|penultimate)"
 _THERE = r"(?:in|on|at|of|from|for|during|under|over|before|after|between|around|with|to)"
-_KIND = rf"(?:{_NOUN}|{_VAGUE}|piece|one|thing|moment|section|clip|shot|scene|mistake|stumble|joke|story|remark|comment)"
+# "this pause" is no sentence, and "cut this short" asks for less of it
+_OTHER = (
+    r"(?:pauses?|silences?|gaps?|words?|uhs?|ums?|captions?|subtitles?|zooms?|music|sounds?|noise|effects?|graphics?|cards?|titles?"
+    r"|pictures?|inserts?|chapters?|short|shorter|longer|down|up|earlier|later|quieter|louder|all|and|or|out|now|again|too|first)"
+)
+_SHOWN = rf"(?:{_NOUN}|{_VAGUE})"
 _THIS = (
-    rf"(?:here|it|all (?:of )?(?:this|that)|(?:this|that)(?: (?:(?!{_ORDINAL}\b|{_THERE}\b)[\w'-]+ ){{0,3}}?{_KIND})?"
-    rf"|the (?:whole |entire )?(?:{_NOUN}|{_VAGUE}))"
+    rf"(?:here|it|all (?:of )?(?:this|that)|(?:this|that|these|those)(?: (?:(?!{_ORDINAL}\b|{_THERE}\b)[\w'-]+ ){{0,3}}?(?!(?:{_OTHER}|{_ORDINAL}|{_THERE})\b)[\w'-]+)?"
+    rf"|the (?:whole |entire |current )?{_SHOWN}|the {_SHOWN} (?:on (?:the )?screen|(?:i'm|we're|i am|we are) (?:on|at)|playing))"
 )
 _TRAIL = (
-    r"(?: (?:out|here|right here|now|please|too|again|first|away|entirely|completely|from (?:the|this|my) (?:video|film|edit)))*"
+    r"(?: (?:out|here|right here|now|right now|immediately|please|too|again|first|away|entirely|completely|for me|for time|to save time"
+    r"|(?:out of|from) (?:the|this|my) (?:video|film|edit)))*"
+)
+_LEAD = (
+    r"(?:(?:i think|i'd|i would|i want to|i want you to|i'd like you to|maybe|perhaps|probably|actually|really|definitely|just|simply|you can|you could"
+    r"|you should|we can|we could|we should|can you|could you|would you|will you|let's|please|kindly|ok|okay|hey|yes|no|so|and|then|also|now) )*"
 )
 _HERE = re.compile(
-    rf"(?:(?!not\b|don't\b|never\b|{_NOUN}\b|{_VAGUE}\b)[\w']+ ){{0,6}}?(?:{_VERB}|{_APART}) {_THIS}{_TRAIL}"
-    rf"|{_VERB}{_TRAIL}"
-    rf"|(?:[\w']+ ){{0,2}}?(?:don't|do not) (?:really )?need {_THIS}{_TRAIL}(?: any ?more)?"
-    rf"|(?:{_THIS}(?:'s| is| seems| looks| feels)? )?(?:[\w']+ )?unnecessary(?: here)?"
+    rf"{_LEAD}(?:{_VERB}|{_APART}) {_THIS}{_TRAIL}"
+    rf"|{_LEAD}(?:{_VERB}|{_APART}) (?=this|that|it){_THIS}{_TRAIL} (?:it's|it is|that's|that is) .*"
+    rf"|{_LEAD}{_VERB}{_TRAIL}"
+    rf"|{_LEAD}(?:(?:we|i|you) )?(?:really )?(?:don't|do not) (?:really )?need {_THIS}{_TRAIL}(?: any ?more)?"
+    rf"|(?:{_THIS}(?:'s| is| seems| looks| feels)? )?(?:(?:just|so|quite|totally|really) )?unnecessary(?: here)?"
 )
-_CLAUSE = re.compile(r"\s*[,;.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|-)\s+")
+_CLAUSE = re.compile(r"\s*\(|\s*[,;.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|-)\s+")
 
 # A part of a request that is about cutting a sentence it says something about. "Cut the music in the second part" and
 # "remove the pause before the last sentence" are about something else.
@@ -90,6 +101,11 @@ _REFERS = re.compile(
     rf"\b{_ORDINAL} (?:{_NOUN}|{_VAGUE}|one)\b|\b(?:{_NOUN}|{_VAGUE}) (?:number |no\.? ?|#)?(?:\d+|{'|'.join(_COUNT)})\b"
     rf"|\b(?:{_NOUN}|{_VAGUE}) (?:about|at|near|where|that|with|saying)\b|[\"“][^\"“”]*\s"
 )
+# "the intro is boring, cut it", "at 12 seconds, cut the sentence": what "it" is was said before, and it is not on screen
+_ELSEWHERE = re.compile(
+    rf"{_LEAD}(?:the (?!{_SHOWN}\b(?! (?:about|at|near|where|that|with)))|where |when |at |in |near |go |on |after |before |from )"
+)
+_CAPTION = re.compile(rf"\b{_SHOWN}s? of (?:the|this|that) (?:captions?|subtitles?)\b|\b(?:captions?|subtitles?) {_SHOWN}s?\b")
 _AND = re.compile(r",? (?:and then|and|then|but) ")
 _NOT = re.compile(rf"\b(?:don't|do not|never|not)\b.*\b(?:{_VERB}|{_APART})\b")
 _THING = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s?\b")
@@ -159,6 +175,8 @@ def asks_to_cut(text: str) -> bool:
     """Whether the request, or a part of it, is to cut a sentence it says something about: "cut the last line, the music
     is too loud", "the first one should go"."""
     s = normal(text)
+    if _CAPTION.search(s):
+        return False
     if _elsewhere(_CLAUSE.split(s)):
         return True
     parts = [part for clause in [s, *_CLAUSE.split(s)] for part in [clause, *_AND.split(clause)]]
@@ -171,7 +189,11 @@ def _elsewhere(clauses: list[str]) -> bool:
     here = [k for k, c in enumerate(clauses) if _HERE.fullmatch(c)]
     if not here:
         return False
-    after = re.compile(rf"(?:i mean |namely )?(?:the )?(?:{_REFERS.pattern})")
+    after = re.compile(
+        rf"(?:(?:i mean|namely|no|and|then|also|not) )*(?:(?:the )?(?:{_REFERS.pattern})|the (?:[\w'-]+ ){{1,4}}{_SHOWN}$)"
+    )
+    if any(re.fullmatch(rf"(?:the )?{_ORDINAL} {_SHOWN}|{_SHOWN} \d+", c) for c in clauses):
+        return True
     return any(_REFERS.search(c) for c in clauses[: here[-1]]) or any(after.match(c) for c in clauses[here[0] + 1 :])
 
 
@@ -180,14 +202,26 @@ def _plainly_here(s: str) -> bool:
     clauses = _CLAUSE.split(s)
     if len(clauses) > 1 and re.search(rf"^{_ASK}\w+(?: \w+)? the (?:{_NOUN}|{_VAGUE})\b", s):
         return False  # "remove the sentence, hello and welcome": what follows may be its words
-    if _elsewhere(clauses):
+    here = next((k for k, c in enumerate(clauses) if _HERE.fullmatch(c)), None)
+    if here is None or _elsewhere(clauses):
         return False
-    return any(_HERE.fullmatch(c) for c in clauses) and not any(_OBJECT.match(c) and not _HERE.fullmatch(c) for c in clauses)
+    if not re.search(r"\bthis\b", clauses[here]) and any(_ELSEWHERE.match(c) for c in clauses[:here]):
+        return False
+    if any(_ELSEWHERE.match(c) and re.match(r"(?:at|in|near|on|from|go)\b", c) for c in clauses[:here]):
+        return False
+    return not any(_OBJECT.match(c) and not _HERE.fullmatch(c) for c in clauses)
 
 
 def points_here(text: str) -> bool:
     """Whether a request to cut is about what is on screen: "cut this", "remove the sentence", "we don't need that"."""
     return _plainly_here(normal(text))
+
+
+def describes(text: str, pack: dict, sentences: list[dict] | None = None) -> bool:
+    """ "Cut that hello sentence": the word between "that" and "sentence" is one that a sentence of the video says."""
+    m = re.search(rf"\b(?:this|that) ((?:[\w'-]+ ){{1,3}}?){_SHOWN}\b", normal(text))
+    words = set(_plain(m[1]).split()) - _LITTLE if m else set()
+    return bool(words) and any(words & set(_plain(r.text).split()) for r in played(pack, sentences))
 
 
 def says_not_to_cut(text: str) -> bool:

@@ -201,7 +201,11 @@ def resolve(
     i = intent(note["text"])
     named = sentence_ref.find(note["text"], pack, sentences, at=t)
     if named is None:
-        if sentence_ref.asks_to_cut(note["text"]):
+        if i == "negated" and sentence_ref.points_here(note["text"]):  # "we don't need this sentence"
+            i = "cut_this"
+        if sentence_ref.asks_to_cut(note["text"]) or (
+            i == "cut_this" and sentence_ref.points_here(note["text"]) and sentence_ref.describes(note["text"], pack, sentences)
+        ):
             named = sentence_ref.unclear(note["text"], pack, sentences)
         elif i == "keep_this" and sentence_ref.names_one(note["text"]):
             named = sentence_ref.Found(ask="Say “put it back” at the cut where the sentence was, or select it under Removed.")

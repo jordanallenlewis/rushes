@@ -165,6 +165,17 @@ UNCLEAR = [
     ("sentence 3 is wrong, delete it", "Do you mean sentence 3"),
     ("the sentence about the dog is dull, cut it", "Do you mean sentence 3"),
     ("remove the last", "Do you mean sentence 5"),
+    ("the last sentence is too long, cut it", "Do you mean sentence 5"),
+    ("the last sentence, cut it", "Do you mean sentence 5"),
+    ("sentence 5 is bad. remove it.", "Do you mean sentence 5"),
+    ("I hate the last sentence, remove it", "Do you mean sentence 5"),
+    ("“that is the whole idea”, cut it", "Do you mean sentence 4"),
+    ("cut it, I mean the last sentence", "Do you mean sentence 5"),
+    ("cut this? no, the last one", "Do you mean sentence 5"),
+    ("cut that, the hello bit", "Do you mean sentence 1"),
+    ("cut this, then the last sentence", "Do you mean sentence 5"),
+    ("cut that hello sentence", "Do you mean sentence 1"),
+    ("cut this dog sentence", "Do you mean sentence 3"),
 ]
 
 
@@ -213,6 +224,21 @@ def test_a_question_can_be_answered_as_it_says():
             "cut this bit, it is a repeat of the first one",
             "I think we should cut this",
         ),
+        *(
+            "cut this for me please",
+            "could you cut this out of the video",
+            "cut this right now",
+            "cut this it's bad",
+            "cut this (repeat)",
+        ),
+        *(
+            "cut the current sentence",
+            "cut the sentence on screen",
+            "cut the sentence I'm on",
+            "cut this nonsense",
+            "cut this intro",
+        ),
+        *("we don't need this sentence", "I said this already, cut it", "it's boring, cut it", "cut these"),
         *("cut that boring sentence", "this is unnecessary", "ok, cut this", "remove this because both takes are bad"),
     ],
 )
@@ -225,12 +251,22 @@ def test_this_still_means_what_is_on_screen(text):
     "text",
     [
         *("remove the intro", "cut to the chase", "remove the map", "cut it at the end", "the map is unnecessary"),
+        *("the intro is boring, cut it", "where I say hello, cut it", "at the end, cut the line", "go to the end and cut it"),
+        *(
+            "should we cut this",
+            "why cut this",
+            "did you cut this",
+            "unnecessary to cut this",
+            "cut this pause",
+            "cut this short",
+        ),
+        *("near the end of the video cut this", "at 12 seconds, cut this"),
         *("remove the pause before the last sentence", "remove the last word of the last sentence", "I need this"),
     ],
 )
 def test_something_else_is_never_the_sentence_on_screen(text):
     note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
-    assert note["status"] == "not_understood" and "cut" not in note
+    assert note["status"] in ("not_understood", "needs_pick") and "cut" not in note
 
 
 @pytest.mark.parametrize(
@@ -253,6 +289,13 @@ def test_a_sentence_to_put_back_is_not_guessed_from_the_playhead():
     assert here["status"] == "applied" and here["keep"] == [3]
     named = notes.resolve({"t": 6.0, "text": "restore the last sentence"}, pack, SENTENCES, lambda k: None)
     assert named["status"] == "needs_pick" and "keep" not in named and "cut" not in named
+
+
+def test_a_line_of_a_caption_is_the_captions():
+    pack = {**PACK, "captions": [{"id": "caption:0000001", "t0": 2.0, "t1": 4.0, "text": "x"}]}
+    for text in ("remove the first line of the caption", "remove the caption line"):
+        note = notes.resolve({"t": 3.0, "text": text}, pack, SENTENCES, lambda k: None)
+        assert note["intent"] == "hide_caption" and note["reject"] == "caption:0000001"
 
 
 def test_the_opening_copy_of_a_later_line_is_asked_about():

@@ -301,6 +301,8 @@ def typed_result(family: str, res: Any, scratch: Path, name: str = "plugin") -> 
             v = p
         elif hints.get(k) is int and not (isinstance(v, int) and not isinstance(v, bool)):
             raise EngineError("protocol", f"{name}: result {k} must be an integer, got {v!r}")
+        elif hints.get(k) is str and v is None and f.default is not dataclasses.MISSING:
+            continue  # nothing to say: the default stands
         elif hints.get(k) is str and not isinstance(v, str):
             raise EngineError("protocol", f"{name}: result {k} must be text, got {v!r}")
         kw[k] = v
