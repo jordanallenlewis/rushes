@@ -185,6 +185,41 @@ def test_ci_reports_test_times_per_python_across_shards():
     assert f'--summary "$VERSION" {download["path"]} >> "$GITHUB_STEP_SUMMARY"' in report["run"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
+@pytest.mark.parametrize(
+    ("storyboard", "code", "summary"),
+    [
+        ("def test_picture(): pass", 0, "2 passed"),
+        ("def test_picture(): pytest.skip('no browser')", 1, "1 skipped"),
+        ("pytest.skip('no server', allow_module_level=True)", 1, "1 skipped"),
+        ("def test_picture(): assert False", 1, "1 failed"),
+    ],
+)
+def test_page_pictures_ci_requires_both_files_without_skips(tmp_path, storyboard, code, summary):
+    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["page-pictures"]
+    assert job["runs-on"].startswith("ubuntu-")
+    assert job["env"]["PLAYWRIGHT_BROWSERS_PATH"]  # the install and the tests share it even after the cache changes
+    commands = [s["run"] for s in job["steps"] if "run" in s]
+    install = next(c for c in commands if "uv sync" in c)
+    assert "--extra cards" in install and "--extra serve" in install
+    assert any("playwright install --with-deps chromium" in c for c in commands)
+
+    # Run the actual step on two tiny files. Only replace uv, so pytest reports real skips, including at collection.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_pages.py").write_text("def test_page(): pass\n")
+    (tmp_path / "tests/test_storyboard_pages.py").write_text(f"import pytest\n{storyboard}\n")
+    fake_program(tmp_path / "bin", "uv", "import pytest, sys\nsys.exit(pytest.main(sys.argv[sys.argv.index('pytest') + 1:]))")
+    env = {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "1",
+        "FULL_CI": "false",
+    }
+    script = next(c for c in commands if "pytest" in c)
+    r = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == code and summary in r.stdout, r.stdout + r.stderr
+
+
 def test_pull_request_code_never_runs_on_our_own_machines():
     """A fork's pull request is unreviewed code: every workflow an outside pull request can start is GitHub-hosted."""
     seen = []

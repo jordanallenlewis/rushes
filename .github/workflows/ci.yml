@@ -209,6 +209,54 @@ jobs:
           echo "slices: $RESULT"
           [ "$RESULT" = success ] || exit 1
 
+  page-pictures:
+    # Install Chromium once, outside the shards where the browser tests skip.
+    if: ${{ !inputs.rest_of }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-page-pictures-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
+    permissions: {contents: read}
+    timeout-minutes: 20
+    env:
+      # Each test gets a new home and cache. The browser worker needs the same path as the installer.
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.venv/ms-playwright
+      FULL_CI: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: What this change can reach
+        id: affected
+        run: python3 scripts/ci/affected.py tests
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.affected.outputs.only != 'readers'
+        with: {python-version: "3.13", enable-cache: true, cache-dependency-glob: uv.lock}
+      - name: Install the page and storyboard dependencies
+        if: steps.affected.outputs.only != 'readers'
+        run: |
+          .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig
+          uv sync --locked --group dev --extra cards --extra serve
+          uv run --no-sync playwright install --with-deps chromium
+      - name: Let the browser supervisor create its isolated network
+        if: steps.affected.outputs.only != 'readers'
+        # Where Ubuntu restricts user namespaces, grant them only to this job's Python.
+        run: |
+          if ! .venv/bin/python -c 'from rushes.closed import unshare_network; unshare_network()'; then
+            sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          profile rushes-pages "$(readlink -f .venv/bin/python)" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+      - name: Page pictures in Chromium
+        if: steps.affected.outputs.only != 'readers'
+        run: |
+          if [ "$FULL_CI" = true ]; then m="not budget"; else m="not budget and not e2e and not smoke"; fi
+          uv run --no-sync python -m pytest -q -rs -n auto --dist worksteal -m "$m" --junitxml="$RUNNER_TEMP/pages.xml" \
+            tests/test_pages.py tests/test_storyboard_pages.py
+          grep -q ' skipped="0"' "$RUNNER_TEMP/pages.xml" || { echo "::error::Page picture tests must not skip"; exit 1; }
+
   lowest:
     # The declared floors, not the lock: each extra listed here installed at its lowest direct versions
     # (uv --resolution lowest-direct) on the oldest Python, and the tests that load the real libraries run against them.

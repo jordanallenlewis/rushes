@@ -169,6 +169,7 @@ def test_the_studios_job_sees_only_what_it_says_it_reads():
         ("ci.yml", "ui", "outputs.run == 'true'"),
         ("windows.yml", "studio", "outputs.run == 'true'"),
         ("ci.yml", "shard", "outputs.skip != 'true'"),
+        ("ci.yml", "page-pictures", "outputs.only != 'readers'"),
     ],
 )
 def test_a_job_leaves_out_its_steps_only_by_that_answer(workflow, job, condition):
