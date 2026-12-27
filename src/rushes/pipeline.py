@@ -1327,27 +1327,22 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
-        e = storage_error(e, ctx.outdir) or e
-        ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
+        ok, err, info = _said(st.name, storage_error(e, ctx.outdir) or e)
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
-        storage = storage_error(e, ctx.outdir)
-        ok, err, info = (
-            (False, storage.message, {"kind": storage.kind, "fix": storage.fix, **failure_fields(st.name, storage.kind, storage)})
-            if storage is not None
-            else (
-                False,
-                f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
-                {
-                    "kind": "internal",
-                    "fix": "read the traceback in state.json, then report a bug",
-                    **failure_fields(st.name, "internal"),
-                },
-            )
-        )
+        plain = storage_error(e, ctx.outdir) or _program_error(e)
+        ok, err, info = _said(st.name, plain) if plain else (
+            False,
+            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
+            {
+                "kind": "internal",
+                "fix": "read the traceback in state.json, then report a bug",
+                **failure_fields(st.name, "internal"),
+            },
+        )  # fmt: skip
     finally:
         RUN.reset(run_token)
         heartbeat_stop.set()
@@ -1385,6 +1380,26 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     else:
         _stage_failure(ctx, st.name, secs, err or "", info)
     return ok
+
+
+def _said(name: str, e: RushesError) -> tuple[bool, str, dict]:
+    return False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(name, e.envelope_kind, e)}
+
+
+def _program_error(e: Exception) -> RushesError | None:
+    """The plain error when a program a step uses gave up, mostly over a recording it cannot read. The command is for the
+    log, not for a person."""
+    if not isinstance(e, subprocess.CalledProcessError):
+        return None
+    cmd = [str(c) for c in e.cmd] if isinstance(e.cmd, (list, tuple)) else [str(e.cmd)]
+    log(f"this command failed ({e.returncode}): {' '.join(cmd)[:2000]}")
+    said = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else str(e.stderr or "")
+    lines = [x.strip() for x in said.splitlines() if x.strip()]
+    return StageFailed(
+        f"{Path(cmd[0]).name} could not finish: {lines[-1][:300] if lines else f'it ended with {e.returncode}'}",
+        fix="check that every recording in the folder plays to its end; if they all do, report a bug with the log of this run",
+        reportable=True,
+    )
 
 
 def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:

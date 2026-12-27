@@ -74,33 +74,58 @@ class RushesError(Exception):
         return {"kind": self.envelope_kind, "message": self.message, "stage": self.stage, "file": self.file, "fix": self.fix}
 
 
-FULL_DISK_B = 1 << 20  # less free space than this on the run folder's disk: a step that failed there ran out of it
+FULL_DISK_B = 1 << 20  # less free space than this where a step wrote: when it failed there, it ran out of it
+_FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+_FULL_SAID = ("No space left on device", "Disk quota exceeded", "There is not enough space on the disk")
+_READ_ONLY_SAID = ("Read-only file system", "The media is write protected")
 
 
 def storage_error(e: BaseException, folder: str | os.PathLike | None = None) -> RushesError | None:
-    """The plain error for a full disk or a folder that cannot be written; None for any other failure. ``folder``: where
-    the work was written. A program such as ffmpeg only says that it failed, so there the free space tells."""
-    if isinstance(e, RushesError) and e.kind != "stage_failed" or hasattr(e, "said"):  # it has its own plain words
-        return None
-    code = e.errno if isinstance(e, OSError) else None
-    where = str(getattr(e, "filename", None) or "")
-    if code not in (errno.EROFS, errno.EACCES, errno.EPERM) and folder is not None and code != errno.ENOSPC:
+    """The plain error for a full disk or a place that cannot be written; None for any other failure. ``folder``: where
+    the work was written. ffmpeg ends with the number of what went wrong, or only says it; a library may say nothing, so
+    the free space there counts too."""
+    chain: list[BaseException] = []
+    x: BaseException | None = e
+    while x is not None and x not in chain:
+        chain.append(x)
+        x = x.__cause__ or (None if isinstance(x, RushesError) else x.__context__)
+    full = read_only = False
+    where = ""
+    for x in chain:
+        if isinstance(x, RushesError) and x.kind != "stage_failed" or hasattr(x, "said"):  # it has its own plain words
+            return None
+        said = " ".join(
+            str(t.decode("utf-8", "replace") if isinstance(t, bytes) else t) for t in (x, getattr(x, "stderr", None)) if t
+        )
+        code = x.errno if isinstance(x, OSError) else None
+        ended = (getattr(x, "returncode", None) or 0) & 0xFF
+        is_full = code in _FULL or ended == 256 - errno.ENOSPC or any(t in said for t in _FULL_SAID)
+        is_read_only = code == errno.EROFS or ended == 256 - errno.EROFS or any(t in said for t in _READ_ONLY_SAID)
+        full, read_only = full or is_full, read_only or is_read_only
+        if (is_full or is_read_only) and (file := getattr(x, "filename2", None) or getattr(x, "filename", None)):
+            where = where or os.fsdecode(file)
+    if not full and not read_only and folder is not None and not isinstance(e, PermissionError):
         with contextlib.suppress(OSError):
-            code = errno.ENOSPC if shutil.disk_usage(folder).free < FULL_DISK_B else code
-    if code in (errno.ENOSPC, errno.EDQUOT):
+            full = shutil.disk_usage(folder).free < FULL_DISK_B
+    if full:
+        place = str(folder or where)
         return RushesError(
             "stage_failed",
-            f"the disk is full ({folder or where})" if folder or where else "the disk is full",
+            f"the disk is full ({place})" if place else "the disk is full",
             fix="free some space, or put the output on another disk with --out, then run again: finished steps are kept",
             file=where or None,
         )
-    if code in (errno.EROFS, errno.EACCES, errno.EPERM) and where:
+    if read_only:
+        place = where or str(folder or "")
         return RushesError(
             "usage",
-            f"no permission to use {where}" if code != errno.EROFS else f"{where} cannot be written: it is on a read-only disk",
+            f"{place or 'the folder'} cannot be written: it is on a read-only disk",
             fix="copy the recordings to a folder you can write in, or choose an output folder with --out",
-            file=where,
+            file=where or None,
         )
+    if isinstance(e, PermissionError) and e.filename:
+        name = os.fsdecode(e.filename)
+        return RushesError("bad_input", f"no permission for {name}", fix="allow this user to read and write there", file=name)
     return None
 
 

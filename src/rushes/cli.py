@@ -4174,11 +4174,13 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(raw)
         return int(args.fn(args) or 0)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-        err = _as_error(e)
+        err = _as_error(e, args)
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
+    if err.fix and err.envelope_kind == "stage_failed":  # a full disk: what to do now
+        print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 
 
@@ -4202,7 +4204,7 @@ def _read_bounded(name: str, limit: int) -> bytes:
     return raw
 
 
-def _as_error(e: BaseException) -> RushesError:
+def _as_error(e: BaseException, args: argparse.Namespace | None = None) -> RushesError:
     if isinstance(e, ProfileError):
         return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
     if isinstance(e, RushesError):
@@ -4211,10 +4213,9 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
-    if (storage := storage_error(e)) is not None:
+    place = getattr(args, "out", None) or getattr(args, "take", None)  # where a command writes
+    if (storage := storage_error(e, place if isinstance(place, (str, Path)) else None)) is not None:
         return storage
-    if isinstance(e, PermissionError):
-        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 
@@ -4234,7 +4235,7 @@ def call(argv: list[str]) -> tuple[dict, int]:
             args = build_parser().parse_args(raw)
             rc = int(args.fn(args) or 0)
         except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e)))
+            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e, args)))
         if not sink:
             rc = emit(envelope(_argv_command(raw), False, {}, RushesError("internal", "the command printed no envelope")))
         return sink[-1], rc
