@@ -1,0 +1,1 @@
+Storyboards keep the launch after a countdown, protect opening disclosures, check older proposals against the transcript and reject cuts based on a score alone. Thumbnails skip misleading claims, moving cross-fades and blinks. Studio keeps the last saved thumbnail when it refuses a change and keeps the band when you edit the words.

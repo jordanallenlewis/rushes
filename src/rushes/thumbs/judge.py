@@ -93,9 +93,11 @@ def promise(card: dict, title: str, pool: list[dict]) -> bool:
     if staged := card.get("staged"):
         return key <= word_key(staged["concept"]["claim"])
     # Fitting the type can swap in another shot. Recheck any timed line against that final frame.
-    matches = [i for i in pool if word_key(i["words"]) == key]
+    matches = [i for i in pool if i["words"].casefold() == words.casefold()]
     at = card.get("take_t", card.get("source_t"))
-    return not matches or bool(ideas.choices(matches, at, []))
+    if at is None and card.get("layout") != "plain" and (card.get("subject_source") or {}).get("kind") != "still":
+        matches = [i for i in matches if i["at"] is None]
+    return bool(ideas.choices(matches, at, []))
 
 
 def _clip(value: float | None) -> float | None:

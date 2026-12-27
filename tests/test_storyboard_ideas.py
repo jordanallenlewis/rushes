@@ -251,6 +251,12 @@ def test_a_missing_vote_or_a_score_never_passes(setup, monkeypatch):  # noqa: F8
     assert not doc["made"]["ready"] and "did not explain" in board.show(doc)
 
 
+def test_an_explanation_can_give_a_time_or_quantity():
+    assert eyes.explains("The speaker repeats the opening at 1:30.")
+    assert eyes.explains("The label reads 10 gallons but the speaker says 2.")
+    assert eyes.explains("The first line repeats.")
+
+
 def test_the_only_cut_after_a_goodbye_is_a_real_signoff(tmp_path):
     for ending in (["That's it .", "The boat still needs a new keel ."], ["That's it for the oak hull ."]):
         st, plan = story(tmp_path, spoken([*TEXT, *ending]))
@@ -315,3 +321,63 @@ def test_short_material_reports_why_it_cannot_supply_three_ideas(tmp_path, monke
     st.deadline = 0
     asked = answers(monkeypatch)
     assert st.ask("outline", "choose", {}) is None and not asked
+
+
+@pytest.mark.parametrize("intro", ["This is a paid ad.", "This is sponsored.", "This is a simulation.", "Hi, we were paid."])
+def test_a_short_first_sentence_can_change_the_meaning(maker, monkeypatch, intro):  # noqa: F811
+    m, _ = maker
+    answers(monkeypatch)
+    look = spoken(
+        [
+            intro,
+            "The new camera lasted six hours on a single charge.",
+            "Pictures stayed sharp in the dark.",
+            "The screen was easy to read in sunlight.",
+            "I took the camera on a trip to the beach.",
+        ]
+    )
+    m.reader.read = lambda _: look
+    m.reader.seconds["read"] = 1
+    doc = m.make()
+    assert doc["beats"][0]["heard"]["text"].startswith(intro)
+    assert not doc["left_out"]
+    assert any("meaning" in note for note in doc["made"]["refused"])
+
+
+@pytest.mark.parametrize("before,after", [("summers", "winters"), ("workshop.", "shipyard.")])
+def test_an_upgrade_checks_kept_and_omitted_words(maker, monkeypatch, before, after):  # noqa: F811
+    m, told = maker
+    answers(monkeypatch)
+    old = m.make()
+    del old["made"]["source"]
+    (m.dir / "proposal.json").write_text(json.dumps(old))
+    words = m.reader.rows[0]["words"]
+    next(w for w in words if w["w"] == before)["w"] = after
+    told.clear()
+    doc = m.make()
+    for version in [doc, *(data["board"] for _, data in told if "board" in data)]:
+        text = " ".join(b["heard"]["text"] for b in version["beats"] + version["left_out"])
+        assert after in text and before not in text
+
+
+@pytest.mark.parametrize(
+    "score",
+    [
+        "9 out of 10",
+        "Score: 9 / 10",
+        "Nine out of ten.",
+        "Rating: 4.5 stars",
+        "Pacing: 7 out of 10",
+        "Beat 2: 8/10",
+        "Pace and flow: 7 / 10",
+    ],
+)
+def test_a_score_cannot_authorise_a_cut(setup, monkeypatch, score):  # noqa: F811
+    st, plan, m, document, _ = setup
+    plan.title, plan.point = "Eleven years under water", "The boat floats again."
+    plan.drop[1] = "greeting"
+    problem = fault(beat=2, what=score, first=3, last=3)
+    by_label(monkeypatch, [problem, fault(fix="none")], lambda u: "B" if "two summers" in u.split("STORYBOARD B")[0] else "A")
+    doc = review.improve(st, plan, document, m)
+    assert "two summers" in eyes.movie(doc)
+    assert not doc["made"]["ready"] and "did not explain" in board.show(doc)

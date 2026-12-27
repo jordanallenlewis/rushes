@@ -56,13 +56,32 @@ def broken(view: np.ndarray, face: list[float] | None = None) -> bool:
 
 
 def dissolve(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> bool:
-    """A single blend of two different pictures explains almost the whole middle one."""
+    """Look for the same blend across the picture, even when moving edges hide it."""
     delta = c - a
     energy = float((delta**2).mean())
-    if energy > 100:
-        mix = float(((b - a) * delta).mean()) / energy
-        return bool(0.12 < mix < 0.88 and ((b - a - mix * delta) ** 2).mean() < 0.06 * energy)
-    return False
+    if energy <= 100:
+        return False
+    change = b - a
+    projection = (change * delta).mean(axis=2)
+    mix = float(projection.mean()) / energy
+    if 0.12 < mix < 0.88 and ((change - mix * delta) ** 2).mean() < 0.06 * energy:
+        return True
+    # Moving edges dominate the squared error. Give each visibly changing pixel one vote.
+    power = (delta**2).mean(axis=2)
+    moving = power > 8**2
+    if moving.mean() < 0.25:
+        return False
+    mix = np.median(projection[moving] / power[moving])
+    if not 0.2 < mix < 0.8:
+        return False
+    residual = ((change - mix * delta) ** 2).mean(axis=2)
+    matches = moving & (residual < 0.06 * power + 4)
+    if matches.mean() < max(0.1, 0.2 * moving.mean()):
+        return False
+    # A pan across a smooth gradient changes every pixel by the same colour.
+    shifts = delta[matches]
+    varied = ((shifts - np.median(shifts, axis=0)) ** 2).mean(axis=1) > 4**2
+    return bool(varied.mean() > 1 / 3)
 
 
 def transition(left: np.ndarray, middle: np.ndarray, right: np.ndarray) -> bool:

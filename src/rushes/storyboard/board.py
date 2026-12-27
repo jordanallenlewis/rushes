@@ -27,7 +27,7 @@ from typing import Any
 from .. import broll, loud_moments, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
-from ..edges import SOURCE_ENDS
+from ..edges import SOURCE_ENDS, sentence_complete
 from ..phrases import is_function
 from . import in_time
 
@@ -151,16 +151,24 @@ def units_of(look: dict, prof: Any) -> list[dict]:
         )
         edges = [s["t0"] for s in r["shots"][1:]]
         loud = [m["kept"] for m in r.get("loud") or []]
-        without_words = [*loud, *(r.get("unclear") or [])]
-        for s in sents:
-            idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
-            if not idx:
-                continue
+        lines = [
+            (s, k, line)
+            for s in sents
+            for k, line in enumerate(_apart(words, [i for i in range(s["w0"], s["w1"] + 1) if i not in gone], loud))
+            if line
+        ]
+        for s, k, idx in lines:
+            sentence = (r["name"], s["id"]) if not k else (r["name"], s["id"], k)
             flag = (flags.get(s["id"]) or [None])[0]
-            # A countdown followed by the event was not cut off by the end of the recording.
-            if s is sents[-1] and not _END.search(words[idx[-1]]["w"]) and not any(a >= s["t1"] for a, _ in loud):
+            last = words[idx[-1]]
+            if (
+                idx[-1] == len(words) - 1
+                and not _END.search(last["w"])
+                and not any(a >= last["t1"] for a, _ in loud)
+                and not sentence_complete(sents, -1, words, r["duration"])
+            ):
                 flag = flag or "cut_off"
-            whole = _apart(words, idx, without_words)
+            whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
             for n, part in enumerate(parts):
                 played, trimmed = _played(words, part, max_pause)
@@ -169,7 +177,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                 out.append(
                     {
                         "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": played, "idx": part, "trims": trimmed,
-                        "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
+                        "text": _clean(words, part), "sentence": sentence, "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
                     | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})

@@ -96,35 +96,58 @@ def _thumbnail_slot(body: dict) -> int:
     return slot
 
 
-def thumbnail(take: Path, body: dict) -> dict:
+def thumbnail(take: Path, body: dict, run: Path | None = None, prof: str = "", dirs: list[str] | None = None) -> dict:
     """Save a partial change, or restore this slot with an empty change."""
     slot = _thumbnail_slot(body)
-    return {"written": edit_history.choose_thumbnail(take, slot, body["change"], origin.who())}
+    prof = prof or body.get("profile") or "talking-head"
+
+    def check(change: dict) -> None:
+        folder = run or guard.confine(take, "_rushes", prof)
+        thumbnail_preview(take, folder, prof, dirs or [], {**body, "change": change}, saving=True)
+
+    return {"written": edit_history.choose_thumbnail(take, slot, body["change"], origin.who(), check)}
 
 
-def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
-    """Draw the current fields at feed size without saving an edit or running the stage."""
+def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: dict, *, saving: bool = False) -> dict:
+    """Draw a preview or check a pending save without changing the files of the run."""
     from ..stages import thumbnails as stage  # noqa: PLC0415
     from ..thumbs import rounds  # noqa: PLC0415
 
     slot, change = _thumbnail_slot(body), body["change"]
     try:
-        for name in ("edl", "ingest", "analysis", "scan", "redact", "screen", "thumbs/originals"):
+        for name in ("edl", "ingest", "analysis", "picture", "scan", "redact", "screen", "thumbs/originals"):
             guard.confine(run, f"work/{name}.json")
         edits = guard.confine(take, "edits.json")
-        values = artifacts.read_artifact(edits, "edits").get("profile", {}) if edits.exists() else {}
-        profile = with_take_values(load(prof, dirs), values, "edits.json")
+        doc = artifacts.read_artifact(edits, "edits") if edits.exists() else {}
+        if not saving:
+            current = doc.get("thumbnail", {}).get("items", {}).get(str(slot), {})
+            change = edit_history.thumbnail_item(current, change)
+        profile = with_take_values(load(prof, dirs), doc.get("profile", {}), "edits.json")
         ctx = Ctx(take, run, profile, apply_take_profile=False)
         work = guard.confine(run, "work/thumbs")
-        saved = json.loads((work / "originals.json").read_text())
-        card = saved["cards"][slot - 1]
-        text = change.get("text", card["text"]).strip()
-        if not stage._cleared(ctx, text):
-            raise RushesError("usage", "These words failed the privacy check.", fix="Try different words.")
-        design = rounds.edit_design(change.get("layout", card["design"]), text, change)
+        settings = profile.section("thumbnails")
+        limits = rounds.limits_from(stage.table(settings, "score"))
+        originals = work / "originals.json"
+        saved = json.loads(originals.read_text()) if originals.is_file() else None
+
+        def cleared(line: str) -> bool:
+            return stage._cleared(ctx, line)
+
+        try:
+            if saved is None:
+                if saving:
+                    rounds.check_words(change.get("text", ""), limits, cleared)
+                    return {}
+                raise RushesError("usage", "Make the thumbnails before previewing a change.")
+            card = saved["cards"][slot - 1]
+            text, design, at, idea = rounds.edit_fields(card, change, saved.get("pool", []), limits, cleared)
+        except ValueError as exc:
+            raise RushesError("usage", str(exc), fix="Change the words or layout.") from None
         width = rounds.PREVIEW
         height = round(width * profile.get("thumbnails.height") / profile.get("thumbnails.width"))
-        at = change.get("frame", card.get("take_t"))
+        manual = at is not None
+        if not manual:
+            at = card.get("take_t")
         edl = artifacts.read_artifact(ctx.w("edl.json"), "edl")
         redacted = stage.redaction_windows(ctx, edl["pieces"])
         if at is not None and any(start - 0.2 <= at <= end + 0.2 for start, end in redacted):
@@ -144,12 +167,39 @@ def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: d
                 role = stage.presenter_role(ctx, ingest, analysis)
                 ingest[role] = str(media._source(take, run, ingest[role]))
                 presenter = (analysis.get("rushes") or {}).get(role) or {"offset": stage.video_offset_s(ingest, role)}
+                plan = artifacts.read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
                 photo = stage.chosen_photo(
-                    ctx, at, Path(tmp) / "frame.png", edl, ingest, role, presenter, redacted, height, preview=True
+                    ctx,
+                    at,
+                    Path(tmp) / "frame.png",
+                    edl,
+                    ingest,
+                    role,
+                    presenter,
+                    redacted,
+                    settings.get("work_height", 0) if saving else height,
+                    stage.grade(plan, role),
+                    preview=not saving,
                 )
                 if not photo:
                     raise RushesError("usage", "Choose a clear frame inside a kept shot.", fix="Try a suggested frame.")
-            made = rounds.draw(photo, design, text, (width, height), "auto", final=False)
+            style = card.get("layout", saved.get("style", "poster"))
+            options = stage.design_options(ctx, style)
+            if saving:
+                if style in ("band", "poster"):
+                    trial = {**card, "slot": slot, "_photo": photo}
+                    if manual:
+                        trial["frame_scores"] = {"manual": True}
+                    try:
+                        rounds.draw_edit(
+                            trial, design, text, idea, (settings["width"], settings["height"]), options, limits, Path(tmp)
+                        )
+                    except ValueError as exc:
+                        raise RushesError("usage", str(exc), fix="Try another frame or fewer words.") from None
+                return {}
+            made = rounds.draw(
+                photo, design, text, (width, height), options.get("position", "auto"), final=False, style=style, options=options
+            )
             if not made.gates["whole_head"]:
                 raise RushesError("usage", "This crop cuts through a head.", fix="Try a suggested frame.")
             jpg = io.BytesIO()

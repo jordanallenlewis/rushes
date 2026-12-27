@@ -7,6 +7,8 @@ The viewer gets the title, words, timing, pictures described on the board, joins
 With picture sharing enabled, a visual model can also compare changed stills. The viewer gets no
 brief, reasons, revision names or earlier votes. The story with the most wins can take over
 only if it beat the current cut both ways. A tie or a missing vote keeps the current cut.
+When an older storyboard lacks a record of its inputs, Rushes checks the words and timings of both
+kept and omitted passages before reusing it.
 
 ## Checks before approval
 
@@ -22,7 +24,8 @@ ways too. Every accepted change starts a fresh review of the whole video, includ
 The search shares the profile's `llm.timeout` in seconds. Shorter requests cover smaller groups of beats
 on a local model. When time runs out, a review is incomplete, too few different stories fit or no safe
 new repair can be found, **Still to check** explains the gaps. Without a model, rules compare visible
-faults in both directions. They can improve the cut but cannot certify a clean review.
+faults in both directions. They can skip a greeting or a sound check but keep the first line that
+could change the meaning. A score alone cannot justify a cut. Only a complete review can earn “Ready for you”.
 
 ## Comparison on ten recordings
 

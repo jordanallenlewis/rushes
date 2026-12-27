@@ -1516,8 +1516,10 @@ def build_app(cfg: Config) -> Starlette:
     async def thumbnail_ep(request: Request) -> Response:
         body = await _small_body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
-        t, _ = run_dir(request.path_params["take"], prof)
-        return _ok("edits thumbnail", await anyio.to_thread.run_sync(history_mod.thumbnail, t, body))
+        t, run = run_dir(request.path_params["take"], prof)
+        async with heavy:
+            result = await anyio.to_thread.run_sync(history_mod.thumbnail, t, body, run, prof, profile_dirs())
+        return _ok("edits thumbnail", result)
 
     @handle("thumbnail preview")
     async def thumbnail_preview_ep(request: Request) -> Response:

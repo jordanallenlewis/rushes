@@ -228,3 +228,69 @@ def test_standalone_hook_from_a_kept_question():
     assert pool[0]["evidence"] == "What warmed Earth?"
     assert {idea["words"] for idea in pool} == {"", "WHAT WARMED EARTH?", "OCEANS ABSORBED HEAT"}
     assert not any(idea["words"] for idea in ideas.propose("Climate", speech(script), [], [(0, 2.2)], bool))
+
+
+def test_moving_dissolves_and_clean_pans(tmp_path, monkeypatch):
+    from .thumb_scenes import boat, machine
+
+    a, b = np.asarray(boat()), np.asarray(machine())
+
+    def frames(_, times, *args):
+        for t in times:
+            shift = round((t - 2) * 100)
+            left, right = np.roll(a, shift, axis=1), np.roll(b, -shift, axis=1)
+            mix = np.clip((t - 1.25) / 1.5, 0, 1)
+            yield [t], cv2.addWeighted(left, 1 - mix, right, mix, 0)
+
+    monkeypatch.setattr(pick, "grab_many", frames)
+    assert pick.clean_frame(tmp_path, 1) and pick.clean_frame(tmp_path, 3)
+    assert not pick.clean_frame(tmp_path, 2)
+
+
+def test_tilting_across_a_sky_is_not_a_fade():
+    from .thumb_scenes import boat, machine, mountains, person
+
+    for draw in (boat, mountains):
+        a = np.asarray(draw())
+        for distance in (20, 36, 50):
+            assert not integrity.transition(*(integrity.sample(np.roll(a, dy, axis=0)) for dy in (-distance, 0, distance)))
+    a, b = np.asarray(machine()), np.asarray(person())
+    frames = [
+        integrity.sample(cv2.addWeighted(np.roll(a, dy, axis=0), 1 - mix, np.roll(b, -dy, axis=0), mix, 0))
+        for dy, mix in ((-28, 0.37), (0, 0.5), (28, 0.63))
+    ]
+    assert integrity.transition(*frames)
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_face_first_found_on_the_chosen_frame(tmp_path, monkeypatch, preview):
+    from .thumb_scenes import PERSON_FACE, person
+
+    image = person()
+    box = [v / s for v, s in zip(PERSON_FACE, image.size * 2)]
+    monkeypatch.setattr(stage, "_grab", lambda _, t, path, *a: image.save(path))
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+    monkeypatch.setattr(stage, "detect_faces", lambda _: [box])
+    monkeypatch.setattr(pick, "grab_many", lambda _, times, *a: (([t], np.asarray(image)) for t in times))
+    edl = {"pieces": [{"src0": 4.3, "src1": 7.7}], "fps": 10}
+    for expression, ok in [(None, False), ({"ear": 0.08, "blink": 0.95, "mar": 0.01}, False), ({"ear": 0.3, "mar": 0.02}, True)]:
+        monkeypatch.setattr(pick, "default_measure", lambda expression=expression: lambda *_: expression)
+        photo = stage.chosen_photo(None, 6, tmp_path / "frame.png", edl, {"main": "film"}, "main", {}, [], 0, preview=preview)
+        assert bool(photo) == ok
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("manual", [False, True])
+def test_a_blink_first_seen_on_the_full_picture_cannot_be_published(ctx_factory, tmp_path, monkeypatch, manual):
+    from .test_thumbs_burned import _cards, _take
+    from .thumb_scenes import PERSON_FACE, person
+
+    image = person()
+    box = [v / s for v, s in zip(PERSON_FACE, image.size * 2)]
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _: [box])
+    monkeypatch.setattr(pick, "default_measure", lambda: lambda *_: {"ear": 0.08, "blink": 0.95, "mar": 0.01})
+    ctx = _take(ctx_factory, tmp_path, [image], **{"thumbnails.count": 1, "thumbnails.score.ocr": "off"})
+    if manual:
+        write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"frame": 2}})
+    assert not _cards(ctx, monkeypatch)
+    assert "eyes" in json.loads(ctx.o("thumbnails.json").read_text())["summary"]

@@ -849,6 +849,19 @@ def table(settings: dict, name: str) -> dict:
     return out
 
 
+def design_options(ctx: Ctx, style: str) -> dict:
+    options = table(ctx.profile.section("thumbnails"), style) if style in ("band", "poster") else {}
+    if style == "poster":
+        from ..thumbs.poster import resolve_font  # noqa: PLC0415
+
+        options["font"], _ = resolve_font(
+            str(options.get("font") or ctx.p("brand_values.font", "") or ""),
+            ctx.profile.path.parent,
+            str(options.get("look") or "bold"),
+        )
+    return options
+
+
 def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
     """``face``, ``band`` or ``poster``: ``auto`` takes the headline band when the take has no presenter frame that
     passes the face gates (no face, or none flattering), else the face-led design."""
@@ -1076,6 +1089,7 @@ def _band_thumbnails(
     places = {"auto": ("bottom", "top"), "wide": PLACES, "side": ("left", "right")}.get(position, (position,))
     closeup = style == "poster" and str(poster.get("crop") or "frame") == "detail"
     found_faces: dict[Path, list[list[float]]] = {}
+    unclear_faces: set[Path] = set()
 
     def faces_of(item: dict, image: Image.Image) -> list[list[float]]:
         """The faces on a frame, in its pixels."""
@@ -1087,8 +1101,12 @@ def _band_thumbnails(
         faces = [
             [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
         ]
-        if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
-            faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        if item["kind"] == "presenter":
+            track = _face_at(face_track, float(item["t"]) - offset)
+            if not faces and track:
+                faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+            if faces and not track and not item["row"].get("screen") and not pick.clear_portraits(item["t"], image, faces):
+                unclear_faces.add(item["path"])
         found_faces[item["path"]] = faces
         return faces
 
@@ -1156,6 +1174,8 @@ def _band_thumbnails(
     def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
         made = draw(item, line_words, accent, layout, ocr)
         made.gates["whole_head"] = integrity.whole_crop(made.metrics["crop"], found_faces[item["path"]])
+        if item["path"] in unclear_faces:
+            made.gates["eyes_open"] = False
         return made
 
     def draw(item: dict, line_words: list[str], accent: set[int], layout: str, ocr: bool) -> Any:
@@ -1841,7 +1861,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 
 def _photo(path: Path, at: float | None, track: list | None = None, *, preview: bool = False) -> rounds.Photo:
     with Image.open(path) as image:
-        boxes = ([] if preview else detect_faces(image)) or ([track] if track else [])
+        boxes = detect_faces(image) or ([track] if track else [])
         faces = [[x * image.width, y * image.height, w * image.width, h * image.height] for x, y, w, h, *_ in boxes]
         writing = [] if preview else burned.text_boxes(np.asarray(image.convert("RGB")))
         return rounds.Photo(path, faces, writing, source_t=at)
@@ -1876,7 +1896,7 @@ def chosen_photo(
     *,
     preview: bool = False,
 ) -> rounds.Photo | None:
-    """A frame chosen in Studio. Drafts use the existing face track and the same exclusions as the final picture."""
+    """A frame chosen in Studio. Check the chosen picture even if the face track missed the presenter."""
     if not usable(at, edl["pieces"], redacted + _holds(edl, role) + pick.exclusions(presenter)):
         return None
     source_t = at + float(presenter.get("offset") or 0)
@@ -1892,7 +1912,12 @@ def chosen_photo(
             lines = ocr_lines(image)
         if lines is None or any(is_private(line) or not _cleared(ctx, line) for line, *_ in lines):
             return None
-    return replace(_photo(path, source_t, track, preview=preview), screen=screen)
+    photo = _photo(path, source_t, track, preview=preview)
+    if photo.faces and not track:
+        with Image.open(path) as image:
+            if not pick.clear_portraits(source_t, image, photo.faces):
+                return None
+    return replace(photo, screen=screen)
 
 
 def _automatic_key(ctx: Ctx) -> str:
@@ -1974,6 +1999,11 @@ def _automatic(work: Path, key: str, editing: bool) -> dict | None:
         data = json.loads((work / "originals.json").read_text())
         if data["key"] != key or not (editing or (work / "edited").exists()):
             return None
+        marker = work / "edited"
+        if marker.is_file():
+            previous = json.loads(marker.read_text() or "{}")
+            if previous.get("key") == key:
+                data["accepted"] = previous["items"]
         for card in data["cards"]:
             photo = card["_photo"]
             scene_files = [panel["file"] for panel in card.get("staged", {}).get("scenes", {}).values()]
@@ -1984,14 +2014,14 @@ def _automatic(work: Path, key: str, editing: bool) -> dict | None:
                     return None
             card["_photo"] = rounds.Photo(**{**photo, "path": Path(photo["path"])})
         return data
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=23,
+    version=24,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -2246,17 +2276,8 @@ def thumbnails(ctx: Ctx) -> None:
     def finish(cards: list[dict], weak: list[str], timings: dict, lane: str, **more: Any) -> None:
         stamp = time.monotonic()
         budget = TierBudget(10 * count, stamp + float(table(settings, "judge").get("timeout_s", 120)))
-        options = table(settings, style) if style in ("band", "poster") else {}
+        options = design_options(ctx, style)
         fixed = bool(fixed_text or options.get("series_text") or options.get("text"))
-        if style == "poster":
-            from ..thumbs.poster import resolve_font  # noqa: PLC0415
-
-            font, _ = resolve_font(
-                str(options.get("font") or ctx.p("brand_values.font", "") or ""),
-                ctx.profile.path.parent,
-                str(options.get("look") or "bold"),
-            )
-            options = {**options, "font": font}
         if saved:
             history, rejected = saved["history"], saved["rejected"]
         else:
@@ -2296,36 +2317,52 @@ def thumbnails(ctx: Ctx) -> None:
                     more=more,
                 ),
             )
-        if changes:
-            (work / "edited").touch()
-        else:
-            (work / "edited").unlink(missing_ok=True)
+        marker = work / "edited"
+        previous = (saved or {}).get("accepted", {})
+        accepted = {}
         for index, card in enumerate(cards, 1):
-            if change := changes.get(str(index)):
+            slot = str(index)
+            change = changes.get(slot)
+            prior = previous.get(slot)
+            attempts = [change] if change else []
+            # Only retry an edit of this same original. Never bring back fields the person cleared.
+            if change and prior and prior != change and prior.keys() <= change.keys():
+                attempts.append(prior)
+            reason = ""
+            for attempt in attempts:
                 try:
                     card = rounds.redraw(
                         card,
-                        change,
+                        attempt,
                         pool,
                         (width, height),
-                        settings,
+                        table(settings, "score"),
                         options,
                         work,
                         frame,
                         lambda line: _cleared(ctx, line),
                         restage,
                     )
-                    cards[index - 1] = card
                 except ValueError as exc:
-                    note = f"Thumbnail {index} kept its original picture. {exc}"
-                    card["notices"].append(note)
-                    ctx.events.notice("warning", note, stage="thumbnails")
+                    reason = reason or str(exc)
+                else:
+                    cards[index - 1] = card
+                    accepted[slot] = attempt
+                    break
+            if reason:
+                note = f"Thumbnail {index} kept its original picture ({reason.rstrip('.').lower()})."
+                card["notices"].append(note)
+                ctx.events.notice("warning", note, stage="thumbnails")
             card.pop("_photo")
             out = ctx.o(f"thumbnail_{index}.jpg")
             out.parent.mkdir(parents=True, exist_ok=True)
             if not out.exists() or out.read_bytes() != Path(card["file"]).read_bytes():
                 shutil.copyfile(card["file"], out)
             card["file"] = str(out)
+        if changes:
+            jsave(marker, {"key": key, "items": accepted})
+        else:
+            marker.unlink(missing_ok=True)
         for card, position in zip(cards, rank([c["score"] for c in cards]), strict=True):
             card["score"]["rank"] = position
         steps_s["review"] = time.monotonic() - stamp

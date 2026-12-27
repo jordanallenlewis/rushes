@@ -218,8 +218,9 @@ def _faults(card: dict) -> list[str]:
 def _photo_card(base: dict, made: BandResult, path: Path, idea: str, design: str) -> dict:
     made.image.save(path, quality=94, subsampling=0)
     card = {k: v for k, v in base.items() if k not in ("score", "staged", "concept_key")}
-    if "redaction_privacy" in base["gates"]:
-        made.gates["redaction_privacy"] = base["gates"]["redaction_privacy"]
+    for gate in ("redaction_privacy", "eyes_open"):
+        if gate in base["gates"]:
+            made.gates[gate] = base["gates"][gate]
     card.update(
         file=str(path),
         text=" ".join(made.brief["text"]["words"]),
@@ -487,19 +488,17 @@ def edit_design(design: str, words: str, change: dict) -> str:
     return design
 
 
-def redraw(
-    card: dict,
-    change: dict,
-    pool: list[dict],
-    size: tuple[int, int],
-    settings: dict,
-    options: dict,
-    work: Path,
-    frame: Callable[[float], Photo | None],
-    cleared: Callable[[str], bool],
-    restage: Callable,
-) -> dict:
-    """A person's choice replaces this slot alone. Apply the same safety and readability checks before publishing."""
+def check_words(words: str, limits: dict, cleared: Callable[[str], bool]) -> None:
+    if len(words.split()) > limits["max_words"]:
+        raise ValueError(f"Choose up to {limits['max_words']} words.")
+    if not cleared(words):
+        raise ValueError("These words failed the privacy check.")
+
+
+def edit_fields(
+    card: dict, change: dict, pool: list[dict], limits: dict, cleared: Callable[[str], bool]
+) -> tuple[str, str, float | None, str]:
+    """Resolve and check the same request for the preview, save and finished picture."""
     selected = next((i for i in pool if i["question"] == change.get("idea")), None)
     if "idea" in change and not selected:
         raise ValueError("That idea is no longer in this edit.")
@@ -512,19 +511,35 @@ def redraw(
         raise ValueError("A contrast needs two words.")
     if design == "number" and not ideas.NUMBER.search(words):
         raise ValueError("Include a number in the words.")
-    limits = limits_from(settings.get("score"))
-    if not cleared(words) or len(words.split()) > limits["max_words"]:
-        raise ValueError(f"Choose up to {limits['max_words']} words that pass the privacy check.")
+    check_words(words, limits, cleared)
+    at = change.get("frame", selected["at"] if selected else None)
+    if selected and selected.get("shot") and "frame" not in change:
+        start, end = selected["shot"]
+        at = max(start + 0.2, min(at, end - 0.2)) if end - start >= 0.4 else None
+    return words, design, at, selected["question"] if selected else card.get("idea", "")
+
+
+def redraw(
+    card: dict,
+    change: dict,
+    pool: list[dict],
+    size: tuple[int, int],
+    score: dict,
+    options: dict,
+    work: Path,
+    frame: Callable[[float], Photo | None],
+    cleared: Callable[[str], bool],
+    restage: Callable,
+) -> dict:
+    """A person's choice replaces this slot alone. Apply the same safety and readability checks before publishing."""
+    limits = limits_from(score)
+    words, design, at, idea = edit_fields(card, change, pool, limits, cleared)
     if (card.get("staged") or card["layout"] in ("subject", "plain") and words) and set(change) == {"text"}:
         trial = restage(card, words, size, work / f"edit-{card['slot']}.jpg", 0)
         trial["gates"].pop("one_promise", None)  # the automatic verdict applied to the old words
         if look(trial, size, limits)["pass"]:
             return trial
         raise ValueError("Check " + ", ".join(_faults(trial)) + ".")
-    at = change.get("frame", selected["at"] if selected else None)
-    if selected and selected.get("shot") and "frame" not in change:
-        start, end = selected["shot"]
-        at = max(start + 0.2, min(at, end - 0.2)) if end - start >= 0.4 else None
     if at is not None:
         photo = frame(at)
         if not photo:
@@ -538,9 +553,17 @@ def redraw(
             "plates": [{"kind": "presenter", "id": "presenter", "description": "Chosen frame"}],
         }
         card.pop("subject_source", None)
-    idea = selected["question"] if selected else card["idea"]
-    for place in ("auto", "top", "side"):
-        made = draw(card["_photo"], design, words, size, place, final=limits["ocr"] != "off", options=options)
+    return draw_edit(card, design, words, idea, size, options, limits, work)
+
+
+def draw_edit(
+    card: dict, design: str, words: str, idea: str, size: tuple[int, int], options: dict, limits: dict, work: Path
+) -> dict:
+    """Try the existing layout and check the finished picture before accepting the change."""
+    style = card["layout"]
+    places = ("auto", "top", "bottom") if style == "band" else ("auto", "top", "side")
+    for place in dict.fromkeys([options.get("position", "auto"), *places]):
+        made = draw(card["_photo"], design, words, size, place, final=limits["ocr"] != "off", style=style, options=options)
         path = work / f"edit-{card['slot']}.jpg"
         trial = _photo_card(card, made, path, idea, design)
         if look(trial, size, limits)["pass"]:

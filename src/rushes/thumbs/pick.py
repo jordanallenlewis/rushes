@@ -1313,15 +1313,31 @@ def clean_frame(rush: Path | str, t: float, face: list[float] | None = None) -> 
     views = {at: integrity.sample(rgb) for at, rgb in frames.items()}
     if t not in views or integrity.broken(views[t], face) or t in integrity.transitions(views):
         return False
-    if face:
-        if not (measure := default_measure()):
+    return not face or clear_expression(t, frames[t])
+
+
+def clear_expression(t: float, rgb: np.ndarray) -> bool:
+    """A chosen portrait needs measured eyes and mouth, even without a face track."""
+    if not (measure := default_measure()):
+        return False
+    try:
+        m = measure(t, rgb) or {}
+        return m.get("ear") is not None and m.get("mar") is not None and expression_score(m, None, None)["pass"]
+    finally:
+        if close := getattr(measure, "close", None):
+            close()
+
+
+def clear_portraits(t: float, image: Image.Image, faces: list[list[float]]) -> bool:
+    """Check faces first found on the full picture, in pixel coordinates."""
+    rgb = np.asarray(image.convert("RGB"))
+    view = integrity.sample(rgb)
+    for face in faces:
+        box = [v / d for v, d in zip(face, image.size * 2, strict=True)]
+        if not whole_head_visible({"box": box}, -1) or integrity.broken(view, box):
             return False
-        try:
-            m = measure(t, frames[t]) or {}
-            return m.get("ear") is not None and m.get("mar") is not None and expression_score(m, None, None)["pass"]
-        finally:
-            if close := getattr(measure, "close", None):
-                close()
+        if not clear_expression(t, _around(rgb, face)):
+            return False
     return True
 
 

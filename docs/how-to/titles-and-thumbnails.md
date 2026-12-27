@@ -122,10 +122,11 @@ the final composition when you press **Remake thumbnail**.
 
 The other thumbnails stay in place. **Restore original** brings back the automatic choice for that slot.
 Remaking and restoring appear in the edit history. Trying a preview leaves the history alone.
-Rushes keeps the frame measurements, so changing just the words skips the search through the recording.
+Changing just the words keeps the band or poster style and reuses the frame measurements.
+The default limit is three words. You can set it with `thumbnails.score.max_words`.
 
 Rushes uses the original recording for a new composition. Choose a moment inside a kept shot, clear of private
-material. If the change fails the checks, the original stays and the editor tells you why. You can also put
+material. If Studio refuses a change, it tells you why and keeps the last saved edit. You can also put
 individual changes in `edits.json` and run `--only thumbnails`. This example changes the second picture alone.
 
 ```json

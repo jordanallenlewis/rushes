@@ -242,3 +242,77 @@ def test_rounds(ctx_factory, tmp_path, monkeypatch):
     assert edit({"idea": choice["question"]})["text"] == "SIX BOATS"
     assert edit({"frame": 4.0})["sha256"] == items[1]["sha256"]
     assert edit({})["sha256"] == items[1]["sha256"]
+
+
+def test_a_possible_cost_or_a_comparison_is_not_a_result():
+    for sentence in (
+        "It could have cost 20 dollars. It was free.",
+        "It probably cost 20 dollars.",
+        "It can cost 20 dollars.",
+        "It will cost 20 dollars.",
+        "It cost 20 dollars, give or take.",
+        "The pump would have saved 30 litres.",
+        "It's a small push, about as much as two bags of sugar weigh.",
+        "It weighs the same as three boxes of books.",
+    ):
+        pool = ideas.propose("Our test", speech(sentence), [], [(0, 6)], bool)
+        assert not [i["words"] for i in pool if ideas.NUMBER.search(i["words"])], sentence
+
+
+def test_a_pause_or_a_new_shot_does_not_cancel_a_condition():
+    words = speech("It could have cost 20 dollars.")
+    for word in words[3:]:
+        word["t0"] += 1
+        word["t1"] += 1
+    for windows in ([(0, 6)], [(0, 2), (2, 6)]):
+        pool = ideas.propose("Our test", words, [], windows, bool)
+        assert not [i["words"] for i in pool if ideas.NUMBER.search(i["words"])]
+
+
+def test_a_count_cannot_lose_its_unit_at_a_cut():
+    words = speech("Two bags of sugar.")
+    pool = ideas.propose("Our test", words, [], [(0, 1.46), (1.46, 6)], bool)
+    assert "TWO BAGS" not in {i["words"] for i in pool}
+
+
+def test_even_a_result_needs_evidence_in_this_shot():
+    pool = ideas.propose("Sailing home", speech("It cost 20 dollars."), [], [(0, 4), (4, 8)], bool)
+    card = {"text": "COST 20 DOLLARS", "gates": {"one_subject": True}, "take_t": 2}
+    assert judge.promise(card, "Sailing home", pool)
+    assert not judge.promise(dict(card, take_t=4.1), "Sailing home", pool)
+    assert not judge.promise(dict(card, take_t=None, layout="poster"), "Sailing home", pool)
+    assert not judge.promise(card, "Sailing home", [])
+
+
+@ffmpeg_only
+def test_failed_remake_keeps_the_last_good_picture(ctx_factory, tmp_path, monkeypatch):
+    ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], title="Sailing home", **{"thumbnails.score.ocr": "off"})
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+
+    def remake(text):
+        change = {"frame": 9.062, "text": text}
+        write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"items": {"2": change}}})
+        stage.thumbnails(ctx)
+        return read_artifact(ctx.o("thumbnails.json"), "thumbnails")[1]
+
+    saved = remake("MY BOAT")
+    assert saved["text"] == "MY BOAT" and saved["take_t"] == 9.062
+    before = Path(saved["file"]).read_bytes()
+    refused = remake("MY BOAT IS BLUE")
+    assert refused["text"] == "MY BOAT" and refused["take_t"] == 9.062
+    assert Path(refused["file"]).read_bytes() == before
+    assert any("3 words" in note for note in refused["notices"])
+
+
+@ffmpeg_only
+def test_new_words_keep_the_band(ctx_factory, tmp_path, monkeypatch):
+    settings = {"thumbnails.style": "band", "thumbnails.band.series_text": "*WATER* TEST", "thumbnails.score.ocr": "off"}
+    ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], **settings)
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+    write_artifact(ctx.w("words.json"), "words", speech("Fast or slow. No more ice. Two boats."))
+    stage.thumbnails(ctx)
+    write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"items": {"2": {"text": "WARM WATER"}}}})
+    stage.thumbnails(ctx)
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert [card["text"] for card in cards] == ["WATER TEST", "WARM WATER", "WATER TEST"]
+    assert all(card["layout"] == "band" and "band_position" in card["compositor"] for card in cards)

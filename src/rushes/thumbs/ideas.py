@@ -43,14 +43,14 @@ NUMBER = re.compile(
     re.I,
 )
 CONTRAST = re.compile(r"\b(?:vs\.?|versus|or|against)\s", re.I)
-# Only a complete clause about a result may travel to a different shot.
 OUTCOME = re.compile(
     r"\b(?:lost|failed|broken|leaked|leak|killed|weak|dry|missing|mistake|wrong|changed|stopped|fixed|broke|risk|empty|saved|cost|free|won|paid|twice|nobody|closed)\b",
     re.I,
 )
 LIMIT = 24
 QUALIFIED = re.compile(
-    r"\b(?:if|unless|never|not|without|except|might|maybe|suppose|said|says|told|wait)\b|n['’]t\b|\.\.\.",
+    r"\b(?:if|unless|never|not|without|except|can|could|would|should|might|maybe|perhaps|possibly|probably|likely|suppose|imagine|"
+    r"will|said|says|told|wait|like|equivalent to|same as|as \w+ as|give or take)\b|\bmay\s+\w|n['’]t\b|['’](?:d|ll)\b|\.\.\.",
     re.I,
 )
 
@@ -150,7 +150,19 @@ def propose(
         for text in card_texts(cues, kind):
             if len(pool) < LIMIT and cleared(text):
                 offer(text, text)
-    # Keep cuts and qualifications intact. A count from one sentence cannot acquire a noun from the next.
+    # A pause or cut can separate a condition from the result it qualifies.
+    qualified = set()
+    before_of = set()
+    first = 0
+    for n, word in enumerate(words):
+        if n and word["w"].lower() == "of":
+            before_of.add(words[n - 1]["t0"])
+        if n == len(words) - 1 or re.search(r"[.?!]$", word["w"]):
+            line = words[first : n + 1]
+            if QUALIFIED.search(" ".join(w["w"] for w in line)):
+                qualified.update(w["t0"] for w in line)
+            first = n + 1
+
     for start, end in windows:
         if len(pool) >= LIMIT:
             break
@@ -167,7 +179,7 @@ def propose(
             safe = cleared(evidence)
             if len(evidence) <= 150 and len(spoken) > 2 and safe:
                 passages.append((evidence, sentence[0]["t0"], (start, end)))
-            if safe and not QUALIFIED.search(evidence):
+            if safe and sentence[0]["t0"] not in qualified:
                 # Keep a short question intact. Dropping its opening words can turn it into a claim.
                 if evidence.endswith("?"):
                     offer(evidence, evidence, sentence[0]["t0"], (start, end))
@@ -217,6 +229,8 @@ def propose(
                     if any(w.endswith((",", "?", "!", ".")) for w in spoken[i : j - 1]):
                         continue
                     line = " ".join(spoken[i:j])
+                    if sentence[j - 1]["t0"] in before_of and NUMBER.search(line):
+                        continue
                     if is_function(spoken[i]) and not NUMBER.match(spoken[i]):
                         if spoken[i].lower() != "only" or j - i < 3 or not NUMBER.match(spoken[i + 1]):
                             continue
@@ -265,7 +279,7 @@ def propose(
 
 
 def choices(ideas: list[dict], at: float | None, used: list[str]) -> list[dict]:
-    """A card or the words spoken over this shot before a line about another part of the video."""
+    """Only a card or words from the kept shot that supplies this picture."""
     keys = [word_key(line) for line in used]
 
     def fit(i: dict) -> float:
@@ -276,12 +290,7 @@ def choices(ideas: list[dict], at: float | None, used: list[str]) -> list[dict]:
     def matches(i: dict) -> bool:
         if not i["words"] or any(k and (k <= word_key(i["words"]) or word_key(i["words"]) <= k) for k in keys):
             return False
-        # A description of what is on screen belongs to that shot. An outcome can sum up the edit.
-        nearby = at is None or not (shot := i.get("shot")) or shot[0] <= at < shot[1]
-        return (
-            fit(i) <= (15 if nearby else 3)
-            or bool(OUTCOME.search(i["words"]))
-            or (i["layout"] == "number" and len(i["words"].split()) >= 3)
-        )
+        shot = i.get("shot")
+        return i["at"] is None or at is None or bool(shot and shot[0] <= at < shot[1] and fit(i) <= 15)
 
     return sorted(filter(matches, ideas), key=lambda i: (i["at"] is not None, -i["wins"] + min(2, fit(i) / 5)))

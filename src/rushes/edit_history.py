@@ -297,19 +297,24 @@ def choose_shorts(take: Path, shorts: list[dict], by: str) -> bool:
     return _choose(take, by, say, choose)
 
 
-def choose_thumbnail(take: Path, slot: int, change: dict, by: str) -> bool:
+def thumbnail_item(current: dict, change: dict) -> dict:
+    """Merge the same fields for a preview and a saved change."""
+    item = {} if "idea" in change else dict(current)
+    if change.get("text") and item.get("layout") == "frame":
+        item.pop("layout")
+    return item | change
+
+
+def choose_thumbnail(take: Path, slot: int, change: dict, by: str, check: Callable[[dict], None] | None = None) -> bool:
     """Only change the selected slot. An empty change restores the automatic choice."""
 
     def choose(doc: dict) -> None:
         options = doc.setdefault("thumbnail", {})
         items = options.setdefault("items", {})
         if change:
-            current = items.setdefault(str(slot), {})
-            if "idea" in change:
-                current.clear()
-            if change.get("text") and current.get("layout") == "frame":
-                current.pop("layout")
-            current.update(change)
+            items[str(slot)] = thumbnail_item(items.get(str(slot), {}), change)
+            if check:
+                check(items[str(slot)])
         else:
             items.pop(str(slot), None)
         if not items:

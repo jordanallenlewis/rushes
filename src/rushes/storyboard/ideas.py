@@ -13,7 +13,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 
-from . import board, fit_length, promise
+from . import board, eyes, fit_length, promise
 from .board import Plan
 from .propose import Story, _facts, _obj, _text, sentence_case, text_problem
 
@@ -184,8 +184,12 @@ def drafts(story: Story, sketch: Plan, first: Plan, *, model: bool) -> list[Plan
             continue
         order = list(rows)
         k = order.index(n)
-        # Skip a short introduction or bring a later passage forward intact.
-        if k and sum(by_n[x]["s"] for i in order[:k] for x in rows[i]) <= promise.SKIP_SHARE * fit_length.seconds(sketch, by_n):
+        before = [by_n[x] for i in order[:k] for x in rows[i]]
+        if (
+            before
+            and sum(u["s"] for u in before) <= promise.SKIP_SHARE * fit_length.seconds(sketch, by_n)
+            and all(eyes.greeting(u["text"]) for u in before)
+        ):
             order = order[k:]
         else:
             order = [n, *(i for i in rows if i != n)]
@@ -205,11 +209,15 @@ def compatible(story: Story, doc: dict, source: str) -> bool:
     used = {n for b in doc["beats"] + doc["left_out"] for n in b["units"]}
     if used != story.by_n.keys():
         return False
-    for b in doc["beats"]:
-        start, end = story.by_n[b["units"][0]], story.by_n[b["units"][-1]]
-        if b["at"]["file"] != start["file"] or b["at"]["t1"] != round(end["t1"], 2):
-            return False
-    return True
+    # Replaying also applies the saved spelling and opening trims. A repeated opening adds units.
+    trial = copy(story)
+    trial.units, trial.by_n = list(story.units), dict(story.by_n)
+    plan = resume(trial, doc)
+    replay = board.lay_out(trial.look, trial.units, plan, trial.prof)
+    return all(
+        [(b["units"], b["at"], b["heard"]) for b in doc[section]] == [(b["units"], b["at"], b["heard"]) for b in replay[section]]
+        for section in ("beats", "left_out")
+    )
 
 
 def resume(story: Story, doc: dict) -> Plan:

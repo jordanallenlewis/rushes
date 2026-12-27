@@ -16,6 +16,8 @@ words and layout, with no author or earlier score. `out/thumbnails.json` records
 kept edit and each win count. A silent edit can suggest a revealing detail, a close view or a moment to show without
 making a claim. Automatic words must make sense on their own as a question, a claim or a number with its meaning.
 “Only 10 degrees” keeps the qualifier and unit. “Other direction” and “higher baseline” need the rest of the sentence.
+A pause or a new shot can separate a condition from its result. Rushes checks the sentence before taking
+words from a shot, so “could have cost 20 dollars” cannot become “cost 20 dollars” over another picture.
 
 The seven designs are a large number, two contrasting words, before and after, a marked detail, one object, a staged
 scene and a frame without words. `design` identifies the composition and `layout` the renderer. Automatic choices
@@ -40,6 +42,8 @@ The `frames` list in `out/thumbnails.json` offers up to six ranked moments in re
 kept shots and clear of damaged or private spans. Rushes saves the ranked measurements in
 `work/thumbs/picks.json` before applying manual choices. Changing `thumbnail.text` or an individual
 `thumbnail.items` entry reuses them. A new recording, cut or privacy decision invalidates them.
+Rushes checks a chosen frame for moving cross-fades. If it first finds a face on that frame, it checks
+the eyes and mouth before accepting the picture.
 
 ### Blind comparison on six recordings
 

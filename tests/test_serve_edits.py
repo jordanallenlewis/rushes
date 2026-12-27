@@ -493,3 +493,41 @@ def test_preview_one_thumbnail_does_not_save_or_pick(client, take, monkeypatch):
     assert client.post(url, json={"slot": 1, "change": {"frame": 4.25}}).status_code == 400
     assert on_disk(take) == before and not (take / edit_log.LOG).exists()
     assert sorted(p.name for p in folder.iterdir()) == ["band.png", "originals.json"]
+
+
+def test_a_refused_thumbnail_does_not_replace_the_saved_edit(client, take):
+    from .thumb_scenes import boat
+
+    url = "/api/takes/harbour/thumbnail"
+    work = take / "_rushes/talking-head/work"
+    folder = work / "thumbs"
+    folder.mkdir(parents=True)
+    path = folder / "original.png"
+    boat().save(path)
+    card = {
+        "slot": 1,
+        "text": "",
+        "design": "frame",
+        "layout": "poster",
+        "take_t": 1.5,
+        "gates": {},
+        "needs_a_look": False,
+        "needs_a_look_reasons": [],
+        "_photo": {"path": str(path), "faces": [], "writing": []},
+    }
+    (folder / "originals.json").write_text(json.dumps({"cards": [card]}))
+    (work / "edl.json").write_text(json.dumps({"pieces": [{"src0": 1, "src1": 6}]}))
+    assert client.post(url, json={"slot": 1, "change": {"frame": 1.5, "text": "MY BOAT"}}).status_code == 200
+    before = on_disk(take), edit_log.load(take)
+    for change in ({"text": "MY BOAT IS BLUE"}, {"layout": "number"}, {"frame": 0}):
+        for action in ("/preview", ""):
+            reply = client.post(url + action, json={"slot": 1, "change": change})
+            assert reply.status_code == 400, reply.text[:200]
+            assert (on_disk(take), edit_log.load(take)) == before
+
+
+def test_word_limit_also_applies_before_the_first_render(client, take):
+    before = on_disk(take)
+    reply = client.post("/api/takes/harbour/thumbnail", json={"slot": 1, "change": {"text": "MY BOAT IS BLUE"}})
+    assert reply.status_code == 400 and "3 words" in reply.text
+    assert on_disk(take) == before

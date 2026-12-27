@@ -371,8 +371,10 @@ def test_the_storyboard_plays_the_loud_moments_the_cut_keeps(tmp_path, case):
         [*COUNT[:2], ("One", 11.0, 11.6)],
         [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6)],
         [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Liftoff!", 51.0, 51.6)],
+        [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Wow", 51.0, 51.6)],
+        [("Ready.", 1.0, 1.6), ("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Wow", 51.0, 51.6)],
     ],
-    ids=["last line", "only line", "inside a sentence"],
+    ids=["last line", "only line", "inside a sentence", "unpunctuated reaction", "after an introduction"],
 )
 def test_a_launch_plays_in_place_even_without_a_full_stop(tmp_path, spec):
     from rushes.storyboard import approve, bind, edits, pins
@@ -380,6 +382,7 @@ def test_a_launch_plays_in_place_even_without_a_full_stop(tmp_path, spec):
     ctx, doc = _storyboard(tmp_path, spec, [(13.0, 49.0)], duration=53.0)
     plain = build_edl(ctx)
     (moment,) = [b for b in doc["beats"] if not b["heard"]["text"]]
+    assert any("one" in b["heard"]["text"].lower() for b in doc["beats"])
     (rest,) = doc["left_out"]
     assert rest["why"] == loud_moments.MORE and rest["at"]["t0"] == moment["at"]["t1"]
     assert all(a["at"]["t1"] <= b["at"]["t0"] for a, b in zip(doc["beats"], doc["beats"][1:]))
@@ -477,3 +480,15 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
     assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
     assert not edl.get("fade_out_s")
+
+
+@pytest.mark.parametrize("reaction,finished", [("Wow", True), ("and", False)])
+def test_a_reaction_and_the_countdown_end_separately(tmp_path, reaction, finished):
+    spec = [("Three", 10, 10.4), ("two", 10.5, 10.95), ("one", 11, 11.47), (reaction, 50, 50.6)]
+    ctx, doc = _storyboard(tmp_path, spec, [(12, 48)], duration=52)
+    assert doc["beats"][0]["heard"]["text"] == "Three two one"
+    assert (doc["beats"][-1]["heard"]["text"] == reaction) == finished
+    (moment,) = [b for b in doc["beats"] if not b["heard"]["text"]]
+    (plain,) = _silent(build_edl(ctx))
+    assert moment["at"]["t0"] <= plain["src0"] < 12
+    assert moment["at"]["t1"] == pytest.approx(plain["src1"], abs=1 / 30)
