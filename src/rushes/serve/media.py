@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import procs
+from .. import procs, sdr
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..media import ON_FILE_CLOCK
@@ -48,7 +48,7 @@ def _ffmpeg() -> str:
 def frame_png(video: Path, t: float, height: int) -> bytes:
     """One frame of ``video`` at ``t`` seconds as PNG, ``height`` pixels high."""
     cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video), "-frames:v", "1",
-           "-vf", f"scale=-2:{height}", "-f", "image2pipe", "-vcodec", "png", "-"]  # fmt: skip
+           "-vf", f"scale=-2:{height}{sdr.then(video)}", "-f", "image2pipe", "-vcodec", "png", "-"]  # fmt: skip
     r = subprocess.run(cmd, capture_output=True, timeout=60, check=False)  # noqa: S603
     if r.returncode != 0 or not r.stdout:
         raise RushesError(
@@ -710,11 +710,11 @@ def _probe_av(p: Path | Src) -> dict:
         return {"streams": [], "format": {}}
 
 
-def _poster_frame(src: Path | Src, at: float) -> bytes:
-    """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide."""
+def _poster_frame(src: Path | Src, at: float, plain: str = "") -> bytes:
+    """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide. ``plain``: `sdr.chain` of its picture."""
     arg, fds = _arg(src)
     cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", arg, "-frames:v", "1",
-           "-vf", f"scale='min({POSTER_W},iw)':-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
+           "-vf", f"scale='min({POSTER_W},iw)':-2" + (f",{plain}" if plain else ""), "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
     rc, data = _run(cmd, timeout=POSTER_TIMEOUT, max_out=POSTER_MAX, pass_fds=fds)
     if rc != 0 or not data:
         raise RushesError("stage_failed", f"ffmpeg could not read a frame of {src.name}", fix="check the file plays")
@@ -746,7 +746,10 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
         t = min(POSTER_AT_MAX, dur * 0.1) if at is None else float(int(at))
         if dur > 0:
             t = min(t, max(0.0, dur - 0.05))
-        key = hashlib.sha256(json.dumps([name, st.st_size, st.st_mtime_ns, round(t, 3)]).encode()).hexdigest()[:16]
+        plain = sdr.chain(video_stream(pr))
+        key = hashlib.sha256(
+            json.dumps([name, st.st_size, st.st_mtime_ns, round(t, 3), *([sdr.RECIPE] if plain else [])]).encode()
+        ).hexdigest()[:16]
         segs, fname = ["_rushes", "_posters"], f"{key}.jpg"
         try:
             fd = guard.open_beneath(tdir, "/".join([*segs, fname]))
@@ -759,7 +762,7 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
                 return data
 
         def make() -> bytes:
-            jpg = _poster_frame(src, t)
+            jpg = _poster_frame(src, t, plain)
             with contextlib.suppress(OSError, Refused):  # a folder that is a link: answered, not cached
                 _cache_beneath(tdir, segs, fname, jpg, prune=("", ".jpg", POSTER_KEEP))
             return jpg

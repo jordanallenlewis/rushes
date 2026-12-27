@@ -35,6 +35,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import sdr
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
@@ -134,7 +135,7 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 end = picture_end(pr, path)
                 row |= {"kind": "video", "width": w, "height": h, "fps": round(fps_of(vs), 3)}
                 row["picture_s"] = round(min(row["duration"], end or row["duration"]), 3)
-                row["hdr"] = vs.get("color_transfer") in ("smpte2084", "arib-std-b67")
+                row["hdr"] = bool(sdr.curve(vs))
         return _store(own / "file.json", row)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, RushesError) as e:
         why = "it is empty" if path.is_file() and not path.stat().st_size else "it is damaged or not a media file"
@@ -312,8 +313,7 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
     w, h = (max(2, round(x * k / 2) * 2) for x in (row["width"], row["height"]))
     rate = fps_rational(copy_fps(row["fps"]))
     vf = f"fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear"
-    if row.get("hdr"):  # shown simply; the finished video has its own conversion
-        vf += ",zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"
+    vf += sdr.then(row["path"])  # the colours of the finished video
     return [
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
         *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),

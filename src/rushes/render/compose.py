@@ -21,7 +21,7 @@ from math import ceil
 from pathlib import Path
 from types import MappingProxyType
 
-from .. import exposure_match
+from .. import exposure_match, sdr
 from .. import redact as redact_mod
 from ..hardware import EncoderChoice
 from ..holds import split as split_holds
@@ -722,12 +722,14 @@ def conform_bumper(src: Path, sources: WindowSources, enc: EncoderChoice, dst: P
     planned = conformed_frame_count(src, S.fps)
     W, H = S.width, S.height
     vs = video_stream(probe(src)) or {}
-    conv = S.col.to_rgb_overlay()
-    if str(vs.get("pix_fmt", "")).startswith(("yuv", "nv", "p0", "p2")):  # YUV in: read it with its own matrix and range
+    conv, plain = S.col.to_rgb_overlay(), sdr.then(src)
+    if plain:  # HDR or 10 bits: brought to ordinary colours first
+        conv = f"in_color_matrix=bt709:in_range=tv:{conv}"
+    elif str(vs.get("pix_fmt", "")).startswith(("yuv", "nv", "p0", "p2")):  # YUV in: read it with its own matrix and range
         own = output_colour(vs)  # tagged, or BT.709 for HD / BT.601 for SD when untagged (as the master decides)
         conv = f"in_color_matrix={own.matrix}:in_range={'pc' if own.src_range == 'pc' else 'tv'}:{conv}"
     vf = (
-        f"{cfr_filter(S.fps)},trim=end_frame={planned},setpts=N/({S.rate})/TB,"
+        f"{cfr_filter(S.fps)},trim=end_frame={planned},setpts=N/({S.rate})/TB{plain},"
         f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:{conv},"
         f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,{S.col.setparams()},"
         f"format={enc.pix_fmt or S.pix_fmt}"

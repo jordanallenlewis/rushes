@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import holds
+from .. import holds, sdr
 from ..broll import FLASH_S
 from ..timeline import video_offset_s
 from ..trims import envelope
@@ -124,7 +124,8 @@ def _starts(span: dict, want: dict, fps: float) -> float:
 def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndarray | None:
     """The picture of ``path`` at ``t`` (None: a still image) as RGB."""
     seek = [] if t is None else ["-ss", f"{max(0.0, t - EARLY_S):.6f}"]
-    scale = ["-vf", f"scale={size[0]}:{size[1]}"] if size else []
+    vf = ([f"scale={size[0]}:{size[1]}"] if size else []) + ([plain] if (plain := sdr.filters(path)) else [])
+    scale = ["-vf", ",".join(vf)] if vf else []
     cmd = [
         "ffmpeg",
         "-v",

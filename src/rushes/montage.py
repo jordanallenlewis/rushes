@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import made_facts
+from . import made_facts, sdr
 from .contract import RushesError
 from .ffpipe import Pipe
 from .footage import owed
@@ -438,6 +438,8 @@ def _frame_of(path: str, at: float, w: int, h: int) -> Image.Image:
             f"{at:.3f}",
             "-i",
             path,
+            "-vf",
+            f"null{sdr.then(path)}",
             "-frames:v",
             "1",
             "-f",
