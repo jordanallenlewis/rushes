@@ -1,12 +1,25 @@
 # Open the Rushes studio in your browser
 
 `rushes serve` starts the web studio: watch the edit take shape, see what the agent is considering and deciding,
-shape the cut, captions and look, then sign off. Everything stays on your machine.
+shape the cut, captions and look, then sign off.
+
+The studio runs on your machine, and your recordings stay there unless you set up or start something that sends them on:
+
+- a hosted AI service, switched on in **Settings, AI services** or in a profile, gets the transcript and other text about
+  the video: captions, cuts, measurements of sound and picture, the names of your clips, your notes, messages, decisions
+  and settings, and what Rushes chose and why. With `scan.ocr` on the co-pilot sends text read from the
+  screen, and with pictures allowed the storyboard sends what a model on your computer saw in the stills
+  ([which job sends what](../models.md#choosing-services-by-job)). Pictures go only when you allow them;
+- an AI agent you connect gets what the Rushes tools tell it;
+- a computer you paired or named as a worker gets the recordings it works on;
+- publishing uploads the finished video with its texts and thumbnail, a Short with its text, or a style you share.
+
+The [full list](../../SECURITY.md#what-can-use-the-network) also names what Rushes downloads and when.
 
 ## Start it
 
 ```bash
-pip install "rushes[asr,serve]"
+pipx install --force "rushes[asr,align,face,serve]"   # name every extra you use
 rushes serve --root ~/Videos/takes --open
 ```
 
@@ -22,17 +35,33 @@ access until you rotate it, so treat the printed URL as a credential.
 
 ## Start a new project
 
-The home page lists your projects (each is a folder under `--root`) with what state each one is in and the next step.
-Press **New project** (or `N`):
+Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
+up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
+projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
+it, or press **New project** (or `N`).
 
-1. **Name** it: Rushes makes a folder with that name under the root.
-2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
-   appear as they arrive; a file still being copied shows as *copying*.
-3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
-4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
-   goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
+Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
+the first free number. The same page shows your choices.
 
-In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
+- **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
+  to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
+  “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
+  ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
+- **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
+- **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
+
+Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
+you are in the studio by then. Choices are saved as
+you make them, and **Finish later** keeps the project in the list, with or without footage. You can leave the page during
+an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
+
+The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
+otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
+**Nobody speaks in it** goes on without words. **Change** beside your words on the
+storyboard leads back to the page.
+
+**Try the example**, in the menu of the project list, adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
@@ -52,9 +81,9 @@ The conversation shows choices that affect the edit. Use a linked time to see th
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
-**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
-**Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
-profile; **What's this?** opens the full sign-off guide.
+**Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
+the profile sets `review.signoff`. **Hands-on** also stops for the cut, look and package. [Sign-off](sign-off.md) says
+what each stop means.
 
 ## Name and delete projects
 
@@ -79,14 +108,41 @@ Agents and scripts do the same from the command line (or the matching API endpoi
 
 ```bash
 rushes project list my-take                               # names, sources and sizes
+```
+
+```bash
 rushes project rename my-take -p talking-head --name "Team demo"
+```
+
+```bash
 rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
+```
+
+```bash
 rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+```
+
+```bash
 rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+```
+
+```bash
 rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+```
+
+```bash
 rushes project delete my-take --all --hide               # delete the runs and remove the card
+```
+
+```bash
 rushes project trash .                                    # the trash of every take here
+```
+
+```bash
 rushes project restore my-take --id talking-head~20261216T101500
+```
+
+```bash
 rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)
 ```
 
@@ -108,7 +164,7 @@ the browser on the other machine can scrub without copying the take.
 
 ## Use it on a phone or tablet
 
-Open the same private LAN or tailnet URL. On **Run**, open **Agent** to talk about the edit below the timeline.
+Open the same private LAN URL. On **Run**, open **Agent** to talk about the edit below the timeline.
 On **Review**, the video and the first decision are on screen together. **Picture tools** opens arranging, cropping, notes
 on the picture, comparing and zoom; its label says so while one of them is on. The timeline accepts finger scrubbing,
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
@@ -117,6 +173,25 @@ are at least 44 px.
 Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
+
+## Play and change the edit before it is made
+
+As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
+extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
+the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
+of these appears as soon as it is made. **Master** plays the finished video.
+
+The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
+
+- Click a part to select it and go to it. **Reject** (`R`) turns it off.
+- Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
+  and beats of the music. Hold `Alt` to place it freely.
+- **Edit cuts** moves the start and end of a piece.
+- The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
+
+A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
+up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
+of the old one until the update is there, and the studio says so.
 
 ## Arrange the picture by hand
 
@@ -131,7 +206,7 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | A punch-in or push-in | seek into it, then drag the crop to move it, pinch (or the wheel, or `+` / `-`) to zoom | the move's framing: centre and scale |
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
-A change shows at once on the picture and joins the proposed edits. **Apply and re-run from <stage>** saves your
+A change shows at once on the picture and joins the proposed edits. **Apply** (with the number of changes) saves your
 feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
 earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
 Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
@@ -151,10 +226,88 @@ and the studio says so. A sentence split over two pieces counts by its part insi
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
-**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+**Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
+
+## Choose the pictures over a part
+
+On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
+Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
+short for that, the second one starts earlier.
+
+Once the preview is ready, a clip shows its first and last frames and the years they show, if known. Rushes picks the
+1950s where you say "in the 1950s" and the end where you speak about today. If **Shorter** leaves less than a second
+between pictures, Rushes fills that gap and shows the length that actually plays. It counts that time when matching the
+clip to the words. **Earlier part** and **Later part** let you choose a different start that stays in place. If you add
+a clip before Rushes has read its years, it starts at the beginning and stays there when the years are known.
+If the years it shows do not fit, remove it and add it again, or choose **Later part**.
+When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
+
+When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
+in it yet. Go to the part where each belongs and choose **Show it** or **Leave it out**. If the clip is already there,
+**Show it** updates that clip. A new file in the footage folder is offered too, on the part that says its
+name, or on any part you choose. Nothing changes until you decide, and an approved
+storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
+style that were left out.
+
+## Show the page you talk about
+
+When you name a website, a document or a post, show the real thing. On **Storyboard**, choose the part and **Show a page**.
+
+1. Paste the address. Rushes opens the page once, without signing in, and shows its picture. Choose **Dark** or **Light**.
+2. Click the line you talk about: it is marked, and the part around it is what the video goes to. Drag the frame, or use
+   **Closer** and **Wider**, to choose the part yourself. With the keyboard, type words of the line to find it.
+3. Choose the words it lands on, then **Show it**.
+
+The preview and the video show the whole area you chose. As the video moves closer, the area stays centred in the
+space clear of the captions. The page's background colour fills any gaps. **Change the part of the page** keeps the
+same start and length unless you choose a different word.
+**Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
+
+**Pages you name** suggests a page where you say a name whose address your style or the project knows: from
+`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. For the last
+two Rushes knows only the name in the address, and says so. It suggests nothing for an address that looks like
+one person's place on a shared site: `ann.example.org`, `example.org/@ann`, or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
+too, with a note that it was only heard. Nothing is opened until you ask for it.
+
+Many cookie notices are taken off the picture; nothing in them is accepted. A box goes only when every sentence, link and
+button in it reads like a part of the notice. A menu or a cart beside it stays, and where Rushes is not sure the whole box
+stays: it then tells you that a notice may still be there, now and then also where there is none. A page longer than 12,000
+pixels, or one that scrolls inside a box of its own, is kept without its end; the window says that too. Rushes does not run a page's programs and never signs in, so some pages stay empty. It says so in one sentence:
+**Use my own screenshot** takes a picture of yours instead. An address Rushes refuses, such as one in your own network, is not
+kept with it. A screenshot with fewer points than the video looks soft; the window tells you. Opening
+an address works on Linux only. On Windows and macOS use a screenshot; the rest is the same.
+
+## Take out one word, or put it back
+
+Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.
+
+- Click a word to take it out, or to put it back. Drag over several, or click one and `Shift`-click another, to switch
+  all of them. On a phone, tap.
+- With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
+  switch.
+- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
+  it, and **Only out of the captions** leaves the sound as it is.
+- **Cut it closer** is there for a word that the cut left out but that can still be heard a little.
+
+**Live** plays without the word at once. The final cut is made from the sound when you apply it, so it can lie a few
+frames beside what Live shows. This also works for a part of a storyboard you have approved.
+
+## Choose where the music starts
+
+With a track of your own, or a generated one, select **Music** in the list. The pane on the right shows the track and the
+part of it that plays. Drag the handle to start it elsewhere, or switch on **End with the track's own ending**: its last hit
+then falls just before the last sentence. Press **Apply** to hear it.
+
+## Correct a caption
+
+Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
+caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
+and the VTT show the new words after **Apply**.
 
 ## Undo anything, in any order
 
@@ -193,7 +346,7 @@ Remove the chip to clear the reference. Rushes understands directions such as th
 The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
 this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
 
-Send the direction and check the outcome. During a run, changes wait in the queue and questions go through
+Send the direction and check the outcome. A run that is working picks the change up. Questions go through
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 

@@ -53,6 +53,7 @@
 <style>
   .phases { display: flex; gap: var(--s-3); justify-content: space-between; }
   .phases button { padding: var(--s-3) 0; border: 0; background: transparent; display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--c-muted); }
+  .phases button:focus-visible { outline-offset: -2px; border-radius: var(--r-xs); }
   .phases button:is(:hover, [aria-expanded=true], [aria-current]), .step[aria-current] { color: var(--c-text); font-weight: 600; }
   i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   small { display: none; font-size: inherit; }

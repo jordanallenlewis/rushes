@@ -60,7 +60,7 @@ ASWF project. The edit decision list exported as OTIO lets a human open any auto
 - **Used by:** transcribe, matte  **Formats:** talking-head, podcast, screen-tutorial  **Hardware:** cuda
 - **Fallback:** the processor (CTranslate2 int8, ONNX Runtime CPU)
 
-Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock.
+Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock. The graphics filters of the desktop app (PyTorch for NVIDIA cards, src/rushes/data/graphics_filters.json) bring these and more of NVIDIA's libraries under the same licence, also only after the person agrees.
 
 ## ONNX Runtime (CPU; -gpu, -rocm, -directml builds per extra)
 

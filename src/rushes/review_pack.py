@@ -2,7 +2,7 @@
 
 The pack is ``work/draft/review.json`` (``rushes.review_pack/1``) plus ``review.md``, a readable summary. It lists the
 kept pieces (``cut:``), the sentences the edit left out (``removed:``), the word-level trims inside kept sentences
-(``trim:``: fillers, repeats, false starts, cut or kept), chapters (``chapter:``), caption cues
+(``trim:``: fillers, repeats, false starts, cut or kept), chapters (``chapter:``), joins where the sound leads or trails (``split:``), caption cues
 (``caption:``), graphics (``graphic:<kind>:``), the other overlays (``overlay:<kind>:``), when the moves stage placed
 any, the camera moves (``move:``; push-in, punch-in, ken-burns; ``cover:``; the quiet cut covers, static reframe and dissolve), and the soundscape's choices (``sound``: ``music:``
 per section, ``ambience:``, ``sfx:`` per sound), each with its source and output times.
@@ -38,11 +38,11 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from . import cut_spans
+from . import cut_spans, word_cuts
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .decision_id import HASH_LEN, ID_SCHEME, REV_LEN, _ord_key, assign_ids, canon, decision_key, digest, ms, rev_of  # noqa: F401
-from .timeline import _EPS, Piece, from_dicts, master_offset_s, output_fps
+from .timeline import _EPS, Piece, from_dicts, heard_pieces, master_offset_s, output_fps
 from .util import jload
 
 KINDS = (
@@ -60,6 +60,7 @@ KINDS = (
     "layout",
     "intro",
     "cold_open",
+    "joins",
 )
 PREFIX = {
     "cuts": "cut",
@@ -69,6 +70,7 @@ PREFIX = {
     "captions": "caption",
     "intro": "intro",
     "cold_open": "cold_open",
+    "joins": "split",
 }
 SNAP_TOL = 0.005  # a take time within 5 ms of a word start is that word
 DRAFT_DIR = "draft"  # work/draft/: where the draft tier (R1) writes, and the pack's default home
@@ -289,6 +291,9 @@ def pack(
     layout: list[dict] | None = None,
     plan_source: str | None = None,
     model_flags: dict | None = None,
+    hand: list[dict] | None = None,
+    tight: list[int] | None = None,
+    joins: list[dict] | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -300,9 +305,10 @@ def pack(
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
+    ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
-    from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
+    from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -311,7 +317,7 @@ def pack(
     W = {int(w.get("i", k)): w for k, w in enumerate(words or [])}
     stale = set(stale or ())
     # Surface timed cut decisions in the draft without copying unrelated export or chapter warnings.
-    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, "short release ", "kept trim "))]
+    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, WORD_CUT, "short release ", "kept trim "))]
     flags = {int(k): list(v) for k, v in (flags or {}).items()}
     by_model = {int(k): set(v) for k, v in (model_flags or {}).items()}
 
@@ -325,7 +331,14 @@ def pack(
         return sorted(set(flags.get(sid, [])) & CUT_FLAGS)
 
     cuts = []
-    for p, raw in zip(pieces, edl["pieces"]):
+    sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    gone = set(edl.get("trimmed_words") or [])
+    said = (
+        word_cuts.listed(heard_pieces(edl["pieces"]), sid_of.get, words, gone, trims or [], hand or [], set(tight or []))
+        if words and sid_of
+        else []
+    )
+    for n, (p, raw) in enumerate(zip(pieces, edl["pieces"])):
         sids = [int(x) for x in raw.get("sids") or []]
         e = entry(
             [p.rush, ms(p.src0), ms(p.src1), *(["cold_open"] if p.copy else [])],
@@ -356,6 +369,8 @@ def pack(
                 for s in sids
                 if s in S
             ]
+        if said and said[n]:
+            e["words"] = said[n]
         cuts.append(e)
 
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and
@@ -622,6 +637,21 @@ def pack(
                 stale=False,
             )
         ]
+    if joins:  # J-cuts, L-cuts and voices that lead a picture (cut.split_edits): ids as the steps gave them
+        out["joins"] = [
+            entry(
+                list(j["key"]),
+                [j["kind"], j["frames"]],
+                "take",
+                kind=str(j["kind"]),
+                frames=int(j["frames"]),
+                out0=_r(j["out"]),
+                reason=str(j["reason"]),
+                stale=str(j["owner"]) in stale,
+                _ord=[_r(j["out"])],
+            )
+            for j in sorted(joins, key=lambda j: j["out"])
+        ]
     if moves:  # camera moves (work/moves.json): the same ids the moves stage gave them
         mv = []
         for m in moves:
@@ -655,7 +685,7 @@ def pack(
             key = list(d["key"])
             e = entry(
                 key,
-                [d.get("choice"), d.get("t0"), d.get("t1")],
+                [d.get("choice"), d.get("t0"), d.get("t1"), *([d["track"]["start"]] if d.get("track") else [])],
                 "take" if kind == "sfx" and "out" not in key else ("out" if kind == "sfx" else "section"),
                 kind=kind,
                 choice=str(d.get("choice") or "none"),
@@ -666,6 +696,7 @@ def pack(
                 stale=f"sound:{'sfx' if kind == 'sfx' else 'beds'}" in stale,
                 _ord=[d.get("t0") or 0.0, kind],
                 **({"candidates": [str(c) for c in d["candidates"]]} if d.get("candidates") else {}),
+                **({"track": d["track"]} if d.get("track") else {}),
             )
             snd.append(e)
         snd.sort(key=lambda e: (e["out0"] or 0.0, e["kind"]))
@@ -755,7 +786,11 @@ def pack(
         elif name == "moves":
             assign_ids(entries, lambda e: "cover" if e["kind"] in ("cut-cover", "dissolve") else "move")
         elif name == "sound":
-            assign_ids(entries, lambda e: e["kind"])
+            # Only the stage saw all the candidates that share an anchor.
+            for e in entries:
+                if e["kind"] == "sfx" and e["ref"].startswith("sfx:"):
+                    e["id"] = e["ref"]
+            assign_ids([e for e in entries if "id" not in e], lambda e: e["kind"])
         elif name in PREFIX:
             assign_ids(entries, lambda e, p=PREFIX[name]: p)
         else:
@@ -796,6 +831,21 @@ def _opt(work: Path, name: str, artifact: str, inputs: list[str], missing: list[
     return read_artifact(p, artifact)
 
 
+def _track(fitted: dict) -> dict:
+    """Where in its track the music of one's own starts and ends, for the studio (``audio.bedfit.fit``)."""
+    ending = fitted.get("ending") or {}
+    return {
+        "length": fitted["used_s"],
+        "start": fitted["start_s"],
+        "end": fitted.get("end_s"),
+        "own_ending": bool(ending) and "skipped" not in ending,
+        **({"ending_film": ending["film_s"]} if "film_s" in ending else {}),
+        **({"why_not": ending["skipped"]} if "skipped" in ending else {}),
+        "wave": fitted["wave"],
+        "steps": fitted["steps"],
+    }
+
+
 def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
     """The soundscape's decisions: music sections and the ambience (work/audio.json), each placed SFX (work/sfx.json)."""
     out: list[dict] = []
@@ -813,6 +863,7 @@ def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
                     "t1": runtime,
                     "choice": "generated" if generated else bed.get("file") or "explicit",
                     "reason": "audio.music_generate" if generated else "audio.music",
+                    **({"track": _track(fitted)} if (fitted := audio.get("music_bed")) and "wave" in fitted else {}),
                 }
             )
         for d in (audio.get("sound") or {}).get("decisions") or []:
@@ -888,6 +939,19 @@ def draft_findings(findings: list[dict], captions: list[dict]) -> list[dict]:
                 item["decision"] = {"id": cue["id"], "rev": cue["rev"], "action": "change", "text": f["replacement"]}
         result.append(item)
     return result
+
+
+def split_joins(edl: dict, broll: dict | None, layout: dict | None) -> list[dict]:
+    """Every join ``cut.split_edits`` split, from the steps that did it: ``{key, kind, frames, out, reason, owner}``."""
+    rows = [{**j, "owner": "cuts"} for j in edl.get("joins") or [] if j["kind"] != "straight"]
+    fps = output_fps(edl)
+    leads = [(s[k], "broll") for s in (broll or {}).get("spans") or [] for k in ("voice", "voice_out") if s.get(k)]
+    leads += [(s, "layout") for s in (layout or {}).get("switches") or []]
+    for v, owner in leads:
+        if "key" in v:
+            row = {"key": v["key"], "kind": "J", "frames": abs(int(v["lead"])), "out": int(v["f"]) / fps, "reason": v["reason"]}
+            rows.append({**row, "owner": owner})
+    return rows
 
 
 def build(
@@ -1067,11 +1131,14 @@ def build(
         stale=stale,
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,
+        hand=(trims or {}).get("hand"),
+        tight=(trims or {}).get("tight_words"),
         moves=(mvs or {}).get("moves") or None,
         broll=(brs or {}).get("spans") or None,
         cards=(cards_doc or {}).get("cards") or None,
         master=jload(run / "out" / "master.json") if (run / "out" / "master.json").exists() else None,
         layout=(lay or {}).get("appearances") or None,
+        joins=split_joins(edl, brs, lay) or None,
     )
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
@@ -1237,6 +1304,14 @@ def markdown(p: dict) -> str:
                 e["text"],
             ]
             for e in p["trims"]
+        ],
+    )
+    table(
+        "Joins where the sound leads or trails the picture (cut.split_edits)",
+        ["n", "id", "output", "kind", "frames", "why"],
+        [
+            [e["n"], _idc(e), _tc(e["out0"]), {"J": "sound first", "L": "picture first"}[e["kind"]], e["frames"], e["reason"]]
+            for e in p.get("joins") or []
         ],
     )
     table("Chapters", ["n", "id", "output", "title"], [[e["n"], _idc(e), _tc(e["t"]), e["title"]] for e in p["chapters"]])

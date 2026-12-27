@@ -112,12 +112,14 @@ def hold_min_piece(
     fps: float,
     min_piece: float,
     scenes: Collection[float] = (),
+    only: Collection[int] | None = None,
 ) -> None:
     """Move the cuts around a piece shorter than ``min_piece`` outwards, in place: it takes more of the pause beside it and
     its neighbour as much less, so the pause that is heard stays as long as it was.
 
     Only where one pause and nothing else lies between the two (``heard``: the words that play), never over a picture
-    cut, and never so far that the neighbour loses the end or the start of a word or falls under ``min_piece`` itself."""
+    cut, and never so far that the neighbour loses the end or the start of a word or falls under ``min_piece`` itself. ``only``: the
+    places in ``pieces`` to look at (None: all)."""
     floor = edgelib.speech_relative_floor(env)
     play = [w for w in words if w["i"] in heard]
 
@@ -138,6 +140,8 @@ def hold_min_piece(
         return max(0, math.floor(min(spare, free, shot) * fps + 1e-6))
 
     for k, p in enumerate(pieces):
+        if only is not None and k not in only:
+            continue
         need = math.ceil((min_piece - (p["src1"] - p["src0"])) * fps - 1e-3)
         if need <= 0:
             continue

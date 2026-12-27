@@ -35,7 +35,45 @@
     0
    ],
    "stale": false,
-   "text": "Welcome to this short sample take."
+   "text": "Welcome to this short sample take.",
+   "words": [
+    {
+     "ref": "word:main:560-620",
+     "text": "Welcome",
+     "src0": 0.56,
+     "src1": 0.62
+    },
+    {
+     "ref": "word:main:590-760",
+     "text": "to",
+     "src0": 0.59,
+     "src1": 0.76
+    },
+    {
+     "ref": "word:main:760-1100",
+     "text": "this",
+     "src0": 0.76,
+     "src1": 1.1
+    },
+    {
+     "ref": "word:main:1420-1520",
+     "text": "short",
+     "src0": 1.42,
+     "src1": 1.52
+    },
+    {
+     "ref": "word:main:1520-2030",
+     "text": "sample",
+     "src0": 1.52,
+     "src1": 2.03
+    },
+    {
+     "ref": "word:main:2030-2370",
+     "text": "take.",
+     "src0": 2.03,
+     "src1": 2.37
+    }
+   ]
   },
   {
    "id": "cut:6b42507e1c",
@@ -59,7 +97,104 @@
     1
    ],
    "stale": false,
-   "text": "Today I want to show you how a raw recording becomes a finished video."
+   "text": "Today I want to show you how a raw recording becomes a finished video.",
+   "words": [
+    {
+     "ref": "word:main:3880-3940",
+     "text": "Today",
+     "src0": 3.88,
+     "src1": 3.94
+    },
+    {
+     "ref": "word:main:3940-3990",
+     "text": "I",
+     "src0": 3.94,
+     "src1": 3.99
+    },
+    {
+     "ref": "word:main:4000-4180",
+     "text": "want",
+     "src0": 4.0,
+     "src1": 4.18
+    },
+    {
+     "ref": "word:main:4180-4490",
+     "text": "to",
+     "src0": 4.18,
+     "src1": 4.49
+    },
+    {
+     "ref": "word:main:4740-5110",
+     "text": "show",
+     "src0": 4.74,
+     "src1": 5.11
+    },
+    {
+     "ref": "word:main:5110-5600",
+     "text": "you",
+     "src0": 5.11,
+     "src1": 5.6
+    },
+    {
+     "ref": "word:main:5500-5580",
+     "text": "uh,",
+     "src0": 5.5,
+     "src1": 5.58,
+     "out": "trim",
+     "trim": "trim:main:5500-5580",
+     "rest": true
+    },
+    {
+     "ref": "word:main:5600-5890",
+     "text": "how",
+     "src0": 5.6,
+     "src1": 5.89
+    },
+    {
+     "ref": "word:main:5890-5980",
+     "text": "a",
+     "src0": 5.89,
+     "src1": 5.98
+    },
+    {
+     "ref": "word:main:5980-6270",
+     "text": "raw",
+     "src0": 5.98,
+     "src1": 6.27,
+     "tight": true
+    },
+    {
+     "ref": "word:main:6270-6530",
+     "text": "recording",
+     "src0": 6.27,
+     "src1": 6.53,
+     "tight": true
+    },
+    {
+     "ref": "word:main:6530-7610",
+     "text": "becomes",
+     "src0": 6.53,
+     "src1": 7.61
+    },
+    {
+     "ref": "word:main:7610-7670",
+     "text": "a",
+     "src0": 7.61,
+     "src1": 7.67
+    },
+    {
+     "ref": "word:main:8080-8180",
+     "text": "finished",
+     "src0": 8.08,
+     "src1": 8.18
+    },
+    {
+     "ref": "word:main:8180-8490",
+     "text": "video.",
+     "src0": 8.18,
+     "src1": 8.49
+    }
+   ]
   },
   {
    "id": "cut:67c7441daa",
@@ -83,7 +218,105 @@
     3
    ],
    "stale": false,
-   "text": "The first thing you need to know is that every cut lands on a word boundary."
+   "text": "The first thing you need to know is that every cut lands on a word boundary.",
+   "words": [
+    {
+     "ref": "word:main:12860-12920",
+     "text": "The",
+     "src0": 12.86,
+     "src1": 12.92
+    },
+    {
+     "ref": "word:main:12920-12970",
+     "text": "first",
+     "src0": 12.92,
+     "src1": 12.97
+    },
+    {
+     "ref": "word:main:12980-13030",
+     "text": "thing",
+     "src0": 12.98,
+     "src1": 13.03
+    },
+    {
+     "ref": "word:main:13040-13090",
+     "text": "you",
+     "src0": 13.04,
+     "src1": 13.09
+    },
+    {
+     "ref": "word:main:13100-13370",
+     "text": "need",
+     "src0": 13.1,
+     "src1": 13.37
+    },
+    {
+     "ref": "word:main:13370-13570",
+     "text": "to",
+     "src0": 13.37,
+     "src1": 13.57
+    },
+    {
+     "ref": "word:main:13720-13940",
+     "text": "know",
+     "src0": 13.72,
+     "src1": 13.94
+    },
+    {
+     "ref": "word:main:14000-14170",
+     "text": "is",
+     "src0": 14.0,
+     "src1": 14.17
+    },
+    {
+     "ref": "word:main:14170-14590",
+     "text": "that",
+     "src0": 14.17,
+     "src1": 14.59
+    },
+    {
+     "ref": "word:main:14590-15100",
+     "text": "every",
+     "src0": 14.59,
+     "src1": 15.1
+    },
+    {
+     "ref": "word:main:15100-15380",
+     "text": "cut",
+     "src0": 15.1,
+     "src1": 15.38
+    },
+    {
+     "ref": "word:main:15400-15510",
+     "text": "lands",
+     "src0": 15.4,
+     "src1": 15.51
+    },
+    {
+     "ref": "word:main:15510-16110",
+     "text": "on",
+     "src0": 15.51,
+     "src1": 16.11
+    },
+    {
+     "ref": "word:main:16110-16210",
+     "text": "a",
+     "src0": 16.11,
+     "src1": 16.21
+    },
+    {
+     "ref": "word:main:16210-16620",
+     "text": "word",
+     "src0": 16.21,
+     "src1": 16.62
+    },
+    {
+     "ref": "word:main:17070-17430",
+     "text": "boundary.",
+     "src0": 17.07,
+     "src1": 17.43
+    }
+   ]
   },
   {
    "id": "cut:3a18bbbb4d",
@@ -107,7 +340,63 @@
     7
    ],
    "stale": false,
-   "text": "Long silences are tightened, so the pacing stays natural."
+   "text": "Long silences are tightened, so the pacing stays natural.",
+   "words": [
+    {
+     "ref": "word:main:31000-31060",
+     "text": "Long",
+     "src0": 31.0,
+     "src1": 31.06
+    },
+    {
+     "ref": "word:main:31060-31110",
+     "text": "silences",
+     "src0": 31.06,
+     "src1": 31.11
+    },
+    {
+     "ref": "word:main:31120-31170",
+     "text": "are",
+     "src0": 31.12,
+     "src1": 31.17
+    },
+    {
+     "ref": "word:main:31860-31970",
+     "text": "tightened,",
+     "src0": 31.86,
+     "src1": 31.97
+    },
+    {
+     "ref": "word:main:32150-32330",
+     "text": "so",
+     "src0": 32.15,
+     "src1": 32.33
+    },
+    {
+     "ref": "word:main:32330-32610",
+     "text": "the",
+     "src0": 32.33,
+     "src1": 32.61
+    },
+    {
+     "ref": "word:main:32610-33130",
+     "text": "pacing",
+     "src0": 32.61,
+     "src1": 33.13
+    },
+    {
+     "ref": "word:main:33180-33520",
+     "text": "stays",
+     "src0": 33.18,
+     "src1": 33.52
+    },
+    {
+     "ref": "word:main:33520-34280",
+     "text": "natural.",
+     "src0": 33.52,
+     "src1": 34.28
+    }
+   ]
   },
   {
    "id": "cut:836c591fdb",
@@ -131,7 +420,99 @@
     8
    ],
    "stale": false,
-   "text": "Captions come from the same words, and the audio is leveled to a loudness target."
+   "text": "Captions come from the same words, and the audio is leveled to a loudness target.",
+   "words": [
+    {
+     "ref": "word:main:35500-35560",
+     "text": "Captions",
+     "src0": 35.5,
+     "src1": 35.56
+    },
+    {
+     "ref": "word:main:35560-35610",
+     "text": "come",
+     "src0": 35.56,
+     "src1": 35.61
+    },
+    {
+     "ref": "word:main:35620-35880",
+     "text": "from",
+     "src0": 35.62,
+     "src1": 35.88
+    },
+    {
+     "ref": "word:main:35880-36120",
+     "text": "the",
+     "src0": 35.88,
+     "src1": 36.12
+    },
+    {
+     "ref": "word:main:36360-36440",
+     "text": "same",
+     "src0": 36.36,
+     "src1": 36.44
+    },
+    {
+     "ref": "word:main:36440-36840",
+     "text": "words,",
+     "src0": 36.44,
+     "src1": 36.84
+    },
+    {
+     "ref": "word:main:37000-37240",
+     "text": "and",
+     "src0": 37.0,
+     "src1": 37.24
+    },
+    {
+     "ref": "word:main:37240-37470",
+     "text": "the",
+     "src0": 37.24,
+     "src1": 37.47
+    },
+    {
+     "ref": "word:main:37480-37850",
+     "text": "audio",
+     "src0": 37.48,
+     "src1": 37.85
+    },
+    {
+     "ref": "word:main:37850-38020",
+     "text": "is",
+     "src0": 37.85,
+     "src1": 38.02
+    },
+    {
+     "ref": "word:main:38040-38600",
+     "text": "leveled",
+     "src0": 38.04,
+     "src1": 38.6
+    },
+    {
+     "ref": "word:main:38600-38760",
+     "text": "to",
+     "src0": 38.6,
+     "src1": 38.76
+    },
+    {
+     "ref": "word:main:38760-38840",
+     "text": "a",
+     "src0": 38.76,
+     "src1": 38.84
+    },
+    {
+     "ref": "word:main:38840-39480",
+     "text": "loudness",
+     "src0": 38.84,
+     "src1": 39.48
+    },
+    {
+     "ref": "word:main:39710-39960",
+     "text": "target.",
+     "src0": 39.71,
+     "src1": 39.96
+    }
+   ]
   },
   {
    "id": "cut:088dfb57b6",
@@ -155,7 +536,75 @@
     9
    ],
    "stale": false,
-   "text": "Then the master goes through quality gates before anything is published."
+   "text": "Then the master goes through quality gates before anything is published.",
+   "words": [
+    {
+     "ref": "word:main:41060-41120",
+     "text": "Then",
+     "src0": 41.06,
+     "src1": 41.12
+    },
+    {
+     "ref": "word:main:41120-41170",
+     "text": "the",
+     "src0": 41.12,
+     "src1": 41.17
+    },
+    {
+     "ref": "word:main:41180-41290",
+     "text": "master",
+     "src0": 41.18,
+     "src1": 41.29
+    },
+    {
+     "ref": "word:main:41290-41610",
+     "text": "goes",
+     "src0": 41.29,
+     "src1": 41.61
+    },
+    {
+     "ref": "word:main:41920-42150",
+     "text": "through",
+     "src0": 41.92,
+     "src1": 42.15
+    },
+    {
+     "ref": "word:main:42200-42730",
+     "text": "quality",
+     "src0": 42.2,
+     "src1": 42.73
+    },
+    {
+     "ref": "word:main:42750-43150",
+     "text": "gates",
+     "src0": 42.75,
+     "src1": 43.15
+    },
+    {
+     "ref": "word:main:43150-43570",
+     "text": "before",
+     "src0": 43.15,
+     "src1": 43.57
+    },
+    {
+     "ref": "word:main:43570-44280",
+     "text": "anything",
+     "src0": 43.57,
+     "src1": 44.28
+    },
+    {
+     "ref": "word:main:44280-44450",
+     "text": "is",
+     "src0": 44.28,
+     "src1": 44.45
+    },
+    {
+     "ref": "word:main:44450-45180",
+     "text": "published.",
+     "src0": 44.45,
+     "src1": 45.18
+    }
+   ]
   },
   {
    "id": "cut:2148ee2031",
@@ -179,7 +628,39 @@
     10
    ],
    "stale": false,
-   "text": "That is the whole idea."
+   "text": "That is the whole idea.",
+   "words": [
+    {
+     "ref": "word:main:46680-46740",
+     "text": "That",
+     "src0": 46.68,
+     "src1": 46.74
+    },
+    {
+     "ref": "word:main:46740-46790",
+     "text": "is",
+     "src0": 46.74,
+     "src1": 46.79
+    },
+    {
+     "ref": "word:main:46800-46850",
+     "text": "the",
+     "src0": 46.8,
+     "src1": 46.85
+    },
+    {
+     "ref": "word:main:46860-47060",
+     "text": "whole",
+     "src0": 46.86,
+     "src1": 47.06
+    },
+    {
+     "ref": "word:main:47510-47570",
+     "text": "idea.",
+     "src0": 47.51,
+     "src1": 47.57
+    }
+   ]
   },
   {
    "id": "cut:55bffde66f",
@@ -203,7 +684,27 @@
     11
    ],
    "stale": false,
-   "text": "Thanks for watching."
+   "text": "Thanks for watching.",
+   "words": [
+    {
+     "ref": "word:main:48280-48340",
+     "text": "Thanks",
+     "src0": 48.28,
+     "src1": 48.34
+    },
+    {
+     "ref": "word:main:48340-48450",
+     "text": "for",
+     "src0": 48.34,
+     "src1": 48.45
+    },
+    {
+     "ref": "word:main:48450-48960",
+     "text": "watching.",
+     "src0": 48.45,
+     "src1": 48.96
+    }
+   ]
   }
  ],
  "removed": [

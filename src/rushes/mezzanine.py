@@ -176,12 +176,7 @@ def resolve(ctx: "Ctx", writer: str, pieces: list, out_fps: float) -> dict[int, 
 
 def shorts_need_mezzanine(ctx: "Ctx") -> bool:
     """A reframed Short (``shorts.fit = "reframe"``) is built from the mezzanine: keep it for the shorts stage."""
-    return (
-        ctx.p("shorts.enabled", True) is not False
-        and int(ctx.p("shorts.count", 0) or 0) > 0
-        and ctx.p("shorts.fit", "reframe") == "reframe"
-        and "shorts" not in (ctx.p("stages.skip") or [])
-    )
+    return ctx.shorts_enabled and ctx.p("shorts.fit", "reframe") == "reframe" and "shorts" not in (ctx.p("stages.skip") or [])
 
 
 def release_after_run(ctx: "Ctx", states: dict[str, str], ok: bool) -> bool:

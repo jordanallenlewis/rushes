@@ -507,21 +507,22 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
     return st
 
 
-def birefnet_model(accel: str = "auto", model: str = "auto") -> str:
-    """Use the same memory thresholds as the matte engine, including General Lite on CPU."""
+def birefnet_model(accel: str = "auto", model: str = "auto", *, downloaded: bool = False) -> str:
+    """Use the same memory thresholds as the matte engine, including General Lite on CPU. ``downloaded``: the one a run
+    takes now, which may be a smaller one that is there."""
     from . import hardware  # noqa: PLC0415
-    from .engines.matte_birefnet import MODELS, auto_model  # noqa: PLC0415
+    from .engines.matte_birefnet import MODELS, auto_model, downloaded_model  # noqa: PLC0415
 
     if accel == "auto":
         accel = next((b for b in ("cuda", "rocm") if hardware.gpu_vram_gb(b)), "cpu")
-    return MODELS[model if model in MODELS else auto_model(accel)[0]]
+    return MODELS[model if model in MODELS else (downloaded_model if downloaded else auto_model)(accel)[0]]
 
 
 def best_plan() -> dict:
     """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
     from . import deps, hardware, models, toolreport  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
-    from .generate.scene import MIN_GPU_GB  # noqa: PLC0415
+    from .generate.scene import MIN_GPU_GB, ram_reason  # noqa: PLC0415
 
     ready = toolreport.machine({"audio.chain": "simple"}.get)
     registry = {c["id"]: c for c in deps.load()}
@@ -556,7 +557,10 @@ def best_plan() -> dict:
     model = next(m for m in models.listing() if m["id"] == mid)
     offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
     if any((hardware.gpu_vram_gb(b) or 0) >= MIN_GPU_GB for b in ("cuda", "rocm")):
-        offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
+        if short := ram_reason():
+            guides.append(f"Pictures made on this machine: {short}.")
+        else:
+            offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
     if not ready["a video generator"][0]:
         guides.append("WanGP needs a running server. See docs/how-to/wangp.md")
     return {"items": items, "guides": guides}

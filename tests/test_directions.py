@@ -86,6 +86,14 @@ def test_a_piece_longer_brings_words_back_and_a_change_with_no_effect_is_refused
     assert not r["understood"] and "would change nothing" in r["message"]
 
 
+def test_a_piece_longer_by_a_wait_only_says_no_more_than_that():
+    p = _full()
+    first = p["cuts"][0]
+    p["removed"], p["trims"] = [], []  # nothing was said after it: only the wait comes in
+    c = _one(D.parse("make this 1 s longer", p, selected=first["id"]))
+    assert c["say"] == f"Make {D.name('cuts', first)} 1 s longer"
+
+
 def test_camera_and_captions_to_a_place():
     c = _one(D.parse("Move the camera to the top left", _full()))
     assert c["profile"] == {"camoverlay.corner": "top-left"} and c["say"] == "Move the camera to the top left corner"

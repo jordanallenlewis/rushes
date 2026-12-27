@@ -27,7 +27,7 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
       s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
       return say('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
     }
-    asNote(s, clean);
+    if (!a.refused) asNote(s, clean);
     return say('info', a.message || 'Kept as a note. Nothing changes until it is understood.');
   } catch (e) {
     app.error(e, 'Could not read the direction');

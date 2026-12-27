@@ -79,7 +79,12 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
     assert all(i["size"] and i["licence"] for i in plan["items"])
     assert "docs/how-to/wangp.md" in str(plan["guides"])
     monkeypatch.setattr(hardware, "gpu_vram_gb", lambda _: 16)
+    monkeypatch.setattr("rushes.generate.scene.total_ram_gb", lambda: 16.0)
     assert "flux2-klein" in {i["id"] for i in tools.best_plan()["items"]}
+    monkeypatch.setattr("rushes.generate.scene.total_ram_gb", lambda: 4.0)  # said here, before 20 GB are downloaded
+    plan = tools.best_plan()
+    assert "flux2-klein" not in {i["id"] for i in plan["items"]}
+    assert "needs a machine with 8 GB of system memory and this one has 4.0 GB" in str(plan["guides"])
 
 
 @pytest.mark.parametrize("yes", [True, False])

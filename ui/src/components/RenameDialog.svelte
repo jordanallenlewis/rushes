@@ -52,7 +52,7 @@
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
   .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }
   input { min-height: 40px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-text); font: inherit; }
-  input:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+  input:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
   p { margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   p.error { color: var(--c-danger); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }

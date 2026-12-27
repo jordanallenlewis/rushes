@@ -79,6 +79,8 @@ fi""",
     assert seen[0]["chosen"]["provider_version"] == "2.1.100"
     prompt = (programs / "prompt").read_text()
     assert "Transcript" in prompt and "frames_base64" not in prompt
+    schema = json.loads(prompt.strip().splitlines()[-1])  # no constraint reaches a program, so it reads the shape
+    assert set(json.loads(reply)) <= set(schema["properties"])
     args = (programs / "args").read_text().splitlines()
     if exe == "codex":
         assert {

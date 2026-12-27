@@ -52,6 +52,17 @@ class Appearance {
     };
     window.addEventListener('storage', onStorage);
     off.push(() => window.removeEventListener('storage', onStorage));
+    // A browser counts a clicked text field as :focus-visible. Remember that the last move was the pointer, so app.css
+    // can leave the gold ring to the keyboard. Capture: a component may stop the event before it reaches the window.
+    const onPointer = () => { el.dataset.focus = 'pointer'; };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Tab') delete el.dataset.focus; };
+    window.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('keydown', onKey, true);
+    off.push(() => {
+      window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('keydown', onKey, true);
+      delete el.dataset.focus;
+    });
     return () => off.forEach((f) => f());
   }
 

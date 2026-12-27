@@ -1,13 +1,14 @@
 // Shared styles in the studio: who is signed in, what the list last showed (so that going back finds it as it was),
 // the project somebody came from, and drafts that are being tried. The server talks to the site, never this page.
 import { tick } from 'svelte';
+import { ApiError } from './api';
 import { app } from './app.svelte';
 import { notices } from './notices.svelte';
 import { comeForward } from './platform';
 import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
-import type { HubAccount, HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
+import type { HubAccount, HubState, StyleCard, StyleHave, StyleLook, StyleScreen, StyleShelf, StyleSort } from './types';
 
-export interface Tried { style: string; take: string; profile: string; run: Run; had: boolean }
+const OPEN = 'rushes.styles.open';
 
 /** What was asked for is there now, in place of the sign-in: the keyboard goes on in it. */
 async function goOn(box: Element | null | undefined): Promise<void> {
@@ -17,8 +18,10 @@ async function goOn(box: Element | null | undefined): Promise<void> {
 
 class Hub {
   state = $state.raw<HubState | null>(null);
-  q = $state(''); kind = $state(''); pace = $state(''); sort = $state<StyleSort>('best');
+  q = $state(''); kind = $state(''); pace = $state(''); screen = $state<StyleScreen | ''>(''); sort = $state<StyleSort>('best');
   styles = $state.raw<StyleCard[] | null>(null);
+  /** The first page by kind of video, before somebody looks for anything. No shelf is empty, and a style stands on one. */
+  shelves = $state.raw<StyleShelf[]>([]);
   page = $state(1); more = $state(false); copyOf = $state<string | null>(null); copyBecause = $state('');
   loading = $state(false); trouble = $state.raw<Trouble | null>(null);
   scroll = 0;
@@ -28,8 +31,17 @@ class Hub {
   /** The profile that project had chosen when somebody went looking: what to compare with, and what it keeps. */
   forProfile = $state('');
   /** A profile whose update is to be shown at once. */
-  showUpdate = '';
-  tried = $state.raw<Tried | null>(null);
+  showUpdate = $state('');
+  /** The project that was open last in this window: what a style is tried on, and used for, unless somebody says another. */
+  openTake = $state(session(OPEN));
+  /** The quick look there is: one at a time, on this computer. */
+  trial = $state.raw<StyleLook | null>(null);
+  private following: ReturnType<typeof setTimeout> | undefined;
+  /** Goes up with every look begun or ended here: an answer that was asked for before that knows nothing of it. */
+  private turnOfLook = 0;
+  private saving: Promise<void> = Promise.resolve();
+  /** The styles somebody keeps for later. Private: a list on this computer. Null before it was read. */
+  saved = $state.raw<StyleCard[] | null>(null);
   /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
   have = $state.raw<StyleHave[]>([]);
   checking = $state(false); checked = $state(false);
@@ -67,11 +79,15 @@ class Hub {
   /** Signed out here, and the site could not be told so far. */
   get untold(): boolean { return !!this.state?.ending && !this.handle && !this.read; }
   set untold(on: boolean) { this.read = !on; }
-  get filtered(): boolean { return !!(this.q.trim() || this.kind || this.pace); }
+  /** Nothing is searched, narrowed or sorted: the list as somebody finds it. */
+  get asFound(): boolean { return !this.filtered && this.sort === 'best'; }
+  get filtered(): boolean { return !!(this.q.trim() || this.kind || this.pace || this.screen); }
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
+    const turn = this.turnOfLook;
     try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
+    if (turn === this.turnOfLook && this.state.look?.id !== this.trial?.id) { this.trial = this.state.look ?? null; this.follow(); } // after a reload, or from another tab
     if (this.open && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
   }
   /** A sign-in is under way: the code is out, or the person is asked whether the account is theirs. */
@@ -91,11 +107,13 @@ class Hub {
     this.loading = true;
     if (!next) this.scroll = 0;
     try {
-      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, sort: this.sort, page }, this.abort.signal);
+      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, screen: this.screen || undefined, sort: this.sort, page, shelves: page === 1 && this.asFound ? 1 : undefined }, this.abort.signal);
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
-      this.page = page; this.more = d.more && page < 50; this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.listOld = d.list_old ?? null; this.trouble = null;
+      if (!next) this.shelves = d.shelves ?? [];
+      this.page = d.page; this.more = d.more && d.page < 50; // a search for a screen reads on by itself
+      this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.listOld = d.list_old ?? null; this.trouble = null;
     } catch (e) {
       if (n !== this.asked) return;
       if (next) app.toast('error', trouble(e).title, trouble(e).text); else { this.trouble = trouble(e); this.styles = null; }
@@ -111,7 +129,7 @@ class Hub {
   private tellNews(): void {
     for (const h of this.have) {
       if (this.news(h.profile) !== 'Update') continue;
-      notices.post({ key: `style:${h.profile}`, topic: 'styles', quiet: true, text: `The style of ${h.profile} has a newer version.`, main: { label: 'See the update', run: () => { this.showUpdate = h.profile; app.go({ view: 'styles', section: h.style }); } } });
+      notices.post({ key: `style:${h.profile}`, topic: 'styles', quiet: true, text: `Your style ${h.profile} has a newer version.`, main: { label: 'See the update', run: () => { this.showUpdate = h.profile; app.go({ view: 'styles', section: h.style }); } } });
     }
   }
   /** The word beside a profile: what the last check found, against the version it has now. */
@@ -120,7 +138,51 @@ class Hub {
     if (!h || !now) return '';
     return h.blocked ? 'Taken down' : (h.newest ?? 0) > Number(now.split('@')[1]) ? 'Update' : '';
   }
-  clear(): void { this.q = ''; this.kind = ''; this.pace = ''; void this.search(); }
+  clear(): void { this.q = ''; this.kind = ''; this.pace = ''; this.screen = ''; void this.search(); }
+
+  isSaved(id: string): boolean { return !!this.saved?.some((s) => s.id === id); }
+  async readSaved(): Promise<void> {
+    const clicks = this.clicks;
+    try { this.written = (await app.client.savedStyles()).styles; } catch { /* what was written last stays */ }
+    if (clicks === this.clicks) this.saved = this.written; // asked for before a click, it knows nothing of that
+  }
+  private clicks = 0;
+  /** The list as the server last gave it, without clicks that are still on their way. */
+  private written: StyleCard[] = [];
+  /** Keep a style for later, or take it out. The list on screen changes at once; what the server has counts when the last click is through. */
+  save(style: StyleCard, on: boolean): Promise<void> {
+    const mine = ++this.clicks;
+    const others = (this.saved ?? []).filter((s) => s.id !== style.id);
+    this.saved = on ? [style, ...others] : others;
+    // one after the other, in the order somebody clicked
+    this.saving = this.saving.then(async () => {
+      try { this.written = (await app.client.saveStyle(style.id, on)).styles; } catch (e) { app.toast('error', on ? 'It could not be saved' : 'It is still saved', trouble(e).text); }
+      if (mine === this.clicks) this.saved = this.written;
+    });
+    return this.saving;
+  }
+
+  /** Try the version of a style that is on the page, on the start of a project. A look that is under way ends. */
+  async startTrial(style: string, take: string, seen: number): Promise<void> {
+    this.turnOfLook++; clearTimeout(this.following);
+    try { this.trial = await app.client.styleLook(style, take, seen); } finally { this.turnOfLook++; this.follow(); } // refused: the one before goes on
+  }
+  private follow(): void {
+    clearTimeout(this.following);
+    const now = this.trial;
+    if (now?.state !== 'running') return;
+    this.following = setTimeout(async () => {
+      try { const next = await app.client.look(now.id); if (this.trial?.id === now.id) this.trial = next; } catch (e) {
+        if (this.trial?.id === now.id && e instanceof ApiError && e.status === 404) this.trial = null; // another tab began one, or ended this
+      }
+      if (this.trial?.id === now.id) this.follow();
+    }, 1000);
+  }
+  /** End it, and leave nothing of it. */
+  async endTrial(): Promise<void> {
+    const now = this.trial; this.turnOfLook++; this.trial = null; clearTimeout(this.following);
+    if (now) try { await app.client.stopLook(now.id); } catch { /* it was over */ }
+  }
   async turn(on: boolean): Promise<void> {
     try { this.state = await app.client.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
   }
@@ -183,4 +245,14 @@ class Hub {
     try { await app.client.hubSignOut(); this.untold = true; await this.load(); this.about = null; this.signProblem = ''; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
+function session(key: string): string { try { return sessionStorage.getItem(key) ?? ''; } catch { return ''; } }
+
 export const hub = new Hub();
+$effect.root(() => {
+  $effect(() => {
+    const take = app.route.take;
+    if (!take || take === hub.openTake) return;
+    hub.openTake = take;
+    try { sessionStorage.setItem(OPEN, take); } catch { /* only for this page then */ }
+  });
+});

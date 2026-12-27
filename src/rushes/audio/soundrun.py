@@ -56,7 +56,8 @@ def no_speech(source: list[dict] | None, edited: list) -> bool:
 def has_music(rep: dict) -> bool:
     """Whether the audio stage's mix (``work/audio.json``) holds a music bed, explicit or from the soundscape."""
     chosen = any(d.get("kind") == "music" and d.get("chosen") for d in (rep.get("sound") or {}).get("decisions") or [])
-    return chosen or "music" in (rep.get("stages") or {})
+    simple = any(str(s).startswith("music bed ") for s in rep.get("steps") or [])  # the simple chain's bed is only a step
+    return chosen or simple or "music" in (rep.get("stages") or {})
 
 
 def section(ctx: Ctx) -> dict:
@@ -231,10 +232,20 @@ def on_beat_music(ctx: Ctx) -> dict | None:
     return doc if doc.get("on_beat") else None
 
 
+def own_bed(ctx: Ctx) -> bool:
+    """The music is a file of the person's (``audio.music``) or a generated one, not a track of the sound library."""
+    A = settings(ctx)[0]
+    return bool(A.get("music") or str(A.get("music_generate") or "").strip())
+
+
 def music_start(ctx: Ctx) -> float:
-    """Where in its track the music starts (s): where the cut counted the beats from, else ``sound.music_start``."""
+    """Where in its track the music starts (s): where the cut counted the beats from, else ``audio.music_start_s`` for a bed
+    of one's own, else ``sound.music_start``."""
     if doc := on_beat_music(ctx):
         return float(doc["start_s"])
+    own = float(settings(ctx)[0].get("music_start_s", -1.0))
+    if own >= 0 and own_bed(ctx):
+        return own
     return max(0.0, float(settings(ctx)[1].get("music_start", -1.0)))
 
 

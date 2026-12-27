@@ -871,7 +871,8 @@ impl Inside {
         let _ = EndPaint(h, &ps);
     }
 
-    /// The timeline. `share` of it is filled; when nothing is going a few clips carry the colours.
+    /// The timeline. `share` of it is filled; when nothing is going a few clips say what Rushes does: one kept (full,
+    /// in the text colour), one cut out (dim, half as high), one the person changed (gold).
     fn strip(&self, p: &Canvas, share: f32, top: f32) {
         let c = self.colours.get();
         let (page, job) = (
@@ -879,7 +880,7 @@ impl Inside {
             lock(&self.shared.facts).job.clone(),
         );
         let working = page == Page::Working;
-        let fill = if job == Job::Remove { c.cut } else { c.built };
+        let fill = if job == Job::Remove { c.gone } else { c.kept };
         let end = share * WIDTH;
         let mut x = -10.0;
         for (i, w) in CLIPS.iter().cycle().enumerate() {
@@ -905,15 +906,18 @@ impl Inside {
                 }
             } else {
                 let accent = match (&page, i) {
-                    (Page::Done, _) if job != Job::Remove => Some(c.built),
-                    (Page::Start, 10) => Some(c.cut),
+                    (Page::Done, _) if job != Job::Remove => Some((c.kept, clip)),
+                    (Page::Start, 10) => {
+                        let half = STRIP.3 / 2.0;
+                        Some((c.gone, Box4(x, top + half, *w, half)))
+                    }
                     (Page::Start, _) if job == Job::Remove => None,
-                    (Page::Start, 3) => Some(c.built),
-                    (Page::Start, 6) => Some(c.you),
+                    (Page::Start, 3) => Some((c.kept, clip)),
+                    (Page::Start, 6) => Some((c.you, clip)),
                     _ => None,
                 };
-                if let Some(a) = accent {
-                    p.fill(clip, 4.0, a, 1.0);
+                if let Some((colour, part)) = accent {
+                    p.fill(part, 4.0, colour, 1.0);
                 }
             }
             x += w + GAP;

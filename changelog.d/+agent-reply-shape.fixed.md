@@ -1,0 +1,1 @@
+A signed-in agent program (Claude Code, Codex) is told the exact shape of the reply Rushes needs. It had to guess, and one wrong field made the storyboard drop everything it proposed and fall back to simple rules without a word.

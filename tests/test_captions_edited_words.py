@@ -306,6 +306,16 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(cap
     assert cue["text"] == expected and cue["t0"] == 0.3 and cue["word_t0"] == 0.3
 
 
+def test_a_caption_file_that_is_no_longer_wanted_goes_away(caption_take):
+    """`rushes publish` uploads the one that is there."""
+    from rushes.stages.captions import captions
+
+    captions(caption_take)
+    caption_take.profile.values |= {"captions.srt": False, "captions.vtt": False}
+    captions(caption_take)
+    assert not caption_take.o("captions.srt").exists() and not caption_take.o("captions.vtt").exists()
+
+
 @settings(max_examples=100, deadline=None)
 @given(st.lists(st.sampled_from(["and", "the", "look", "work", "had", "that"]), min_size=1, max_size=40))
 def test_only_closed_list_immediate_duplicates_collapse(tokens):
@@ -632,3 +642,10 @@ def test_names_capitals_and_pauses_are_settled_in_every_caption_track(caption_ta
     )
     caption_sentences_gate(r)
     assert r.gates["caption_sentences"] is True and r.info["caption_sentences"]["cues"] == len(cues)
+
+
+def test_a_word_left_out_of_a_caption_leaves_the_times_of_the_others():
+    words = [{"i": k, "w": w, "t0": k * 0.5, "t1": k * 0.5 + 0.3} for k, w in enumerate(["the", "weather", "is,", "is", "calm."])]
+    chunk = [[w["t0"], w["t1"], w["w"]] for w in words]
+    (got,), _ = apply_overrides([chunk], [0, 1, 2, 3, 4], words, [{"t": 0.0, "text": "The weather is calm."}])
+    assert got == [[0.0, 0.3, "The"], [0.5, 0.8, "weather"], [1.0, 1.3, "is"], [2.0, 2.3, "calm."]]

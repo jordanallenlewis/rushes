@@ -319,9 +319,11 @@ def _overlaps(rect: tuple[int, int, int, int], box: list[float]) -> bool:
     return box[0] < x1 and box[0] + box[2] > x0 and box[1] < y1 and box[1] + box[3] > y0
 
 
-def choose_position(image: np.ndarray, faces: list[list[float]], position: str = "auto") -> tuple[str, dict[str, float]]:
+def choose_position(
+    image: np.ndarray, faces: list[list[float]], position: str = "auto", text: list[list[float]] | None = None
+) -> tuple[str, dict[str, float]]:
     """``top`` or ``bottom``: a fixed ``position`` is kept; ``auto`` takes the side that covers no face box (canvas
-    pixels) and, between free sides, the one over less detail (mean gradient magnitude under the band). Ties go to
+    pixels), no ``text`` burned into the footage and, between free sides, the one over less detail (mean gradient magnitude under the band). Ties go to
     the bottom, where the eye expects a caption."""
     height, width = image.shape[:2]
     gray = cv2.cvtColor(np.asarray(image, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
@@ -332,7 +334,8 @@ def choose_position(image: np.ndarray, faces: list[list[float]], position: str =
         rect = band_rect((width, height), side)
         detail = float(energy[rect[1] : rect[3]].mean() / max(float(energy.mean()), 1e-6))
         faces_hit = sum(_overlaps(rect, box) for box in faces)
-        costs[side] = round(faces_hit * 100.0 + detail, 4)
+        text_hit = any(_overlaps(rect, box) for box in text or [])
+        costs[side] = round(faces_hit * 100.0 + text_hit * 20.0 + detail, 4)
     if position in ("top", "bottom"):
         return position, costs
     return min(costs, key=lambda side: (costs[side], side != "bottom")), costs
@@ -371,7 +374,14 @@ def _ocr_reads(image: Image.Image, words: list[str]) -> bool | None:
     return matched >= 0.8 * len(wanted)
 
 
-BAND_GATES = ("one_line", "accent_words_max_2", "band_clear_of_faces", "text_contrast_7", "legible_at_168")
+BAND_GATES = (
+    "one_line",
+    "accent_words_max_2",
+    "band_clear_of_faces",
+    "clear_of_burned_in_text",
+    "text_contrast_7",
+    "legible_at_168",
+)
 
 
 def picture_alone(
@@ -398,10 +408,12 @@ def render_band(
     accent: str = "auto",
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
+    text_boxes: list[tuple[float, float, float, float]] | None = None,
 ) -> BandResult:
     """Render one band thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
     pixels. ``position``: auto, top or bottom. ``accent``: auto (the frame's hue) or ``#RRGGBB``.
-    ``box``: the part of the frame to show, when the frame was chosen for it."""
+    ``box``: the part of the frame to show, when the frame was chosen for it. ``text_boxes``: text burned into the
+    footage, in frame pixels: the band stays off it."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
@@ -413,10 +425,11 @@ def render_band(
     image = ImageEnhance.Color(image).enhance(GRADE_SATURATION)
     scale = width / crop_w
     canvas_faces = [[(box[0] - x0) * scale, (box[1] - y0) * scale, box[2] * scale, box[3] * scale] for box in faces]
+    canvas_text = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in text_boxes or []]
     if not words:
         return picture_alone(image, canvas, [x0, y0, crop_w, crop_h], "rushes.thumb-band/1", BAND_GATES)
     pixels = np.asarray(image, np.uint8).copy()
-    side, costs = choose_position(pixels, canvas_faces, position)
+    side, costs = choose_position(pixels, canvas_faces, position, canvas_text)
     rect = band_rect(canvas, side)
     under = pixels[rect[1] : rect[3]].astype(np.float32)
     pixels[rect[1] : rect[3]] = np.rint(under * (1 - BAND_OPACITY)).astype(np.uint8)
@@ -466,12 +479,14 @@ def render_band(
         "glyph_height_px_at_168": round(float(cap_168), 2),
         "ocr_at_168": reads,
         "faces_under_band": sum(_overlaps(rect, box) for box in canvas_faces),
+        "burned_in_under_text": sum(_overlaps(rect, b) for b in canvas_text),
         "crop": [x0, y0, crop_w, crop_h],
     }
     gates = {
         "one_line": True,
         "accent_words_max_2": len(accent_index) <= MAX_ACCENT,
         "band_clear_of_faces": metrics["faces_under_band"] == 0,
+        "clear_of_burned_in_text": metrics["burned_in_under_text"] == 0,
         "text_contrast_7": contrast >= MIN_CONTRAST,
         "legible_at_168": bool(reads) if reads is not None else cap_168 >= MIN_GLYPH_PX_168,
     }

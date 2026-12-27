@@ -196,3 +196,24 @@ describe('public/theme.js (before the first paint)', () => {
     expect(html().hasAttribute('data-theme')).toBe(false);
   });
 });
+
+describe('the focus ring', () => {
+  const press = (key: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+
+  it('knows the pointer from the keyboard, so a clicked text field stays quiet', () => {
+    stop = appearance.init();
+    expect(html().dataset.focus).toBeUndefined();
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(html().dataset.focus).toBe('pointer');
+    press('a'); // typing in the clicked field does not bring the ring back
+    expect(html().dataset.focus).toBe('pointer');
+    press('Tab');
+    expect(html().dataset.focus).toBeUndefined();
+  });
+
+  it('stops listening with the rest', () => {
+    appearance.init()();
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(html().dataset.focus).toBeUndefined();
+  });
+});

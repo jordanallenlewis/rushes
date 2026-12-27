@@ -362,7 +362,8 @@ def test_a_video_without_a_title_gets_a_cover_without_words(ctx_factory, tmp_pat
     assert cards
     for card in cards:
         assert card["text"] == "" and json.loads(Path(card["brief"]).read_text())["text"]["words"] == []
-        assert any("package.title" in why for why in card["needs_a_look_reasons"])
+        assert any("package.title" in why for why in [*card["needs_a_look_reasons"], *card["notices"]])
+        assert face or not card["needs_a_look"], "without a person the picture is complete without words"
         assert not any("cover the face" in why for why in card["needs_a_look_reasons"])
         assert Image.open(card["file"]).size == (1280, 720)
 
@@ -382,7 +383,9 @@ def test_a_cover_without_a_title_still_carries_the_words_of_a_card_or_the_person
         title = over.get("package.title", NEUTRAL_TITLE)
         _say(ctx, {"snippet": {"title": title}})
         assert run_stage(ctx, load_stages()["thumbnails"])
-        assert all(want in c["text"] for c in read_artifact(ctx.o("thumbnails.json"), "thumbnails"))
+        texts = [c["text"] for c in read_artifact(ctx.o("thumbnails.json"), "thumbnails")]
+        assert want in texts[0]
+        assert all(want in text for text in texts[1:]) if n == 0 else not any(texts[1:]), "only a fixed text is repeated"
 
 
 def test_only_a_video_without_a_title_makes_its_covers_again(ctx_factory):

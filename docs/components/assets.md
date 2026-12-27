@@ -6,7 +6,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 - **Tier:** core
 - **Licence:** Apache-2.0
-- **Pinned:** `3.67.1`  **Update source:** `pypi:dvc`
+- **Pinned:** `3.68.0`  **Update source:** `pypi:dvc`
 - **Repo:** https://github.com/iterative/dvc  **Home:** https://dvc.org
 - **Install:** `pip install dvc`
 - **Used by:** assets  **Formats:** all  **Hardware:** cpu

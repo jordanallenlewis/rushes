@@ -233,8 +233,8 @@ def _filters(calls: list[list]) -> list[str]:
     return out
 
 
-def test_simple_chain_unchanged(ctx_factory, monkeypatch):
-    """audio.chain = "simple" runs exactly the v0.1 ffmpeg chain and never touches the voice finish chain."""
+def test_simple_chain_runs_its_ffmpeg_steps(ctx_factory, monkeypatch):
+    """audio.chain = "simple" runs its own short ffmpeg chain and never the voice finish chain."""
     import rushes.audio.chain as chain
     import rushes.stages.audio as stage_mod
     from rushes.pipeline import load_stages, run_stage
@@ -256,10 +256,10 @@ def test_simple_chain_unchanged(ctx_factory, monkeypatch):
     assert f[0].startswith("[0:a]atrim=start=0.0000:end=6.0000,asetpts=PTS-STARTPTS,afade=t=in:d=0.0300")
     assert f[1:3] == [  # this quiet take's room tone sits close enough under its speech for v0.1's afftdn (end padded
         # so the tail survives the latency compensation)
-        "apad=pad_len=8192,highpass=f=70.0:poles=2,afftdn=nr=10:nf=-50:tn=1,acompressor=threshold=-24dB:ratio=2:attack=20:release=300:knee=2.8:detection=rms:makeup=1",
+        "apad=pad_len=8192,highpass=f=70.0:poles=2,afftdn=nr=10:nf=-50:tn=1",
         "loudnorm=I=-16.0:TP=-1.5:LRA=11:<m>:<m>:<m>:<m>:<m>:linear=true,aresample=48000",
     ]
-    assert len(f) == 3 or f[3].startswith("volume=")  # v0.1 adds one linear trim when loudnorm misses by > 0.5 LU
+    assert len(f) == 3  # nothing pushes the level again after the normaliser
     rep = read_artifact(ctx.w("audio.json"), "audio")
     assert "loudness: ffmpeg loudnorm two-pass (linear)" in rep["steps"]
     from rushes.audiolab import lag_samples

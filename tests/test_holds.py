@@ -127,6 +127,238 @@ def test_foreign_spans_one_card_frame_before_a_cut_and_a_cut_spike_after_it():
     assert holds.piece_holds(3.967, 90, 30.0, spans) == [[0, 1]]
 
 
+@pytest.mark.parametrize("fps", [23.976, 25.0, 29.97, 30.0, 50.0, 60.0])
+@pytest.mark.parametrize("early", [0.55, 1.0, 1.4, 3.0])
+def test_a_start_a_frame_inside_a_card_is_held_at_every_frame_rate(fps, early):
+    """#992: one frame of 50 or 60 fps is shorter than the 20 ms that once counted as the piece's own edge."""
+    cut = round(4.0 * fps) / fps
+    src0 = cut - early / fps
+    piece = {"src0": src0, "src1": src0 + 60 / fps, "f0": 0, "f1": 60}
+    frames = round(4.0 * fps) - round(src0 * fps)  # what the render reads before the presenter's first frame
+    bare = holds.unheld_crossings([dict(piece)], fps, [cut], faces((0.0, cut)))
+    made = holds.mark_holds([piece], fps, [cut], faces((0.0, cut)))
+    assert piece["hold"] == [[0, frames]] and made[0]["frames"] == frames and bare[0]["frames"] == frames
+
+
+@pytest.mark.parametrize("fps", [30.0, 50.0, 60.0])
+def test_one_frame_of_the_presenter_never_freezes_a_piece_of_the_screen(fps):
+    """The piece shows a screen recording; the last frame of the shot before it is no picture to hold for five seconds."""
+    piece = {"src0": 4.0 - 1 / fps, "src1": 9.0, "f0": 0, "f1": round(5 * fps) + 1}
+    assert holds.mark_holds([piece], fps, [4.0], faces((4.0, 10.0))) == [] and "hold" not in piece
+    assert holds.unheld_crossings([piece], fps, [4.0], faces((4.0, 10.0))) == []
+
+
+def test_a_face_sample_just_before_the_cut_may_already_show_the_presenter():
+    """The 5 samples a second take the nearest frame, up to 0.1 s later: the one at 4.0 shows the shot that starts at 4.05."""
+    seen = faces((0.0, 4.0))
+    piece = {"src0": 4.05 - 1 / 30, "src1": 6.0, "f0": 0, "f1": 58}
+    holds.mark_holds([piece], 30.0, [4.05], seen)
+    assert piece["hold"][0][0] == 0
+    two_angles = {"src0": 4.05 - 1 / 30, "src1": 6.0, "f0": 0, "f1": 58}
+    assert holds.mark_holds([two_angles], 30.0, [4.05], FACES_ON) == []
+
+
+@pytest.mark.parametrize("early", range(1, 16))
+def test_a_start_anywhere_in_a_card_is_held(early):
+    """The face sample just before the cut may show the presenter already. It does not outvote the one that shows the card."""
+    cut = 163 / 30  # samples at 5.2 (the card) and 5.4 (0.03 s before the cut: the presenter)
+    piece = {"src0": round(cut - early / 30, 4), "src1": 8.0, "f0": 0, "f1": 77 + early}
+    seen = faces((0.0, 5.3))
+    holds.mark_holds([piece], 30.0, [round(cut, 4)], seen)
+    assert piece.get("hold") == [[0, early]]
+    del piece["hold"]
+    assert holds.unheld_crossings([piece], 30.0, [round(cut, 4)], seen)[0]["frames"] == early
+
+
+def _plain_spans(src0, src1, scenes, seen):
+    """The rule without a second look at the samples: every sample in the stretch votes, or the one next to it (#400)."""
+    cuts = sorted(s for s in scenes if src0 + 0.02 < s < src1 - 0.02)
+    bounds, kinds = [src0, *cuts, src1], []
+    for a, b in zip(bounds, bounds[1:]):
+        votes = [s for s in seen if a <= s["t"] < b]
+        if not votes and b < src1:
+            votes = [s for s in seen if s["t"] < b][-1:]
+        votes = votes or [s for s in seen if s["t"] >= a][:1] or seen[-1:]
+        kinds.append(sum(1 for s in votes if s["box"]) >= 0.5 * len(votes))
+    return [(a, b) for (a, b), own in zip(zip(bounds, bounds[1:]), kinds) if not own] if cuts and any(kinds) else []
+
+
+@pytest.mark.parametrize("src0", [3.65, 3.75, 3.85, 3.95, 4.02])
+@pytest.mark.parametrize("missed", [3.4, 3.6, 3.8])
+def test_a_missed_face_before_a_camera_change_never_freezes_the_speaker(src0, missed):
+    """Two angles of one speaker, cut at 4.05 s; the face finder misses one sample. The shot shows the speaker all the same."""
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(missed) else s for s in FACES_ON]
+    piece = {"src0": src0, "src1": 6.0, "f0": 0, "f1": round((6.0 - src0) * 30)}
+    assert holds.mark_holds([piece], 30.0, [4.05], seen) == [] and "hold" not in piece
+    assert holds.unheld_crossings([piece], 30.0, [4.05], seen) == []
+
+
+@pytest.mark.parametrize("edge", ["start", "end"])
+def test_a_missed_face_never_holds_a_single_frame_at_the_edge(edge):
+    """60 fps, one frame over a camera change; the only sample next to it has no face, all others of the shot do."""
+    gone = 4.0 if edge == "end" else 3.8
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(gone) else s for s in FACES_ON]
+    src0, src1 = (3.99 - 1 / 60, 5.0) if edge == "start" else (3.0, 3.99 + 1 / 60)
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * 60)}
+    assert holds.mark_holds([piece], 60.0, [3.99], seen) == [] and "hold" not in piece
+
+
+@pytest.mark.parametrize(
+    ("src0", "src1", "fps", "scenes", "missed"),
+    [
+        (4.41, 7.0, 30.0, [4.9], (4.4, 4.8)),  # a sample just before the piece has no vote
+        (3.813, 6.532, 30.0, [4.281], (3.8, 4.0)),
+        (4.4, 6.0, 30.0, [4.4167, 4.7667], (4.6,)),  # a second camera change at the very edge of the piece
+        (3.1722, 3.772, 60.0, [3.6167, 3.7667], (3.6,)),
+    ],
+)
+def test_missed_faces_around_short_shots_never_freeze_the_speaker(src0, src1, fps, scenes, missed):
+    seen = [dict(s, box=None) if any(s["t"] == pytest.approx(m) for m in missed) else s for s in FACES_ON]
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * fps)}
+    assert holds.mark_holds([piece], fps, scenes, seen) == []
+
+
+def test_a_shot_with_two_samples_is_too_short_to_be_sure_of():
+    """Both are missed; the third lies so close before the camera change that it may show the next shot."""
+    seen = [{"t": round(0.135 + k / 5, 3), "box": None if k < 2 else [0.4, 0.1, 0.2, 0.3]} for k in range(12)]
+    piece = {"src0": 0.357, "src1": 1.033, "f0": 0, "f1": 20}
+    assert holds.mark_holds([piece], 30.0, [0.5558], seen) == []
+
+
+def test_a_moving_shot_between_samples_is_not_a_still_card(tmp_path, monkeypatch):
+    frames = np.full((90, 8, 8), 155, np.uint8)
+    frames[10:13] = np.arange(20, 50, 10, dtype=np.uint8)[:, None, None]
+    monkeypatch.setattr(holds, "grey_frames", lambda path, first, end, fps: frames[first:end])
+    messages = []
+    monkeypatch.setattr(holds, "log", messages.append)
+    seen = [{"t": i / 5, "box": None if i == 2 else [0.4, 0.1, 0.2, 0.3]} for i in range(15)]
+    piece = {"src0": 0.4, "src1": 2.9, "f0": 0, "f1": 75}
+    assert holds.mark_holds([piece], 30.0, [], seen, rush=tmp_path / "shot.mkv") == []
+    assert "hold" not in piece and len(messages) == 1
+
+
+def test_a_missed_face_before_the_piece_does_not_let_go_of_a_card():
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(4.4) or s["t"] > 4.75 else s for s in FACES_ON]
+    piece = {"src0": 4.41, "src1": 7.0, "f0": 0, "f1": 78}
+    holds.mark_holds([piece], 30.0, [4.85], seen)
+    assert piece["hold"] == [[13, 78]]
+
+
+@pytest.mark.parametrize(("fps", "speaker", "card"), [(30.0, 1, 5), (25.0, 1, 10), (60.0, 2, 10)])
+def test_a_few_frames_of_a_card_after_a_sliver_of_the_speaker_are_held(fps, speaker, card):
+    piece = {"src0": 4.0 - speaker / fps, "src1": 4.0 + card / fps, "f0": 0, "f1": speaker + card}
+    holds.mark_holds([piece], fps, [4.0], faces((4.0, 10.0)))
+    assert piece["hold"] == [[speaker, speaker + card]]
+
+
+@pytest.mark.parametrize(
+    ("shots", "src0", "src1", "want"),
+    [([4.0, 6.02, 6.18], 3.96, 7.4, [[1, 103]]), ([5.8, 6.02, 6.29], 5.76, 7.5, [[1, 8], [16, 52]])],
+)
+def test_a_card_stays_held_when_no_sample_surely_lies_in_the_short_shot_of_the_speaker(shots, src0, src1, want):
+    """Speaker, card, speaker for a moment, card. The one sample of the short shot lies just before its end."""
+    seen = [dict(s, box=None) if shots[0] <= s["t"] < shots[1] or s["t"] >= shots[2] else s for s in faces((0.0, 0.0))]
+    seen += [{"t": 10.0 + k / 5, "box": None} for k in range(10)]
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * 30)}
+    holds.mark_holds([piece], 30.0, shots, seen)
+    held = {k for a, b in piece.get("hold") or [] for k in range(a, b)}
+    assert held >= {k for a, b in want for k in range(a + 1, b - 1)}
+
+
+def test_a_cut_on_half_a_frame_leaves_the_only_frame_of_the_speaker_as_the_still():
+    """A 50 fps recording at 25: the card starts exactly on a half. Counted as inside it, the piece would hold nothing."""
+    seen = [dict(s, box=None) if s["t"] > 3.85 else s for s in FACES_ON]
+    piece = {"src0": 3.8692, "src1": 4.4692, "f0": 0, "f1": 15}
+    holds.mark_holds([piece], 25.0, [3.9], seen)
+    assert piece["hold"] == [[1, 15]]
+
+
+def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_no_face():
+    """Every pair of missed samples near a camera change, for pieces that start, end or lie anywhere around it, and for a
+    short shot in the middle of a piece. All shots show the speaker, so whatever is held is a mistake."""
+    spots = [round(3.2 + k / 5, 1) for k in range(9)]
+    for scenes in ([4.05], [4.0], [3.95, 4.55], [3.75, 4.05]):
+        for one in range(len(spots)):
+            for two in range(one, len(spots)):
+                gone = {spots[one], spots[two]}
+                seen = [dict(s, box=None) if round(s["t"], 1) in gone else s for s in FACES_ON]
+                for src0 in (3.05, 3.41, 3.61, 3.81, 3.97, 4.02):
+                    for src1 in (4.09, 4.3, 4.85, 6.0):
+                        frames = round((src1 - src0) * 30)
+                        piece = {"src0": src0, "src1": src1, "f0": 0, "f1": frames}
+                        holds.mark_holds([piece], 30.0, scenes, seen)
+                        new = {k for a, b in piece.get("hold") or [] for k in range(a, b)}
+                        spans = [(a - 0.5 / 30, b + 0.5 / 30, "") for a, b in _plain_spans(src0, src1, scenes, seen)]
+                        old = {k for a, b in holds.piece_holds(src0, frames + 9, 30.0, spans) for k in range(a, b)}
+                        assert new <= old, (scenes, gone, src0, src1, sorted(new - old))
+
+
+@pytest.mark.parametrize("off", [-0.0005, 0.0005])
+def test_a_time_rounded_to_a_millisecond_leaves_no_card_frame(off):
+    """The person, then the card, start on a half between two output frames; the recording's own clock may round either way."""
+    half = 4.0 + 0.5 / 30
+    assert holds.piece_holds(3.9, 60, 30.0, [(3.9, half + off, "no presenter")]) == [[0, 4]]
+    assert holds.piece_holds(3.9, 60, 30.0, [(half + off, 6.0, "no presenter")]) == [[3, 60]]
+
+
+def test_a_face_sample_from_before_the_take_counts():
+    """The recording starts before the Take does; the last sample that surely shows the card lies there."""
+    seen = [{"t": round(k / 5 - 0.51, 2), "box": None if k < 3 else [0.4, 0.1, 0.2, 0.3]} for k in range(13)]
+    piece = {"src0": 0.095, "src1": 1.5, "f0": 0, "f1": 42}
+    holds.mark_holds([piece], 30.0, [0.157], seen, offset=0.51)
+    assert piece.get("hold") and piece["hold"][0][0] == 0
+
+
+def test_a_start_on_the_scene_or_less_than_half_a_frame_before_it_is_not_held():
+    for early in (0.0, 0.3, -0.4):
+        piece = {"src0": 4.0 - early / 60, "src1": 6.0, "f0": 0, "f1": 120}
+        assert holds.mark_holds([piece], 60.0, [4.0], faces((0.0, 3.99))) == [] and "hold" not in piece
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(
+    ("rate", "fps"), [(60, 30), (50, 25), (60, 24), (24, 30), (25, 30), (60000 / 1001, 30000 / 1001), (30, 30)]
+)
+def test_no_frame_of_a_card_is_read_at_another_output_rate(tmp_path, rate, fps):
+    """What the decoder really shows, for pieces that start or end anywhere near the edge of a card. Its rate filter
+    rounds a half up; an odd frame of a 60 fps recording lies on a half at 30."""
+    from rushes.engines.matte import decode_range
+    from rushes.media import fps_rational
+
+    n = 150
+    y = np.repeat(np.arange(n, dtype=np.uint8) + 60, 32 * 32).tobytes()
+    clip = tmp_path / "count.mkv"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "32x32", "-r", str(fps_rational(rate))]
+    subprocess.run([*cmd, "-i", "-", "-c:v", "ffv1", str(clip)], input=y, check=True)
+    grey = lambda end, at: [int(f[16, 16, 0]) for f in decode_range(clip, 0, end, at, tail_clone=0)]  # noqa: E731
+    number = {code: i for i, code in enumerate(grey(n, rate))}
+    assert len(number) == n
+    of = [number[code] for code in grey(int(n / rate * fps), fps)]  # the recording's frame behind each output frame
+    seen = [{"t": t / 5, "box": [0.4, 0.1, 0.2, 0.3]} for t in range(35)]
+    leaks = []
+    for card in range(45, 57):  # the first frame of the person, or of the card at the end
+        t = round(card / rate, 4)  # as analysis.json keeps it
+        for step in range(-6, 13):
+            early, frames = step / 2 / rate, round(0.6 * fps)
+            for at_start in (True, False):
+                src0 = card / rate - early if at_start else card / rate + early - 0.6
+                piece = {"src0": round(src0, 4), "src1": round(src0 + 0.6, 4), "f0": 0, "f1": frames}
+                gone = [dict(s, box=None) if (s["t"] < t) == at_start else s for s in seen]
+                holds.mark_holds([piece], fps, [t], gone)
+                first = max(0, round(piece["src0"] * fps))
+                shows = [of[min(first + k, len(of) - 1)] for k in holds.donors(frames, piece.get("hold") or [])]
+                if any((s < card) == at_start for s in shows):
+                    leaks.append((card, at_start, step / 2))
+                held = sum(b - a for a, b in piece.get("hold") or [])
+                assert held <= max(0, early * fps) + 2, (card, at_start, step / 2)  # and no more is held than needed
+                if step == 2 and at_start == bool(card % 2) and piece.get("hold"):  # as the stages read it: with a seek
+                    want = holds.donors(frames, piece["hold"])
+                    a, b = want[0], want[-1] + 1
+                    read = [number[int(f[16, 16, 0])] for f in decode_range(clip, first + a, first + b, fps)]
+                    assert all((read[k - a] < card) != at_start for k in want), (card, at_start)
+    assert not leaks, (len(leaks), leaks[:10])
+
+
 def test_split_holds_the_last_frame_before_and_the_first_after_at_the_start():
     assert holds.split(100, 10, [[3, 6]]) == [(0, 100, 3, False), (3, 102, 3, True), (6, 106, 4, False)]
     assert holds.split(100, 10, [[0, 4]]) == [(0, 104, 4, True), (4, 104, 6, False)]

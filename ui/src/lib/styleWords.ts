@@ -1,10 +1,12 @@
 // What a shared style does, in the words people use for videos. Setting names are for people who ask for them.
 import { ApiError } from './api';
-import type { StyleChange, StyleFacts, StyleKind, StylePace } from './types';
+import type { StyleChange, StyleFacts, StyleKind, StylePace, StyleScreen } from './types';
 
 export const KINDS: { id: StyleKind | ''; label: string }[] = [
-  { id: '', label: 'Any video' }, { id: 'camera', label: 'You on camera' }, { id: 'screen', label: 'Screen recording' }, { id: 'narrated', label: 'Voice over pictures' }, { id: 'vertical', label: 'Upright for phones' },
+  { id: '', label: 'Any video' }, { id: 'camera', label: 'You on camera' }, { id: 'screen', label: 'Screen recording' }, { id: 'narrated', label: 'Voice over pictures' }, { id: 'vertical', label: 'Shorts' },
 ];
+/** What people watch it on. The site has no such list: the server here sorts it out by the shape of the picture. */
+export const SCREENS: { id: StyleScreen | ''; label: string }[] = [{ id: '', label: 'Any screen' }, { id: 'wide', label: 'Computer and TV' }, { id: 'upright', label: 'Phone, upright' }, { id: 'square', label: 'Square' }];
 export const PACES: { id: StylePace | ''; label: string }[] = [{ id: '', label: 'Any pace' }, { id: 'tight', label: 'Fast' }, { id: 'natural', label: 'Natural' }, { id: 'loose', label: 'Slow' }];
 export const SORTS = [{ id: 'best', label: 'Best rated' }, { id: 'new', label: 'Newest' }, { id: 'name', label: 'By name' }] as const;
 export const ASPECTS: Record<string, string> = { pacing: 'Pace', captions: 'Captions', picture: 'Picture', movement: 'Camera moves', graphics: 'Graphics', sound: 'Sound', shorts: 'Shorts', easy: 'Easy to use' };
@@ -24,7 +26,7 @@ export function sayFacts(f: StyleFacts): string {
   const out: string[] = []; const w = num(f['render.width']), h = num(f['render.height']);
   if (w && h && h > w) out.push('upright'); else if (w && h && w / h > 2) out.push('very wide');
   const p = num(f['cut.max_pause']); if (p !== null) out.push(pause(p));
-  if (f['captions.burn'] === false) out.push('no captions');
+  if (f['captions.burn'] === false || f['captions.mode'] === 'off') out.push('no captions');
   else if ('captions.burn' in f || 'captions.size' in f) { const size = sayCaptionSize(f['captions.size'], isTall(f)); out.push(size === 'big' || size === 'small' ? `${size} captions` : 'captions'); }
   if (f['moves.style'] === 'energetic') out.push('lively zooms'); else if (f['moves.style'] === 'off') out.push('still picture');
   if ('sound.music' in f) out.push(f['sound.music'] === 'none' || f['sound.music'] === '' ? 'no music' : 'music');
@@ -50,18 +52,20 @@ const SAY: Record<string, [string, (v: unknown) => string | null]> = {
   'captions.position': ['Caption place', (v) => (num(v) === null ? null : (v as number) > 0.82 ? 'at the bottom' : (v as number) > 0.6 ? 'in the lower part' : (v as number) > 0.4 ? 'in the middle' : 'at the top')],
   'captions.animate': ['Caption movement', word({ none: 'none' })],
   'moves.style': ['Camera moves', word({ off: 'none', subtle: 'gentle', energetic: 'lively' })],
-  'sound.music': ['Music', word({ none: 'none', '': 'none', auto: 'Rushes picks some' })],
+  'sound.music': ['Music', (v) => word({ none: 'none', '': 'none', auto: 'Rushes picks some' })(v) ?? (typeof v === 'string' ? `one track, ${v.replace(/[-_.]+/g, ' ')}` : null)],
   'shorts.enabled': ['Shorts', yes('made too', 'none')],
   'shorts.count': ['Number of shorts', (v) => (num(v) === null ? null : String(v))],
 };
-export function sayValue(key: string, v: unknown): string {
+/** The words for a value, null when there are none for it. */
+export const sayKnown = (key: string, v: unknown): string | null => SAY[key]?.[1](v) ?? null;
+export function sayValue(key: string, v: unknown, most = 60): string {
   const said = SAY[key]?.[1](v);
   if (said) return said;
   if (v === true) return 'on';
   if (v === false) return 'off';
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'nothing';
   const text = typeof v === 'object' ? JSON.stringify(v) : String(v).replaceAll('_', ' ');
-  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+  return text.length > most ? `${text.slice(0, most - 3)}…` : text;
 }
 export const sayLabel = (key: string, label: string) => SAY[key]?.[0] ?? label;
 
@@ -87,6 +91,58 @@ export function sayChanges(rows: StyleChange[], facts: StyleFacts = {}): SaidCha
   return out.sort((x, y) => at(x.key) - at(y.key));
 }
 
+/** What a style does, a line each: the dozen things people notice, from the few settings every list carries. */
+export function sayWhat(f: StyleFacts): { key: string; what: string; value: string }[] {
+  const out: { key: string; what: string; value: string }[] = [];
+  const w = num(f['render.width']), h = num(f['render.height']);
+  if (w && h) out.push({ key: 'shape', what: 'Shape of the picture', value: shape(w, h) });
+  const none = f['captions.burn'] === false || f['captions.mode'] === 'off';
+  for (const key of ['cut.max_pause', 'cut.fillers', 'retakes.enabled', 'captions.burn', 'captions.size', 'captions.style', 'captions.position', 'captions.max_chars', 'moves.style', 'sound.music', 'shorts.enabled']) {
+    if (!(key in f) || (none && key.startsWith('captions.') && key !== 'captions.burn')) continue;
+    const value = key === 'captions.burn' && none ? 'none' : key === 'captions.size' ? sayCaptionSize(f[key], isTall(f)) : sayValue(key, f[key]);
+    out.push({ key, what: sayLabel(key, key), value });
+  }
+  return out;
+}
+
+const about = (v: number) => String(v < 10 ? Math.round(v * 10) / 10 : Math.round(v));
+const MEASURED: [string[], (v: number) => string][] = [
+  [['cuts_per_min'], (v) => `${about(v)} cuts a minute`],
+  [['median_piece_s', 'mean_piece_s'], (v) => `${about(v)} seconds between cuts`],
+  [['words_per_caption', 'caption_words_per_cue'], (v) => `${about(v)} words in a caption`],
+  [['caption_chars_per_line'], (v) => `${about(v)} letters in a caption line`],
+  [['zooms_per_min'], (v) => `${about(v)} camera moves a minute`],
+];
+/** What the site measured on the sample: "19 cuts a minute". Only what it did measure. */
+export function sayMeasured(m: Record<string, number> | undefined): string[] {
+  return MEASURED.flatMap(([keys, say]) => { const v = keys.map((k) => num(m?.[k])).find((x) => x !== null && x >= 0); return v === undefined || v === null ? [] : [say(v)]; });
+}
+
+const SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
+const LINK = new RegExp(`^(?:rushes:(?://)?style/|(https?://[^/\\s?#]+)/styles/)(${SLUG})/(${SLUG})/?(?:[?#]\\S*)?$`, 'i');
+/** The style a link names, "" for any other text: `rushes://style/handle/name`, or the page of a style on the site that is asked. */
+export function styleOfLink(text: string, address: string): string {
+  const m = LINK.exec(text.trim());
+  if (!m || m[2].length < 3 || m[2].length > 30 || m[3].length > 60) return '';
+  if (m[1]) { try { if (new URL(m[1]).origin !== new URL(address).origin) return ''; } catch { return ''; } }
+  return `${m[2]}/${m[3]}`.toLowerCase();
+}
+
+// names that open a device instead of a file on Windows are nobody's (_DEVICES in rushes/share.py)
+const USABLE = '(?!(?:con|prn|aux|nul|(?:com|lpt)\\d)$)';
+const HANDLE = new RegExp(`^(?=.{3,30}$)${USABLE}${SLUG}$`), NAME = new RegExp(`^(?=.{1,60}$)${USABLE}${SLUG}$`);
+const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
+/** What is wrong with the address of a style (`handle/name`) or a person (`@handle`), null when nothing is. `maybe`: the style it most likely means. */
+export function brokenLink(at: string): { text: string; maybe?: string } | null {
+  if (at.startsWith('@') && !at.includes('/')) return HANDLE.test(at.slice(1)) ? null : { text: `“${short(at.slice(1))}” cannot be the name of somebody who shares styles. Such a name has 3 to 30 small letters, digits and dashes.` };
+  const [who, name, ...rest] = at.split('/');
+  if (name === undefined) return { text: `It ends after “${short(who)}”. The link of a style has two parts, who made it and what it is called, like paper-boat/quick-cuts. It may have been cut off when it was copied.` };
+  if (!rest.length && HANDLE.test(who) && NAME.test(name)) return null;
+  const low = `${who}/${name}`.trim().toLowerCase().replace(/^@/, '').replace(/[?#@].*$/, '').replace(/[.,;:!?)\]}'"”’>]+$/, ''); const [w, n] = low.split('/');
+  const maybe = HANDLE.test(w) && NAME.test(n ?? '') ? low : undefined;
+  return { text: rest.length ? `“${short(at)}” has too many parts. The link of a style has two, who made it and what it is called.` : `“${short(at)}” cannot be the name of a style. It has small letters, digits and dashes, like paper-boat/quick-cuts.`, maybe };
+}
+
 /** "quick-cuts" as people write it. */
 export const styleName = (name: string) => { const s = name.replaceAll('-', ' '); return s[0].toUpperCase() + s.slice(1); };
 export function when(iso: string | null | undefined): string {
@@ -107,7 +163,7 @@ export function trouble(e: unknown): Trouble {
   switch (code) {
     case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
     case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
-    case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have keep working. Try again when you are online.' };
+    case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have and styles you saved are still here. Try again when you are online.' };
     case 'signed_out': return { kind: 'signed_out', title: 'You are signed out', text: 'Sign in, then do it again. Nothing you wrote is lost.' };
     case 'not_listed': return { kind: 'busy', title: 'This style is not ready yet', text: 'After a style is published it takes a few minutes until people can get it. Try again soon.' };
     case 'not_found': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
@@ -124,6 +180,7 @@ export function trouble(e: unknown): Trouble {
     case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
     case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
     case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
+    case 'changed': return { kind: 'other', title: 'It changed while you were looking', text: 'It is no longer what you were shown, so nothing was done. Look at it again.' };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
 }
@@ -159,8 +216,8 @@ export function sayCopy(of: string | null | undefined, because = ''): string {
 }
 /** Rushes checks each style against a signed list; an old one may lack what was blocked since. */
 export const sayOldList = (of: string) => `The list of blocked styles is from ${when(of)}, and no newer one came. A style that was blocked since then may still be shown here.`;
-function sentence(s: string): string {
-  const t = s.replaceAll('the hub', 'the site').trim();
+export function sentence(s: string): string {
+  const t = s.replaceAll('the hub', 'the site').replace(/\bprofile(s?)\b/g, 'style$1').trim();
   return t && (/^\S+\.\S/.test(t) ? t : t[0].toUpperCase() + t.slice(1)) + (/[.!?]$/.test(t) ? '' : '.');
 }
 /** What the site found wrong with a text, one line each. */

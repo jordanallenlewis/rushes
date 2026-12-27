@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
+import { app } from '../../src/lib/app.svelte';
+import OutputsView from '../../src/views/OutputsView.svelte';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -35,6 +38,22 @@ describe('the outputs list', () => {
     expect(exportChoices(items.find((i) => i.label === 'Captions')!, RUN).map((c) => c.label)).toEqual(['Save captions.srt', 'Save captions.vtt']);
     expect(exportChoices(items.find((i) => i.label === 'Short 1')!, RUN).map((c) => c.label)).toEqual(['Shorts / vertical']);
   });
+  it('says what is generated in the video, and nothing for older or broken results', () => {
+    expect(generatedNote('{"generated":{"video":["clip"],"thumbnail":false,"text":"Marked as containing generated media: it has a generated clip."}}')).toBe('Marked as containing generated media: it has a generated clip.');
+    for (const text of [undefined, '', '{', 'null', '{}', '{"generated":null}', '{"generated":{"text":3}}']) expect(generatedNote(text)).toBe('');
+    expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":false}}')).toBe('');
+  });
+  it('says it when somebody changed the mark in the file by hand', () => {
+    expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":true}}')).toBe('Marked as containing generated media, because you set it so.');
+    expect(generatedNote('{"generated":{"answer":"yes","text":"x"},"status":{"containsSyntheticMedia":false}}')).toBe('Not marked as containing generated media, because you set it so.');
+    expect(generatedNote('{"generated":{"answer":"yes","text":"x"},"status":{"containsSyntheticMedia":true}}')).toBe('x');
+    expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":"Yes"}}')).toBe('Marked as containing generated media, because you set it so.');
+    expect(generatedNote('{"generated":{"answer":"yes","text":"x"},"status":{"containsSyntheticMedia":"false"}}')).toBe('Not marked as containing generated media, because you set it so.');
+  });
+  it('never calls an older video clean: only the person could have marked it', () => {
+    expect(generatedNote('{"status":{"containsSyntheticMedia":false}}')).toContain('Not known whether');
+    expect(generatedNote('{"status":{"containsSyntheticMedia":true}}')).toContain('because you set it so');
+  });
   it('says why there are fewer thumbnails, and nothing for older or broken results', () => {
     expect(thumbnailSummary('{"items":[],"summary":"2 thumbnails: the other picture was too weak"}')).toBe('2 thumbnails: the other picture was too weak');
     for (const text of [undefined, '', '{', 'null', '{}', '{"summary":""}', '{"summary":3}']) expect(thumbnailSummary(text)).toBe('');
@@ -43,6 +62,10 @@ describe('the outputs list', () => {
     expect(gateLine(undefined)).toBeNull();
     expect(gateLine({ pass: true })).toEqual({ text: 'Passes checks', bad: false });
     expect(gateLine({ pass: false, fails: ['contrast'] })).toEqual({ text: 'Fails contrast', bad: true });
+    // a picture can pass its measurements and still need a person's eye; both are said
+    expect(gateLine({ pass: true, needs_a_look: true })).toEqual({ text: 'Needs a look', bad: true });
+    expect(gateLine({ pass: false, needs_a_look: true, gates: { text_contrast: false, one_line: true } })).toEqual({ text: 'Needs a look', bad: true });
+    expect(gateLine({ pass: false, gates: { text_contrast: false, one_line: true } })).toEqual({ text: 'Fails text contrast', bad: true });
   });
   it('joins the run folder and the file with the folder\'s own separator', () => {
     expect(diskPath('/runs/talk', 'out/master.mp4')).toBe('/runs/talk/out/master.mp4');
@@ -105,4 +128,76 @@ it('shows the version and form of each skill with its job, once across retries',
   const row = { job: 'plan', skills: [{ name: 'hook-writing', form: 'short', sha256: '123456789abcdef' }] };
   expect(jobSkills([row, row, { job: 'review' }])).toEqual(['Content plan: hook writing (short version)']);
   expect(jobSkills([{ job: "plan", skills: [{ ...row.skills[0], form: "none", reason: "insufficient context" }] }])[0]).toBe("Content plan: no skills used, the local model's context is too small");
+});
+
+describe('what the run knows of each thumbnail', () => {
+  it('finds the picture in the listing, also when the run wrote its full path', () => {
+    const doc = { items: [
+      { file: '/srv/takes/launch/_rushes/plain/out/thumbnail_1.jpg', needs_a_look: true, needs_a_look_reasons: ['no real frame: a drawn background was used'] },
+      { file: 'C:\\takes\\out\\thumbnail_2.jpg', pass: true },
+      { pass: false },
+    ] };
+    const info = thumbnailInfo(JSON.stringify(doc));
+    expect(Object.keys(info)).toEqual(['out/thumbnail_1.jpg', 'out/thumbnail_2.jpg', 'out/thumbnail_3.jpg']);
+    expect(info['out/thumbnail_1.jpg']!.needs_a_look_reasons).toEqual(['no real frame: a drawn background was used']);
+    expect(thumbnailInfo('not json')).toEqual({});
+    expect(thumbnailInfo(undefined)).toEqual({});
+  });
+});
+
+it('names the folder of an output without the folders of the person around it', () => {
+  expect(folderName('/srv/videos/takes/launch/_rushes/talking-head', 'out/master.mp4')).toBe('talking-head/out');
+  expect(folderName('D:\\videos\\takes\\_rushes\\vlog\\', 'out/shorts/one.mp4')).toBe('vlog/out/shorts');
+  expect(folderName(null, 'out/master.mp4')).toBe('out');
+});
+
+it('shows only the credit text from the current listing, even if an earlier read finishes late', async () => {
+  vi.useFakeTimers();
+  try {
+    const files = [f('out/short_1.mp4', 1000, 'video'), f('out/short_1.txt', 50, 'text')];
+    const listing = vi.spyOn(app.client, 'get').mockResolvedValue({ files, running: true });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>((done) => { finish = done; });
+    const text = (maker: string) => new Response('Title\n\nFootage by ' + maker);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(text('First')).mockReturnValueOnce(pending).mockResolvedValueOnce(text('Last')));
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('Footage by First')).toBeVisible();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+    await vi.advanceTimersByTimeAsync(4000);
+    finish(text('Middle'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('Footage by Last')).toBeVisible();
+    vi.spyOn(app, 'toast').mockImplementation(() => undefined as never);
+    const write = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText: write } });
+    vi.mocked(fetch).mockResolvedValueOnce(text('Changed'));
+    await fireEvent.click(screen.getByLabelText('Copy the description'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.queryByText('Footage by Last')).toBeNull();
+    vi.mocked(fetch).mockResolvedValue(text('Changed'));
+    await fireEvent.click(screen.getByLabelText('Copy the description'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).toHaveBeenCalledWith('Footage by Changed');
+    for (let n = 0; n < 20; n++) {
+      vi.mocked(fetch).mockResolvedValueOnce(text('Maker ' + n));
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(screen.getByText('Footage by Maker ' + n)).toBeVisible();
+    }
+    listing.mockResolvedValue({ files: files.map((x, i) => ({ ...x, mtime: 10 - i })), running: true });
+    vi.mocked(fetch).mockResolvedValue(text('Older'));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+    listing.mockResolvedValue({ files: files.slice(0, 1), running: false });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

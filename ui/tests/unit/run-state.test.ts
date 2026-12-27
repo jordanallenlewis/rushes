@@ -44,13 +44,13 @@ const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => 
 });
 
 describe('run phases', () => {
-  it('counts all 26 stages and omits empty phases in a partial run', () => {
+  it('counts all 28 stages and omits empty phases in a partial run', () => {
     seq = 0;
     const order = PHASES.flatMap((phase) => phase.stages);
     const full = phases(fold([start(order), ...order.flatMap((stage, index) => [begin(stage, index, order.length), done(stage)])]));
     expect(full.map((phase) => [phase.name, phase.total, phase.done, phase.state])).toEqual([
       ['Watching the footage', 3, 3, 'done'], ['Choosing the moments', 4, 4, 'done'],
-      ['Picture and sound', 14, 14, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
+      ['Picture and sound', 16, 16, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
     ]);
     const partial = phases(fold([start(['matte', 'skin']), begin('matte', 0, 2), done('matte')]));
     expect(partial).toHaveLength(1);
@@ -144,6 +144,33 @@ describe('run summaries', () => {
     expect(needed.needsYou?.steps.map((step) => step.state)).toEqual(['signed', 'current', 'next']);
     const stale = summarize({ ...baseInput(held), signoff: signoff(['stale', 'unsigned', 'unsigned']) });
     expect(stale.needsYou?.steps[0].state).toBe('stale');
+  });
+
+  it('a build that waits for a sign-off is no failure, also once everything is signed (#1076)', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'look', message: 'look (not signed)', fix: 'sign off the look' };
+    const held = fold([start(['captions', 'render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    expect(held.stages.render).toMatchObject({ status: 'waiting', error: null });
+    const input = { ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) };
+    expect(summarize(input)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the look', needsYou: { group: 'look', next: 'sign' } });
+    expect(summarize({ ...input, signoff: null }).needsYou).toMatchObject({ group: 'look', next: 'sign' });
+    const all = { ...input, signoff: signoff(['signed', 'signed', 'signed']) };
+    expect(summarize(all)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Everything is signed off', needsYou: { next: 'build' } });
+    expect(summarize({ ...all, starting: true })).toMatchObject({ kind: 'starting', failure: null, needsYou: null, headline: 'Starting the run' });
+  });
+
+  it('what a change makes again comes before the sign-off that covers it', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'package', message: '', fix: '' };
+    const held = fold([start(['render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    const status = signoff(['signed', 'signed', 'unsigned']);
+    status.groups[2].waiting = ['captions'];
+    expect(summarize({ ...baseInput(held), signoff: status })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build' } });
+    const signed = signoff(['signed', 'signed', 'signed']); // a change that came after the last sign-off
+    signed.groups[1].waiting = ['audio'];
+    expect(summarize({ ...baseInput(held), signoff: signed })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build', covers: 'Rushes makes them, then you sign off the look.' } });
+    status.groups[2].waiting = [];
+    expect(summarize({ ...baseInput(held), signoff: status }).needsYou).toMatchObject({ group: 'package', next: 'sign' });
   });
 
   it('a failure in this run outranks an older interruption, and a sign-off failure without status is still a failure', () => {

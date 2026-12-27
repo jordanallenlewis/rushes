@@ -107,6 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .. import filters
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -136,6 +137,7 @@ POLL_S = 60.0  # seconds between tries when a busy answer gives no retry_after
 LEASE_S = 90.0
 HEARTBEAT_S = 5.0
 IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
+ENGINE_UPDATE = "The computers use different versions of a part, so update the older copy of Rushes."
 MISSING_INPUT = "request refers to a file that was not uploaded"  # the worker's words when a copy is gone
 RESENDS = 2  # a job whose files the worker no longer has gets them again this many times
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
@@ -1376,6 +1378,11 @@ def offers(
     return False
 
 
+def engine_matches(manifest: Manifest, info: Mapping[str, Any]) -> bool:
+    """Engine versions can be fingerprints of the code, so only an exact match counts."""
+    return info.get("version") == manifest.version
+
+
 def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
     """Every ``remote:<b>`` backend the worker offers for this engine (same id and version), GPU only, or ``()``."""
     if engine.manifest.id in client.blocked_engines:
@@ -1391,10 +1398,10 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
             log(f"remote: {why}")
         return ()
     info = (h.get("engines") or {}).get(m.id) or {}
-    if info.get("version") != m.version:
+    if not engine_matches(m, info):
         if info and m.id not in client.said_mismatches:
             client.said_mismatches.add(m.id)
-            log(f"remote: {_version_mismatch(m, info)}")
+            log(f"remote: {_version_mismatch(m, info, client.cfg)}")
         return ()
     off = client.cfg.off  # the devices the user switched off on this worker
     return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS and b not in off)
@@ -1419,7 +1426,9 @@ def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
     )
 
 
-def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:
+def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any], cfg: RemoteConfig) -> str:
+    if cfg.pin:
+        return ENGINE_UPDATE
     worker_version = printable(redact_url(str(worker_info.get("version") or "unknown")), 80)
     client_version = printable(redact_url(str(manifest.version)), 80)
     return f"worker {manifest.id} version {worker_version}, client {client_version}: update the worker"
@@ -2369,12 +2378,14 @@ def wrap(
         )
         rem.outside = tuple(out)
         return _front(engine, rem, rb, backends, acc)
-    if not probe and len(cfgs) > 1:  # none can: `_unused` below warns about the first one, the record names them all
-        for c in cfgs:
-            book.idle(shared_client(c), m.id, left_out(engine, shared_client(c)), say=False)
-    rem = RemoteEngine(
-        engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book
-    )
+    lead, nobody = shared_client(cfgs[0]), ""
+    if not probe and len(cfgs) > 1:  # none can: `_unused` below warns about one that is on, the record names them all
+        clients = [shared_client(c) for c in cfgs]
+        for c in clients:
+            book.idle(c, m.id, left_out(engine, c), say=False)
+        if left_out(engine, lead)["code"] != "busy":  # a busy one may still be waited for
+            lead, nobody = _nobody(engine, clients)
+    rem = RemoteEngine(engine, lead, policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book)
     if probe:
         try:
             rem.client.health()
@@ -2402,13 +2413,13 @@ def wrap(
     except EngineError as e:
         book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
         _say_local(rem.client, m.id, e, backends)  # unreachable or refused: local backends, said once
-        _unused(m.id, acc, backends, e.kind, e.message, notices, warn)
+        _unused(m.id, acc, backends, e.kind, nobody or e.message, notices, warn)
         return engine, backends
     rb = remote_backends(engine, rem.client)
     if not rb:
         kind, why = why_not_offered(engine, rem.client)
         book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
-        _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, why, notices, warn)
+        _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, nobody or why, notices, warn)
     else:
         book.joined(rem.client, m.id)
     return _front(engine, rem, rb, backends, acc)
@@ -2521,9 +2532,23 @@ def model_missing(client: Client, models: Sequence[str]) -> dict[str, Any]:
     }
 
 
+def _needs_filters(engine_id: str, client: Client, health: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`left_out`'s row for a computer that has the graphics card for skin or blur but not PyTorch, else None."""
+    how = health.get("graphics_filters")
+    if engine_id not in filters.ENGINES or how not in ("app", "pip"):
+        return None
+    name = computer_name(client)
+    fix = f"On {name}, open Rushes, then Hardware, and choose Add graphics filters"
+    if how == "pip":
+        fix = f"On {name}, run: python -m pip install 'rushes[gpu]'"
+    why = f"{name} cannot {filters.ENGINES[engine_id]} yet: it needs the graphics filters"
+    return {"code": "filters_missing", "why": why, "fix": fix}
+
+
 def left_out(engine: Engine, client: Client, error: EngineError | None = None) -> dict[str, Any]:
     """Why ``client`` makes no piece of ``engine``, for people and for the studio: ``code`` (``model_missing``,
-    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``not_offered``, ``other_pictures``), ``why`` and
+    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``filters_missing``, ``not_offered``,
+    ``other_pictures``), ``why`` and
     ``fix`` as sentences, and ``models`` when some are missing."""
     name, eid = computer_name(client), engine.manifest.id
     if models := getattr(client, "missing_models", {}).get(eid):
@@ -2541,12 +2566,14 @@ def left_out(engine: Engine, client: Client, error: EngineError | None = None) -
     if (why := _rushes_mismatch(client, health)) is not None:
         return {"code": "version_mismatch", "why": f"{name} runs another Rushes version", "fix": why}
     info = (health.get("engines") or {}).get(eid) or {}
-    if info and info.get("version") != engine.manifest.version:
-        why = _version_mismatch(engine.manifest, info)
+    if info and not engine_matches(engine.manifest, info):
+        why = _version_mismatch(engine.manifest, info, client.cfg)
         return {"code": "version_mismatch", "why": f"{name} runs another version of {eid}", "fix": why}
     gpus = [b for b in info.get("backends") or () if b != "cpu"]
     if gpus and all(b in client.cfg.off for b in gpus):
         return {"code": "switched_off", "why": f"The graphics card of {name} is switched off", "fix": "Switch it on in Hardware"}
+    if lacks := _needs_filters(eid, client, health):
+        return lacks
     why = f"{name} cannot run {eid} on a graphics card"
     return {"code": "not_offered", "why": why, "fix": f"On {name}, run: rushes doctor"}
 
@@ -2567,9 +2594,21 @@ def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
     info = (h.get("engines") or {}).get(m.id) or {}
     if not info:
         return "not_offered", f"the worker does not offer {m.id}"
-    if info.get("version") != m.version:
-        return "version_mismatch", _version_mismatch(m, info)
+    if not engine_matches(m, info):
+        return "version_mismatch", _version_mismatch(m, info, client.cfg)
+    if lacks := _needs_filters(m.id, client, h):
+        return "not_offered", f"{lacks['why']}. {lacks['fix']}"
     return "not_offered", f"the worker offers {m.id} on no GPU backend"
+
+
+def _nobody(engine: Engine, clients: Sequence[Client]) -> tuple[Client, str]:
+    """Of several computers that all cannot run ``engine``: the one the notice is about, and why, those that are on
+    first. One that is switched off is never the reason while another one is on."""
+    rows = [(c, left_out(engine, c)) for c in clients]
+    rows.sort(key=lambda r: ("no_answer", "switched_off").count(r[1]["code"]))
+    first = rows[0][1]
+    said = [first["why"] + (f". {first['fix']}" if first.get("fix") else ""), *(why["why"] for _, why in rows[1:])]
+    return rows[0][0], ". ".join(said)
 
 
 def _worker_gpu(engine: Engine, client: Client, acc: str) -> str:
@@ -2774,12 +2813,17 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatu
     mem = h.get("device_memory_gb") if isinstance(h.get("device_memory_gb"), dict) else {}
     mismatches: list[str] = []
     try:
-        builtin_ports = importlib.import_module("rushes.engines").builtin_ports
-        local = {eng.manifest.id: eng.manifest for port in builtin_ports() for eng in port.engines().values()}
+        if cfg.pin:
+            from ..worker import worker_engines  # noqa: PLC0415
+
+            local = {eid: eng.manifest for eid, eng in worker_engines().items()}
+        else:
+            builtin_ports = importlib.import_module("rushes.engines").builtin_ports
+            local = {eng.manifest.id: eng.manifest for port in builtin_ports() for eng in port.engines().values()}
         mismatches = [
-            _version_mismatch(local[eid], info)
+            _version_mismatch(local[eid], info, cfg)
             for eid, info in engines.items()
-            if eid in local and info.get("version") != local[eid].version
+            if eid in local and not engine_matches(local[eid], info)
         ]
     except Exception:  # noqa: BLE001 - compatibility advice must never make doctor itself fail
         pass

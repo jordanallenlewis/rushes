@@ -132,7 +132,7 @@ export async function loadOutputs(c: Client, take: string, profile: string, f: F
 
 // ---- the outputs screen: one row per thing the run made, the selected one previewed beside the list
 
-export type ItemKind = 'video' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
+export type ItemKind = 'video' | 'choose' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
 export type ItemGroup = 'Video' | 'Package' | 'Files';
 export interface OutputItem {
   id: string;
@@ -147,8 +147,11 @@ export interface OutputItem {
 const FILE_LABEL: Record<string, string> = { 'out/contact.jpg': 'Contact sheet', 'out/qa.json': 'Check results' };
 export const fileName = (path: string): string => path.replace(/^out\//, '');
 
+/** The text that goes with a Short whose pictures ask for a credit; its first line is the title. */
+export const shortText = (path: string): string => path.replace(/\.\w+$/, '.txt');
+
 /** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
-export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
+export function outputItems(files: OutputFile[], draft = false, choose = false): OutputItem[] {
   const g = grouped(files);
   const first = g.thumbnails?.[0]?.path ?? null;
   const items: OutputItem[] = [];
@@ -156,6 +159,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
   if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
   if (draft) items.push({ id: 'draft', kind: 'video', label: 'Draft', group: 'Video', files: [], thumb: null });
   (g.shorts ?? []).forEach((f, i) => items.push({ id: f.path, kind: 'video', label: `Short ${i + 1}`, group: 'Video', files: [f], thumb: null }));
+  if (choose && files.length) items.push({ id: 'choose-shorts', kind: 'choose', label: 'Choose the Shorts', group: 'Video', files: [], thumb: null });
   if (g.thumbnails?.length) items.push({ id: 'thumbnails', kind: 'thumbnails', label: 'Thumbnails', group: 'Package', files: g.thumbnails, thumb: first });
   if (g.captions?.length) items.push({ id: 'captions', kind: 'captions', label: 'Captions', group: 'Package', files: g.captions, thumb: null });
   if (g.words?.length) items.push({ id: 'words', kind: 'words', label: GROUP_TITLE.words, group: 'Package', files: g.words, thumb: null });
@@ -166,6 +170,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
 
 /** The right-hand end of a row: the size of one file, or how many there are. */
 export function itemSize(item: OutputItem): string {
+  if (item.kind === 'choose') return '';
   if (item.kind === 'thumbnails') return `${item.files.length} ${item.files.length === 1 ? 'picture' : 'pictures'}`;
   if (item.kind === 'captions') return item.files.map((f) => (/\.(\w+)$/.exec(f.path)?.[1] ?? '').toUpperCase()).join(', ');
   if (item.kind === 'words') return `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`;
@@ -182,10 +187,43 @@ export function thumbnailSummary(text: string | undefined): string {
   }
 }
 
+/** What `out/meta.json` says about generated pictures, clips and voices, in one sentence; empty when it says nothing. A
+ *  video from before Rushes looked says that nobody did, unless the person had marked it. A mark that somebody changed in
+ *  the file is the one that is sent. */
+export function generatedNote(text: string | undefined): string {
+  try {
+    const meta = JSON.parse(text ?? '{}') as { generated?: { answer?: unknown; text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
+    const said = meta?.generated?.text;
+    const word = String(meta?.status?.containsSyntheticMedia).trim().toLowerCase(); // a person may write it as text
+    const mark = ['true', 'yes', '1'].includes(word) ? true : ['false', 'no', '0'].includes(word) ? false : undefined;
+    const answer = meta?.generated?.answer;
+    if (typeof answer === 'string' && typeof mark === 'boolean' && mark !== (answer === 'yes')) return `${mark ? 'Marked' : 'Not marked'} as containing generated media, because you set it so.`;
+    if (typeof said === 'string') return said;
+    if (mark === true) return 'Marked as containing generated media, because you set it so.';
+    return mark === false ? 'Not known whether it has generated media: it was made before Rushes looked. Check it before you upload.' : '';
+  } catch {
+    return '';
+  }
+}
+
+/** What the run wrote about one thumbnail (an item of thumbnails.json). */
+export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+/** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
+export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
+  try {
+    const items = (JSON.parse(text ?? '{}').items ?? []) as ThumbnailInfo[];
+    return Object.fromEntries(items.map((x, i) => [`out/${x.file?.split(/[\\/]/).pop() ?? `thumbnail_${i + 1}.jpg`}`, x]));
+  } catch {
+    return {};
+  }
+}
+
 /** A thumbnail's check result as one line. */
-export function gateLine(info: { pass?: boolean; fails?: string[] } | undefined): { text: string; bad: boolean } | null {
+export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: boolean } | null {
   if (!info) return null;
-  if (info.pass === false) return { text: `Fails ${(info.fails ?? []).join(', ') || 'a check'}`, bad: true };
+  if (info.needs_a_look) return { text: 'Needs a look', bad: true };
+  const fails = info.fails ?? Object.entries(info.gates ?? {}).filter(([, ok]) => !ok).map(([name]) => name.replaceAll('_', ' '));
+  if (info.pass === false) return { text: `Fails ${fails.join(', ') || 'a check'}`, bad: true };
   return { text: 'Passes checks', bad: false };
 }
 
@@ -213,6 +251,13 @@ export function diskPath(outdir: string | null | undefined, path: string): strin
   if (!outdir) return path;
   const sep = outdir.includes('\\') && !outdir.includes('/') ? '\\' : '/';
   return `${outdir.replace(/[\\/]+$/, '')}${sep}${path.split('/').join(sep)}`;
+}
+
+/** The folder an output lies in, by name: the project's run and the folder inside it. The full path has the names of a
+ * person's own folders in it, so it is only given when somebody copies it or opens the folder. */
+export function folderName(outdir: string | null | undefined, path: string): string {
+  const parts = [outdir?.split(/[\\/]+/).filter(Boolean).pop() ?? '', ...path.split('/').slice(0, -1)];
+  return parts.filter(Boolean).join('/');
 }
 
 /** The cues of an SRT file as lines with their start time. */

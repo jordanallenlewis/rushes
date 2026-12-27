@@ -1,0 +1,1 @@
+Studio: the sidebar, the project list and the settings are in their place from the first picture. Before, New project, Hardware, the version and the row of filters arrived a moment later and pushed everything under them down.

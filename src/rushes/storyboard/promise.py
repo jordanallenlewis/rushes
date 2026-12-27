@@ -155,7 +155,7 @@ def stands(by_n: dict[int, dict], first: int) -> bool:
     if u["first"]:
         return True
     text = board._opening(u["text"])[0]
-    if broll.norm(text.split()[0]) not in _SUBJECT:
+    if board.first_word(text) not in _SUBJECT:
         return False
     before = by_n.get(first - 1, {"text": ""})["text"]
     clause = re.split(r"[,;:] |\b(?:but|and|so)\b", before.rstrip(" ,;:"))[-1]
@@ -188,11 +188,18 @@ def ways(story: Story, plan: Plan, spare: float) -> dict[int, dict]:
     allowed = min(spare, SKIP_SHARE * sum(by_n[n]["s"] for n in kept))
     for n in kept:
         part = _line(by_n, n)
-        if n == natural or not part or any(k not in kept for k in part) or not stands(by_n, n):
+        if (
+            n == natural
+            or not part
+            or any(k not in kept for k in part)
+            or not stands(by_n, n)
+            or not board.opens([by_n[k] for k in part])
+        ):
             continue
         if by_n.get(n - 1, {"text": ""})["text"].endswith("?") and n - 1 in kept:
             continue  # the answer never comes before its question
         cost = sum(by_n[k]["s"] for k in kept if k < n)
+        cost = float("inf") if any(story.loud(k) for k in kept if k < n) else cost  # what is so loud there is not skipped
         whole = part
         part = part if cost <= allowed else _teaser(by_n, part)
         length = board._length(by_n, part)
@@ -212,7 +219,7 @@ def _teaser(by_n: dict[int, dict], part: list[int]) -> list[int]:
         return part
     for k in range(len(part) - 1, 0, -1):
         rest = " ".join(by_n[n]["text"] for n in part[k:])
-        joined = broll.norm(rest.split()[0]) in ("and", "so") and not _EXCEPT.search(rest)
+        joined = board.first_word(rest) in ("and", "so") and not _EXCEPT.search(rest)
         if joined and AGAIN_S[0] <= board._length(by_n, part[:k]) <= AGAIN_S[1]:
             return part[:k]
     return part
@@ -222,9 +229,7 @@ def _loose(by_n: dict[int, dict], part: list[int], kept: list[int]) -> bool:
     """A whole sentence whose neighbours do not miss it."""
     after = next((n for n in kept if n > part[-1]), None)
     whole = by_n[part[0]]["first"] and by_n[part[0]]["text"] and not by_n[part[-1]]["text"].endswith("?")
-    return bool(
-        whole and after and not leans(by_n[after]["text"]) and broll.norm(by_n[after]["text"].split()[0]) not in board._LEAD
-    )
+    return bool(whole and after and not leans(by_n[after]["text"]) and board.first_word(by_n[after]["text"]) not in board._LEAD)
 
 
 def carries(story: Story, plan: Plan, part: list[int]) -> int:
@@ -289,7 +294,7 @@ def heard_first(story: Story, way: dict, plan: Plan, seconds: float = FIRST_S) -
         left -= by_n[n]["s"]
         if left <= 0:
             break
-    text = board._opening(board.spell(" ".join(said), plan.spelling))[0]
+    text = board._opening(board.spell(" ".join(said), plan.spelling), board.no_starts([by_n[n] for n in row]))[0]
     return text[:1].upper() + text[1:]
 
 
@@ -371,6 +376,8 @@ def find(story: Story) -> dict | None:
     from .propose import _obj, _text, unsupported  # noqa: PLC0415
 
     ids = [u["n"] for u in story.units if not u["flag"]]
+    if not ids:
+        return None  # nothing in it can be used: there is nothing to promise
     n = {"type": "integer", "minimum": ids[0], "maximum": ids[-1]}
     schema = _obj(
         finds={"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(part=n, what=_text(170))},
@@ -457,8 +464,9 @@ def _settled(story: Story, plan: Plan, code: dict[str, dict], best: str, start: 
 
 def first_words(story: Story, plan: Plan) -> str:
     groups = board.group(story.by_n, plan)
-    text = " ".join(story.by_n[n]["text"] for n in groups[0]) if groups else ""
-    return board._opening(board.spell(text, plan.spelling))[0] if text else ""
+    us = [story.by_n[n] for n in groups[0]] if groups else []
+    text = " ".join(u["text"] for u in us)
+    return board._opening(board.spell(text, plan.spelling), board.no_starts(us))[0] if text else ""
 
 
 def name(story: Story, plan: Plan, promise: dict) -> None:
@@ -516,7 +524,7 @@ def mismatch(story: Story, plan: Plan, name: str = "") -> str | None:
     groups = board.group(story.by_n, plan)
     called = name or plan.title
     title = stems(called)
-    if not title or not groups or plan.waiting or not story.units[0]["text"]:
+    if not title or not groups or plan.waiting or not story.speech:
         return None
     text = lambda some: stems(" ".join(story.by_n[n]["text"] for g in some for n in g))  # noqa: E731
     if len(title & text(groups)) < 0.5 * len(title):

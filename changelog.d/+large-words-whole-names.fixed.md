@@ -1,0 +1,1 @@
+Large spoken words keep names and numbers whole: "Bank of America", "Dr. Smith", "two thirds" and "page 12" stay on one line and in one size. Usually one word in a sentence is large, and it is two to three times the size of the rest.

@@ -16,17 +16,18 @@ export type SectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
 type Caps = Pick<Capabilities, 'ai_services' | 'setup' | 'hub'>;
 /** A part is listed when this server has what it shows. */
-export function sectionShown(id: SectionId, caps: Caps): boolean {
+export function sectionShown(id: SectionId, caps: Caps, updates = true): boolean {
   if (id === 'ai') return !!caps.ai_services;
   if (id === 'account') return !!caps.hub;
   if (id === 'models') return !!caps.setup;
+  if (id === 'updates') return updates;
   return true;
 }
 
 /** The part to show for the address: the one it names when it is listed, else the first. */
-export function sectionOf(named: string | undefined, caps: Caps): SectionId {
+export function sectionOf(named: string | undefined, caps: Caps, updates = true): SectionId {
   const found = SETTINGS_SECTIONS.find((x) => x.id === named);
-  return found && sectionShown(found.id, caps) ? found.id : 'general';
+  return found && sectionShown(found.id, caps, updates) ? found.id : 'general';
 }
 
 /** Where the models run, in a few words, from the hardware choice. */

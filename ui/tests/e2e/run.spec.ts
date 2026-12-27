@@ -156,8 +156,8 @@ test('live scrub: scrub back through rendered frames, then go live with the phas
   const box = (await slider.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
   const head = await slider.locator('.head').evaluate((el) => { const s = getComputedStyle(el); return { width: s.width, colour: s.backgroundColor }; });
-  const danger = await page.evaluate(() => { const i = document.createElement('i'); i.style.color = 'var(--c-danger)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; });
-  expect(head).toEqual({ width: '1px', colour: danger });
+  const ink = await page.evaluate(() => { const i = document.createElement('i'); i.style.color = 'var(--c-playhead)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; });
+  expect(head).toEqual({ width: '1px', colour: ink });
 
   // Drag to the start: the frame pins to the earliest rendered frame.
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);

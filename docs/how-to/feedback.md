@@ -27,7 +27,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 
 | Decision | `reject` does | `change` takes |
 |---|---|---|
-| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). A sentence split over two pieces (by a cut filler or a long pause) is judged on the part inside the dragged piece only; when that part goes, the whole sentence goes, from the other piece too (a warning says so). Where something already holds a sentence where it is, the drag undoes it instead, so dragging back restores `edits.json`: a sentence out only because `edits.json` cuts it leaves `cut`, a sentence `keep` holds against a cut flag leaves `keep`, and a filler kept by a veto leaves `keep_trims`. An edge dragged out into a wait without words brings that part of the wait back (`keep_spans`, as a piece of its own), up to the removed sentence or filler it reaches. An edge stops at the piece next to it and at the ends of the recording (a warning says so). An edge that did not move or passes no sentence's middle and enters no wait changes nothing, and a drag that would leave out every sentence of the piece is refused (reject the piece instead); both are listed under `for_agent.unmapped` with why. A piece without words (`cut.engine` `highlights`, `silence` or `auto-editor`, a loud moment, or a wait brought back) has no sentences to go by: `reject` leaves that stretch of the recording out (`cut_spans`, such as `main:5000-8000` in milliseconds), and its edges go exactly where they are dragged (`keep_spans` for what comes in, `cut_spans` for what goes out). `src0` / `src1` must be finite numbers, and the start must stay before the end |
+| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). A sentence split over two pieces (by a cut filler or a long pause) is judged on the part inside the dragged piece only; when that part goes, the whole sentence goes, from the other piece too (a warning says so). Where something already holds a sentence where it is, the drag undoes it instead, so dragging back restores `edits.json`: a sentence out only because `edits.json` cuts it leaves `cut`, a sentence `keep` holds against a cut flag leaves `keep`, and a filler kept by a veto leaves `keep_trims`. An edge dragged out into a wait without words brings that part of the wait back (`keep_spans`, as a piece of its own), up to the removed sentence or filler it reaches. An edge stops at the piece next to it and at the ends of the recording (a warning says so). An edge that did not move or passes no sentence's middle and enters no wait changes nothing, and a drag that would leave out every sentence of the piece is refused (reject the piece instead); both are listed under `for_agent.unmapped` with why. A piece without words (`cut.engine` `highlights`, `silence` or `auto-editor`, a loud moment, or a wait brought back) has no sentences to go by: `reject` leaves that stretch of the recording out (`cut_spans`, such as `main:5000-8000` in milliseconds), and its edges go exactly where they are dragged (`keep_spans` for what comes in, `cut_spans` for what goes out). `src0` / `src1` must be finite numbers, and the start must stay before the end. `words`: `{"out": [ref], "back": [ref]}` (either or both), single words of the edit to take out or to put back, by the `ref` the review pack lists under `words` of each cut. A word taken out goes into `cut_words` and leaves `keep_trims`; a word put back leaves `cut_words`, and when the cut itself or an approved storyboard had left it out, `keep_trims` or `keep` brings it in while its other words stay out. So the later choice stands. See [the cut stage](../stages/cut.md#one-word-at-a-time) |
 | `removed:` (a sentence, or a stretch without words, left out) | keeps it (`keep`, and out of `cut`; a stretch leaves `cut_spans`, or goes into `keep_spans` when the cut itself left it out) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |
@@ -37,11 +37,16 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
 | `move:` | vetoes the camera move: edits.json `moves` `{kind, t, hide}`; the moves stage leaves it out (a vetoed punch-in leaves its jump cut uncovered) | `params`: `{"centre": [x, y], "scale": s}` (either or both; x, y 0-1 of the picture, s 1-3): edits.json `moves` `{kind, t, centre, scale}`. The moves stage keeps the move and its id and frames it there, within the source's headroom and inside the picture; a push-in changes only its end framing. On a screen recording that stays whole, `{"kind": "screen-reframe", "t": ..., "centre": [x, y], "scale": s}` in `edits.json` asks for a close-up at that moment |
 | `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds; `edits.json` keeps it in take seconds, so the span stays on its words when a later change recuts the take): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video, and never under the span's on-screen floor (`broll.min_on_screen_s`, or the insert's `min_s` when larger); the stage log warns when it had to move or lengthen it, or left the change out for want of room |
+| `cover:` (a quiet zoom or dissolve over a cut) | leaves it out (`moves` `{kind, t, hide}`) | not supported |
+| `card:` (a source card) | hides it (`cards` `{url, t, hide}`) | not supported |
+| `layout:` (the presenter shown large) | stays on the screen there (`layout` `{t, hide}`) | `move`: `{"out0": s, "out1": s}`, output seconds: the veto, plus a pin at the new place |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
+| `split:` (a join where the sound leads or trails the picture, `cut.split_edits`) | a straight cut there: `profile` `"cut.straight_joins"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
 
-`approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
+The pack also lists `trim:` entries (a filler or a repeat). Feedback takes no `trim:` id: use `words` of the `cut:`, or
+`keep_trims` in `edits.json`. `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 
 A top-level `profile` sets per-take profile values, for example `{"captions.position": 0.82}` (where the captions'
 last line sits, as a share of the height). Only the keys the studio may set (`rushes.setkeys.SAFE_SET_KEYS`) are
@@ -79,6 +84,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
+| `history`, `effect`, `dry_run` | the ids of the new rows in `rushes edits list`; with `--dry-run`, what the next run would make again |
 | `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
 
 ## Typed directions
@@ -103,8 +109,12 @@ these without a language model:
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
+| "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
+| "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
+| "change the caption “old words” to “new words”", "change this caption to “new words”" | `text` of that caption |
 | "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
-| "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position` |
+| "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position`: the nearest line there that stays clear of faces |
+| "put the captions exactly at the top" | the usual height there, whatever it covers (`captions.over_faces`) |
 
 The whole direction must be one of these forms; only "please" or "thanks" and end punctuation may be added. One word
 more means it is not understood: "do not remove this", "why did you remove this?", "remove the background noise",
@@ -114,12 +124,18 @@ intro" when there is none) is not understood, and the selected decision is never
 name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
 "and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
 
+A place for the captions is checked against the whole video first: Rushes takes the nearest line in that part of the
+picture that stays clear of faces and of the camera picture, one line for all captions. When there is none, nothing
+changes, `refused` is true and `message` says how long a face would be covered and which place works ("The nearest
+place that stays clear is the middle"). With "exactly" you get the place anyway. How a line is chosen:
+[Captions](../stages/captions.md#placement).
+
 A length is kept to what is possible: half a second at least, an insert up to the next insert, a graphic up to the end
 of the video, a piece up to the end of the take or the next piece. When that is less than you asked for, the proposal
 says so ("you asked for 10 s, but the city insert starts at 0:09.0"); a change that cannot happen at all is not
 understood.
 
-`data` holds `understood`, `via` (`rules` or `model`), `message`, and `changes`: each with the `decision` entry (or a
+`data` holds `understood`, `via` (`rules`, `model`, or `null` when it was not understood), `message`, and `changes`: each with the `decision` entry (or a
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
 
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
@@ -207,8 +223,8 @@ the mark. The marked notes show again on the frame they were drawn on.
 - **A changed decision is a conflict.** When the pack's `rev` differs from the one you pinned, the decision changed
   since you looked at it (a re-run, another reviewer). It is reported and skipped; `--force` applies it anyway. The
   command still exits 0 when there are conflicts: check `data.conflicts` (each is also in `warnings`).
-- **Notes and free text are never applied.** They are listed for whoever drives Rushes. With `--propose` and an LLM
-  provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the LLM port reads them and proposes decision entries in the same format; each
+- **Free text is never applied, and neither is a note the phrasebook does not understand.** They are listed for whoever drives Rushes. With `--propose` and an LLM
+  provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the language model reads them and proposes decision entries in the same format; each
   proposal is checked like a feedback entry and returned under `proposals`, never applied (ADR 0002). Copy the ones
   you want into `feedback.json`. A note about the whole video's style ("fewer zooms", "tighter pauses", "bigger
   captions") becomes `profile_proposal`: values for the keys a take may set (`rushes.setkeys.SAFE_SET_KEYS`), checked
@@ -234,8 +250,8 @@ the mark. The marked notes show again on the frame they were drawn on.
 
 ## What it writes into edits.json
 
-Besides `cut`, `keep` and `chapters`, feedback uses three optional `edits.json` fields (schema `rushes.edits/2`).
-You can write them by hand too:
+Besides the fields named in the table above, such as `cut`, `keep`, `chapters`, `moves` and `cards`, feedback uses these
+optional `edits.json` fields (schema `rushes.edits/2`). You can write them by hand too:
 
 - `captions: [{"t": 1.53, "text": "New words"}, {"t": 7.2, "hide": true}]`: `t` is the take time of the source word
   the cue starts on (the pack's caption `src`). The cue keeps its source words, so its id stays and its rev changes.

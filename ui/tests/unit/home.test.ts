@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
@@ -35,7 +35,7 @@ describe('home project state', () => {
     const status = { schema: 's', take: 't', profile: 'p', stages: { a: { status: 'done' }, b: { status: 'skipped' }, c: { status: 'running' }, d: { status: 'pending' } } };
     expect(projectState(1, row({ running: 'r', status: 'partial' }), status)).toMatchObject({ kind: 'running', progress: .5, action: { id: 'watch' } });
     expect(projectState(1, row({ status: 'partial', draft: true })).kind).toBe('review');
-    expect(projectState(1, row({ status: 'done', master: true })).kind).toBe('done');
+    expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');
     expect(statusProgress(null)).toBeNull();
   });
@@ -43,7 +43,6 @@ describe('home project state', () => {
 describe('take name validation', () => {
   it.each([['my video', ''], ['', 'Give the project a name.'], ['../x', 'Start with a letter or a digit.'], ['a/b', 'Use letters, digits, spaces, dots, dashes and underscores only.'], ['x.', 'Do not end with a dot or a space.'], ['Profiles', '"Profiles" is reserved; pick another name.'], ['CON', 'That name is reserved on Windows; pick another.']])('%s', (name, result) => expect(takeNameProblem(name)).toBe(result));
   it('formats sizes', () => { expect(fmtBytes(1536)).toBe('1.5 KB'); expect(fmtBytes(5 * 1024 ** 3)).toBe('5.0 GB'); });
-  it('uses the browser local date in suggested names', () => { expect(suggestTakeName(new Date(2026, 11, 11, 23, 30))).toBe('video-2026-12-11'); });
 });
 describe('profile presentation', () => {
   it('uses friendly names with a title-case fallback', () => {

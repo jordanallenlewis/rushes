@@ -66,7 +66,7 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); flex: none; }
   .dot.live { background: var(--c-text); box-shadow: 0 0 0 3px var(--c-hover); }
   .dot.done { background: var(--c-success); }
-  .dot.warning, .dot.partial { background: var(--c-warning); }
+  .dot.warning, .dot.partial { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 320px; padding: 6px; display: grid; gap: 2px; box-shadow: var(--e-pop); }
   .pop button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .pop button:hover, .pop button.on { background: var(--c-raised); }

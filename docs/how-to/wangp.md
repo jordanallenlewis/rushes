@@ -38,7 +38,7 @@ provider = "auto"                     # or "local:wangp" to use only WanGP
 url = "http://127.0.0.1:8000"         # WanGP's MCP server (the /mcp suffix is optional); or base_url_env = "WANGP_URL"
 timeout_s = 1800.0                    # one asset end to end (probe, job, download), including a cold model load
 # api_key_env = "WANGP_TOKEN"         # sent as a bearer token, for a proxy in front of WanGP
-# fps = 24.0                          # clip frame rate Rushes asks for (WanGP adapts it to the model)
+# fps = 24.0                          # the video model's own frame rate (see "Frame rate" below)
 # voice = "A calm, neutral adult narrator voice, medium pace."
 
 # Optional: another WanGP template per capability (names as WanGP lists them). Unset = the templates tested on a
@@ -60,6 +60,12 @@ music_generate_s = 60.0               # loops under a longer video
 `rushes doctor` lists `local:wangp` with its capabilities once a URL is set. From Python,
 `rushes.generate.wangp.probe({"url": ...})` returns which of image, video-clip, music and voice that WanGP offers.
 
+
+**Frame rate.** Most video models draw 24 pictures per second. In a video at 30 every fourth of them would be shown twice,
+and a slow move stutters. So Rushes asks for enough pictures to last `generate_s` seconds and plays them at a rate that
+fits: 24 in a video at 30 plays 1.25 times as fast. No picture is repeated unevenly, left out or made up. `ingest.json` notes the rates
+beside the clip (`broll.<name>.generated.rate`).
+
 ## What Rushes sends and keeps
 
 | Capability | WanGP task | Sent |
@@ -74,7 +80,9 @@ No frames of your footage are sent. Prompts that ask for a known person's likene
 Each result is checked (decodable, the right kind of stream), cached under `work/generate/local-wangp/` by prompt,
 settings and seed (a re-run does not generate again), and labelled as generated: a `.json` sidecar, a
 `work/decisions.json` entry, `generated` on the insert in `ingest.json` and on each span in `broll.json`, and
-`generated_music` in `audio.json`.
+`generated_music` in `audio.json`. The file also carries a note inside that says so. `rushes publish` marks a video with a
+generated clip, picture or voice as containing generated media. With generated music it stops and asks you, because video
+sites do not agree on it ([generated media](../stages/package.md#generated-media)).
 
 **Generated media never replaces the speaker.** A generated insert always uses `layout = "screen+cam"`, so your own
 camera stays on screen in its card while the clip plays, and its kind defaults to `footage`. Rushes does not generate a

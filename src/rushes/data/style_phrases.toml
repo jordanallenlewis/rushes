@@ -71,6 +71,7 @@
 "captions.emphasis_max_per_min" = "Most emphasized captions a minute"
 "captions.outline" = "Caption outline"
 "captions.place" = "Where captions sit"
+"captions.over_faces" = "Captions may cover a face"
 "captions.scrim" = "Dark band behind the captions"
 "captions.shadow" = "Caption shadow"
 "captions.style" = "Caption style"
@@ -99,6 +100,7 @@
 "sound.music_where" = "Where music plays"
 "sound.sfx_character" = "Character of the sound effects"
 "sound.sfx_density" = "How often sound effects play"
+"sound.sfx_family" = "Family of the sound effects"
 "transitions.style" = "Transitions"
 
 # ---------------------------------------------------------------- pacing

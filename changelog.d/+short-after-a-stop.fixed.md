@@ -1,0 +1,1 @@
+After a build that stopped while it made the Shorts, `rushes publish --short` refuses until a build has finished them, and no Short is left with the text or the list entry of another one. Before, a new Short could go out with the text of the old one and without the credit it owes.

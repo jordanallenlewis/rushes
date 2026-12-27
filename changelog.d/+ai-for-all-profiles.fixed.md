@@ -1,0 +1,1 @@
+In a profile without an AI service of its own, the button now says that the choice in the settings is for all profiles. Before, it said "for this profile", so a service could be allowed for more recordings than you meant.

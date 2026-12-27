@@ -156,8 +156,8 @@
   .tick { position: absolute; bottom: 0; width: 1px; height: 6px; background: var(--c-faint); }
   .decision { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .decision.unsure { background: var(--c-warning); }
-  .head { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-danger); transition: left var(--m-fast) var(--ease); }
-  .head::before { content: ''; position: absolute; top: 0; left: -3px; width: 7px; height: 5px; background: var(--c-danger); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  .head { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); transition: left var(--m-fast) var(--ease); }
+  .head::before { content: ''; position: absolute; top: 0; left: -3px; width: 7px; height: 5px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 50% 100%); }
   .track:active .head { transition: none; }
   .live { position: absolute; z-index: 3; top: 50%; right: var(--s-4); gap: var(--s-3); translate: 0 -50%; background: var(--c-surface); box-shadow: var(--e-pop); }
   @media (prefers-reduced-motion: reduce) { .head { transition: none; } }

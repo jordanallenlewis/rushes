@@ -38,6 +38,9 @@ OUTBOUND = {
     "rushes.reply_cache:_props": "no take data: GET <url>/props",
     "rushes.skill_guides:_tokens": "loopback only: count the request with the selected local model",
     "rushes.llm:probe": "no take data: GET <url>/models",
+    "rushes.wake:Model._load": "no take data: GET <url>/models, answered when the model is there",
+    "rushes.wake:Model._one_token": "no take data: one fixed word, so that a sleeping model loads",
+    "rushes.wake:Model._open": "no take data: sends the two requests above",
     "rushes.llm:<module>": "no take data: builds the loopback opener",
     "rushes.cards:_fetch_once": "fetches the public page a source card cites (GET; the cited URL is the only take data)",
     "rushes.publish.youtube:_service": "signs in for a publish the user asked for",
@@ -54,6 +57,9 @@ OUTBOUND = {
     "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
+    "rushes.speech_model:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.speech_model:_fetch": "no take data: downloads the speech model's small files",
+    "rushes.speech_model:_weights": "no take data: downloads the speech model's weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
     "rushes.tools:install_deepfilternet": "no take data: downloads a tool",
     # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered
@@ -75,6 +81,10 @@ OUTBOUND = {
     "rushes.util:<module>": "no take data: imports http.client for its exception types",
     "rushes.lan:<module>": "no take data: the connection that accepts only a paired worker's own certificate",
     "rushes.lan:opener": "no take data: builds the opener rushes.workers:_post and Client._open use",
+    # finding footage: the words the person or their agent searches with, checked for secrets and private data by
+    # ``footage.find.clean_words``; then only addresses a library gave. Never by itself, never for a private project.
+    "rushes.footage.net:<module>": "no connection: imports http.client for its connection and exception types",
+    "rushes.footage.net:_connect": "the search words to a public library, or a request for a file it named",
     "rushes.hub:<module>": "no take data: imports http.client for its connections and exception types",
     # every request to the hub, shared styles and the account: ``hub._on`` refuses while shared styles are off, except to
     # end a sign-in the person ended (that one token or code is all it sends). A publish is shown and confirmed first.

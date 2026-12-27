@@ -210,6 +210,11 @@ def contract(parser: argparse.ArgumentParser) -> dict:
     cmds["status"]["data_properties"] = {"qa_inputs_changed": {"type": "boolean"}}
     for command in ("run", "qa"):
         cmds[command]["data_properties"] = {"failed_checks": events["json_schema"]["properties"]["failed_checks"]}
+    said = {"type": "object", "required": ["why", "fix"]}
+    said["properties"] = {"why": {"type": "string"}, "fix": {"type": "string"}, "run": {"type": "object"}}
+    for command in ("run", "status"):
+        cmds[command]["data_properties"] |= {"publish_outdated": said, "shorts_outdated": said, "publish_waits": said}
+    cmds["publish"]["data_properties"] = {"waits": said}
     return {
         "rushes_json": CONTRACT_VERSION,
         "version": __version__,
@@ -256,7 +261,9 @@ _EVENT_MEANING = {
     "decided": "agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id)",
     "done": "terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`)",
     "error": "terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks`",
-    "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix`",
+    "held": "terminal: the stage waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (cut, look or package), `message`, `fix`, `secs`",
+    "model": "the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far",
+    "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that waits for a person: `ok` false, `failed` null, `waits_for`, `group`, `message`, `fix`; a run that could not start (`locked`): `kind`, `message`, `fix`",
 }
 
 
@@ -266,7 +273,7 @@ _KIND_MEANING = {
     "profile_invalid": "a profile key or value is wrong (the message names it, with a did-you-mean)",
     "missing_tool": "an external program is not installed (ffmpeg, Node for HyperFrames ...)",
     "stage_failed": "a stage could not finish",
-    "gate_failed": "a quality gate failed; nothing is derived from the master",
+    "gate_failed": "a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard",
     "engine_unavailable": "no backend of the chosen engine can run here",
     "licence_blocked": "an engine's licence needs `plugins.allow`",
     "publish_refused": "publishing was refused (public without `--confirm-public`, qa not passed ...)",
@@ -309,6 +316,13 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "to repeat is `rerun_from`. Unknown values are null.",
         "The same list appears on the stage error event. See `commands.run.data_properties` for its schema.",
         "After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.",
+        "When the title, the description, the chapters, the captions or the thumbnails do not belong to the finished video, `run`",
+        "and `status` have `publish_outdated`: `why`, `fix`, the command that brings them up to date, and `run`, the same as a body",
+        "for the studio's run (not when a setting, the storyboard or a damaged file is in the way). `fix` then says first what to do",
+        "before that command: approve the storyboard, or delete the damaged file. `publish` refuses until then.",
+        "`shorts_outdated` says the same of the Shorts, in the same form: `publish --short` refuses until they are made again.",
+        "When changes of the edits wait that no run has made yet, they have `publish_waits` in the same form, and `publish` has it",
+        "as `waits`: it goes on, with the video as it was before them.",
     ]
     L += ["", "## Error kinds and exit codes", "", "| Kind | Exit code | Meaning |", "|---|---|---|"]
     for k in c["error_kinds"]:

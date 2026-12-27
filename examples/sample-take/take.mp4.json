@@ -1,0 +1,9 @@
+{
+  "schema": "rushes.generated-asset/1",
+  "generated": true,
+  "capability": "voice",
+  "provider": "scripts/make_sample_take.py",
+  "model": "Kokoro-82M am_michael",
+  "bytes": 922378,
+  "sha256": "b919dab6173fe97364f5f4181c3e4c45c4fecc4789e26001471f78b11621ca4b"
+}

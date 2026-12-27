@@ -43,7 +43,13 @@ def test_full(tmp_path):
     ctx = context(
         tmp_path,
         **{f"{name}.enabled": True for name in pipeline.STAGE_NAMES},
-        **{"ingest.cam": "cam.*", "chapters.strip": True, "sound.sfx": "subtle", "broll.inserts": {"clip": {"file": "clip.mp4"}}},
+        **{
+            "ingest.cam": "cam.*",
+            "chapters.strip": True,
+            "sound.sfx": "subtle",
+            "graphics.type": {"where": "key"},
+            "broll.inserts": {"clip": {"file": "clip.mp4"}},
+        },
     )
     assert work_report(ctx, pipeline.STAGE_NAMES)["unneeded"] == {}
 
@@ -75,6 +81,34 @@ def test_no_face_on_first_run_and_cache_hit(tmp_path, monkeypatch, capsys):
         capsys.readouterr()
         assert main(["status", str(tmp_path), "--out", str(ctx.outdir), "--profile", "base", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["data"]["unneeded"] == done["nothing_to_do"]
+
+
+def test_the_warning_ahead_of_a_slow_step_keeps_the_events_in_order(tmp_path, monkeypatch):
+    """What a computer says whose graphics card lacks the filters: skin is named as slow before it starts."""
+    import json
+
+    from rushes import filters
+    from rushes.events import check_sequence
+
+    monkeypatch.delenv("RUSHES_REMOTE_URL", raising=False)
+    monkeypatch.setattr(filters, "lacking", lambda vendors: "app")
+    monkeypatch.setattr("rushes.stages.skin.skin_device", lambda setting="auto", accel="auto": (None, "cpu"))
+    stages = {
+        "skin": pipeline.Stage(
+            "skin",
+            lambda ctx: write_artifact(ctx.w("skin.json"), "skin", {"rush": "main.mp4", "reason": None, "pieces": {}}),
+            [],
+            [],
+            ["work/skin.json"],
+            "skin",
+        )
+    }
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    ctx = context(tmp_path, **{"skin.enabled": True, "hardware.schedule": "serial"})
+    assert pipeline.run(ctx, only=["skin"])
+    events = [json.loads(line) for line in ctx.w("events.ndjson").read_text().splitlines()]
+    assert [e["type"] for e in events][:3] == ["run_start", "notice", "start"]
+    assert not check_sequence(events)
 
 
 def test_empty_transcript_excludes_word_steps(tmp_path):

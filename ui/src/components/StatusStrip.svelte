@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from '../lib/app.svelte';
   import { tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
@@ -19,8 +20,8 @@
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
-  const cur = $derived(leadStage(run, lastSecs));
-  const progress = $derived(overallProgress(run, lastSecs));
+  const cur = $derived(summary.kind === 'starting' ? null : leadStage(run, lastSecs));
+  const progress = $derived(summary.kind === 'starting' ? null : overallProgress(run, lastSecs));
   const going = $derived(['running', 'paused', 'starting'].includes(summary.kind));
   const eta = $derived.by(() => {
     const text = summary.eta.text;
@@ -78,13 +79,14 @@
     {#if going}
       {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
       {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : 'Pause'}</button>{/if}
+      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
     {:else if summary.kind === 'done'}
       <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-      {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {#if summary.needsYou.next === 'sign'}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if summary.needsYou.next === 'build'}<button class="btn primary" disabled={busy} onclick={onresume}>Build</button>
       {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>

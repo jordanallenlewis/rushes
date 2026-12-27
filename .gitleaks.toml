@@ -26,3 +26,12 @@ condition = "AND"
 paths = ['''^ui/mock/fixtures/root/sample-take/_rushes/[^/]+/state\.json$''']
 regexTarget = "match"
 regexes = ['''^key"\s*:\s*"[0-9a-f]{16,64}"?$''']
+
+[[rules.allowlists]]
+# A test names one setting with its number, as on the command line: `key = "captions.max_chars=21"`.
+# Allowed only in the tests, and only for section.setting=number with at most four digits.
+description = "a setting and its number in the tests"
+condition = "AND"
+paths = ['''^tests/[^/]+\.py$''']
+regexTarget = "match"
+regexes = ['''^key\s*=\s*"[a-z_]+\.[a-z_]+=[0-9]{1,4}(?:"\s*)?$''']

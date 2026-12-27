@@ -53,6 +53,7 @@ def _sample(pat: str) -> str:
     return pat.replace("**", "x/y").replace("*", "x").replace("?", "x")
 
 
+@functools.lru_cache(maxsize=None)  # the declarations are few and fixed, and every plan compares them all
 def overlap(a: str, b: str) -> bool:
     """True when the globs ``a`` and ``b`` can name the same file (exact for the literal and simple patterns the
     declarations use: one of them matches a sample of the other)."""
@@ -158,6 +159,9 @@ class Executor:
     waits_on)`` hears every change (``waiting`` with what it waits on, ``running``, ``done``, ``failed``,
     ``cancelled``); ``rank()`` is the order in which stages that are ready together are offered a place (default:
     ``names``; `rushes.runplan`); ``missing(name)`` lists what a stage that is not ready yet waits for (default: its dependencies).
+    ``background`` names the stages the finished film does not need (thumbnails, Shorts, texts). While a stage of the film
+    has not started, they share at most half of ``budget_threads``: a long one never holds up a short step of the film
+    (#1077). A background stage that a stage of the film depends on counts as part of the film.
     """
 
     def __init__(
@@ -176,6 +180,7 @@ class Executor:
         poll_s: float = 0.25,
         thread_init: Callable[[], None] | None = None,
         rank: Callable[[], list[str]] | None = None,
+        background: Iterable[str] = (),
     ):
         self.names = list(names)
         self.deps = {n: set(deps.get(n, ())) & set(self.names) for n in self.names}
@@ -190,6 +195,9 @@ class Executor:
         self.poll_s = poll_s
         self.thread_init = thread_init or (lambda: None)
         self.rank = rank or (lambda: self.names)
+        apart = set(background) & set(self.names)
+        film = [n for n in self.names if n not in apart]
+        self.background = frozenset(apart - set().union(*(ancestors(self.deps, n) for n in film)))
         self.state = dict.fromkeys(self.names, "pending")
         self._threads: list[threading.Thread] = []  # every stage and placement thread (stop() joins them)
         self._stopping = False
@@ -247,8 +255,16 @@ class Executor:
         mem = pl.mem_gb + max(0, n - 1) * max(0.0, pl.mem_per_thread_gb)
         return replace(pl, threads=n, mem_gb=mem)
 
-    def _allocate(self, candidates: list[tuple[str, Placement]]) -> list[tuple[str, Placement]]:
-        """Give a concurrently admitted batch the unclaimed CPU tokens, weighted by placement cost."""
+    def _background_room(self, running: Mapping[str, Placement]) -> int | None:
+        """The threads background stages may still take; None: no limit (the whole film has started, or no budget)."""
+        if self.budget_threads is None or not any(self.state[n] == "pending" for n in self.names if n not in self.background):
+            return None
+        taken = sum(p.threads for n, p in running.items() if n in self.background and not p.free)
+        return max(0, self.budget_threads // 2 - taken)
+
+    def _allocate(self, candidates: list[tuple[str, Placement]], room: int | None = None) -> list[tuple[str, Placement]]:
+        """Give a concurrently admitted batch the unclaimed CPU tokens, weighted by placement cost. ``room``: the most
+        its background stages get together; what they leave goes to the others."""
         if self.budget_threads is None:
             return candidates
         from .compute import split  # local: scheduling policy, never stage output identity
@@ -260,7 +276,15 @@ class Executor:
         if not chosen:
             return free
         while chosen:
-            shares = split(tuple(max(1, p.cost) for _, p in chosen), total=available)
+            shares = list(split(tuple(max(1, p.cost) for _, p in chosen), total=available))
+            behind = [i for i, (n, _) in enumerate(chosen) if n in self.background]
+            if room is not None and behind and sum(shares[i] for i in behind) > room:
+                ahead = [i for i in range(len(chosen)) if i not in behind]
+                for part, total in ((behind, room), (ahead, available - room)):
+                    if part:
+                        again = split(tuple(max(1, chosen[i][1].cost) for i in part), total=max(1, total))
+                        for i, share in zip(part, again, strict=True):
+                            shares[i] = share
             claimed = [(n, self._claim(p, share)) for (n, p), share in zip(chosen, shares, strict=True)]
             busy = [p for p in self._running.values() if not p.free]
             total_mem = sum(p.mem_gb for p in busy) + sum(p.mem_gb for _, p in claimed if not p.free)
@@ -365,6 +389,8 @@ class Executor:
                     pl = self._placed[n]
                     minimal = self._claim(pl, 1)
                     why = self._admit(minimal, provisional)
+                    if why is None and n in self.background and not pl.free and self._background_room(provisional) == 0:
+                        why = "compute"
                     if why is not None:
                         self._say(n, "waiting", pl, [why])
                         continue
@@ -379,7 +405,7 @@ class Executor:
                     left = min(PLACEMENT_BATCH_S - (time.monotonic() - started_at) for started_at in young_placements)
                     self._cv.wait(max(0.001, left))
                     continue
-                for n, pl in self._allocate(candidates):
+                for n, pl in self._allocate(candidates, self._background_room(self._running)):
                     self.state[n] = "running"
                     self._running[n] = pl
                     self._say(n, "running", pl, [])
@@ -431,6 +457,15 @@ class Executor:
                 return
             self._say(name, "waiting", pl, [why])
             self._cv.wait(self.poll_s)
+
+    def claim(self, name: str, mem_gb: float) -> None:
+        """A running stage takes ``mem_gb`` from now on: the next stage is admitted against that."""
+        with self._cv:
+            cur = self._running.get(name)
+            if cur is not None and cur.mem_gb != mem_gb:
+                self._running[name] = replace(cur, mem_gb=mem_gb)
+                if mem_gb < cur.mem_gb:
+                    self._cv.notify_all()
 
     @contextlib.contextmanager
     def parked(self, name: str, why: str) -> Iterator[None]:

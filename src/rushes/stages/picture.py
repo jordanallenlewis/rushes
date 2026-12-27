@@ -17,7 +17,7 @@ from pathlib import Path
 from ..artifacts import read_artifact, write_artifact
 from ..damage import take_spans
 from ..exposure import filter_for, measure
-from ..exposure_match import plan_match, report_static
+from ..exposure_match import outdated, plan_match, report_static
 from ..pipeline import Ctx, StageFailed, stage
 from ..privacy import without_spans
 from ..timeline import video_offset_s
@@ -127,6 +127,12 @@ def picture(ctx: Ctx) -> None:
     for role in exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", ""))):
         path, offset = Path(ing[role]), video_offset_s(ing, role)
         track = rushes.get(role) or {}
+        if mode != "off" and outdated(track.get("light") or []):
+            ctx.events.notice(
+                "warning",
+                "The light in this recording was measured by an older Rushes, so darker and brighter parts are not evened out.",
+                fix="run the project again: that measures the light anew",
+            )
         result = plan_match(
             track.get("light") or [],
             mode,

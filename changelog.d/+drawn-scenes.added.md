@@ -1,0 +1,1 @@
+Rushes can draw what you explain: things that turn into each other, crowds that are counted, shares, routes on a map and charts, each change on its word (`scenes.enabled = true`, off by default). It works from the words alone, plays in the storyboard at once, and a number nobody said never appears

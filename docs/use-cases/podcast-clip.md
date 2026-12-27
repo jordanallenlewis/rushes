@@ -39,7 +39,8 @@ my-podcast/_rushes/podcast-2cam/
   out/qa.json             every gate
 ```
 
-The profile keeps restarted sentences (`retakes.enabled = false`), caps pauses at 1.0 s, de-esses, and uses a
+The profile keeps restarted sentences, and also sentences that are only "um" or talk to the editor (`retakes.enabled =
+false`). It caps pauses at 1.0 s, de-esses, and uses a
 steady level target of -14 LUFS (the YouTube reference). It adds no music, ambience or sound effects.
 
 ## Steer it
@@ -58,7 +59,7 @@ steady level target of -14 LUFS (the YouTube reference). It adds no music, ambie
 - A separate recorder file is used for audio alone, and multi-track mixing per speaker is not done.
 - Clip windows come from the transcript, not from audience data: review each clip before posting. Shorts are
   reframed on the face track, so a two-person wide shot may crop to one speaker.
-- Pre-alpha software: check `out/qa.json` and the master by eye.
+- Rushes is in beta: check `out/qa.json` and the master by eye.
 
 ## Related
 

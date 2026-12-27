@@ -12,7 +12,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Used by:** thumbnails  **Formats:** all  **Hardware:** cuda, rocm
 - **Fallback:** the thumbnails stage's frame-and-plate recipe; next local image provider
 
-Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people; the real presenter is composited from the take, never generated. Needs a GPU with 10 GB (peak about 9 GB with model CPU offload).
+Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people; the real presenter is composited from the take, never generated. Needs a GPU with 10 GB and 3 GB of free system memory; its two halves are read from the files to the card one after the other, never together.
 
 ## pytesseract (Tesseract Python adapter)
 
@@ -42,7 +42,7 @@ Optional convenience implementation; scipy is already a core dependency.
 
 - **Tier:** plugin (flags: cloud-key)
 - **Licence:** Apache-2.0
-- **Pinned:** `0.179.0`  **Update source:** `npm:@openai/codex`
+- **Pinned:** `0.180.0`  **Update source:** `npm:@openai/codex`
 - **Repo:** https://github.com/openai/codex  **Home:** https://github.com/openai/codex
 - **Install:** `npm i -g @openai/codex   (user-installed; Rushes only calls the `codex` executable)`
 - **Used by:** thumbnails, generate  **Formats:** all  **Hardware:** cpu

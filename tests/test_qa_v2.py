@@ -451,6 +451,17 @@ def test_overlay_outside_the_safe_zone_fails():
     assert overlay_gates([low], [], 1080, 1920, 0.02, plats)[0]["overlay_safe"] is False
 
 
+def test_vertical_overlays_stay_below_the_top_controls():
+    from rushes.stages.qa import overlay_gates
+
+    plats = [{"aspect": "9:16", "safe_top_px": n} for n in (150, 100)]
+    for y in (116, 149, 150, 151):
+        overlay = _ov("logo", 0.0, 1.0, 0.1, y / 1920, 0.2, 0.2)
+        for w, h in ((1080, 1920), (720, 1280), (1920, 1080)):
+            gates, _ = overlay_gates([overlay], [], w, h, 0.02, plats)
+            assert gates["overlay_safe"] == (w >= h or y >= 150)
+
+
 def test_safe_zone_reads_the_visible_content_not_the_shadow_room():
     """A camera card registers its box with room for a soft shadow that may reach the frame edge; the safe zone holds
     the visible card (``content``), so the shadow room alone never fails it, and a card past the margin still does."""

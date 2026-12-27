@@ -17,7 +17,7 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
-from .programs import STUBBORN, fake_program, set_home, without_agent_programs
+from .programs import RUN_WITH_PROGRAM, STUBBORN, fake_program, set_home, without_agent_programs
 from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
@@ -42,6 +42,13 @@ needs_mcp = pytest.mark.skipif(not _has_mcp(), reason='needs the MCP SDK (pip in
 # ------------------------------------------------------------------------------------------------------- tool table
 _name = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_./", min_size=1, max_size=20).filter(lambda s: s[0] != "-")
 _sets = st.lists(st.sampled_from(["cut.max_pause=0.6", "render.width=640", "captions.max_chars=20"]), max_size=3)
+
+
+def _cli_tools() -> dict:
+    """The tools whose schema is the command's own; the others are checked in tests/test_studio_tools.py."""
+    from rushes.agent.tools import TOOLS, ToolSpec
+
+    return {n: t for n, t in TOOLS.items() if isinstance(t, ToolSpec)}
 
 
 def _args_for(tool: str):
@@ -71,15 +78,15 @@ def _args_for(tool: str):
         "height": st.sampled_from([480, 720]),
         "frames": st.integers(min_value=1, max_value=20),
         "dest": _name,
+        "background": st.booleans(),
+        "hands_on": st.booleans(),
     }
     return st.fixed_dictionaries({k: strat[k] for k in props if k in req}, optional={k: strat[k] for k in props if k not in req})
 
 
 @st.composite
 def _calls(draw):
-    from rushes.agent.tools import TOOLS
-
-    tool = draw(st.sampled_from(sorted(TOOLS)))
+    tool = draw(st.sampled_from(sorted(_cli_tools())))
     return tool, draw(_args_for(tool))
 
 
@@ -93,7 +100,9 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
     import re
 
     escapes = any(not (root / args[k]).resolve().is_relative_to(root) for k in ("take", "out", "dest") if k in args)
-    not_bare = "name" in args and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args["name"])
+    # of the characters `_name` draws from: no path, no leading dot or underscore, no trailing dot, no .toml (#401)
+    name = args.get("name", "x")
+    not_bare = not re.fullmatch(r"[a-z0-9]([a-z0-9_.]*[a-z0-9_])?", name) or name.endswith(".toml")
     if escapes or not_bare:
         with pytest.raises(RushesError) as e:
             argv_for(tool, args, root)
@@ -106,8 +115,10 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
     assert {a.split("=")[0] for a in argv if a.startswith("--")} <= set(cmd["flags"])
     if "take" in args:
         assert Path(ns.take) == (root / args["take"]).resolve()  # resolved, under the root
+    if args.pop("hands_on", False):
+        args["set"] = [*args.get("set", []), "review.storyboard=ask", "review.signoff=true"]
     for key, value in args.items():
-        if key not in ("take", "out", "dest", "stage"):
+        if key not in ("take", "out", "dest", "stage", "background"):  # background is the server's, not the command's
             assert getattr(ns, "from_" if key == "from" else key) == value
     if tool == "rushes_run_stage":
         assert ns.only == [args["stage"]]
@@ -115,7 +126,7 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
         assert ns.only == ["render"]
     if tool == "rushes_feedback_apply":
         assert ns.action == "apply"
-    assert argv[0] != "signoff" and "--no-signoff" not in argv  # sign-off is the human's gate, never an agent's
+    assert "--no-signoff" not in argv  # nothing goes round a sign-off
 
 
 def _free_strings(schema: dict) -> list[tuple[str, bool]]:
@@ -132,8 +143,9 @@ def _free_strings(schema: dict) -> list[tuple[str, bool]]:
 @settings(max_examples=60, deadline=None)
 @given(st.data())
 def test_dash_led_values_rejected_for_every_free_string(data):
-    from rushes.agent.tools import TOOLS, argv_for
+    from rushes.agent.tools import argv_for
 
+    TOOLS = _cli_tools()
     tool = data.draw(st.sampled_from(sorted(t for t in TOOLS if _free_strings(TOOLS[t].schema))))
     spec = TOOLS[tool]
     key, is_array = data.draw(st.sampled_from(_free_strings(spec.schema)))
@@ -237,7 +249,7 @@ def test_paths_are_confined_to_the_session_folder(tmp_path):
 
 @pytest.mark.parametrize(
     "value",
-    ["take/mine.toml", "mine.toml", "../elsewhere/evil.toml", "/etc/evil.toml", "a.b", "talking-head\n", "x/y", ".hidden"],
+    ["take/mine.toml", "mine.toml", "../elsewhere/evil.toml", "/etc/evil.toml", "a@b", "talking-head\n", "x/y", ".hidden"],
 )
 def test_profiles_are_bare_names_only(tmp_path, value):
     """Agent tools take a profile or hardware preset only as a bare name (built-in or the user's config folder)."""
@@ -371,6 +383,23 @@ def test_stop_group_kills_orphans_when_the_leader_exits_on_term(tmp_path):
     assert p.returncode is not None and _gone(gpid), "the grandchild survived"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a run and its programs in one step")
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_stop_reaches_the_run_before_its_programs(tmp_path, whole):
+    """Else ffmpeg can end before the run hears of the stop, and the project says that a step failed."""
+    import time
+
+    from rushes.agent import procs
+
+    ready, asked = tmp_path / "ready", tmp_path / "asked"
+    p = procs.popen([sys.executable, "-c", RUN_WITH_PROGRAM, str(ready), str(asked)])
+    end = time.monotonic() + 20
+    while not ready.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    procs.stop_group(p, whole=whole)
+    assert p.returncode == 143 and asked.exists() is whole  # all of them at once only for a program that is not ours
+
+
 def test_stop_group_signals_the_group_after_the_leader_already_exited(tmp_path):
     from rushes.agent import procs
 
@@ -457,16 +486,16 @@ def test_mcp_list_prints_the_tool_table(capsys):
     env = json.loads(capsys.readouterr().out)
     assert env["ok"] and env["command"] == "mcp"
     names = [t["name"] for t in env["data"]["tools"]]
-    assert names == sorted([*TOOLS, "rushes_guide"])
+    assert names == sorted([*TOOLS, "rushes_guide", "rushes_progress", "rushes_job"])
     assert {"rushes_run", "rushes_run_stage", "rushes_contract", "rushes_qa_result", "rushes_review_pack"} <= set(names)
-    assert not any("signoff" in n for n in names)
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in env["data"]["tools"])
     assert main(["mcp", "--list"]) == 0
     assert "rushes_run_stage" in capsys.readouterr().out
 
 
 def test_mcp_schemas_match_cli_contract(capsys):
-    from rushes.agent.tools import _OMIT, TOOLS
+    from rushes.agent.studio_tools import SERVER_TOOLS, STUDIO
+    from rushes.agent.tools import _OMIT, BACKGROUND, TOOLS
 
     assert main(["contract", "--json"]) == 0
     commands = json.loads(capsys.readouterr().out)["data"]["commands"]
@@ -477,13 +506,17 @@ def test_mcp_schemas_match_cli_contract(capsys):
             assert schema == {
                 "type": "object",
                 "properties": {
-                    "task": {"type": "string", "enum": ["edit", "feedback", "export", "recipes"]},
+                    "task": {"type": "string", "enum": ["edit", "feedback", "storyboard", "export", "recipes"]},
                     "skill": {"type": "string"},
                 },
                 "required": ["task"],
                 "additionalProperties": False,
             }
             continue
+        if name in SERVER_TOOLS or name in STUDIO:
+            continue
+        for extra, there in (("background", name in BACKGROUND), ("hands_on", name == "rushes_run")):
+            assert (schema["properties"].pop(extra, None) is not None) == there, (name, extra)
         spec = TOOLS[name]
         cmd = commands[spec.command]
         cli = cmd["inputSchema"]
@@ -515,15 +548,14 @@ def test_mcp_schemas_match_cli_contract(capsys):
 
 def test_a_new_cli_option_reaches_agents_only_on_purpose():
     """The schemas follow the CLI, so a new flag would appear in a tool by itself. Decide: add it here, or to ``_OMIT``."""
-    from rushes.agent.tools import TOOLS
-
+    TOOLS = _cli_tools()
     where = {"take", "profile", "out", "hardware", "set"}
-    run = where | {"force", "serial", "replay", "no_report"}  # no_report only keeps more private
+    run = where | {"force", "serial", "replay", "no_report", "background"}  # no_report only keeps more private
     want = dict.fromkeys(("rushes_status", "rushes_qa_result"), where)
     want |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor"), set())
     want |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {"name", "hardware", "set"})
     want |= {
-        "rushes_run": run | {"from", "to", "only", "tier", "height"},
+        "rushes_run": run | {"from", "to", "only", "tier", "height", "hands_on"},
         "rushes_run_stage": run | {"stage"},
         "rushes_export": run,
     }
@@ -554,11 +586,10 @@ def test_mcp_server_over_stdio(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             await client.initialize()
             listed = await client.list_tools()
-            from rushes.agent.tools import GUIDE_TOOL
+            from rushes.agent.tools import tool_table
 
-            assert {t.name: t.input_schema for t in listed.tools} == {n: t.schema for n, t in TOOLS.items()} | {
-                "rushes_guide": GUIDE_TOOL["inputSchema"]
-            }
+            assert {t.name: t.input_schema for t in listed.tools} == {t["name"]: t["inputSchema"] for t in tool_table()}
+            assert set(TOOLS) < {t.name for t in listed.tools}
             qa = await client.call_tool("rushes_qa_result", args)
             assert not qa.is_error and qa.structured_content["data"]["failed"] == ["true_peak"]
             preview = await client.call_tool("rushes_feedback_apply", args | {"dry_run": True})
@@ -849,10 +880,11 @@ def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, a
         exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    limit = 8 if os.name == "nt" else 1.5  # both Pythons must have begun by then: on a busy Windows that takes seconds
     t0 = time.monotonic()
-    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
-    assert time.monotonic() - t0 < 15
-    assert not res.ok and "did not finish within 1.5 s" in res.error
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=limit))
+    assert time.monotonic() - t0 < limit + 13.5
+    assert not res.ok and f"did not finish within {limit} s" in res.error
     gpid = int((tmp_path / "gc.pid").read_text())
     assert _gone(gpid), "the agent's grandchild survived"
     assert procs.live() == []
@@ -1020,7 +1052,8 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_fake_agent_matches_headless_run(sample_run, tmp_path):
-    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`."""
+    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`,
+    beside the note that an agent started the project."""
     from rushes.agent.fake import FakeAgent
 
     base = tmp_path / "agent"
@@ -1032,7 +1065,8 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     args = {"take": str(take), "profile": "talking-head", "hardware": "cpu", "set": sets, "out": str(base / "out")}
     from .test_mcp_guides import edit_reads
 
-    res = FakeAgent([*edit_reads(), ("rushes_run", args)]).run_session(cwd=base)
+    # Both runs must use the same checkout even when the interpreter has another editable install.
+    res = FakeAgent([*edit_reads(), ("rushes_run", args)], pass_env=["PYTHONPATH"]).run_session(cwd=base)
     assert res.ok, res.error
     *guides, env = [e.data["envelope"] for e in res.events if e.kind == "tool_result"]
     assert all(g["ok"] for g in guides) and "rushes" in guides[0]["data"]["skills"]
@@ -1042,6 +1076,7 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     agent = base
     a = _normalised_tree(sample_run.out, {str(head): "<ROOT>"})
     b = _normalised_tree(base / "out", {str(agent): "<ROOT>"})
+    assert json.loads(b.pop("project.json"))["started_by"] == "agent"
     assert a.keys() == b.keys(), sorted(set(a) ^ set(b))
     differ = [k for k in a if a[k] != b[k]]
     first = next(iter(differ), None)
@@ -1081,8 +1116,9 @@ _CREDENTIAL_WORDS = ("TOKEN", "SECRET", "API_KEY", "APIKEY", "PASSWORD", "CREDEN
 AUDIT = """
 import os, sys
 _fd = os.open(os.environ["RUSHES_TEST_AUDIT_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+_run = "-" + os.urandom(8).hex()  # Windows soon gives the number of an ended process to a new one
 def _log(kind, what):
-    os.write(_fd, (str(os.getpid()) + "\\t" + kind + "\\t" + str(what).replace("\\n", " ") + "\\n").encode("utf-8", "replace"))
+    os.write(_fd, (str(os.getpid()) + _run + "\\t" + kind + "\\t" + str(what).replace("\\n", " ") + "\\n").encode("utf-8", "replace"))
 class _Recorded(type(os.environ)):
     def __getitem__(self, key):
         _log("env", key)

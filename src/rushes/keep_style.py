@@ -180,6 +180,13 @@ def finished(ctx: Any) -> bool:
     return done and (Path(ctx.outdir) / "out" / "master.mp4").is_file()
 
 
+def accepted(ctx: Any) -> bool:
+    """Whether the video that is there has every sign-off, not one that was there before or comes next."""
+    from . import signoff  # noqa: PLC0415
+
+    return all(r["state"] == "signed" for r in signoff.standing(ctx)[1])
+
+
 def _own(prof: Any) -> bool:
     try:
         return bool(profile_proposal.target(prof))
@@ -213,15 +220,15 @@ def question(ctx: Any, prof: Any) -> dict:
         del r["evidence"]  # names the take
         old = given.get(r["key"]) or {}
         r["answer"] = old.get("answer") if old.get("value") == r["proposed"] else None
-    accepted = not signoff.holding(ctx)
+    ok = accepted(ctx)
     shown = [r["key"] for r in rows if r["key"].partition(".")[0] in VISIBLE]
     return {
         "profile": prof.name,
         "own": _own(prof),
         "copy_name": _free_name(prof),
-        "accepted": accepted,
+        "accepted": ok,
         "answered": bool(before),
-        "ask": bool(rows) and accepted and not before,
+        "ask": bool(rows) and ok and not before,
         "rev": digest([prof.name, [[r["key"], r["current"], r["proposed"]] for r in rows]])[:16],
         "rows": rows,
         "blocked_by_lock": [r["key"] for r in blocked],

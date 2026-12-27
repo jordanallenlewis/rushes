@@ -1,0 +1,1 @@
+“Put the captions at the top” (or in the middle, or at the bottom) now takes the nearest line there that stays clear of faces. When there is none, Rushes says so and names the place that works; “exactly at the top” gives you the place anyway. A new check warns or fails when captions cover a face.

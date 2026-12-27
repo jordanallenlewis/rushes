@@ -68,6 +68,8 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
 
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
+    if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
+        return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
@@ -110,7 +112,11 @@ def say(
         thread = load(take)
         said_before = thread["messages"]
         parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
-        note = None if parsed.get("understood") else {"t": float(at or 0.0), "text": clean, "scope": "video"}
+        note = (
+            None
+            if parsed.get("understood") or parsed.get("refused")
+            else {"t": float(at or 0.0), "text": clean, "scope": "video"}
+        )
         # what a language model read into the message is the model's choice, not the person's
         with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
             fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)

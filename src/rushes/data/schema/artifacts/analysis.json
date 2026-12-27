@@ -106,6 +106,10 @@
           ],
           "description": "Optional eye-openness signal from the face engine; true or values at least 0.45 are open."
         },
+        "mouth_open": {
+          "$ref": "#/$defs/unit",
+          "description": "Optional: how far the mouth is open, 0 closed to 1 (cut.split_edits)."
+        },
         "eye_open": {
           "oneOf": [
             {"type": "boolean"},
@@ -269,8 +273,8 @@
         },
         "light": {
           "type": "array",
-          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, and setup number (zero when uncertain).",
-          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 10}
+          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, eight percentiles (5, 20, 35, 50, 65, 80, 90, 98) of the brightest channel, and setup number (zero when uncertain).",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 18}
         },
         "activity": {
           "type": "array",

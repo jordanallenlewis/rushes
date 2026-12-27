@@ -44,6 +44,7 @@ from xml.sax.saxutils import escape
 
 from .artifacts import read_artifact
 from .contract import RushesError
+from .footage import owed
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
@@ -212,14 +213,17 @@ def _audio_frames(path: Path, fps: float) -> int | None:
     return max(1, int(info.frames * fps // info.samplerate))
 
 
-def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: dict) -> list[Clip]:
-    """A bed of ``frames`` from a file that may be shorter: back-to-back clips of the file, as the mix loops it."""
-    n = _audio_frames(path, fps) or frames
+def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: dict, skip_s: float = 0.0) -> list[Clip]:
+    """A bed of ``frames`` from a file that may be shorter: back-to-back clips of the file, as the mix loops it. The first
+    one starts ``skip_s`` into the file."""
+    n = _audio_frames(path, fps)
+    skip = round(skip_s * fps) % n if n else 0
+    n = n or frames
     out, at = [], 0
     while at < frames:
-        k = min(n, frames - at)
-        out.append(Clip(name, str(path), start + at, k, 0, meta | {"loop": len(out)} if len(out) else dict(meta)))
-        at += k
+        k = min(n - skip, frames - at)
+        out.append(Clip(name, str(path), start + at, k, skip, meta | {"loop": len(out)} if len(out) else dict(meta)))
+        at, skip = at + k, 0
     return out
 
 
@@ -229,7 +233,11 @@ def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip
     decided = ((aj.get("sound") or {}).get("asked") or {}).get("music")  # for this one video, instead of the profile's
     if ctx.p("audio.music") and not decided:
         p = Path(str(ctx.p("audio.music"))).expanduser()
-        return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"})
+        laid = ctx.w("music_bed.wav")
+        if aj.get("music_bed") and laid.exists():  # cut or moved to fit this video: that sound, not the file
+            return _looped(p.name, laid, off, runtime, fps, {"bed": "audio.music"})
+        skip = float((aj.get("music_bed") or {}).get("start_s") or 0.0)
+        return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"}, skip)
     levels = ((aj.get("sound") or {}).get("levels") or {}).get("music") or {}
     fades = levels.get("fades") or []
     out = []
@@ -260,6 +268,8 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     for e in doc.get("events") or []:
         a = assets.get(str(e["asset"]))
         path: Path | None = a.path if a is not None else None
+        if e.get("file"):  # a sound of a family, made for this place
+            path = ctx.w("sfx") / str(e["file"])
         if path is None and files.get(str(e["asset"])):
             path = (
                 next(iter(sorted(ctx.w("generate").rglob(files[str(e["asset"])]))), None) if ctx.w("generate").is_dir() else None
@@ -286,6 +296,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     W = int((master or {}).get("width") or ctx.p("render.width") or 1920)
     H = int((master or {}).get("height") or ctx.p("render.height") or 1080)
     cut = _cut(ctx, edl, ing, fps, off)
+    heard_at = {i: (round(p.sound0 * fps), round(p.sound1 * fps)) for i, p in enumerate(from_dicts(edl["pieces"], fps))}
     runtime = round(float(edl["runtime"]) * fps)
     if master and master.get("frames"):
         # The renderer holds a composited picture. Reuse exactly those frames, without its mixed audio.
@@ -321,8 +332,9 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     voice = ctx.w("voice_bus.wav")
     bus = voice.exists()
     dialogue = [
-        Clip(c.name, c.media, c.start, c.frames, c.src_in, dict(c.meta))
+        Clip(c.name, c.media, c.start + a, c.frames - a + b, c.src_in + a, dict(c.meta))
         for c in cut
+        for a, b in [heard_at.get(c.meta.get("piece"), (0, 0))]  # where a join is split the sound changes beside the picture
         if "hold" not in c.meta and (not bus or c.meta.get("intro") == "start" or c.meta.get("outro"))
     ]
     if bus:
@@ -750,7 +762,8 @@ def _tagged(media: str) -> bool:
 def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
     """A zip for ``fmt`` (``FORMATS``): the timeline, every media file under ``media/`` (relative paths, stored, not
     recompressed) and ``captions.srt``. A recording goes in as a stream copy without its location, device and time data
-    (`rushes.source_tags`), or not at all. Returns what went in."""
+    (`rushes.source_tags`), or not at all. The credits that pictures of others ask for go along as ``credits.txt``.
+    Returns what went in."""
     kind = FORMATS[fmt]
     if why := restricted(ctx):
         from . import privacy  # noqa: PLC0415
@@ -776,10 +789,15 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         text, timeline = xmeml(tl, urls), "timeline.xml"
     else:
         text, timeline = otio_json(tl, urls), "timeline.otio"
+    shown = owed.of_run(ctx.outdir, ctx.p)
+    owed.refuse_unknown(shown)
+    credits = owed.block(shown, 1 << 30)
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
         z.writestr(timeline, text)
+        if credits:
+            z.writestr("credits.txt", credits + "\n")
         if tl.captions is not None:
             z.write(tl.captions, "captions.srt")
         for m, rel in urls.items():
@@ -808,5 +826,6 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         "missing": missing,
         "withheld": withheld,
         "captions": tl.captions is not None,
+        "credits": credits,
         "notes": tl.notes,
     }

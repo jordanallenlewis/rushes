@@ -73,7 +73,7 @@ but the card continues to use skin's piece, so a cut-out never grows a synthetic
 |---|---|---|
 | MediaPipe face landmarker (`rushes models fetch mediapipe-face-landmarker`) | Apache-2.0 | Required: places the mask. Needs the `face` extra (`pip install 'rushes[face]'`). Not downloaded: every piece passes through with the fix (fetched first when `models.auto_fetch_core` is on). |
 | MediaPipe selfie multiclass (`rushes models fetch mediapipe-selfie-multiclass`) | Apache-2.0 | Optional: face-skin and hair classes sharpen the mask; without it the oval and the hair guard bound it (`skin.json` says so). |
-| NumPy, SciPy, Pillow | BSD, BSD, HPND | The filters (the reference path, on the CPU). No OpenCV. |
+| NumPy, SciPy, Pillow | BSD, BSD, HPND | The filters (the reference path, on the CPU). OpenCV, when installed, only speeds up resizing. |
 | PyTorch (optional, `pip install 'rushes[gpu]'`) | BSD-3-Clause | The same filters on a GPU (CUDA, ROCm, Apple MPS): `skin.device`. |
 
 Every open retouch model found is generative (GFPGAN, CodeFormer), so none is used.

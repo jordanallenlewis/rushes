@@ -36,6 +36,10 @@ def live(ctx: "Ctx", owner: str) -> bool:
     stays on disk but is not composited, keyed or avoided. What the approved storyboard shows is drawn even where the
     profile itself adds nothing of the kind."""
     enabled = ctx.p("chapters.strip", False) if owner == "chapterstrip" else ctx.p(f"{owner}.enabled", True)
+    if owner == "scenes" and not enabled and (f := _file(ctx, owner)).is_file():  # one written by hand is drawn all the same
+        enabled = any(o.get("reason") == "by hand" for o in _read(f))
+    if owner == "spokentype":
+        enabled = str((ctx.p("graphics.type") or {}).get("where", "off")) != "off"
     return owner not in (ctx.p("stages.skip") or []) and (enabled is not False or asked(ctx, owner))
 
 
@@ -98,6 +102,7 @@ def register(
     broll: str | None = None,
     pop: tuple[float, float] | None = None,
     text_px: float | None = None,
+    credit: dict | None = None,
 ) -> None:
     """Add (or replace, by ``id``) an overlay of the running stage shown from output time ``out0`` to ``out1`` in ``box``
     (x, y, w, h, each 0..1 of the frame). ``clip`` is a video or a still image, or None when the file comes later. A
@@ -110,6 +115,7 @@ def register(
     qa holds it to that B-roll's opacity while the B-roll fades. ``pop`` is the clip's own eased entrance and exit
     (``(in, out)`` seconds, `rushes.picture.camoverlay.visibility`), so qa knows its opacity from the plan.
     ``text_px`` is the smallest text the overlay draws, in output pixels (qa's ``overlay_text_size`` gate).
+    ``credit`` is ``{insert, text}`` of a line that credits one found picture (`rushes.credit.unfound`).
 
     Read-modify-write of the stage's own file: one stage registers at a time."""
     owner = ctx.stage
@@ -149,6 +155,8 @@ def register(
         extra["pop"] = {"in": max(0.0, float(pop[0])), "out": max(0.0, float(pop[1]))}
     if text_px is not None:
         extra["text_px"] = float(text_px)
+    if credit is not None:
+        extra["credit"] = dict(credit)
     if corner is not None:
         extra["corner"] = str(corner)
     if reason is not None:

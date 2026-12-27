@@ -1,0 +1,1 @@
+`rushes project new`, `example`, `add`, `overview` and `show` start a project and say where it stands, why the last build stopped and what comes next. `rushes look` writes frames of a video, a draft, an older version or a storyboard as small pictures.

@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from ..llm import is_loopback
+from ..media import play_rate
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 TASKS = {
@@ -73,6 +74,7 @@ _LOCK = threading.Lock()
 _UNREACHABLE: dict[str, float] = {}
 _PROBES: dict[str, tuple[float, dict[str, Any]]] = {}
 _IDS = itertools.count(1)
+TICK_S = 0.05
 
 
 class WanGPError(RuntimeError):
@@ -94,6 +96,12 @@ def _left(deadline: float | None, fallback: float) -> float:
     return min(fallback, left)
 
 
+def _spent(deadline: float | None) -> bool:
+    """Whether a wait that just timed out used up the attempt's time. The system may end a wait a little early (a timer
+    tick, 16 ms on Windows): judged by the clock alone that looked like a server that cannot be reached."""
+    return deadline is not None and time.monotonic() >= deadline - TICK_S
+
+
 def _sock_timeout(response: Any, seconds: float) -> None:
     """Re-arm the socket timeout of an open urllib response, so no single read outlasts the deadline (urllib sets it
     once, when the connection opens)."""
@@ -113,7 +121,7 @@ def _read_all(response: Any, limit: int, deadline: float | None, fallback: float
         try:
             block = response.read(min(_READ_BYTES, limit - total + 1) if sink is not None else min(_READ_BYTES, limit - total))
         except TimeoutError as e:
-            if deadline is not None and time.monotonic() >= deadline:
+            if _spent(deadline):
                 raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
             raise
         if not block:
@@ -231,7 +239,7 @@ class McpClient:
                 ctype = response.headers.get("Content-Type", "")
                 raw = _read_all(response, 32 * 1024 * 1024, self.deadline, wait).decode("utf-8", "replace")
         except (TimeoutError, urllib.error.URLError) as e:
-            if self.deadline is not None and time.monotonic() >= self.deadline and not isinstance(e, urllib.error.HTTPError):
+            if _spent(self.deadline) and not isinstance(e, urllib.error.HTTPError):
                 raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
             raise
         if not raw.strip():
@@ -336,7 +344,9 @@ def build_settings(request: Request) -> dict[str, Any]:
         else:
             fps = float(request.settings.get("fps") or 24.0)
             out["resolution"] = fit_resolution(request.size, VIDEO_AREA, 64)
-            out["video_length"] = frame_count(float(request.duration_s or 5.0), fps)
+            # played at a rate that fits the video, so the clip needs that many pictures to last as long as asked
+            rate = play_rate(fps, float(request.options.get("video_fps") or 0.0))
+            out["video_length"] = frame_count(float(request.duration_s or 5.0), rate)
     elif cap is Capability.MUSIC:
         out.update(prompt="[Instrumental]", alt_prompt=request.prompt, seed=seed)
         out["duration_seconds"] = max(1, round(float(request.duration_s or 30.0)))
@@ -437,7 +447,7 @@ def _download(url: str, output: Path, deadline: float, token: str, base: str | N
                 raise WanGPError("output exceeds the 2 GB download limit")
             _read_all(response, MAX_DOWNLOAD_BYTES, deadline, 3600.0, sink=sink)
     except (TimeoutError, urllib.error.URLError) as e:
-        if time.monotonic() >= deadline and not isinstance(e, urllib.error.HTTPError):
+        if _spent(deadline) and not isinstance(e, urllib.error.HTTPError):
             raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
         raise
 

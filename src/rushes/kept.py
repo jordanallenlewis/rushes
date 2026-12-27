@@ -16,6 +16,8 @@ Invariants:
 - The same for the storyboard, its approval and its withdrawal. Test: tests/test_undo_storyboard.py::test_undoing_a_storyboard_edit_makes_nothing_again
 - A result comes back only for its own pins, settings and stage version. Test: tests/test_undo_storyboard.py::test_a_kept_result_belongs_to_its_pins_profile_and_version
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
+- Killed while files are put back, the step does not count as finished and no video lies beside the list of another
+  result. Test: tests/test_join_kill.py::test_an_undo_stopped_after_every_file_step
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
 """
 
@@ -32,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import stage_store
 from .contract import RushesError
+from .skill_guides import one_look
 from .util import log
 
 if TYPE_CHECKING:
@@ -131,9 +134,11 @@ def _prune(ctx: Ctx) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- bringing back
-def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> list[str]:
+def bring_back(
+    ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], *, wait: frozenset[str] = frozenset()
+) -> list[str]:
     """Put back every kept result this run would make again, in stage order, each only when everything it depends on
-    stands. The names of the stages brought back."""
+    stands. ``wait``: stages whose sign-offs are looked at first, when it is their turn. The names of the stages brought back."""
     if not wanted(ctx) or not folder(ctx).is_dir():
         return []
     skip = ctx.p("stages.skip") or []
@@ -145,7 +150,7 @@ def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[
             try:
                 stood, key = _finished(ctx, stages[n])
                 if not stood:
-                    if not _restore(ctx, stages[n], key):
+                    if n in wait or not _restore(ctx, stages[n], key):
                         continue
                     back.append(n)
             except (OSError, RushesError) as e:  # an input that cannot be read: the stage itself reports it
@@ -204,12 +209,49 @@ def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
 
 
 def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
+    from . import generated_media  # noqa: PLC0415
+
+    with generated_media.replaced(ctx) if st.name == "package" else contextlib.nullcontext():
+        return _put_back(ctx, st, key)
+
+
+def _say(ctx: Ctx, name: str, record: dict | None, *, whole: bool = False) -> dict | None:
+    """Change the record of a step in ``state.json`` (``whole``: put this one there); gives the one before. Not in the
+    history: the step does not run."""
+    p = _pipeline()
+    with p.STATE_LOCK:
+        state = p.load_state(ctx)
+        was = state["stages"].get(name)
+        if whole and record is None:
+            state["stages"].pop(name, None)
+        else:
+            state["stages"][name] = {**({} if whole else was or {}), **(record or {})}
+        p.write_artifact(p.state_path(ctx), "state", state)
+    return was
+
+
+def _ids(ctx: Ctx, name: str, more: list[str]) -> dict[str, Any]:
+    """Which files lie where step ``name`` has written some, and at ``more``."""
+    p = _pipeline()
+    files = p.load_state(ctx).get("files") or {}
+    return {r: p._file_id(ctx.outdir / r) for r in {*more, *(r for r, f in files.items() if f["stage"] == name)}}
+
+
+def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
     if man is None:
         return False
     before_writing(ctx, st)  # what is there now stays available for a redo
-    record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
+    paths = [str(f["path"]) for f in man["files"]]
+    there = _ids(ctx, st.name, paths)
+    was = _say(ctx, st.name, {"status": "running"})  # killed from here on, its files are of two results: none is finished
+    record = None
+    try:
+        record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
+    finally:
+        if record is None and _ids(ctx, st.name, paths) == there:  # nothing was moved, or all of it is back
+            _say(ctx, st.name, was, whole=True)
     if record is None:
         return False
     here = {f["path"] for f in man["files"]}
@@ -254,6 +296,7 @@ def decisions(ctx: Ctx, edits: dict | None = None, values: dict | None = None, a
     return hashlib.sha256(said.encode()).hexdigest()[:20]
 
 
+@one_look()
 def remember(ctx: Ctx, names: list[str]) -> None:
     """After a run of the stages ``names`` that finished: these decisions made these results. A run of a part says it
     only when the stages it left out stand as well: otherwise the video is still the one from before."""

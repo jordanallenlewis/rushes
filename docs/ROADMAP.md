@@ -1,7 +1,7 @@
 # Roadmap: the road to 1.0
 
 Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
-Today it is pre-alpha (0.x). Before 1.0 a minor release can change the CLI, profiles or output layout; patch releases
+Today it is in beta (0.x). Before 1.0 a minor release can change the CLI, profiles or output layout; patch releases
 fix bugs. This page says what 1.0 means and where you can help. The live issue list for every milestone is in
 [ROADMAP.md](../ROADMAP.md); GitHub milestones are the source of truth.
 
@@ -15,13 +15,15 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
    deprecation period and a migration command.
 4. **Install and run on Linux, macOS and Windows**, documented, with `rushes doctor` output to compare against and the
    test suite green on all three in CI.
-5. **Private by default.** Nothing leaves your machine except to a model or worker you name, and that is tested.
+5. **Private by default.** Your footage and its transcript leave your machine only for something you set up or start: a hosted
+   model, a worker, a source card, an agent or an upload. [Every case is listed](../SECURITY.md#what-can-use-the-network), and tests
+   cover what is sent.
 6. **Documented**: every page follows [Diátaxis](https://diataxis.fr/), with a check that catches drift.
 
-Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is in
-development and has no download yet. Neither blocks 1.0. Rushes Cloud, the hosted service at
-[rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and the open-source project
-never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
+Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is
+new: its installers come with Rushes 0.4. Neither blocks 1.0. Rushes Cloud, the hosted service at
+[rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and Rushes OSS, the free, open
+source version on your own computer, never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
 
 ## Which milestones gate 1.0
 

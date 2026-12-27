@@ -30,3 +30,9 @@ if (
             _libc.mallopt(-3, 1 << 20)  # M_MMAP_THRESHOLD
     except (AttributeError, OSError):
         pass
+
+if os.path.isfile(os.path.join(sys.prefix, "rushes-engine.json")):  # the desktop app's own engine
+    import importlib
+
+    # by name: where a step runs is not part of any stage's code fingerprint (`rushes.cache.fingerprint_modules`)
+    importlib.import_module("rushes.filters").sync()

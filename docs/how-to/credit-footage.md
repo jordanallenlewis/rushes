@@ -7,6 +7,11 @@ captions and inside the title-safe area, and qa fails the run if credited footag
 The brand's `credits` line (`brand_values.credits`) still fills the `{credits}` field of the description (`package.description`). The on-screen line is
 separate, and you can use both.
 
+Footage you bring in with [Find footage](find-footage.md) needs none of this for the description: Rushes writes its credit
+there by itself. To show it on the picture as well, set `graphics.credit = { found = true }` with `graphics.enabled = true`.
+Each clip whose terms ask for credit then shows its own maker and terms, on two or more rows where the frame is narrow. A
+line of your own (`text`) does not stand for it: the final check asks for the maker's line over each clip.
+
 ## 1. Tag the credited clips
 
 Mark each B-roll insert that must carry the credit with `credit = true`:
@@ -29,8 +34,8 @@ enabled = true
 credit = { text = "Footage: NASA. NASA does not endorse this video.", place = "bottom" }
 ```
 
-- `place`: `bottom` (the default) or `top`. The line sits at the right of that title-safe edge, or at the left when a
-  lower third or the camera overlay is on the right at the time. At the bottom it is lifted above the caption band.
+- `place` can be `bottom` (the default) or `top`. The line sits on the right, or on the left when another overlay
+  takes that space. It stays inside the safe edges, clear of captions and the controls on vertical videos.
 - `size`: font size in pixels at 1080 lines, scaled with the output height (default 30, the smallest size qa's
   `overlay_text_size` accepts).
 - `when`: `with_source` (the default) shows the line only while a tagged clip (or, with `main = true`, the main

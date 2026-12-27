@@ -41,6 +41,7 @@ allow = []
 
 [cache]
 range_max_gb = 20
+take_ranges_max_gb = 5
 
 [models]
 auto_fetch_core = false
@@ -103,6 +104,17 @@ chapter_min_gap = 10.0
 min_chapters = 3
 llm = true  # the model tier proposes when one exists (llm.provider = auto: a local server only if one answers)
 
+[scenes]
+enabled = false
+most = 3
+apart_s = 20.0
+style = "paper"     # paper | ink: pictures of the things from the image service of [generate]; icons: line icons
+llm = false
+paper = "#f4efe4"
+ink = "#1b1813"
+accent = ""
+fonts = "clean"
+
 [chapters]
 strip = false
 strip_corner = "top-left"
@@ -122,6 +134,8 @@ selector_density = 0.015
 selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target
 cold_open = "off"            # auto: copy the strongest line from later in the take to the head; or a phrase from it
 cold_open_max_s = 12.0
+split_edits = "off"          # J-cuts and L-cuts: subtle or strong; the sound leads or trails the picture a little at a cut
+straight_joins = []          # ids of joins that stay straight all the same
 voice_lead_frames = 0        # the voice starts this many frames before a new picture (b-roll, card, layout); negative: trails
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 loud_moments = true          # words engine: a wait in which something much louder than the voice happens stays in
@@ -198,6 +212,8 @@ denoise = "auto"
 compress = true
 deess = false
 music = ""
+music_start_s = -1.0
+music_end = "fade"
 music_duck_db = 18.0
 music_generate = ""
 music_generate_s = 60.0
@@ -239,6 +255,7 @@ ambience_db = -58.0
 peak_dip_db = 0.0            # dip the music bed before the top-salience moment; music profiles set 8 dB
 sfx = "off"
 sfx_on = ["graphics"]
+sfx_family = "off"
 sfx_density = "sparse"
 sfx_max_per_min = 1
 sfx_mute = []
@@ -349,6 +366,7 @@ style = "subtle"
 cover_screen_cuts = true
 flow = true
 min_cut_step = 0.12
+close_up = 1.0  # 1 = off; 1.15 to 1.35 = a held close-up on a key point at a cut
 idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0
@@ -375,15 +393,19 @@ phrase_cards = false
 type = { entrance = "words", accent = "none" }
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
-credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false }
+credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false, found = false }
 end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
 backdrop = "plain"
 avoid_text = true
 title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0
+logo_dir = ""
+logo_hold = 3.0
 
 [graphics.links]
+
+[graphics.logos]
 
 [graphics.callouts]
 
@@ -416,6 +438,7 @@ min_gap_frames = 0
 pause_split = 0.5
 max_late = 0.0
 place = "band"       # captions keep one position; everything else keeps out of the caption band
+over_faces = false   # true: captions may cover a face at this position; the check only warns
 candidates = [0.82, 0.7, 0.16]
 busy = 0.06
 halo_above = 255     # lower to opt into a halo
@@ -584,7 +607,7 @@ true_peak = -1.0
 target = "youtube"
 privacy = "private"
 made_for_kids = false
-synthetic_media = false
+synthetic_media = "auto"  # looks for generated pictures, clips and voices, and asks when it cannot tell; or true, false
 paid_placement = false
 publish_at = ""
 playlist = ""

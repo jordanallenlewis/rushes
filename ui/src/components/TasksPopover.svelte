@@ -8,6 +8,8 @@
   import { ago } from '../lib/runs';
   import { shell } from '../lib/shell.svelte';
   import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
+  import { uploads } from '../lib/uploads.svelte';
+  import UploadRow from './start/UploadRow.svelte';
   import Icon from './Icon.svelte';
 
   const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
@@ -61,6 +63,10 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 <div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} in:popIn out:popOut>
+  {#if uploads.active.length}
+    <h2 class="label">On the way</h2>
+    <div class="ups" data-testid="tasks-uploads">{#each uploads.active as u (u.id)}<UploadRow {u} />{/each}</div>
+  {/if}
   {#if rows.active.length}
     <h2 class="label">Running</h2>
     <ul aria-label="Runs that are going">
@@ -75,7 +81,7 @@
             <button class="btn sm ghost" onclick={() => (confirming = null)}>Keep</button>
           {:else}
             <span class="time num">{taskTime(t.elapsed, t.left)}</span>
-            <button class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>
+            {#if app.caps.pause !== false}<button class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
             <button class="btn icon sm ghost" aria-label="Cancel {t.name}" title="Cancel" onclick={() => (confirming = t.id)}><Icon name="x" size={14} /></button>
           {/if}
           <span class="bar" class:unknown={t.progress == null} role="progressbar" aria-label="Progress of {t.name}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={t.progress == null ? undefined : Math.round(t.progress * 100)}><i style="width:{(t.progress ?? 0) * 100}%"></i></span>
@@ -93,7 +99,7 @@
             <span class="meta"><i class="dot {t.state === 'done' ? 'success' : t.state === 'failed' ? 'danger' : ''}" aria-hidden="true"></i>{t.phase} {ago(t.ended, tasks.now)}</span>
           </button>
           <button class="btn sm" onclick={() => go(t, 'review')}>Review</button>
-          {#if t.state === 'done'}<button class="btn sm ghost" onclick={() => go(t, 'outputs')}>Open video</button>{/if}
+          {#if t.state === 'done'}<button class="btn sm ghost" onclick={() => go(t, 'outputs')}>Outputs</button>{/if}
         </li>
       {/each}
     </ul>

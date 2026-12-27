@@ -13,7 +13,9 @@ Invariants:
 - ``off`` without an approved storyboard changes no key and writes nothing. Test: tests/test_storyboard_approve.py::test_off_changes_nothing
 - Changing one part keeps the approval of the others. Test: tests/test_storyboard_approve.py::test_one_changed_part_keeps_the_other_approvals
 - Full words that do not support a part hold the run until a person has seen which part and why. Test: tests/test_storyboard_bind.py::test_a_part_the_recording_does_not_say_holds_the_run
-- An agent never approves. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve
+- Only the person takes back that they want to see the storyboard first. Test: tests/test_storyboard_approve.py::test_only_the_person_takes_back_the_question
+- What an agent asks for itself is no request of the person. Test: tests/test_signoff.py::test_an_agents_own_hands_on_is_no_request_of_the_person
+- An agent approves only what ``agent_rights`` lets it, naming the version it looked at, and is recorded as the agent. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve_a_persons_storyboard
 """
 
 from __future__ import annotations
@@ -24,21 +26,27 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log
+from .. import agent_rights, edit_log, origin
 from ..artifacts import read_artifact, write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
 from ..decision_id import rev_of
+from ..lease import STUDIO_ENV
 from ..util import jsonable, log, now
 from . import bind, edits, pins, strategy
 from .board import spell
+from .pins import FILE, run_folder
 
 if TYPE_CHECKING:
     from ..pipeline import Ctx
 
 LIGHT = ("ingest", "analyze", "transcribe", "retakes")  # what the storyboard is checked against; everything else waits
-FILE = "storyboard.json"
 MODES_FILE = "storyboard-modes.json"  # <take>/_rushes: per profile what was last asked for
+OWN = "ask-agent"  # in it: an agent session wants to look first itself. That holds its own runs, never a person's
+KEPT = (
+    "the person asked to see it before the video is made, and only they can change that: in the studio, or by running "
+    "this command themselves in a terminal"
+)
 _LOCK = threading.RLock()
 
 
@@ -46,12 +54,20 @@ _LOCK = threading.RLock()
 def said_in(row: dict, said: dict | None, trims: list[list[float]]) -> list[list]:
     """The words of a part that play: inside its edges and not taken out."""
     inside = [w for w in (said or {}).get("words", []) if w[1] >= row["t0"] - 0.02 and w[2] <= row["t1"] + 0.02]
-    return [w for w in inside if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
+    return [w for w in inside if not edits.taken_out(w[1], w[2], trims)]
+
+
+def _shown_of(seen: dict) -> dict:
+    """What a part shows, without the note of who placed a clip: that changes nothing anybody sees."""
+    out = {k: v for k, v in seen.items() if k != "placed"}
+    return out | {"more": [_shown_of(s) for s in seen["more"]]} if "more" in seen else out
 
 
 def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[dict]:
     """The parts in the video, in playing order, with everything a step has to follow. ``rev`` is the hash of what is
     approved about a part: its own words, picture, cards and place, and nothing that a neighbour decides."""
+    from . import large_type, numbers  # noqa: PLC0415 - it needs the step, which reads the approval
+
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     out = []
@@ -68,11 +84,15 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "trims": trims,
             "rank": row["rank"],
             "again": bool(b.get("again")),
-            "seen": b.get("seen") or {"kind": "speaker"},
+            "seen": _shown_of(b.get("seen") or {"kind": "speaker"}),
             "cards": b.get("cards") or [],
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
+        if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
+            own["large"] = hand
+        if shown := numbers.of_part(entries, b):
+            own["numbers"] = [row for _, row in shown]
         text = spell(" ".join(w[0] for w in words), spelling)
         out.append(
             {
@@ -84,6 +104,7 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
                 "text": text,
                 "words": words,
                 "seconds": row["s"],
+                **({"type": there["type"]} if "type" in (there := said.get(row["id"]) or {}) else {}),
                 "rev": rev_of(own),
             }
         )
@@ -168,29 +189,36 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     """(document, its version, edits in force, the words of its parts, the words of its recordings): what the storyboard
     page shows now. ``entries``: with these edits instead."""
     from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
+    from . import large_type  # noqa: PLC0415
 
     boards = Boards()
     if entries is None:
         there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
         entries = edit_log.snapshot(take) if there else {}
-    got = boards.board(run, prof, entries)
+    got = boards.board(run, prof, entries, take=take)
     if got is None:
         return None
     doc, rev, _ = got
     files = boards.files(take, prof)
-    return doc, rev, entries, boards.said(take, doc, rev, files), boards.words(take, files)
-
-
-def _person_only() -> None:
-    if os.environ.get("RUSHES_AGENT_GUARD") == "1":
-        raise RushesError("usage", "an agent cannot approve a storyboard", fix="the person approves it in the studio")
+    said = boards.said(take, doc, rev, files)
+    shown = large_type.kept(run, large_type.state_of(doc, said, entries, files)[0])
+    return doc, rev, entries, large_type.attach(said, shown), boards.words(take, files)
 
 
 def said_rev(approved: dict) -> str:
     """The version of what was approved, whoever approved it and when: the check of the finished video depends on this
     much of ``storyboard.json``, so the same storyboard approved again needs no new check."""
-    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported")}
+    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported", "without_words")}
     return rev_of(jsonable(out | {"parts": [{k: v for k, v in p.items() if k != "approved"} for p in approved["parts"]]}))
+
+
+def without_words(doc: dict) -> dict[str, list]:
+    """Recording -> the stretches without words the storyboard shows: loud moments, and speech nobody understood."""
+    out: dict[str, list] = {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        if not b["heard"]["text"]:
+            out.setdefault(b["at"]["file"], []).append([b["at"]["t0"], b["at"]["t1"]])
+    return {name: sorted(spans) for name, spans in sorted(out.items())}
 
 
 def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
@@ -211,16 +239,24 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         **whole(doc, entries),
         "strategy": strategy.record(doc, said, entries),
         "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
+        "without_words": without_words(doc),
         # what the full words said against a part was on the screen when it was approved again
         "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],
     }
 
 
-def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None) -> dict:
+def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None, profile: Any = None) -> dict:
     """Freeze the storyboard as it is now. ``seen``: the version the person looked at; another one is refused, so a
-    change made elsewhere meanwhile is never approved unseen."""
-    if by == "person":
-        _person_only()
+    change made elsewhere meanwhile is never approved unseen. ``profile``: the settings, for the large words they ask for."""
+    from . import large_type  # noqa: PLC0415
+
+    if by == "person" and origin.guarded():
+        agent_rights.check(run, "approve the storyboard", take, profile or prof)
+        by = origin.AGENT
+        if seen is None:
+            raise RushesError(
+                "usage", "Say which version of the storyboard you looked at.", fix="--seen, from `rushes storyboard view`"
+            )
     got = current(take, run, prof)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
@@ -229,20 +265,37 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
         raise RushesError(
             "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
         )
+    if (
+        by == origin.AGENT
+        and (old := load(run))
+        and old["by"] == "person"
+        and state(run, doc, entries, said)["state"] == "approved"
+    ):
+        return old  # the person approved exactly this already, and that stays theirs
+    if profile is not None:
+        got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
         out = _frozen(got, load(run), prof, by)
         write_artifact(Path(run) / FILE, "storyboard_approved", out)
     return out
 
 
-def state(run: Path, doc: dict, entries: dict, said: dict[str, dict]) -> dict:
+def counts(ctx: Ctx, run: Path, approved: dict | None) -> bool:
+    """Whether an approval settles the storyboard for this session: one of an agent does not where a person asks to look
+    first, also when it was given before that (``agent_rights``)."""
+    theirs = approved is not None and approved["by"] == origin.AGENT and origin.guarded() and mode_of(ctx) == "ask"
+    return not theirs or agent_rights.may_sign(run, ctx.take, ctx.profile)
+
+
+def state(run: Path, doc: dict, entries: dict, said: dict[str, dict], *, ctx: Ctx | None = None) -> dict:
     """Where the approval stands, for the page: ``{state: none | approved | changed, seen, at, by, changes}``. ``seen`` is
-    the version of what is shown, which the page sends back when the person approves it."""
+    the version of what is shown, which the page sends back when the person approves it. ``ctx``: only an approval that
+    ``counts`` is said."""
     parts, every = parts_of(doc, entries, said), whole(doc, entries)
     approved = load(run)
     seen = seen_rev(parts, every, approved)
     out: dict[str, Any] = {"state": "none", "seen": seen, "at": None, "by": None, "changes": []}
-    if approved is not None:
+    if approved is not None and (ctx is None or counts(ctx, run, approved)):
         diff = changes(approved, parts, every)
         shown = {(p["id"], p["rev"]) for p in parts}
         open_ = {u["id"] for u in approved["unsupported"] if (u["id"], u["rev"]) in shown}
@@ -251,9 +304,9 @@ def state(run: Path, doc: dict, entries: dict, said: dict[str, dict]) -> dict:
     return out
 
 
-def withdraw(run: Path) -> bool:
+def withdraw(run: Path, take: Path | None = None, profile: Any = None) -> bool:
     """Take the approval back; the next run no longer follows it."""
-    _person_only()
+    agent_rights.check(run, "take the approval back", take, profile)
     path = Path(run) / FILE
     there = path.is_file()
     path.unlink(missing_ok=True)
@@ -264,34 +317,51 @@ def withdraw(run: Path) -> bool:
 def _modes(take: Path) -> dict:
     try:
         got = json.loads((Path(take) / "_rushes" / MODES_FILE).read_text(encoding="utf-8"))
-        return {k: v for k, v in got.items() if v in ("ask", "auto")}
+        return {k: v for k, v in got.items() if v in ("ask", "auto", OWN)}
     except (OSError, ValueError, AttributeError):
         return {}
 
 
-def remember(take: Path, prof: str, mode: str) -> None:
+def asked_by_person(take: Path, prof: str) -> str | None:
+    """``ask`` or ``auto`` where a person said so for this take and profile, else None."""
+    mode = _modes(take).get(prof)
+    return mode if mode != OWN else None
+
+
+def remember(take: Path, prof: str, mode: str, *, own: bool = False) -> None:
     """What was asked for in words of its own (the studio, ``--set``, a profile) stays for later runs that say nothing:
-    an agent or a plain ``rushes run`` never gets past a storyboard a person wanted to see first."""
+    an agent or a plain ``rushes run`` never gets past a storyboard a person wanted to see first. ``own``: an agent session
+    asks for itself; that takes the place of nothing a person said."""
     with _LOCK:
         modes = _modes(take)
+        if own:
+            if asked_by_person(take, prof) is not None or mode != "ask":
+                return
+            mode = OWN
         new = {k: v for k, v in modes.items() if k != prof} | ({prof: mode} if mode != "off" else {})
         if new != modes:
             with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
                 tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
 
 
+def _takes_back(ctx: Ctx) -> bool:
+    """Whether an agent's ``--set`` would take back that a person asked to see the storyboard first (#1119). Only the person
+    can: in the studio, or at a terminal. A command that a program ran counts as an agent's (``origin.who``)."""
+    if ctx.profile.source.get("review.storyboard") != "--set" or ctx.p("review.storyboard", "off") == "ask":
+        return False
+    agent = origin.guarded() or (origin.who() == origin.AGENT and not os.environ.get(STUDIO_ENV))
+    return agent and asked_by_person(ctx.take, ctx.profile.name) == "ask"
+
+
 def mode_of(ctx: Ctx) -> str:
+    if _takes_back(ctx):
+        return "ask"
     value = str(ctx.p("review.storyboard", "off") or "off")
     source = ctx.profile.source.get("review.storyboard", "")
     if value != "off" or (source and Path(source).name != "base.toml"):
         return value
-    return _modes(ctx.take).get(ctx.profile.name, "off")
-
-
-def run_folder(ctx: Ctx) -> Path:
-    """The run folder; for the draft, which works in a folder of its own inside it, the run it is a draft of."""
-    out = Path(ctx.outdir)
-    return out.parent.parent if (out.name, out.parent.name) == ("draft", "work") else out
+    mode = _modes(ctx.take).get(ctx.profile.name, "off")
+    return mode if mode != OWN else "ask" if origin.guarded() else "off"
 
 
 def asked(ctx: Ctx) -> dict[str, list]:
@@ -328,6 +398,7 @@ class Gate:
         self.run = run_folder(ctx)
         self.lock = threading.Lock()
         self.preflight: Any = None  # what has to be prepared for the heavy steps once they may start
+        self.left_out: list[dict] = []  # the style's pictures that are not on the storyboard this run follows
         self._answer: tuple[RushesError | None] | None = None
         self.closed = mode != "auto" and self._refusal(ctx) is not None  # known before anything ran
 
@@ -335,7 +406,7 @@ class Gate:
         """Why a person has to look first, or None."""
         approved = load(self.run)
         got = current(Path(ctx.take), self.run, ctx.profile.name)
-        if approved is None:
+        if approved is None or not counts(ctx, self.run, approved):
             if got is None:
                 return self._error(ctx, "There is no storyboard yet. It comes first, before anything heavy starts.", make=True)
             return self._error(ctx, "The storyboard is waiting for your approval. Nothing heavy starts before that.")
@@ -353,9 +424,12 @@ class Gate:
         return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
-        where = f"{ctx.take} --profile {ctx.profile.name}"
+        from ..publish.in_step import typed  # noqa: PLC0415
+
+        args = [str(ctx.take), "--profile", ctx.profile.name]
         if self.run.resolve() != (Path(ctx.take) / "_rushes" / ctx.profile.name).resolve():
-            where += f" --out {self.run}"
+            args += ["--out", str(self.run)]
+        where = typed(args)
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"
@@ -369,7 +443,7 @@ class Gate:
 
             log("storyboard: made and approved by the profile (review.storyboard = auto)")
             Maker(take, ctx.profile, self.run).make()
-        approve(take, self.run, prof, by="profile")
+        approve(take, self.run, prof, by="profile", profile=ctx.profile)
         ctx.events.decided("storyboard", "review.storyboard = auto: approved by the profile", chosen="approved")
 
     def _bind(self, ctx: Ctx) -> RushesError | None:
@@ -399,7 +473,23 @@ class Gate:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
         pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
+        self._name_left_out(ctx)
         return None
+
+    def _name_left_out(self, ctx: Ctx) -> None:
+        """The approval wins over a style that changed since, and the run says so."""
+        from . import offers  # noqa: PLC0415
+
+        got = current(Path(ctx.take), self.run, ctx.profile.name)
+        if got is None:
+            return
+        try:
+            self.left_out = offers.of_run(ctx, self.run, got)
+        except Exception as e:  # noqa: BLE001 - the video is worth more than this note
+            log(f"storyboard: the style's pictures could not be compared ({type(e).__name__}: {e})")
+        if self.left_out:
+            where = f"{ctx.take} --profile {ctx.profile.name}"
+            ctx.events.notice("notice", offers.say(self.left_out), fix=f"rushes storyboard view {where}")
 
     def _settle(self, ctx: Ctx) -> RushesError | None:
         try:
@@ -442,8 +532,10 @@ def open_run(ctx: Ctx) -> Gate | None:
     mode = mode_of(ctx)
     value = str(ctx.p("review.storyboard", "off") or "off")
     source = ctx.profile.source.get("review.storyboard", "")
-    if value != "off" or source == "--set":
-        remember(Path(ctx.take), ctx.profile.name, value)
+    if _takes_back(ctx):
+        log(f"storyboard: {KEPT}")
+    elif value != "off" or source == "--set":
+        remember(Path(ctx.take), ctx.profile.name, value, own=origin.guarded() and source == "--set")
     if mode == "off" and not (run_folder(ctx) / FILE).is_file():
         pins.write(ctx.work, {})  # what a withdrawn approval asked for
         return None

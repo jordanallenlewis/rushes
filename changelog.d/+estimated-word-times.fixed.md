@@ -1,0 +1,1 @@
+A generated voice or a subtitle file without `rushes[align]` now gets a line that says what suffers: word times are only estimated, so captions and pictures can miss their word by a few tenths of a second. It used to speak only of filler cuts.

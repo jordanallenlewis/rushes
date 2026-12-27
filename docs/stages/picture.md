@@ -4,7 +4,7 @@
 
 ## What it does
 
-The picture plan controls layout, fit, denoise, LUT, grade and camera exposure. Render applies exposure after the grade and before moves and fit. The same plan follows the camera into presenter clips, cards, Shorts and thumbnail frames. Screens and inserts keep their own look.
+The picture plan controls layout, fit, denoise, LUT, grade and camera exposure. Render applies exposure after the grade and before moves and fit. The exposure correction also follows the camera into presenter clips, camera cards, Shorts and thumbnail frames; screens and inserts keep their own light. Denoise, LUT and `eq` apply to the main video only (also when that is a screen recording) and to Shorts made from it, not to a separate camera file, an insert or a thumbnail frame.
 
 ### Matching light
 
@@ -16,9 +16,9 @@ Analyze reads up to five 160-pixel-wide frames per second from its existing prox
 
 Each setup uses the look covering the most recorded seconds in that view. A sustained alternative with over five percentage points less clipping takes precedence. An exposure jump of 0.6 seconds or more that moves the subject and the room together and then comes back counts too, so a piece does not flare up mid-sentence. A median filter rejects flashes. The correction holds between changes and interpolates across ramps, using refined scene boundaries for abrupt changes. The curve keeps sub-white luma below white and limits the lift at or below code 32 to five levels in 8-bit video. Chroma shifts by at most five levels per channel.
 
-No automatic lift, neither the match nor the take-wide one, brightens a frame so far that skin or a bright area such as the sky would newly clip: the highlights in the recording set the limit. Light is matched only within a view the camera holds still. A handheld or walking shot keeps the light it was recorded in, so sun and shade pass as they were.
+No automatic lift, neither the match nor the take-wide one, brightens a frame so far that skin or a bright area such as the sky would newly clip: the highlights in the recording set the limit. A part that is an evenly dimmed copy of the same view, such as an opening faded by a programme, is different: there the subject, the room and the highlights all differ from the rest by one factor. It gets one plain gain for light and colour, so it comes all the way back and no part of it ends up brighter than the view already is elsewhere. Light is matched only within a view the camera holds still. A handheld or walking shot keeps the light it was recorded in, so sun and shade pass as they were.
 
-In `work/picture.json`, each camera role records references and reasons under `setups`. Each stretch gives its setup number (zero for uncertain views) and take times. Start and end values give stops, gamma, U and V. The before and after values summarize proxy measurements before and after applying the planned curve. They exclude other grades, compositing and delivery compression.
+In `work/picture.json`, each camera role records references and reasons under `setups`. Each stretch gives its setup number (zero for uncertain views) and take times. Start and end values give stops, gamma, U, V and the even gain. The before and after values summarize proxy measurements before and after applying the planned curve. They exclude other grades, compositing and delivery compression.
 
 [QA](qa.md) combines the plan with the light samples in `work/analysis.json` and the final edit. It compares subject brightness only at cuts within one known setup. During a freeze, both QA and render use the held source frame. Source-range caches hold ungraded pixels. The renderer selects the correction by the original frame even when a window starts partway through a processed piece.
 
@@ -26,7 +26,8 @@ In `work/picture.json`, each camera role records references and reasons under `s
 
 **Simple.** Layout, fit, denoise, LUT, eq and exposure matching are implemented. Background blur and skin evening are their own stages
 now: [bokeh](bokeh.md) (`bokeh.enabled = true`, with the subject matte of [matte](matte.md)) and [skin](skin.md)
-(`skin.enabled = true`). Planned: auto-zoom for screen recordings, driven by a cursor and click log.
+(`skin.enabled = true`). Close-ups on a screen recording belong to
+[moves](moves.md#screen-reframing-hands-off-default), which goes by the size of the text. Rushes keeps no cursor or click log.
 
 `[picture] plugins` is reserved and should stay empty. The names it once reserved, `bgblur` and `skin`, fail the stage
 with the key to set instead (`bokeh.enabled` or `skin.enabled`); any other name fails too.
@@ -54,13 +55,13 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `picture.layout` | `"single"` | `single` is the main video. `pip` puts the camera file over it in a corner (falls back to `single` with no camera). |
+| `picture.layout` | `"single"` | `single` is the main video. `pip` puts the camera file over it in a corner (falls back to `single` with no camera, or when `camoverlay.enabled` is on: that stage then places the camera). |
 | `picture.pip_corner` | `"bottom-right"` | Corner for the camera: `bottom-right`, `bottom-left`, `top-right`, `top-left`. |
 | `picture.pip_size` | `0.22` | Camera width as a share of the frame width. |
 | `picture.pip_margin` | `0.025` | Gap to the frame edges as a share of the frame width. |
 | `picture.fit` | `"pad"` | `crop` fills the frame, `pad` adds black bars, `blur` fills the bars with a blurred copy. |
 | `picture.denoise` | `"off"` | `off`, `light` or `medium` (ffmpeg `hqdn3d`). |
-| `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video. The stage fails if the file is missing. |
+| `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video; a relative path starts at the folder you run `rushes` in. The stage fails if the file is missing. |
 | `picture.eq` | `""` | Extra ffmpeg `eq` arguments, for example `contrast=1.03:saturation=1.05`. |
 | `picture.exposure` | `"auto"` | Use `auto` for automatic matching and take-wide lift, `match` for matching only or `off` to disable both. |
 | `picture.exposure_strength` | `1.0` | Strength of the camera correction from 0 to 1. |
@@ -83,7 +84,7 @@ CPU: everything here is an ffmpeg software filter. The models that use a GPU run
 rushes run <take> --profile screen-tutorial --only picture
 rushes run <take> --profile talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
 rushes run <take> --profile vlog --set picture.lut=./looks/warm.cube --only picture render
-rushes run <take> --profile screen-tutorial --set picture.pip_corner=top-left --set picture.pip_size=0.18
+rushes run <take> --profile gameplay --set picture.pip_corner=top-left --set picture.pip_size=0.18
 ```
 
 ## How to update the tool

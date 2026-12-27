@@ -21,10 +21,25 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+export const ENTRY = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|offers|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes|scenes|type)\/\S.*)$/;
+/** Written with an edit, by Rushes: two edits that both write it do not meet there (`AUTOMATIC` in edit_log.py). */
+const automatic = /^beats\/[^/]+\/fit$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
-const key = (v: unknown): v is string => name(v) && entry.test(v);
+const key = (v: unknown): v is string => name(v) && ENTRY.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** What is laid over a part: a picture and the ones after it (`more`); `{kind: 'filmed'}` for none. */
+function pictures(v: unknown): boolean {
+  const { more = [], ...first } = (v && typeof v === 'object' ? v : {}) as Entries;
+  if (first.kind === 'filmed') return Object.keys(v as Entries).length === 1;
+  return Array.isArray(more) && more.length < 20 && [first, ...more].every(picture);
+}
+/** One picture, by the bare name of its file. */
+function picture(v: unknown): boolean {
+  const s = (v && typeof v === 'object' ? v : {}) as Entries;
+  return !('more' in s) && ['clip', 'still', 'screen'].includes(s.kind as string) && name(s.file) && !/^\.|[/\\\0]/.test(s.file)
+    && number(s.from) && s.from >= 0 && number(s.hold) && s.hold > 0;
+}
 
 function checkValue(k: string, value: unknown) {
   const row = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Entries;
@@ -32,7 +47,10 @@ function checkValue(k: string, value: unknown) {
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row || 'type' in row || 'fit' in row)
+        && (!('fit' in row) || (!!row.fit && typeof row.fit === 'object' && !Array.isArray(row.fit) && Object.keys(row.fit).length > 0))
+        && (!('seen' in row) || pictures(row.seen))
+        && (!('type' in row) || (!!row.type && typeof row.type === 'object' && !Array.isArray(row.type) && Object.keys(row.type).length > 0))
         && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
@@ -42,7 +60,8 @@ function checkValue(k: string, value: unknown) {
       case 'brief': return typeof value === 'string';
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
-      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'rushes');
+      case 'offers': return Object.keys(row).length === 1 && row.left === true;
+      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'agent' || row.by === 'rushes');
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
@@ -51,6 +70,7 @@ function checkValue(k: string, value: unknown) {
       case 'cut_spans':
       case 'keep_spans': return typeof value === 'string' && /^[A-Za-z0-9_-]+:\d+-\d+$/.test(value);
       case 'keep_trims': return typeof value === 'string' && value.startsWith('trim:');
+      case 'cut_words': return typeof value === 'string' && /^word:[A-Za-z0-9_-]+:\d+-\d+$/.test(value);
       case 'cold_open': return value === 'off' || (number(value) && Number.isInteger(value) && value >= 0);
       case 'thumbnail': return value !== null && typeof value === 'object' && !Array.isArray(value);
       case 'captions': return ('text' in row || 'hide' in row || 't' in row)
@@ -129,7 +149,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   rows.forEach((row, i) => {
     if ('set' in row) for (const { entry } of row.set) {
       const later = winners.get(entry);
-      if (later !== undefined && later > i) (changed[row.op] ??= {})[entry] = rows[later].op;
+      if (later !== undefined && later > i && !automatic.test(entry)) (changed[row.op] ??= {})[entry] = rows[later].op;
     }
   });
   const ranks = Object.entries(entries).filter(([k]) => k.startsWith('order/'))
@@ -142,11 +162,12 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
 const PLAIN: Record<string, string> = {
   beats: 'a part of the video', order: 'the place of a part', title: 'the title', brief: 'what the video is for',
   storyboard: 'the storyboard you see', thumbnail: 'the thumbnail', captions: 'a caption', cut: 'a cut',
-  keep: 'a sentence that stays', keep_trims: 'a word that stays', cut_spans: 'a part left out', keep_spans: 'a part put in', chapters: 'a chapter', joins: 'how two parts join',
+  keep: 'a sentence that stays', keep_trims: 'a word that stays', cut_words: 'a word taken out', cut_spans: 'a part left out', keep_spans: 'a part put in', chapters: 'a chapter', joins: 'how two parts join',
   needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
-  strategy: 'a decision about the whole video', sound: 'the music and the sound of the place',
+  scenes: 'a drawn scene', type: 'words shown large', strategy: 'a decision about the whole video', sound: 'the music and the sound of the place',
+  offers: 'a picture you were offered',
 };
 export type Names = Record<string, string>;
 
@@ -154,7 +175,8 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : what === 'camera' ? 'the camera in ' : '';
+    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large type in ' };
+    const lead = section === 'order' ? 'the place of ' : leads[what.split('@')[0]] ?? '';
     return `${lead}\u201c${names[id]}\u201d`;
   }
   return PLAIN[section] ?? 'something else';
@@ -175,7 +197,7 @@ export function leanedOn(rows: readonly Operation[], undone: readonly string[], 
   const at = rows.findIndex((r) => r.op === op);
   const row = rows[at];
   if (!row || !('set' in row)) return false;
-  const mine = new Set(row.set.map((c) => c.entry));
+  const mine = new Set(row.set.map((c) => c.entry).filter((k) => !automatic.test(k)));
   return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op)
     && (r.set.some((c) => mine.has(c.entry)) || !!r.needs?.some((k) => mine.has(k))));
 }

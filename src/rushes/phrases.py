@@ -132,6 +132,46 @@ def half_phrase(words: list[str] | tuple[str, ...]) -> str | None:
     return None
 
 
+# Words that point at something said before: a line with one needs that sentence.
+_POINTERS = frozenset(
+    "it its this that these those he him his she her hers they them their theirs there here one ones such same other "
+    "another former latter thing things stuff something".split()
+)
+# Openers of talk, not of a line that stands by itself.
+_TALK = frozenset(
+    "so and but or then also well okay ok yeah yes no right now like because plus anyway alright roger copy hello hi hey "
+    "thanks thank welcome please let let's".split()
+)
+_KNOWN_SHORT = frozenset(
+    "TV DIY USA US UK EU NASA AI PC GPS VR AR DJ CEO CIA FBI UFO DNA LED USB HD UHD RC BMX MTB NBA NFL MMA UFC F1 VIP FAQ API "
+    "OK AM PM CO2 V8 V6 3D 2D 4K 8K SUV BBQ LA NYC".split()
+)
+
+
+def needs_context(line: str) -> str | None:
+    """Why someone who knows nothing about the video would not understand ``line``, which was taken out of it; None when it
+    works alone. ``line`` in its normal spelling: capitals are how an abbreviation is known."""
+    spoken = tokens(line)
+    low = [w.lower().replace("’", "'") for w in spoken]
+    if half := half_phrase(spoken):
+        return half
+    if low[0] in _TALK or low[0] in FILLERS:
+        return f"starts like talk: '{spoken[0]}'"
+    counted = {i for i, (w, then) in enumerate(zip(low, low[1:])) if w == "one" and not is_function(then)}  # "one wave"
+    if pointer := next((w for i, w in enumerate(low) if w.removesuffix("'s") in _POINTERS and i not in counted), None):
+        return f"'{pointer}' points at something said before"
+    shouted = len(spoken) > 1 and all(w == w.upper() for w in spoken)
+    for word in spoken:
+        core = word.removesuffix("s").removesuffix("'")
+        letters = [c for c in core if c.isalpha()]
+        if not shouted and len(letters) >= 2 and core == core.upper() and core not in _KNOWN_SHORT:
+            return f"'{word}' is an abbreviation nobody explained"
+    content = [w for w in low if not is_function(w) and not re.fullmatch(r"[\d.,:-]+", w)]
+    if len(content) < 2 and not (content and any(re.search(r"\d", w) for w in low)):
+        return "too little to say what it is about"
+    return None
+
+
 def whole_spans(words: list[str], max_words: int) -> Iterator[tuple[int, int]]:
     """Every ``[start, end)`` of at most ``max_words`` words that begins where a phrase begins (the start, after a mark, at
     or after an article or a preposition) and ends where one ends (the end, before a mark, before a preposition, a joining

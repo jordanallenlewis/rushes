@@ -15,6 +15,9 @@
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
+  import { shell } from '../lib/shell.svelte';
+  import { starting as early } from '../lib/starting.svelte';
+  import { uploads } from '../lib/uploads.svelte';
   import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -23,6 +26,7 @@
   import RenameDialog from '../components/RenameDialog.svelte';
   import SkimThumb from '../components/SkimThumb.svelte';
   import SourceList from '../components/SourceList.svelte';
+  import DropZone from '../components/start/DropZone.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   // `behind`: the list is the backdrop of the first-run sheet, which then owns the page title and the keys.
@@ -39,24 +43,17 @@
   const recall = readPref;
   const keep = writePref;
 
-  // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
-  // It opens by itself once; after that the empty list offers it.
-  // It is asked at once and by itself: on a computer's first start everything else can take long.
-  let setup = $state(false); let first = $state(false);
+  // Nothing comes before the first video (#1149): Rushes picks the hardware and the AI by itself, and the settings have
+  // both. The set-up sheet opens only when somebody asks for it.
   let known = $state(false); // whether the first run is done is known
-  onMount(() => { app.client.setup().then((s) => { setup = !s.done; first = !!s.first; known = true; }).catch(() => undefined); }); // an older serve has none
-  $effect(() => {
-    if (behind || !setup || !(first || takes?.length === 0) || recall('rushes.firstrun')) return;
-    keep('rushes.firstrun', 'shown');
-    app.go({ view: 'setup', take: null });
-  });
+  onMount(() => { app.client.setup().then(() => { known = true; }).catch(() => undefined); }); // an older serve has none
   onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
   // After an update of a Rushes that was set up before, the notice about usage reports opens once by itself. Nothing is
   // sent until it was answered there or in the settings. While nobody collects reports it never opens.
   let notice = $state(false);
   $effect(() => { if (app.caps.telemetry && !behind) app.client.telemetry().then((s) => (notice = s.notice_due)).catch(() => undefined); });
   $effect(() => {
-    if (behind || !known || !notice || !takes || (setup && (first || !takes.length)) || recall('rushes.reports')) return;
+    if (behind || !known || !notice || !takes || !takes.length || recall('rushes.reports')) return;
     keep('rushes.reports', 'shown');
     app.go({ view: 'setup', take: null, section: 'reports' });
   });
@@ -64,7 +61,7 @@
 
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.
   let selecting = $state(false); let selected = $state<string[]>([]);
-  let renaming = $state<{ take: string; run: RunRow } | null>(null); let deleting = $state<DeleteItem[] | null>(null);
+  let renaming = $state<{ take: string; run?: RunRow } | null>(null); let deleting = $state<DeleteItem[] | null>(null);
   let trash = $state<TrashEntry[]>([]);
   async function loadTrash() { if (!app.caps.projects) return; try { trash = (await app.client.trash()).trash.filter((e) => !e.expired); } catch { /* an older serve: no trash */ } }
   const refresh = () => { void load(); void loadTrash(); };
@@ -79,7 +76,7 @@
   $effect(() => { if (showHidden && !hiddenCount) showHidden = false; });
   async function saveName(name: string | null) {
     const r = renaming; renaming = null; if (!r) return;
-    try { await app.client.rename(r.take, r.run.profile, name); refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
+    try { if (r.run) await app.client.rename(r.take, r.run.profile, name); else if (name) await app.client.saveStart(r.take, { name }); refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
   }
   async function restore(e: TrashEntry) { await restoreProjects([{ take: e.take, dry_run: false, permanent: false, bytes: e.bytes, projects: [{ profile: e.profile, name: e.name, bytes: e.bytes, trash_id: e.trash_id }] }], refresh); }
   const asked = new Set<string>();
@@ -92,7 +89,7 @@
   let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
   const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
     const run = leadRun(t.runs, times[t.take]);
-    return { t, run, state: projectState(t.videos.length, run, live[t.take]), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
+    return { t, run, state: arriving(t.take) ?? projectState(t.videos.length || (t.sources?.length ?? 0), run, live[t.take]), profile: t.making ?? run?.profile ?? 'talking-head', named: projectName(t.take, run, t), when: (run && runTime(run)) || t.updated || 0 };
   }));
   const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
   const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
@@ -102,26 +99,59 @@
 
   const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
   async function start(take: string, profile: string) { starting = take; try { await autonomy.ready(app.client); await app.client.run(take, { profile, ...(app.caps.storyboard_approval ? { storyboard: autonomy.of(profile) === 'hands-off' ? 'auto' : 'ask' } : {}) }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
+  /** A recording is on its way to it: the card shows how far, wherever the upload was started. */
+  function arriving(take: string): ProjectState | null {
+    const p = uploads.progress(take);
+    const t = takes?.find((x) => x.take === take);
+    const board = (label: string): ProjectState => ({ kind: 'running', label, progress: null, action: { id: 'storyboard', label: 'Open' } });
+    if (p === null) {
+      if (t?.making) return board('Making the storyboard');
+      if (early.is(take) || uploads.of(take).some((u) => u.state === 'done' && !t?.videos.includes(u.as) && !t?.sources?.some((s) => s.file === u.as))) return { ...board('Starting'), action: { id: 'add', label: 'Open' } };
+      if (uploads.of(take).some((u) => u.state === 'elsewhere') && !t?.sources?.length) return { ...board('On its way'), action: { id: 'add', label: 'Open' } };
+      return uploads.of(take).some((u) => u.state === 'lost') && !t?.sources?.length ? { kind: 'empty', label: 'Not finished sending', progress: null, action: { id: 'add', label: 'Continue' } } : null;
+    }
+    return { kind: 'running', label: uploads.of(take).some((u) => u.state === 'paused') ? 'Paused' : `${Math.round(p * 100)}% here`, progress: p, action: { id: 'add', label: 'Open' } };
+  }
+  async function discard(t: Take, name: string) {
+    try {
+      const { name: called, named: by, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
+      const files = await uploads.discard(t.take);
+      const back = async () => {
+        try { const { take } = by === 'file' ? await app.client.newProject(`${called}.mp4`) : await app.client.newTake(t.take); await app.client.saveStart(take, { ...(by === 'person' ? { name: called } : {}), style, shape, length, about, likely }); if (files.length) uploads.add(take, files); } catch (e) { app.error(e, `Could not bring back ${name}`); }
+        refresh(); void shell.refresh();
+      };
+      app.toast('ok', `Deleted ${name}`, undefined, { label: 'Undo', run: () => void back() });
+    } catch (e) { app.error(e, `Could not delete ${name}`); }
+    refresh(); void shell.refresh();
+  }
   const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
+  /** The whole card opens the project; its own buttons and the marks of select mode keep what they do. */
+  function press(e: MouseEvent, r: Row) {
+    if ((e.target as Element).closest('button, a, input, label, summary, [role="menu"]') || getSelection()?.toString()) return;
+    if (selecting) { if (r.t.runs.length) toggle(r.t.take); return; }
+    if (!needsNew(r.state)) act(r);
+  }
   function act(r: Row) {
     const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
     if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
-    if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile });
-    if (state.action.id === 'open') return app.go({ view: app.caps.outputs ? 'outputs' : 'review', take: t.take, profile });
+    // a finished project opens where its video plays and can be changed; the files are one tab further
+    if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);
   }
   async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
   function metaText(r: Row): string {
     const { t, run } = r;
-    const length = takeSources(t).find((s) => s.duration)?.duration;
-    return [`${t.videos.length} file${t.videos.length === 1 ? '' : 's'}`, t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
+    const n = t.sources?.length ?? t.videos.length;
+    return [uploads.busy(t.take) || (!n && uploads.of(t.take).some((u) => u.state === 'elsewhere')) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;
     return [
-      ...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
+      ...(!run && app.caps.start && !t.videos.length && !t.sources?.length && t.name ? [{ label: 'Delete', icon: 'trash', danger: true, run: () => void discard(t, named.name) }] : []),
+      ...((run || (app.caps.start && t.name)) && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
       t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
       ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
     ];
@@ -161,7 +191,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+  <p class="meta">{#if !r.named.untitled && r.named.source !== 'file' && r.run && r.named.name !== r.t.take}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
@@ -171,12 +201,13 @@
 {/snippet}
 {#snippet actions(r: Row)}
   <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done'}<button class="btn sm ghost" onclick={() => app.go({ view: 'review', take: r.t.take, profile: r.profile })}>Review</button>{/if}
+  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
-{#if takes?.length}
+<!-- the row is there while the list loads: the cards do not move down when it has come -->
+{#if takes?.length || (takes === null && !failed)}
   <div class="display">
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
@@ -184,7 +215,7 @@
       {/each}
       {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
     </div>
-    <span class="count num" aria-live="polite">{shown.length} {shown.length === 1 ? 'project' : 'projects'}</span>
+    <span class="count num" aria-live="polite">{#if takes}{shown.length} {shown.length === 1 ? 'project' : 'projects'}{/if}</span>
     <label class="sort"><span class="sr-only">Sort by</span>
       <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
     </label>
@@ -201,6 +232,8 @@
     <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
   {:else if takes?.length === 0 && behind}
     <!-- the first-run sheet lies over an empty shell -->
+  {:else if takes?.length === 0 && app.caps.new_take && app.caps.upload}
+    <div class="start"><DropZone>{#snippet more()}{#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}{/snippet}</DropZone></div>
   {:else if takes?.length === 0}
     <section class="first enter" aria-labelledby="first-title">
       {#if app.caps.new_take}
@@ -209,7 +242,6 @@
         <div class="ctas"><button class="btn" class:primary={!behind} data-command="project.new" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button></div>
         <p class="more">
           {#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}
-          {#if setup}<button class="btn ghost" onclick={() => app.go({ view: 'setup', take: null })}>Set up Rushes</button>{/if}
         </p>
       {:else}
         <h1 id="first-title">No projects yet</h1>
@@ -219,13 +251,14 @@
     </section>
   {:else if takes}
     <h1 class="sr-only">Projects</h1>
-    {#if !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
+    {#if app.capsLoaded && !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     {#if !shown.length}
       <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
     {:else if layout === 'grid'}
       <div class="grid" data-layout="grid">
         {#each shown as r, i (r.t.take)}
-          <article class="card" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}">
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the picture is the same button for the keyboard) -->
+          <article class="card" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}" onclick={(e) => press(e, r)}>
             {@render pick(r)}
             <SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} />
             <div class="body">
@@ -241,7 +274,8 @@
     {:else}
       <div class="list" data-layout="list">
         {#each shown as r, i (r.t.take)}
-          <article class="row" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}">
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the picture is the same button for the keyboard) -->
+          <article class="row" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}" onclick={(e) => press(e, r)}>
             {@render pick(r)}
             <div class="small"><SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} /></div>
             <div class="body"><div class="head">{@render title(r, i)}</div>{@render meta(r)}{@render progress(r)}</div>
@@ -268,7 +302,7 @@
     <button class="btn danger" disabled={!picked.length} onclick={() => (deleting = picked.flatMap(itemsOf))}><Icon name="trash" />Delete…</button>
   </div>
 {/if}
-{#if renaming}{@const n = projectName(renaming.take, renaming.run)}<RenameDialog current={n.name} title={renaming.run.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}
+{#if renaming}{@const n = projectName(renaming.take, renaming.run, takes?.find((t) => t.take === renaming?.take))}<RenameDialog current={n.name} title={renaming.run?.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}
 {#if deleting}<DeleteDialog items={deleting} onconfirm={confirmDelete} oncancel={() => (deleting = null)} />{/if}
 
 <style>
@@ -277,6 +311,7 @@
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
+  .chip:focus-visible { outline-offset: -2px; }
   .chip[aria-pressed='true'] { background: var(--c-hover); color: var(--c-text); }
   .chip .n { color: var(--c-faint); }
   .count { flex: none; color: var(--c-faint); font-size: var(--fs-sm); }
@@ -291,6 +326,7 @@
 
   /* cards: no border and no fill until pointed at; the picture carries the card */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
+  .card, .row { cursor: pointer; }
   .card { position: relative; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--c-surface); transition: background-color var(--m-fast) var(--ease); }
   .card:hover, .card:focus-within { background: var(--c-raised); }
   .card.picked, .row.picked { background: var(--c-accent-soft); }
@@ -311,7 +347,7 @@
   .state.run { color: var(--c-text); }
   .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
   .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: var(--c-warning); }
+  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
   .state.ask .dot { background: var(--c-text); }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
@@ -346,6 +382,7 @@
   .tn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-text); text-overflow: ellipsis; white-space: nowrap; }
   .tm { font-size: var(--fs-sm); }
 
+  .start { display: flex; min-height: 100%; }
   /* nothing yet: one line, one action */
   .first { max-width: 560px; margin: 18vh auto 0; text-align: center; }
   .first h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); }

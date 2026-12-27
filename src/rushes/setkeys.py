@@ -9,6 +9,9 @@ typed. The command line itself is the user's own and is not limited by this list
 
 from __future__ import annotations
 
+# How long the video should be. A person says that on the start page or in the storyboard; no model proposes it from a note.
+LENGTH_KEYS: frozenset[str] = frozenset({"cut.selector", "cut.selector_target_s", "cut.target_s"})
+
 SAFE_SET_KEYS: frozenset[str] = frozenset(
     {
         # transcript sentence building and retakes
@@ -34,6 +37,10 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "chapters.strip_style",
         # cut
         "cut.engine",
+        # how long the video should be (seconds, bounded by the schema): with speech the selector, without the target
+        "cut.selector",
+        "cut.selector_target_s",
+        "cut.target_s",
         "cut.max_pause",
         "cut.loud_moments",
         "cut.loud_max_s",
@@ -68,6 +75,8 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "audio.compress",
         "audio.deess",
         "audio.music_duck_db",
+        "audio.music_start_s",
+        "audio.music_end",
         "audio.chain",
         "audio.eq",
         "audio.deplosive",
@@ -104,9 +113,12 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "sound.peak_dip_db",
         "sound.sfx",
         "sound.sfx_on",
+        "sound.sfx_family",
         "sound.sfx_density",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
+        "cut.split_edits",
+        "cut.straight_joins",
         "sound.sfx_character",
         # the device a heavy stage runs on (#93): auto, cpu, gpu or remote. remote never overrides the user's own
         # hardware.remote = off (rushes.hardware.where_value), so no caller can send media where the user said no
@@ -208,6 +220,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "captions.vtt",
         "captions.max_cps",
         "captions.place",
+        "captions.over_faces",
         "captions.candidates",
         "captions.busy",
         "captions.halo_above",

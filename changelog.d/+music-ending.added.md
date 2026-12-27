@@ -1,0 +1,1 @@
+Your own music track can start where you want (`audio.music_start_s`), or close the video with its own ending: `audio.music_end = "last_sentence"` puts its last hit just before the last sentence. Select the music in Review to see the track and move its start.

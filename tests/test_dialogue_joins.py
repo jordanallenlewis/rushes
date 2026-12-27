@@ -123,6 +123,26 @@ def test_accent_moves_only_in_delivery():
     assert accent_offset(voice, voice, voice + fx, sr, 1) is None
 
 
+def test_a_louder_sound_next_to_an_accent_is_not_taken_for_it():
+    """Lively edits have sounds 0.6 s apart: each is looked for where it is, not the loudest around it."""
+    sr = 48_000
+    t = np.arange(4 * sr) / sr
+    base = (0.1 * np.sin(2 * np.pi * 150 * t)).astype(np.float32)
+    fx = np.zeros_like(base)
+    for at, loud in ((1.0, 0.01), (1.6, 0.05), (2.2, 0.02)):  # the same sound three times, the middle one louder
+        i = round(at * sr)
+        n = round(0.05 * sr)
+        fx[i : i + n] += (loud * np.sin(2 * np.pi * 900 * t[:n]) * np.exp(-t[:n] / 0.01)).astype(np.float32)
+    for at in (1.0, 1.6, 2.2):
+        span = (at, at + 0.05)
+        assert accent_offset(base + fx, base, base + fx, sr, at, span) == pytest.approx(3, abs=6)
+        late = np.concatenate([np.zeros(round(0.2 * sr), np.float32), fx])[: len(fx)]
+        assert accent_offset(base + late, base, base + fx, sr, at, span) == pytest.approx(203, abs=6)
+        gone = fx.copy()
+        gone[round((at - 0.05) * sr) : round((at + 0.1) * sr)] = 0
+        assert accent_offset(base + gone, base, base + fx, sr, at, span) is None
+
+
 def test_fading_music_and_natural_inflection_do_not_fail_dialogue():
     t = np.arange(2 * SR) / SR
     voice = 0.2 * np.sin(2 * np.pi * 300 * t) * (1 - t / 2)
@@ -194,6 +214,27 @@ def test_word_still_sounding_at_the_join_fails(ctx_factory):
     r = _source_join_run(ctx_factory, source, [(0.0, 1.06), (1.8, 2.5)])
     assert r.info["word_end_drops"][0]["drop_db"] > 15
     assert not r.gates["word_endings"]
+
+
+@pytest.mark.parametrize("word_until", [0.8, 1.06])
+def test_music_that_rests_at_a_join_clips_no_word(ctx_factory, word_until):
+    # the music falls silent at the join (a rest before its last hit): a clipped word only while the voice still sounds
+    source = np.full(3 * SR, 0.0002, np.float32)
+    source[round(0.5 * SR) : round(word_until * SR)] = 0.1
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    music = np.full(3 * SR, 0.03, np.float32)
+    music[round(1.06 * SR) :] = 0.0002
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sf.write(ctx.w("voice_bus.wav"), source, SR, subtype="FLOAT")
+    sf.write(ctx.w("qa_audio.wav"), source + music, SR, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {
+        "work/edl.json": {"pieces": [{"out1": 1.06}, {"out1": 3.0}]},
+        "work/words_out.json": [[0.5, word_until], [1.9, 2.4]],
+    }
+    delivery_audio_gates(r, ctx.w("qa_audio.wav"), envelope(source + music, SR))
+    assert r.gates["word_endings"] == (word_until < 1), r.info["word_end_drops"]
 
 
 @pytest.mark.parametrize("bad", [True, False])

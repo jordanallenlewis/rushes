@@ -63,14 +63,14 @@ jobs:
         run: |
           if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig; fi
-      - run: uv sync --group dev
+      - run: uv sync --group dev --extra serve
       - name: Bump this set's pins
         run: read -ra pins <<< "$PINS" && for b in "${pins[@]}"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs
       - name: Install bumped Python components and run the sample take through QA
         # The locked set plus exactly this set's PyPI pins (the branch publishes the registry, not a new uv.lock), so an
         # untested transitive upgrade never ships; --no-sync keeps uv run from undoing the install.
         run: |
-          uv sync --group dev
+          uv sync --group dev --extra serve
           mapfile -t reqs < <(uv run python -c 'import os, sys; from rushes import deps; sys.stdout.write("".join(f"{r}\n" for r in deps.pypi_requirements(os.environ["PINS"])))')
           # a set with no PyPI pin prints nothing (print(*[]) wrote one empty line -> uv pip install "" failed, 12-21)
           if [ "${#reqs[@]}" -gt 0 ]; then uv pip install "${reqs[@]}"; fi

@@ -33,6 +33,7 @@ Find what the note points at (a sentence id, a take time, a caption), then pick 
 | "start with the line about X" | `"cold_open": <sentence id>`, or `"off"` for none |
 | "that caption is wrong" | `"captions": [{"t": <take time of its first word>, "text": "the right words"}]` |
 | "hide that caption" | `"captions": [{"t": <take time>, "hide": true}]` |
+| "take out the uh at 1:44" | `"cut_words": ["word:main:41200-41480"]` (the word's `ref`, under `words` of its cut in the review pack); take the entry away to have it back |
 | "keep that trimmed word" | `"keep_trims": ["trim:..."]` (the id from the review pack) |
 | "rename the chapter" | `"chapters": [{"id": <sentence id>, "title": "New title"}]` |
 | "tighter pauses in this video" | `"profile": {"cut.max_pause": 0.6}` (this take only) |

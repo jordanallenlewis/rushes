@@ -31,6 +31,14 @@
       },
       "description": "word-level trims to keep (veto), by anchor (trim:<rush>:<ms0>-<ms1>) or review-pack id (trim:<hex>) from work/trims.json"
     },
+    "cut_words": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^word:[A-Za-z0-9_-]+:[0-9]+-[0-9]+$"
+      },
+      "description": "words to take out one by one, whatever the storyboard or the cut decided: word:<rush>:<start>-<end> in milliseconds of the recording, the word's times in work/words.json (a longer stretch names every word whose middle lies in it). work/trims.json hand says how each was cut"
+    },
     "cut_spans": {
       "type": "array",
       "items": {
@@ -175,7 +183,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "sentence-id ranges (from <= to) to cut as vertical shorts"
+      "description": "the vertical Shorts to make, in this order: each from the start of sentence `from` to the end of sentence `to` in the finished video. They win over the score, the number and the length settings; a sentence that is not in the finished video, or one that comes after `to`, gives a message"
     },
     "captions": {
       "type": "array",
@@ -203,6 +211,594 @@
         "additionalProperties": false
       },
       "description": "caption overrides: change the text of, or hide, the cue that starts on the word at take time t"
+    },
+    "scenes": {
+      "type": "array",
+      "description": "drawn scenes: one written by hand or by an agent (scene, with words), or hide: true to leave out the one the rules draw there",
+      "items": {
+        "type": "object",
+        "required": [
+          "t"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "the recording t and until are times of; without it they are the take's"
+          },
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the first word the scene covers"
+          },
+          "until": {
+            "type": "number",
+            "minimum": 0,
+            "description": "a picture of numbers: when the last word it covers starts"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "how many kept words it covers from there on; the steps count them from 0"
+          },
+          "scene": {
+            "if": {
+              "required": [
+                "data"
+              ]
+            },
+            "then": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "data"
+              ],
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "file",
+                    "title",
+                    "source"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "bars",
+                        "record",
+                        "averages",
+                        "lines",
+                        "map",
+                        "globe"
+                      ],
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines; map: a dot for every place, over the years; globe: the same on a globe, with how far each one reaches"
+                    },
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 125,
+                      "pattern": "\\S",
+                      "description": "a table in the project's data folder"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "its checksum when the picture was made"
+                    },
+                    "x": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "the column that orders the rows, such as the year (default: the first that fits)"
+                    },
+                    "y": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 90
+                      },
+                      "minItems": 1,
+                      "maxItems": 4,
+                      "uniqueItems": true,
+                      "description": "the column to draw; for lines up to four; map: what the size of a dot stands for"
+                    },
+                    "lat": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map, globe: the column of the latitude (default: found by its name)"
+                    },
+                    "lon": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map, globe: the column of the longitude"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map, globe: the column of what a place is called"
+                    },
+                    "reach": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "globe: the column of how far a place reaches, in km"
+                    },
+                    "stay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "map, globe: how long a dot stays, in x (years, days); 0: to the end"
+                    },
+                    "trail": {
+                      "type": "boolean",
+                      "description": "map, globe: a small dot is left where one was"
+                    },
+                    "from": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        }
+                      ],
+                      "description": "the first row, by its x"
+                    },
+                    "to": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        }
+                      ],
+                      "description": "the last row, by its x"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S",
+                      "description": "the one idea, in a few words"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "pattern": "\\S",
+                      "description": "what is measured"
+                    },
+                    "unit": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 12,
+                          "pattern": "\\S",
+                          "description": "written after a value, with its space, such as ' °C'"
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 12
+                          }
+                        }
+                      ],
+                      "description": "written after a value; for several lines a list with one for each of them ('': the one in the file)"
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 80,
+                      "pattern": "\\S",
+                      "description": "where the numbers come from; always shown"
+                    },
+                    "decimals": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 12,
+                      "description": "fewer than the file has (default: as many; an average has one more)"
+                    },
+                    "decimal": {
+                      "enum": [
+                        ".",
+                        ","
+                      ],
+                      "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"
+                    },
+                    "letters": {
+                      "type": "string",
+                      "maxLength": 20,
+                      "description": "in which letters an old file is written; only when its names can be read in several ways"
+                    },
+                    "start": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "word"
+                      ],
+                      "properties": {
+                        "word": {
+                          "type": "string",
+                          "maxLength": 60,
+                          "description": "the word it happens on"
+                        },
+                        "t": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "when that word starts, on the clock of the row"
+                        }
+                      },
+                      "description": "the word on which the numbers begin to come in; without it, at once"
+                    },
+                    "marks": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "description": "the rows that are pointed out, each on its word",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "x"
+                        ],
+                        "properties": {
+                          "x": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              }
+                            ],
+                            "description": "the row, by its x"
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40,
+                            "pattern": "\\S",
+                            "description": "words beside the value"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "pattern": "\\S",
+                            "description": "map: which row of that x, by a part of its name"
+                          },
+                          "word": {
+                            "type": "string",
+                            "maxLength": 60,
+                            "description": "the word it happens on"
+                          },
+                          "t": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "when that word starts, on the clock of the row"
+                          }
+                        }
+                      }
+                    },
+                    "groups": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "averages: the two stretches of rows, each on its word",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "from",
+                          "to"
+                        ],
+                        "properties": {
+                          "from": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              }
+                            ],
+                            "description": "its first row, by its x"
+                          },
+                          "to": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              }
+                            ],
+                            "description": "its last row, by its x"
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40,
+                            "pattern": "\\S",
+                            "description": "words beside the average"
+                          },
+                          "word": {
+                            "type": "string",
+                            "maxLength": 60,
+                            "description": "the word it happens on"
+                          },
+                          "t": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "when that word starts, on the clock of the row"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "objects",
+                "steps"
+              ],
+              "properties": {
+                "objects": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 8,
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,23}$"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "icon": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "icon",
+                          "map",
+                          "chart"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "steps": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 14,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "word",
+                      "do",
+                      "of"
+                    ],
+                    "properties": {
+                      "word": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "do": {
+                        "enum": [
+                          "show",
+                          "next",
+                          "become",
+                          "beside",
+                          "fresh",
+                          "count",
+                          "share",
+                          "number",
+                          "label",
+                          "map",
+                          "place",
+                          "bar"
+                        ]
+                      },
+                      "of": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "value",
+                              "source"
+                            ],
+                            "properties": {
+                              "value": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000.0
+                              },
+                              "before": {
+                                "type": "string",
+                                "maxLength": 3
+                              },
+                              "after": {
+                                "type": "string",
+                                "maxLength": 9
+                              },
+                              "source": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 60
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "label": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "text",
+                              "source"
+                            ],
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 40
+                              },
+                              "source": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 60
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "place": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "description": "a drawn scene (docs/stages/scenes.md) or a picture of numbers (docs/stages/data-pictures.md)"
+          },
+          "hide": {
+            "const": true,
+            "description": "leave out the scene the rules draw there"
+          }
+        }
+      }
+    },
+    "type": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "t"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the group's first word (work/type.json groups at)"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "how many words the group holds from there on"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "what the group says instead"
+          },
+          "big": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "which word of the group is large, from 0; -1: none"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "words on each line"
+          },
+          "size": {
+            "type": "number",
+            "minimum": 0.4,
+            "maximum": 2,
+            "description": "times the usual size"
+          },
+          "place": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "the block's centre, shares of the frame"
+          },
+          "shift": {
+            "type": "number",
+            "minimum": -5,
+            "maximum": 5,
+            "description": "seconds the words show later (negative: earlier)"
+          },
+          "off": {
+            "const": true,
+            "description": "the group is left to the captions"
+          }
+        }
+      },
+      "description": "spoken words shown as large type (graphics.type.where): change a group of words, move it or leave it out"
     },
     "moves": {
       "type": "array",

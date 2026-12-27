@@ -56,7 +56,7 @@
   .quiet { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .wait { display: flex; align-items: baseline; gap: var(--s-4); }
   .wait .dot { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
-  .wait .dot.still { background: var(--c-warning); animation: none; }
+  .wait .dot.still { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); animation: none; }
   .bad { display: flex; gap: var(--s-3); color: var(--c-danger); }
   .bad :global(svg) { flex: none; margin-top: 2px; }
 </style>

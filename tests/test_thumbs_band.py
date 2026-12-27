@@ -160,8 +160,9 @@ def test_band_stage_writes_band_cards_with_gates(ctx_factory, tmp_path):
         assert card["layout"] == "band" and card["cutout"] is None
         assert {"one_line", "band_clear_of_faces", "text_contrast_7", "legible_at_168"} <= card["gates"].keys()
         assert Image.open(card["file"]).size == (1280, 720)
-        brief = json.loads(Path(card["brief"]).read_text())
-        assert brief["schema"] == "rushes.thumb-band/1" and brief["band"]["opacity"] == band.BAND_OPACITY
+        assert json.loads(Path(card["brief"]).read_text())["schema"] == "rushes.thumb-band/1"
+    assert json.loads(Path(cards[0]["brief"]).read_text())["band"]["opacity"] == band.BAND_OPACITY
+    assert cards[0]["text"] and cards[1]["text"] == "", "the title is the only line: one thumbnail carries it"
 
 
 def test_fallback_headlines_keep_inner_punctuation():
@@ -266,9 +267,9 @@ def test_band_settings_from_a_profile_file_reach_the_render(ctx_factory, tmp_pat
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "band", **values})
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert cards
-    for card in cards:
-        brief = json.loads(Path(card["brief"]).read_text())
+    briefs = [json.loads(Path(card["brief"]).read_text()) for card in cards if card["text"]]
+    assert briefs
+    for brief in briefs:
         assert brief["band"]["position"] == "top"
         rgb = tuple(int(brief["text"]["accent"][i : i + 2], 16) for i in (1, 3, 5))
         assert rgb[1] >= 0xF0 and rgb[1] > rgb[0] and rgb[1] > rgb[2], brief["text"]["accent"]  # green, lifted to 7:1

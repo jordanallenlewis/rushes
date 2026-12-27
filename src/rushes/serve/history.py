@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import edit_effects, edit_history, edit_log, origin
+from .. import edit_effects, edit_history, edit_log, origin, shorts_view
 from ..contract import RushesError
 from ..pipeline import Ctx
 from ..profiles import Profile, load
@@ -23,6 +23,7 @@ from . import storyboard
 
 OP = re.compile(r"[A-Za-z0-9_-]{1,64}")
 AGREED_MOST = 5000
+SHORTS_MOST = 50
 
 
 def context(take: Path, run: Path, prof: str, dirs: list[str]) -> tuple[Ctx, Profile]:
@@ -81,10 +82,28 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
     return done | {"effect": effect, "edits": show(take, run, prof, dirs)}
 
 
-def compare(take: Path, a: Any, b: Any) -> dict:
+def shorts(take: Path, run: Path, prof: str, dirs: list[str], body: dict | None = None) -> dict:
+    """The answer of ``GET`` and ``POST /shorts`` (`shorts_view.overview`); ``body`` ``{"shorts": [{"from", "to"}]}``
+    chooses them, an empty list lets Rushes pick again. Written like a step of the history, also while a run works."""
+    ctx, written = Ctx(take=take, outdir=run, profile=load(prof, dirs)), True  # first: a style that is gone saves nothing
+    if body is not None:
+        rows = body.get("shorts")
+        if body.keys() - {"shorts", "profile"} or not isinstance(rows, list) or len(rows) > SHORTS_MOST:
+            raise RushesError("usage", "shorts is a list of passages", fix='"shorts": [{"from": 3, "to": 10}]')
+        if not all(isinstance(r, dict) and r.keys() == {"from", "to"} and all(_sentence(v) for v in r.values()) for r in rows):
+            raise RushesError("usage", "a Short is its first and its last sentence", fix='{"from": 3, "to": 10}')
+        written = edit_history.choose_shorts(take, rows, origin.who())
+    return shorts_view.overview(ctx) | {"written": written}
+
+
+def _sentence(v: Any) -> bool:
+    return type(v) is int and 0 <= v < 10**6
+
+
+def compare(take: Path, a: Any, b: Any, dirs: list[str]) -> dict:
     first = _op(a)
     if first is None:
         raise RushesError("usage", "Compare needs a version.", fix="?a=<id>, and b=<id> for a second one")
     known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
     history = edit_log.load(take) if known else {"start": {}, "operations": []}
-    return {"differences": edit_history.compare(history, first, _op(b))}
+    return {"differences": edit_history.compare(history, first, _op(b), storyboard.Showing(take, history, dirs))}

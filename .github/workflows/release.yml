@@ -28,7 +28,7 @@ jobs:
   # ---------------------------------------------------------------------------------------------------------------
   verify:
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
-    permissions: {contents: read}
+    permissions: {contents: read, pull-requests: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
@@ -41,6 +41,10 @@ jobs:
         if: github.event_name == 'push'
         env: {TAG: "${{ github.ref_name }}"}
         run: python3 scripts/release_notes.py notes "$TAG" > /dev/null
+      - name: Everyone whose change is merged is credited in the README
+        if: github.repository_id == '1489458432'  # a fork has no merged pull requests of its own to compare with
+        env: {GITHUB_TOKEN: "${{ github.token }}"}
+        run: python3 scripts/contributors.py --check
       # VERSION CHECKS: add the tag <-> pyproject version and dated CHANGELOG checks here.
 
   build:

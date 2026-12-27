@@ -20,11 +20,12 @@
   const stale = $derived(status?.groups.some((g) => g.state === 'stale') ?? false);
   function detail(g: SignoffGroup): string {
     const v = signoffView(g);
+    if (g.waiting?.length) return 'your changes come first';
     if (v === 'signed') return 'signed';
     if (v === 'stale') return `stale${g.changed.length ? ` · ${g.changed.map(stepLower).join(', ')}` : ''}`;
     return g.missing.length ? `missing · needs ${stepInSentence(g.missing[g.missing.length - 1])} first` : 'not signed';
   }
-  const why = (g: SignoffGroup) => (g.can_sign ? `Covers ${g.stages.map(stepLower).join(', ')}` : g.missing.length ? `Run up to ${stepInSentence(g.missing[g.missing.length - 1])} first` : 'Sign the groups before it first');
+  const why = (g: SignoffGroup) => (g.can_sign ? `Covers ${g.stages.map(stepLower).join(', ')}` : g.waiting?.length ? `Run first: ${g.waiting.map(stepLower).join(', ')} will be made again` : g.missing.length ? `Run up to ${stepInSentence(g.missing[g.missing.length - 1])} first` : 'Sign the groups before it first');
   async function sign(g: SignoffGroup) {
     if (busy || !g.can_sign || readOnly) return;
     busy = g.group;
@@ -82,7 +83,7 @@
   .copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
   .row[data-state='stale'] small { color: var(--c-warning); }
   .dot.signed { background: var(--c-success); }
-  .dot.stale { background: var(--c-warning); }
+  .dot.stale { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .dot.missing { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-faint); }
   .input { height: var(--h-sm); min-width: 0; background: var(--c-hover); }
   @media (pointer: coarse) {

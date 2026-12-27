@@ -48,6 +48,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   one line in a bar across the lower edge, under a thin accent rule):
 
   ```toml
+  [graphics]
   lower_third = { template = "lower-third/bar", at = "first_sentence", title = "A name", subtitle = "A role" }
   ```
 - **Link cards**: when a phrase in `graphics.links` is spoken, a card shows the label and the address (without
@@ -68,6 +69,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   them. `end_screen` draws the background for them and keeps their areas clear:
 
   ```toml
+  [graphics]
   end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
   ```
 
@@ -103,7 +105,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   `work/graphics.json` when no corner is clear). `edits.json` can ask for one at a sentence too:
   `{"sid": 7, "kind": "quote-card", "params": {"title": "...", "subtitle": "..."}}`.
 - **Spoken-phrase cards**: the key phrase of each section (between chapters) said back on screen as the speaker says
-  it, one line of 2-5 words, each word group arriving in its final place within 2 frames of being spoken:
+  it, one line of up to 5 words, each word group arriving in its final place within 2 frames of being spoken:
 
   ```toml
   [graphics]
@@ -121,6 +123,32 @@ Add a card at a specific sentence without touching the profile with `edits.json`
 ```json
 {"overlays": [{"sid": 7, "kind": "link-card", "params": {"label": "Source code", "url": "https://example.org/code"}}]}
 ```
+
+### Show a logo when its name is said
+
+Put your logos in a folder, each with a note that says why you may show it: `harbour-paint.png` and
+`harbour-paint.licence.txt` ("We make it", "Permission by letter of 3 May"). A `harbour-paint.licence.json` with `licence`, `source` and
+`terms` works too. Then name them in the profile:
+
+```toml
+[graphics]
+enabled = true
+logo_dir = "logos"       # relative to this file
+logo_hold = 3.0
+
+[graphics.logos]
+"Harbour Paint" = { file = "harbour-paint.png", aliases = ["the paint app"] }
+"Tern Desk" = { file = "tern-desk.png" }
+```
+
+Each logo shows once, beside the speaker, at the first mention of its name or an alias that has room for it.
+If one name is part of another, the longer name wins. A name of one word counts only
+where it is said as a name, with its capital letter: a product called "Lantern" shows its logo, "a lantern in the harbour" does
+not. At the start of a sentence it does not count when the same word is also said in small letters. A name you write in small
+letters yourself matches them. The logo stays inside the safe edges and clear of the face, captions, credits and other cards.
+A PNG with a transparent ground looks best. A logo without a note is not shown, and the run says so.
+Rushes brings no logos, and a shared style leaves yours out. To take one out of a single video, add
+`{"kind": "logo-card", "t": <src from work/graphics.json>, "hide": true}` to `graphics` in `edits.json`.
 
 ## 3. Brand it
 
@@ -165,9 +193,9 @@ palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the
   `"video+subscribe"` or `"2videos+subscribe"`. A plain end card keeps the closing text centred.
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
   `.otf`, otherwise Cinetic uses the bundled Inter Medium for titles and Inter Regular for secondary text.
-- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
-  are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
-  kind (a `notice`); it never fails because of it.
+- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`), quote cards,
+  spoken-phrase cards and source cards are drawn by the built-in renderer. With
+  `graphics.engine = "graphics/cinetic"` the run says so once per card kind (a `notice`); it never fails because of it.
 - **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
   command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
   `graphics.engine = "graphics/hyperframes"`.
@@ -206,9 +234,11 @@ installer only the sign-in that installer reads itself (npm's, pip's and uv's, g
 ## Where cards go
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither
-a face (from the analyze face track during the card's window) nor any box another stage registered (the camera
-overlay, earlier cards). A bottom anchor whose box would reach into the caption band (the fixed strip the
-captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
+a face (from the analyze face track during the card's window) nor any box an earlier stage registered (the camera
+overlay). Cards are not compared with each other: two cards on screen at the same time can land in the same corner, and
+qa's `overlay_overlap` gate then fails the run. Move or drop one of them with feedback.
+A bottom anchor whose box would reach into the caption band (the strip
+reserved for the captions, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
 it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
 `work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`
 gates check the master.

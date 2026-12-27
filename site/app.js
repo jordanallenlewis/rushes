@@ -33,7 +33,7 @@
     scan: "Scanning for secrets", broll: "Placing B-roll", cards: "Capturing cards", layout: "Planning the layout",
     moves: "Planning camera moves", picture: "Planning the look", audio: "Cleaning and levelling the sound",
     matte: "Subject matte", skin: "Skin evening", bokeh: "Background blur", camoverlay: "Camera overlay", sfx: "Sound effects",
-    graphics: "Designing cards", chapterstrip: "Chapter strip", captions: "Writing captions",
+    graphics: "Designing cards", chapterstrip: "Chapter strip", scenes: "Drawing the scenes", spokentype: "Setting words as large type", captions: "Writing captions",
     render: "Rendering the master", qa: "Checking the result", package: "Writing the title and description",
     thumbnails: "Making thumbnails", shorts: "Cutting a vertical short",
   };

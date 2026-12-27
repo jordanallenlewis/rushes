@@ -24,6 +24,19 @@
     "chunks": {
       "type": "integer"
     },
+    "aside": {
+      "type": "array",
+      "description": "Output times [t0, t1] in seconds without a burned line, because its words stand there as large type (work/type.json). Absent without any.",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
     "lint": {
       "type": "array"
     },
@@ -32,7 +45,7 @@
     },
     "placement": {
       "type": "object",
-      "description": "Caption placement: mode (band, auto, off or emphasis), band (the reserved caption band x, y, w, h and its one baseline, shares of the frame; place = band only), lifted, halo and scrim cue counts, warnings for qa, and each cue box (sized to the measured text; with its measured busy share and, behind a busy one, its scrim opacity and, when the busy picture is behind only part of the cue, the scrim_t0 and scrim_t1 it lives between)."
+      "description": "Caption placement: mode (band, auto, off or emphasis), band (the reserved caption band x, y, w, h and its one baseline, shares of the frame; place = band only), lifted, halo and scrim cue counts, warnings for qa, and each cue box (sized to the measured text; with its measured busy share and, behind a busy one, its scrim opacity and, when the busy picture is behind only part of the cue, the scrim_t0 and scrim_t1 it lives between; and slot and slot_why: where it sits (bottom, lifted, top, or moved with place = auto) and why; and highlight = plain with highlight_why, what was measured, on a cue that keeps the plain text colour because its highlight is too close to the picture under it)."
     },
     "max_line": {
       "type": "integer"

@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from typing import Any
 
 _local = threading.local()
@@ -52,6 +53,37 @@ class Children:
         for p in procs:
             _kill(p)
 
+    def stopped(self) -> bool:
+        """No new process may start from a bound thread."""
+        return self.cancelled
+
+    def alive(self) -> list[subprocess.Popen]:
+        """The recorded processes nobody has seen end yet."""
+        with self._lock:
+            return [p for p in self.started if p.returncode is None]
+
+
+class Group(Children):
+    """The processes of one part of a stage's work that runs beside others: they can be stopped alone, and they go with
+    the run (``of``: its registry, None outside one)."""
+
+    def __init__(self, of: Children | None) -> None:
+        super().__init__()
+        self.of = of
+
+    def _add(self, proc: subprocess.Popen) -> None:
+        super()._add(proc)
+        if self.of is not None:
+            self.of._add(proc)
+
+    def stopped(self) -> bool:
+        return self.cancelled or (self.of is not None and self.of.stopped())
+
+
+def current() -> Children | None:
+    """The registry the calling thread is bound to: what a stage hands on to the threads it starts."""
+    return getattr(_local, "children", None)
+
 
 def unbind() -> None:
     _local.children = None
@@ -76,7 +108,7 @@ def _kill(proc: subprocess.Popen) -> None:
 class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         reg: Children | None = getattr(_local, "children", None)
-        if reg is not None and reg.cancelled:
+        if reg is not None and reg.stopped():
             raise OSError("the run was cancelled: no new process starts")
         super().__init__(*args, **kwargs)
         if reg is not None:
@@ -99,6 +131,9 @@ WINDOWS = os.name == "nt"
 _CREATE_SUSPENDED = 0x4
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 _JobObjectExtendedLimitInformation = 9
+_JobObjectBasicProcessIdList = 3
+_SYNCHRONIZE = 0x00100000
+_ENDED_S = 5.0  # how long to wait for the processes of a terminated job
 
 
 def start_flags() -> int:
@@ -137,7 +172,7 @@ def close_job(proc: subprocess.Popen) -> None:
 
 
 def terminate_job(job: Any) -> None:
-    """End every process in a Job Object (Windows)."""
+    """End every process in a Job Object (Windows), and wait until they have ended: until then their files are in use."""
     try:
         _api().terminate(job)
     except (OSError, AttributeError):
@@ -163,6 +198,12 @@ class _Win:
         k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k.CloseHandle.restype = wintypes.BOOL
         k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.QueryInformationJobObject.restype = wintypes.BOOL
+        k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.WaitForSingleObject.restype = wintypes.DWORD
+        k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         nt = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
         nt.NtResumeProcess.restype = ctypes.c_long
         nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
@@ -198,8 +239,25 @@ class _Win:
     def resume(self, handle: int) -> bool:
         return self.nt.NtResumeProcess(handle) >= 0  # an NTSTATUS: negative is failure
 
+    def members(self, job: Any) -> list[int]:
+        """The ids of the processes in the job."""
+        ct, wt = self.ct, self.wt
+
+        class Ids(ct.Structure):
+            _fields_ = [("assigned", wt.DWORD), ("listed", wt.DWORD), ("ids", ct.c_size_t * 512)]
+
+        found = Ids()
+        # a job with more than fit is no error here: those that fit are listed
+        self.k.QueryInformationJobObject(job, _JobObjectBasicProcessIdList, ct.byref(found), ct.sizeof(found), None)
+        return list(found.ids[: found.listed])
+
     def terminate(self, job: Any) -> None:
+        handles = [h for pid in self.members(job) if (h := self.k.OpenProcess(_SYNCHRONIZE, False, pid))]
         self.k.TerminateJobObject(job, 137)
+        end = time.monotonic() + _ENDED_S
+        for h in handles:
+            self.k.WaitForSingleObject(h, max(0, int(1000 * (end - time.monotonic()))))
+            self.k.CloseHandle(h)
 
     def close(self, job: Any) -> None:
         self.k.CloseHandle(job)

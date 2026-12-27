@@ -41,6 +41,9 @@ PARTS = ("cut", "broll", "graphics", "moves", "qa")
 STORYBOARD = {
     "beats": ("Leave a part out, bring one back, or shorten it", PARTS),
     "camera": ("Decide the camera in a part", ("moves", "qa")),
+    "seen": ("Add, change or take away a picture on a part", ("broll", "qa")),
+    "offers": ("Leave a picture that is offered", ()),
+    "large": ("Change the large words in a part", ("spokentype", "qa")),
     "order": ("Move a part", PARTS),
     "title": ("Change the title", ("package", "qa")),
     "sound": ("Decide the music or the sound of the place", ("audio", "cut", "qa")),
@@ -51,12 +54,13 @@ STORYBOARD = {
 }
 KINDS = {
     "cut": "Take a sentence out", "keep": "Keep a sentence, or bring one back", "keep_trims": "Keep a word or a pause",
+    "cut_words": "Take a word out",
     "cut_spans": "Take a stretch of the recording out", "keep_spans": "Put a stretch of the recording in",
     "cold_open": "Choose the opening", "takes": "Choose another take of a script line", "chapters": "Set the chapters",
     "redact": "Hide an area (the first one, or taking the last one away)", "overlays": "Add a graphic", "graphics": "Change, move or hide a graphic",
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",
     "cards": "Change or leave out a source card", "layout": "Change the layout for a moment", "thumbnail": "Change the thumbnail",
-    "shorts": "Choose the shorts",
+    "shorts": "Choose the shorts", "scenes": "Draw, change or leave out a scene", "type": "Change, move or leave out words shown large",
 }  # fmt: skip
 
 
@@ -259,8 +263,10 @@ def markdown() -> str:
         "An edit of the storyboard, and its undo, reach the steps when the storyboard is approved as it is then; until then a",
         "run waits. A step is made again only when what is asked of it changed: the cut hears of the music only when it cuts on",
         "the beat, and moving a part changes the pictures and cards only where there are some. The same storyboard approved",
-        "again, whoever approves it, makes nothing again. A project without an approved storyboard, where nobody is asked for",
-        'one (`review.storyboard = "off"`), makes nothing for these edits.',
+        "again makes nothing again, with one exception: when a person or an agent approves one that heard other words than the",
+        "finished transcript, the next run takes its words, and `transcribe` and the steps after it are made again. A project",
+        'without an approved storyboard, where nobody is asked for one (`review.storyboard = "off"`), makes nothing for these',
+        "edits.",
         "",
     ]
     return "\n".join(lines)

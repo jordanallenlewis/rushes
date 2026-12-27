@@ -34,8 +34,13 @@ def faults(res):
 
 
 @pytest.fixture
-def built(sample_run, capsys, fake_graphics):  # noqa: F811
+def built(sample_run, capsys, fake_graphics, share_run):  # noqa: F811
     """The sample take built from an approved storyboard: the third part first, a clip over one part, a card on another."""
+    sample_run.long, sample_run.carded = share_run("built-storyboard", sample_run, lambda: _build(sample_run, capsys))
+    return sample_run
+
+
+def _build(sample_run, capsys):
     board(sample_run, capsys)
     src = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6,hue=h=90"]
     atomic_ffmpeg(sample_run.take / "cutaway.mp4", *src, "-pix_fmt", "yuv420p")
@@ -58,8 +63,7 @@ def built(sample_run, capsys, fake_graphics):  # noqa: F811
     assert approve_cli(sample_run) == 0
     rc, out = go(sample_run, capsys, "--set", ENGINE)
     assert rc == 0, out.get("error")
-    sample_run.long, sample_run.carded = long["id"], carded["id"]
-    return sample_run
+    return long["id"], carded["id"]
 
 
 def over(run, *vf_af):

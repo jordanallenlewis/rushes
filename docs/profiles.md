@@ -9,10 +9,12 @@ never code.
 
 ```text
 built-in base.toml
+  <- this computer's choices (settings.toml, written by rushes setup and the studio's Settings)
   <- extends chain (e.g. vlog extends talking-head)
     <- your profile
       <- --hardware preset (cpu, nvidia, amd, intel, apple)
         <- --set key=value overrides (one run only)
+          <- "profile" in the take's edits.json (one video only)
 brand.toml fills [brand_values]: fonts, colours, logo, links, credits (shared by all of a creator's profiles)
 platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe zones and packaging
 ```
@@ -23,9 +25,10 @@ Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callo
 `lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
 an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
 (`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
-file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
-`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
-whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
+file of each entry. The single-setting tables (`graphics.logos`, `graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
+`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` on a table replaces it
+whole, so `--set 'broll.inserts={}'` turns every insert off for one run; `--set graphics.lower_third.at=off` changes
+only that setting.
 
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the
@@ -77,6 +80,13 @@ rushes profile diff my-show@2 my-show          # what changed since version 2
 rushes profile restore my-show@2               # put it back (the current file is kept first)
 ```
 
+An agent session cannot restore a version, or write a profile in the place of another, when that would change what you
+are asked (`[review]`: your level, the storyboard, the sign-off), in that profile or in one that builds on it. Do that
+yourself. It also cannot restore a version that changes your checks, your hidden words, the steps that are off, or your
+locks (`[scan]`, `[qa]`, `[lint]`, `[stages]`, `locks`). The same holds for a profile of yours that no longer loads: an agent cannot tell what it asks, so put an earlier
+version back yourself. An agent may look first: over a profile that is there already, `rushes profile import` without
+`--yes` shows what would change and writes nothing.
+
 `rushes profile export my-show [-o my-show.rushes-profile.toml]` writes a style to share: your own layers merged over
 the built-in profile they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
 same when a later Rushes changes its built-in profiles. Send both.
@@ -91,9 +101,15 @@ transcript sent to their server. The format, the classes and the limits are in
 [reference/shared-styles.md](reference/shared-styles.md).
 
 An export is not a full copy. To move your own profile to another computer of yours, copy its `.toml` file, the brand
-file and the files they name.
+file and the files they name, and `<name>.look.json` when it was made from the look of a video.
 
 ## Validation
+
+The file name without `.toml` is the profile's name. The studio, agents and `rushes project` take these names:
+letters (accents too), digits, dots, dashes, underscores and, between them, spaces, starting with a letter or a digit, up
+to 128 characters (fewer in scripts that take more than one byte a letter). So `promo-0.3-x.toml` and `my show.toml` are
+fine and `my+show.toml` is not.
+`rushes profile validate` and `rushes profile new` say so when a file needs another name; `rushes run` still takes it.
 
 `rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema
 (`src/rushes/data/schema/profile.schema.json`) and suggests the closest key for typos:
@@ -166,6 +182,8 @@ rushes profile explain my-show                                           # each 
 It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
 A name that already has any of these files is refused before anything is written. `--force` replaces them, after
 keeping each one as `<file>.bak-<UTC time>`.
+
+Like the look of a finished video? [Use the look of a video](how-to/copy-a-look.md) reads it and makes a profile.
 
 Want a finished look first? [Starter styles](styles/README.md) are ten ready files in `examples/styles`.
 

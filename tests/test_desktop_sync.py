@@ -88,7 +88,7 @@ def test_the_start_page_has_the_studios_colours():
     blocks = re.findall(r":root[^{]* \{([^}]*)\}", css)
     assert len(blocks) == 3
     names = [dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", block)).keys() for block in blocks]
-    assert len(names[0]) == 9
+    assert len(names[0]) == 10
     assert names[0] == names[1] == names[2]
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css.split("* { box-sizing")[1]), "a colour outside the palette"
     check = (ROOT / "ui" / "tests" / "unit" / "desktop-start-page.test.ts").read_text(encoding="utf-8")

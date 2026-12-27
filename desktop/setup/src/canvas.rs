@@ -28,8 +28,11 @@ pub struct Colours {
     /// The main button.
     pub main: u32,
     pub on_main: u32,
-    pub cut: u32,
-    pub built: u32,
+    /// What Rushes built and keeps: a full clip in the text colour.
+    pub kept: u32,
+    /// What is cut out: a dim clip of half the height.
+    pub gone: u32,
+    /// The one colour, the gold of ui/src/lib/tokens.ts: what the person did.
     pub you: u32,
     pub high_contrast: bool,
 }
@@ -42,9 +45,9 @@ const RUSHES: Colours = Colours {
     muted: 0x8b8b95,
     main: 0xededef,
     on_main: 0x0b0b0c,
-    cut: 0xff3dcb,
-    built: 0x7b61ff,
-    you: 0x2ee6b6,
+    kept: 0xededef,
+    gone: 0x8b8b95,
+    you: 0xe3b341,
     high_contrast: false,
 };
 
@@ -84,8 +87,8 @@ impl Colours {
             muted: ink,
             main,
             on_main,
-            cut: main,
-            built: main,
+            kept: main,
+            gone: ink,
             you: main,
             high_contrast: true,
         }

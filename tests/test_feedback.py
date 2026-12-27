@@ -758,6 +758,7 @@ def test_propose_uses_the_base_profile_llm_not_the_take_layer(tmp_path, monkeypa
     class C:
         def __init__(self):
             self.take, self.outdir, self.profile, self._shared = take, run, taken, {}
+            self.stage = None  # as a Ctx outside a stage
 
         def p(self, k, d=None):
             return self.profile.get(k, d)
@@ -824,7 +825,11 @@ def test_propose_schema_reuses_the_feedback_decision_schema():
 
     item = json.loads((SCHEMA_DIR / "feedback.json").read_text())["properties"]["decisions"]["items"]
     got = fb.proposal_schema()["properties"]["decisions"]["items"]
-    assert {k: v for k, v in got["properties"].items() if k != "why"} == item["properties"]
+    assert {k: v for k, v in got["properties"].items() if k != "why"} == {
+        k: v
+        for k, v in item["properties"].items()
+        if k != "words"  # a model is not shown the words' refs
+    }
     assert "proposal_schema" in inspect.getsource(fb.propose)
 
 

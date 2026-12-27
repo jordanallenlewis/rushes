@@ -1,7 +1,7 @@
 """Run control for ``rushes serve``: each run is ``rushes run ... --json --events fd:N`` in its own process group.
 
 The server reads the event pipe and stdout continuously (a pipe that is not read blocks the run), keeps the last event
-and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels (SIGTERM, then SIGKILL) the whole group.
+and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels it (SIGTERM to the run, then SIGKILL to the whole group).
 Windows has no process groups: there a run is in a Job Object of its own (`rushes.procs`), and cancelling ends
 everything in it.
 """
@@ -25,6 +25,7 @@ from typing import Any, Iterator
 from .. import procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
+from ..events import TERMINAL
 from ..lease import STUDIO_ENV
 from .left import TimeLeft
 
@@ -53,6 +54,7 @@ class Run:
     exit_code: int | None = None
     events_run: str | None = None
     last_event: dict | None = None
+    going: set = field(default_factory=set)  # the steps it is doing now
     envelope: dict | None = None
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
@@ -176,6 +178,7 @@ class Runs:
         self._held: dict[str, int] = {}  # takes a server-side writer (feedback apply) holds: no run of them starts
         self._held_dirs: dict[str, int] = {}  # run folders a delete holds (``_key``): no run of them starts
         self.prefix = [sys.executable, "-m", "rushes"]  # the CLI (tests put a stand-in here)
+        self.on_done: Any = None  # called with the run and the step it finished
 
     def list(self) -> list[Run]:
         with self._lock:
@@ -340,6 +343,12 @@ class Runs:
                 if ev.get("type") == "run_start":
                     run.events_run = ev.get("run")
                     unneeded = set(ev.get("unneeded") or {})
+                if ev.get("type") == "start":
+                    run.going = {*run.going, ev.get("stage")}
+                elif ev.get("type") in TERMINAL:
+                    run.going = run.going - {ev.get("stage")}
+                if ev.get("type") == "done" and self.on_done is not None:
+                    self.on_done(run, str(ev.get("stage")))
                 if ev.get("type") == "done":
                     unneeded.update(ev.get("nothing_to_do") or {})
                 if ev.get("stage") not in unneeded:
@@ -373,13 +382,13 @@ class Runs:
             run.state = "cancelled" if run.cancelled else ("done" if rc == 0 else "failed")
             run.done.set()
 
-    def _signal(self, run: Run, sig: int) -> None:
-        """Signal the run's process group; the caller holds ``run.lock``. Never once the leader is reaped (the group id
+    def _signal(self, run: Run, sig: int, *, whole: bool = True) -> None:
+        """Signal the run's process group, or the run alone; the caller holds ``run.lock``. Never once the leader is reaped (the group id
         could then be reused)."""
         if run.reaped:
             return
         try:
-            os.killpg(run.proc.pid, sig)
+            (os.killpg if whole else os.kill)(run.proc.pid, sig)
         except ProcessLookupError:
             pass
 
@@ -394,7 +403,7 @@ class Runs:
             if os.name != "posix":
                 procs.terminate_job(run.proc._rushes_job)  # type: ignore[attr-defined] (the run and all it started)
             else:
-                self._signal(run, signal.SIGTERM)
+                self._signal(run, signal.SIGTERM, whole=False)  # the run ends its programs: one that stops first is a failed step
                 if run.state == "paused":
                     self._signal(run, signal.SIGCONT)  # a stopped process cannot handle SIGTERM
 

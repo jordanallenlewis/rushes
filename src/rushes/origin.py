@@ -32,6 +32,11 @@ def guarded() -> bool:
     return os.environ.get("RUSHES_AGENT_GUARD") == "1"
 
 
+def at_page() -> str:
+    """Who edits through the studio: the person at the page, unless somebody else says so (``acting``)."""
+    return AGENT if guarded() else _ACTING.get() or PERSON
+
+
 def who() -> str:
     if guarded():
         return AGENT

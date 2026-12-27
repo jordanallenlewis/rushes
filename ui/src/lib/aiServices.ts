@@ -177,3 +177,6 @@ export function testText(r: { ok: boolean; sent: boolean; message: string; reply
   if (r.ok) return `${r.message.charAt(0).toUpperCase()}${r.message.slice(1)}${r.reply ? `: “${r.reply}”` : ''}`;
   return r.sent ? `Failed: ${r.message}` : `Not sent: ${r.message}`;
 }
+
+/** Whether anything answers questions for Rushes now: a model server, a provider or an agent program. */
+export const serviceInUse = (d: AiServices): boolean => serviceGroups(d).current.id !== 'none';

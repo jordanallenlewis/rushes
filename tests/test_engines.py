@@ -469,6 +469,26 @@ def test_off_windows_plugins_start_normally():
     assert procs.start_flags() == 0 or procs.WINDOWS
 
 
+def test_a_job_is_ended_when_its_processes_have_ended():
+    """TerminateJobObject returns before they are gone, and until then their open files cannot be deleted."""
+    from types import SimpleNamespace
+
+    from rushes import procs
+
+    calls = []
+    win = procs._Win.__new__(procs._Win)
+    win.members = lambda job: [11, 12, 13]
+    win.k = SimpleNamespace(
+        OpenProcess=lambda access, _inherit, pid: calls.append(("open", pid)) or (None if pid == 12 else pid * 10),  # 12 has gone
+        TerminateJobObject=lambda job, code: calls.append(("terminate", job)),
+        WaitForSingleObject=lambda h, ms: calls.append(("wait", h, 0 < ms <= 5000)),
+        CloseHandle=lambda h: calls.append(("close", h)),
+    )
+    win.terminate(77)
+    assert calls[:4] == [("open", 11), ("open", 12), ("open", 13), ("terminate", 77)]
+    assert calls[4:] == [("wait", 110, True), ("close", 110), ("wait", 130, True), ("close", 130)]
+
+
 def test_a_plugin_in_a_job_is_killed_through_its_job(monkeypatch):
     """The kill path on Windows terminates the plugin's Job Object (grandchildren included), not just the process."""
     from rushes import procs
@@ -492,3 +512,18 @@ def test_a_plugin_in_a_job_is_killed_through_its_job(monkeypatch):
     sa._kill(p)
     procs._kill(p)
     assert killed == [("job", p._rushes_job), ("job", p._rushes_job)]
+
+
+def test_a_stand_in_is_registered_for_one_test_only():
+    """With the next test: whichever runs first, the other finds no trace of it."""
+    from rushes.engines.matte import MATTE, fake_engine
+
+    assert "matte/left-behind" not in MATTE.engines()
+    MATTE.register(fake_engine(id="matte/left-behind"))
+
+
+def test_a_stand_in_of_another_test_is_gone():
+    from rushes.engines.matte import MATTE, fake_engine
+
+    assert "matte/left-behind" not in MATTE.engines()
+    MATTE.register(fake_engine(id="matte/left-behind"))

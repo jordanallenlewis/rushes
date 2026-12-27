@@ -13,7 +13,7 @@ from rushes.artifacts import write_artifact
 from rushes.llm import TierAnswer
 from rushes.thumbs.creative import CreativeRequest, select_creative
 
-from .test_thumbs import _stage_ctx, ffmpeg_only
+from .test_thumbs import _stage_ctx, _three_scenes, ffmpeg_only
 
 STAT_CARD = {"kind": "stat-card", "params": {"title": "12 samples", "subtitle": "returned"}}
 TITLE_CARD = {"kind": "title-card", "params": {"title": "Moon rocks up close"}}
@@ -63,7 +63,7 @@ def test_the_plain_layout_keeps_the_reading_order(title):
 
 
 def _take(ctx_factory, tmp_path, cues=(), **values):
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "face", **values})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "face", **values})
     ctx.o("meta.json").parent.mkdir(parents=True, exist_ok=True)
     ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": "Moon Rocks Explained"}}))
     if cues:
@@ -80,7 +80,9 @@ def _cards(ctx):
 
 @ffmpeg_only
 def test_stat_card_headline_without_the_creative_tier(ctx_factory, tmp_path):
-    cards = _cards(_take(ctx_factory, tmp_path, [TITLE_CARD, STAT_CARD]))
+    ctx = _take(ctx_factory, tmp_path, [TITLE_CARD, STAT_CARD])
+    _three_scenes(ctx.take / "take.mp4")
+    cards = _cards(ctx)
     texts = [card["text"] for card in cards]
     assert texts[0] == "12 SAMPLES RETURNED"  # stat card, then title card, then title
     assert texts[1] == "MOON ROCKS UP CLOSE"
@@ -114,7 +116,7 @@ def test_a_4k_rush_gives_full_resolution_frames_and_never_the_draft(ctx_factory,
     rush = Path(ingest["main"])
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=10:duration=12"]
-        + ["-pix_fmt", "yuv420p", str(rush)],
+        + ["-preset", "ultrafast", "-pix_fmt", "yuv420p", str(rush)],
         check=True,
     )
     ingest.update(width=3840, height=2160)
@@ -135,15 +137,36 @@ def test_a_4k_rush_gives_full_resolution_frames_and_never_the_draft(ctx_factory,
     assert "draft" not in json.dumps(brief)
 
 
-def _broll(ctx, tmp_path):
+def _broll(ctx, tmp_path, **more):
     clip = tmp_path / "insert.mp4"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10:duration=3"]
         + ["-pix_fmt", "yuv420p", str(clip)],
         check=True,
     )
-    span = {"insert": "rocks", "clip_f0": 0, "clip_f1": 30}
+    span = {"insert": "rocks", "clip_f0": 0, "clip_f1": 30, **more}
     ctx.w("broll.json").write_text(json.dumps({"fps": 10, "inserts": {"rocks": {"file": str(clip)}}, "spans": [span]}))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("style", "made", "said"), [("face", "clip", True), ("face", "unknown", None), ("band", "clip", True)])
+def test_a_thumbnail_says_whether_its_broll_was_generated(ctx_factory, tmp_path, style, made, said):
+    ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 2, "thumbnails.broll_plates": True, "thumbnails.style": style})
+    _broll(ctx, tmp_path, made=made)
+    cards = _cards(ctx)
+    shows = [any(p["kind"] == "broll" and (style == "face" or p["id"] == "broll") for p in c["plates"]) for c in cards]
+    assert any(shows)
+    assert [c["generated"] for c, yes in zip(cards, shows, strict=True) if yes] == [said] * sum(shows)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band"])
+def test_the_frames_of_a_generated_recording_are_noted(ctx_factory, tmp_path, style):
+    ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 1, "thumbnails.style": style})
+    main = json.loads(ctx.w("ingest.json").read_text())["main"]
+    Path(f"{main}.json").write_text('{"generated": true, "capability": "video_clip"}')
+    [card] = _cards(ctx)
+    assert card["generated"] is True and len(card["sha256"]) == 64
 
 
 @ffmpeg_only

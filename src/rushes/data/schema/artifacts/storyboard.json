@@ -199,6 +199,9 @@
     "note": {
      "type": "string"
     },
+    "edges": {
+     "type": "string"
+    },
     "calls": {
      "type": "integer"
     },
@@ -646,6 +649,9 @@
     },
     "s": {
      "type": "number"
+    },
+    "title": {
+     "type": "string"
     }
    },
    "additionalProperties": false

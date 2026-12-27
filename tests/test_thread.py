@@ -87,3 +87,14 @@ def test_say_needs_text_and_show_on_a_new_take_is_empty(tmp_path, capsys):
     (take / "thread.json").write_text(json.dumps({"schema": "rushes.thread/1", "messages": [{"id": "m1"}]}))
     rc, env = _cli(capsys, "thread", "show", str(take))
     assert rc != 0 and env["error"]["kind"] == "usage"  # a hand-broken thread is the person's to fix
+
+
+def test_a_word_is_taken_out_and_put_back_by_asking(tmp_path, capsys):
+    take, run, p = _synthetic_run(tmp_path)
+    word = next(w for c in p["cuts"] for w in c["words"] if not w.get("out"))
+    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", f"take out the word {word['text']} at 0:00")
+    d = env["data"]
+    assert rc == 0 and d["reply"]["status"] == "applied" and d["rerun_from"] == "cut", d["reply"]
+    assert read_artifact(take / "edits.json", "edits")["cut_words"] == [word["ref"]]
+    rc, env = _cli(capsys, "edits", "undo", str(take), "--out", str(run))
+    assert rc == 0 and "cut_words" not in read_artifact(take / "edits.json", "edits"), env

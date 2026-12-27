@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, submitChange, resetFeedback, seekOverview } from './util';
+import { applyButton, detailX, direct, ownServer, submitChange, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -309,8 +309,11 @@ test('an edge dragged out into a wait brings the wait back', async ({ page }) =>
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
-  // an edge an earlier test saved opens the timeline, and what comes after it lies later there: drop it first
-  for (const x of await page.getByRole('button', { name: /^Drop Piece/ }).all()) await x.click();
+  // An edge an earlier test saved opens the timeline, and what comes after it lies later there. Dropping what is shown was
+  // not enough: right after the load it is not there yet, and comes later.
+  await resetFeedback(page);
+  await page.reload();
+  await expect(page.locator('.lane.wave')).toBeVisible();
   await expect(page.locator('.lane.wave [data-changed]')).toHaveCount(0);
   // a little later than where piece 5 starts: past the middle of no sentence
   await dragStart(page, 5, 17.3);
@@ -325,8 +328,13 @@ const cancelRuns = (page: Page) =>
       if (r.state === 'running' || r.state === 'paused') await fetch(`/api/runs/${r.run_id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   });
 
-test('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
+// on a server of its own: what Apply wrote stays, and the same reject and drag would then change nothing
+ownServer('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
   await cancelRuns(page);
+  // a reject of its own: once applied it still shows as a vote, so there is something to Apply again
+  const rejected = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Caption' }).first();
+  await rejected.getByRole('button', { name: /^Reject/ }).click();
+  await expect(rejected).toHaveAttribute('data-state', 'rejected');
   await dragStart(page, 3, 5.1);
   const shape = page.getByRole('region', { name: 'Shape the video' });
   await expect(shape).toContainText('Piece 3 starts');
@@ -342,7 +350,8 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
   expect(runs).toHaveLength(1);
   await cancelRuns(page);
-  await applyButton(page).click(); // a reject an earlier test applied still shows as a vote
+  await expect(rejected).toHaveAttribute('data-state', 'rejected');
+  await applyButton(page).click();
   await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
   expect(runs).toHaveLength(1);
 });
@@ -391,26 +400,26 @@ test('pieces without words are listed with their reason, and can be rejected and
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
 });
 
-// A dragged edge stays where it was dragged, in the colour of a person's change, until it is applied, dropped or undone.
+// A dragged edge stays where it was dragged, in gold, the colour of what a person did, until it is applied, dropped or undone.
 test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
   await resetFeedback(page);
   await page.reload();
-  const mint = 'rgb(46, 230, 182)';
+  const gold = 'rgb(227, 179, 65)';
   const band = page.locator('.lane.wave [data-changed="2-in"]');
   const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
   await dragStart(page, 3, 5.1);
   await expect(band).toBeVisible();
-  await expect(handle).toHaveCSS('background-color', mint);
+  await expect(handle).toHaveCSS('background-color', gold);
   expect((await band.boundingBox())!.width).toBeGreaterThan(50); // still open, not back at the join
   await page.reload();
   await seekOverview(page, 5.1);
   await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
-  await expect(band).toHaveCSS('border-left-color', mint);
+  await expect(band).toHaveCSS('border-left-color', gold);
   await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveAccessibleName('Save feedback (unsaved)');
   await page.keyboard.press('Control+z');
   await expect(band).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit cuts' }).click();
-  await expect(handle).not.toHaveCSS('background-color', mint);
+  await expect(handle).not.toHaveCSS('background-color', gold);
 });
 
 // #849: what the finished video did with the storyboard that was approved, each difference with its reason
@@ -419,8 +428,9 @@ test('says how many parts are as approved, and why one is not', async ({ page })
     { part: 4, id: 'beat:04', title: 'The first test', what: 'The picture', state: 'adjusted', why: 'the clip is 3.1 s, you asked for 4.5 s; the file ends there' },
   ] };
   let match: object | undefined = parts;
+  let without: object[] = [];
   await page.route('**/api/takes/sample-take/qa?*', (r) =>
-    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match } : {} } }) }));
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match, storyboard_left_out: without } : {} } }) }));
   await page.reload();
   const box = page.getByTestId('storyboard-match');
   await expect(box).toContainText('11 of 12 parts as approved');
@@ -440,6 +450,14 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   match = { ...parts, as_approved: 12, differences: [] };
   await page.reload();
   await expect(box).toHaveText('All 12 parts as approved');
+  // #1088: pictures of the style that the approved storyboard leaves out
+  without = [{ file: 'wall.mp4', part: 2, title: 'The wall', word: 'the wall' }, { file: 'low-water.mp4', part: 5, title: '', word: 'low water' }];
+  await page.reload();
+  await box.getByText('2 pictures of your style are not in the storyboard you approved').click();
+  await expect(box.getByRole('listitem').first()).toHaveText(/wall.*Part 2, “The wall”, when “the wall” is said\./);
+  await expect(box.getByRole('button', { name: 'Add them in the storyboard' })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/left-out.png` });
+  without = [];
   match = { ...match, how: [
     { what: 'What is said', how: 'heard in the finished video (14 places)', seen: true },
     { what: 'Music', how: 'compared in the plan of the edit, not in the finished video', seen: false },

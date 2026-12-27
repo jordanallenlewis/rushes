@@ -24,7 +24,7 @@ from .matte import TAIL_CLONE, MatteReq, MatteRes, finish_low
 from .ports import EngineCtx, Port
 
 FAMILY = "matte_finish"
-_PIXELS = ("engines.matte", "engines.matte_finish", "picture.alpha", "picture.dropout", "picture.strands")
+_PIXELS = ("engines.matte", "engines.matte_finish", "picture.alpha", "picture.dropout", "picture.pockets", "picture.strands")
 
 
 @dataclass(frozen=True)

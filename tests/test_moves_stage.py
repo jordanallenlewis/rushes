@@ -411,3 +411,17 @@ def test_screen_recording_keeps_one_view_over_every_cut(tmp_path, monkeypatch, c
         assert m["kind"] == "screen-reframe" and m["ease"] == "hold"
         assert m["scale0"] == m["scale1"] == 1.276596
         assert m["centre"] == [[0.477083, 0.530556]] * 2
+
+
+def test_the_close_up_key_reaches_the_plan_and_qa_accepts_it(tmp_path):
+    from rushes.stages.qa import picture_layer_gates
+
+    over = ["moves.close_up=1.3", "moves.min_cut_step=0.15", "moves.max_upscale=1.35", "moves.flow=true"]
+    ctx = _run_folder(tmp_path, over, src=(3840, 2160))
+    evs = _events(ctx)
+    doc = read_artifact(ctx.w("moves.json"), "moves")
+    close = [m for m in doc["moves"] if m.get("close")]
+    assert close and {m["scale1"] for m in close} == {1.3} and doc["close_up"] == 1.3 and doc["min_cut_step"] == 0.15
+    assert any(e["type"] == "decided" and e.get("reason", "").startswith("close-up on a key point") for e in evs)
+    gates, info = picture_layer_gates(ctx, ctx.profile.section("qa"))
+    assert gates["moves_cut_step"] and info["moves"]["close_ups"] == len(close)

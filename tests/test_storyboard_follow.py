@@ -75,6 +75,15 @@ def test_pictures_lie_where_the_storyboard_shows_them():
     assert not odd and spans[0]["join_out"] == spans[1]["id"]
 
 
+def test_the_speaker_never_flashes_between_two_pictures():
+    clk, asks = clock((0.0, 9.0)), [ask(shows("a.mp4", at=1.0), shows("b.mp4", at=3.7), spans=((0.0, 9.0),))]
+    at = lambda frames, gaps=(): [(s["f0"], s["f1"]) for s in lay(asks, clk, frames, gaps=gaps)[0]]  # noqa: E731
+    assert at({"a.mp4": 300, "b.mp4": 300}) == [(30, 111), (111, 171)], "the first runs on"
+    assert at({"a.mp4": 70, "b.mp4": 300}) == [(30, 100), (100, 171)], "its clip ends: the next one starts early"
+    asks = [ask(shows("a.mp4", at=1.0), shows("b.mp4", at=4.0), spans=((0.0, 9.0),))]
+    assert at({"a.mp4": 300, "b.mp4": 300}) == [(30, 90), (120, 180)], "a second of the speaker is a shot of its own"
+
+
 def test_every_reason_is_said_once():
     clk = clock((0.0, 5.0))
     short = lay([ask(shows("a.mp4", at=1.0, hold=4.0))], clk, {"a.mp4": 60})[1]
@@ -127,6 +136,42 @@ def test_the_broll_step_shows_the_approved_file_and_not_the_profiles(tmp_path):
     mid = f[(spans[0]["f0"] + spans[0]["f1"]) // 2][20:-20, 20:-20].reshape(-1, 3).mean(0)
     assert mid[1] > 100 and mid[0] < 60 and mid[2] < 60, "the approved green clip is in the film"
     assert _is("blue", f[round(4.0 * 30)]), "the profile's own clip is not"
+
+
+@needs_ffmpeg
+def test_footage_found_for_the_board_reaches_the_film_and_its_credit_the_description(tmp_path):
+    """From the file in ``<take>/found`` to the finished text, through the real steps (#1100)."""
+    import json
+
+    from rushes.footage import owed, sources
+    from rushes.footage.terms import of
+    from rushes.stages import qa
+
+    from .test_broll_stage import _frames, _run, _screen, _take
+
+    take = _take(tmp_path)
+    name = "commons-walk-0a0a0a0a.mkv"
+    found = sources.folder(take) / name
+    found.parent.mkdir()
+    _screen(found, 3.0, "640x360", colour="green")
+    page = "https://commons.wikimedia.org/wiki/File:Walk.webm"
+    doc = {"title": "A walk", "maker": "Jane Doe", "page": page, "kind": "video", "licence": of("CC BY 4.0")[0]}
+    sources.write(found, {**doc, "sha256": sources.sha256(found)})
+    out = _run(tmp_path, take, "cut.max_pause=5")
+    ctx = _ctx_of(out, take, tmp_path)
+    pins.write(
+        ctx.work, {"broll": [{"key": "only", "id": ""}, ask(shows(name, at=6.0, hold=2.0), words=(), spans=((5.0, 9.5),))]}
+    )
+    for stage in ("broll", "render", "package"):
+        assert run_stage(ctx, load_stages()[stage])
+    said = json.loads((out / "out" / "meta.json").read_text(encoding="utf-8"))["snippet"]["description"]
+    assert "“A walk” by Jane Doe, CC BY 4.0" in said and page in said
+    assert read_artifact(ctx.o("master.json"), "master")["shown"][name]["maker"] == "Jane Doe"
+    assert owed.of_video(out, ctx.p)[name]["page"] == page
+    sp = read_artifact(ctx.w("broll.json"), "broll")["spans"][0]
+    mid = _frames(out / "out" / "master.mp4")[(sp["f0"] + sp["f1"]) // 2][20:-20, 20:-20].reshape(-1, 3).mean(0)
+    assert mid[1] > 100 and mid[0] < 60
+    assert {qa.picture_sources_gate, qa.credit_gate} <= set(qa.GATE_FAMILIES)
 
 
 def _ctx_of(out, take, tmp_path):

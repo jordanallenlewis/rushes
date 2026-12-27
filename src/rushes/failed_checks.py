@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any
 
-from .gatehelp import explain, lookup, pause_where, plain_detail
+from .gatehelp import LOWER_MUSIC, explain, lookup, pause_where, plain_detail
 from .lint import MIN_FLASH_S
 
 # Only these paths refer to edit time. Add the lead-in exactly once.
@@ -21,6 +21,7 @@ _EDIT_TIMES = {
     "caption_broll_text": "caption_broll_text.covered.0.t0",
     "caption_legibility": "caption_legibility.illegible.0.at",
     "caption_band": "caption_band.drift.0.t0",
+    "captions_clear_of_faces": "captions_clear_of_faces.over.0.t0",
     "captions_no_fillers": "disfluency.fillers.0.t",
     "edit_no_doubles": "disfluency.doubles.0.t",
     "sfx_clear_of_speech": "sfx_clear_of_speech.on_speech.0.span.0",
@@ -84,6 +85,8 @@ _MEASURES = {
     "broll_min_on_screen": ("broll_too_short.0.seconds", "broll_too_short.0.min_on_screen_s"),
     "broll_readable": ("broll_unreadable.0.opaque_s", "broll_unreadable.0.read_s"),
     "broll_focus_legible": ("broll_focus_small.0.phone_px", "broll_focus_small.0.min_px"),
+    "captions_clear_of_faces": ("captions_clear_of_faces.share", "captions_clear_of_faces.fail_over"),
+    "large_type": ("large_type.lowest.contrast", "large_type.min_contrast"),
     "caption_broll_text": ("caption_broll_text.covered.0.overlap", 0),
     "card_broll_text": ("card_broll_text.covered.0.overlap", 0),
     "insert_start_jump": ("insert_edges.insert_start.ratio", 2),
@@ -252,6 +255,11 @@ def failed_checks(
         facts = {}
         if gate == "first_choice":
             facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+            if facts["tool_jobs"]:
+                sentence = f"The first choice for {facts['tool_jobs']} did not deliver its result."
+        elif gate == "final_dialogue":  # without music there is no music to lower
+            if _get(info, "final_dialogue_music"):
+                key, facts = "sound.music_under_db", {"closing_fix": LOWER_MUSIC}
         elif gate == "pauses":
             limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
             facts = {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}

@@ -28,7 +28,7 @@ from .. import broll
 from ..cold_open import points_back
 from ..phrases import is_function
 from ..util import log
-from . import board, promise
+from . import board, fit_length, promise
 from .board import Plan
 from .propose import NEEDS_MOST, Story, _obj, _text, mend, no_numbers, sentence_case, unsupported
 
@@ -83,17 +83,17 @@ def faults(story: Story, plan: Plan) -> list[dict]:
     text = [" ".join(by_n[n]["text"] for n in g) for g in groups]
     if problem := promise.mismatch(story, plan):
         add("promise", 1, problem, 1.0)
+    speech = story.speech
     if text[0]:
-        line = board._opening(text[0])[0]
+        line = board._opening(text[0], board.no_starts([by_n[n] for n in groups[0]]))[0]
         first = by_n[groups[0][0]]
         toks = [t for t in (broll.norm(w) for w in line.split()) if t]
         if not first["first"] and not promise.stands(by_n, first.get("again") or first["n"]):
             add("opening", 1, "the first line begins in the middle of a sentence", 2.0)
         if why := points_back(toks[:12], line):
             add("opening", 1, f"the first line needs something before it: it {why}", 0.8)
-        last = by_n[groups[-1][-1]]
-        if not last["last"]:
-            add("ending", len(groups), "the last line stops in the middle of a sentence", 3.0)
+    if not by_n[groups[-1][-1]]["last"]:
+        add("ending", len(groups), "the last line stops in the middle of a sentence", 3.0)
     where: dict[Any, tuple[int, int]] = {}  # sentence -> (beat, unit) of its last part so far
     at = 0
     for i, g in enumerate(groups, 1):
@@ -133,7 +133,7 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         if changed:
             same, since = 0.0, i
         same += board._length(by_n, g)
-        if text[0] and same > SAME_VIEW_S:
+        if speech and same > SAME_VIEW_S:
             add("pictures", since, f"the same picture for {same:.0f} s, from beat {since} to beat {i}", 1.0)
             same, since = 0.0, i + 1
     away, start = 0.0, 1
@@ -149,7 +149,7 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         if talks and away > FACELESS_S:
             add("pictures", start, f"nobody is seen speaking for {away:.0f} s, from beat {start} to beat {i}", 1.2)
             away = 0.0
-    if not text[0]:
+    if not speech:
         shots = [by_n[g[0]]["shot"] for g in groups]
         for i, s in enumerate(shots[1:], 2):
             if s in shots[: i - 1]:
@@ -166,7 +166,7 @@ def faults(story: Story, plan: Plan) -> list[dict]:
     there = sum(u["s"] for u in story.recorded if u["flag"] is None)  # nobody can fill a minute with half a minute
     if target and not 0.7 * min(target, there) <= total <= 1.3 * target:
         add("house style", 0, f"{total:.0f} s long, and about {target:.0f} s were wanted", 2.0)
-    if whys := [i for i, g in enumerate(groups, 1) if not plan.notes.get(g[0], {}).get("why")]:
+    if whys := [i for i, g in enumerate(groups, 1) if not (plan.notes.get(g[0], {}).get("why") or story.loud(g[0]))]:
         add("earns its place", whys[0], f"{len(whys)} beats give no reason", 0.3 * len(whys))
     return sorted(out, key=lambda f: -f["weight"])
 
@@ -189,6 +189,8 @@ def tidy(story: Story, plan: Plan) -> list[dict]:
                 if a < 0 or b >= len(groups):
                     continue
                 both = [*groups[a], *groups[b]]
+                if not all(story.by_n[n]["text"] for n in both):
+                    continue
                 one_file = len({story.by_n[n]["file"] for n in both}) == 1
                 if one_file and both == sorted(both) and board._length(story.by_n, both) <= board.BEAT_GOOD_S:
                     hit = (k, a, b)
@@ -238,7 +240,9 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
     if kind in ("drop", "restore") and not span:
         return None, "there are no such parts"
     if kind == "drop":
-        gone = [n for n in span if n in kept]
+        gone = [n for n in span if n in kept and not story.loud(n)]
+        if not gone and any(n in kept for n in span):
+            return None, "what is so loud there belongs in the video"
         if not gone:
             return None, "those parts are out already"
         if sum(by_n[n]["s"] for n in gone) > 0.35 * sum(by_n[n]["s"] for n in kept):
@@ -289,6 +293,10 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         if first not in order:
             return None, "there is no such part to end on"
         after = order[order.index(first) + 1 :]
+        if any(story.loud(n) for n in after):
+            return None, "what is so loud after it belongs in the video"
+        if by_n[first].get("no_end"):
+            return None, board.NO_END
         if sum(by_n[n]["s"] for n in after) > 0.25 * sum(by_n[n]["s"] for n in order):
             return None, "too much would be lost after it"
         new.drop |= dict.fromkeys(after, "the ending is stronger one line earlier")
@@ -328,6 +336,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
             nxt = groups[fault["beat"]]
             if part[-1] >= nxt[0]:
                 return None, "those lines play in a different order"
+            if story.loud(part[0]) or story.loud(nxt[0]):
+                return None, "the loud moment is a beat of its own"
             if board._length(by_n, [*part, *nxt]) > board.BEAT_MAX_S or by_n[nxt[0]]["file"] != by_n[part[0]]["file"]:
                 return None, "together they would be too long"
             merge(new, part[0], nxt[0])
@@ -415,7 +425,7 @@ def board_text(story: Story, plan: Plan) -> str:
     """The storyboard as the second look gets it: what is heard, seen and written on the picture, and no reasons."""
     rows = [f"Title: {plan.title}"] if plan.title else []
     shots = {s["n"]: s for r in story.look["files"] for s in r["shots"]}
-    if not story.units[0]["text"]:
+    if not story.speech:
         shots = {n: dict(s, shows=board.visible(s)) for n, s in shots.items()}
     files = {r["name"]: r for r in story.look["files"]}
     before = None
@@ -426,7 +436,7 @@ def board_text(story: Story, plan: Plan) -> str:
         seen = board.seen(note.get("seen"), us, shots, files, length)
         text = board.spell(" ".join(u["text"] for u in us), plan.spelling)
         ids = [story.by_n[n].get("again") or n for n in g]
-        text = board._opening(text)[0] if i == 1 else text  # as it will be heard
+        text = board._opening(text, board.no_starts(us))[0] if i == 1 else text  # as it will be heard
         parts = f"part {ids[0]}" if len(g) == 1 else "parts " + ", ".join(map(str, ids))
         parts += ", plays first here and again in its place" if us[0].get("again") else ""
         rows.append(f"{i}. ({length:.0f} s, {parts})" + (f' heard: "{text}"' if text else ""))
@@ -467,13 +477,13 @@ def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) ->
     count = len(board.group(story.by_n, plan))
     beat = {"type": "integer", "minimum": 0, "maximum": count}
     schema = _obj(
-        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES if story.units[0]["text"] else LOOK_FIXES)}, first=n, last=n, after=beat,
+        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES if story.speech else LOOK_FIXES)}, first=n, last=n, after=beat,
         picture={"enum": ["", "filmed", "missing", *options]}, from_word=_text(30), say=_text(160),
     )  # fmt: skip
     other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
     checks = "\n".join(f"- {k}: {v}" for k, v in CHECKS.items() if k not in closed)
     out = [u for u in story.recorded if u["n"] in plan.drop]
-    openers = better_openings(story, plan) if story.units[0]["text"] else ids
+    openers = better_openings(story, plan) if story.speech else ids
     user = (
         f"{story.brief()}\n\nEverything that was recorded, in numbered parts:\n{story.parts_text(story.units)}\n\n"
         f"Other pictures there are:\n{other}\n\nThe point it should make: {plan.point or 'not decided'}\n\n"
@@ -564,7 +574,9 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
         if new is not None:
             tidy(story, new)
             a, b = weight(story, plan), weight(story, new)
-            if b > a + 1.0:
+            if fit_length.leaves(plan, new, story.by_n, story.target()):
+                row["did"] = f"{did}: not kept, the video would no longer be as long as wanted"
+            elif b > a + 1.0:
                 row["did"] = f"{did}: not kept, it makes a new fault ({faults(story, new)[0]['what']})"
             else:
                 row["kept"] = prefers(story, plan, new) is True
@@ -618,7 +630,7 @@ def _reasons(story: Story, plan: Plan) -> Plan:
     if not bare:
         return plan
     lines = "\n".join(story.beat_line(i, g, plan) for i, g in enumerate(groups, 1))
-    starts = {"starts": _text(40)} if story.units[0]["text"] else {}
+    starts = {"starts": _text(40)} if story.speech else {}
     rows = _obj(beat={"enum": bare}, **starts, title=_text(44), why=_text(120))
     user = (
         f"{story.brief()}\nThe point of the video: {plan.point}\n\nThe video, beat by beat:\n{lines}\n\nFor beats "

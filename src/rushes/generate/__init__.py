@@ -309,6 +309,20 @@ def _metadata_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".json")
 
 
+def was_made(path: Path) -> bool:
+    """Whether ``path`` is a picture that ``image`` made (its record lies beside it and names this very file)."""
+    try:
+        data = json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+        return data.get("generated") is True and data.get("sha256") == _hash_file(path)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _identity(path: Path) -> dict[str, Any]:
+    """What knows the file again under another name (``rushes.made_facts``)."""
+    return {"bytes": path.stat().st_size, "sha256": _hash_file(path)}
+
+
 def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
     notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -322,6 +336,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
+        data = {**data, **_identity(path)}  # of the file as it is kept, with its record inside
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
@@ -372,6 +387,16 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
     if work is None:
         return
     record_decision(Path(work), decision)
+
+
+def record_use(path: Path, ctx: Any) -> None:
+    """A picture made earlier is used again: this run's decisions name it as they name a new one."""
+    try:
+        metadata = json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if metadata.get("generated") is True:
+        _record_decision(ctx, metadata)
 
 
 def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:
@@ -473,8 +498,9 @@ def image(
         safe_prompt = f"{SAFETY_CLAUSE}\n\n{_replace_known_names(' '.join(str(prompt).split()), known_names)}"
         notices.append(f"generation prompt blocked: {e}; used the deterministic plate")
         blocked = True
-    sent_refs = requested_refs if settings.get("send_frames", False) else ()
-    if requested_refs and not sent_refs:
+    # a picture Rushes made itself shows nothing of the footage: it may always be the style reference of the next one
+    sent_refs = tuple(p for p in requested_refs if settings.get("send_frames", False) or was_made(p))
+    if len(sent_refs) < len(requested_refs):
         notices.append("reference frames were not sent because generate.send_frames is false")
     providers = [get("none")] if blocked else _image_providers(settings, local_only)
     maximum = max(0, int(settings.get("max_per_run", 0) or 0))
@@ -574,16 +600,40 @@ def _media_ok(path: Path, capability: Capability) -> float:
     return duration
 
 
+MEDIA_MARK = {Capability.VIDEO_CLIP: "clip", Capability.MUSIC: "music", Capability.VOICE: "voice"}
+
+
+C2PA = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")  # the box in an MP4 that holds signed content credentials
+
+
+def _signed(path: Path) -> bool:
+    """Whether an MP4 brings content credentials: writing it anew would lose them."""
+    with path.open("rb") as f:
+        while len(head := f.read(8)) == 8:
+            size, start = int.from_bytes(head[:4], "big"), f.tell() - 8
+            if size == 1:
+                size = int.from_bytes(f.read(8), "big")
+            if head[4:] == b"uuid" and f.read(16) == C2PA:
+                return True
+            if size < 8:
+                return False
+            f.seek(start + size)
+    return False
+
+
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
+    mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). A clip
+    with signed content credentials stays as it is: they say it too, and would be lost."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
-        with atomic_write(output) as temp:
-            shutil.copyfile(source, temp)
+    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4" and _signed(source):
+        with atomic_write(output) as kept:
+            shutil.copyfile(source, kept)
         return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
         codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
             capture_output=True,
@@ -592,6 +642,10 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             errors="replace",
         )
         if done.returncode or not temp.is_file():
+            if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":  # it plays: keep it without a mark
+                with atomic_write(output) as kept:
+                    shutil.copyfile(source, kept)
+                return
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
         shutil.move(str(temp), output)
 
@@ -697,6 +751,7 @@ def _generate_media(
                 "licence": provider.output_licence or f"the terms of {provider.id}",
                 "cache_key": digest,
                 "asset": _relative_asset(output, root),
+                **_identity(output),
             }
             metadata_notices: list[str] = []
             try:
@@ -732,8 +787,11 @@ def video_clip(
     seed: int | None = None,
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
+    video_fps: float = 0.0,
 ) -> GenResult:
-    """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could."""
+    """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could.
+    ``video_fps``: the rate of the video it goes into; the clip gets enough pictures to last ``seconds`` when it plays at
+    a rate that fits (``media.play_rate``)."""
     try:
         width, height = int(size[0]), int(size[1])
     except (TypeError, ValueError, IndexError) as e:
@@ -750,7 +808,7 @@ def video_clip(
         safe,
         size=(width, height),
         duration_s=seconds,
-        options={},
+        options={"video_fps": round(float(video_fps), 3)} if video_fps else {},
         ctx=ctx,
         seed=seed,
         cache_dir=cache_dir,

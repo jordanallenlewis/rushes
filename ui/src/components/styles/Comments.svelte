@@ -6,7 +6,8 @@
   import type { StyleComment, StyleThread } from '../../lib/types';
   import SignIn from './SignIn.svelte';
   import ToAccount from './ToAccount.svelte';
-  let { id, author, onreport }: { id: string; author: string; onreport: (what: { type: 'comment'; id: string; name: string }) => void } = $props();
+  /** `writing`: false while the site takes nothing new. Reading and reporting go on. */
+  let { id, author, writing: can = true, onreport }: { id: string; author: string; writing?: boolean; onreport: (what: { type: 'comment'; id: string; name: string }) => void } = $props();
   let list = $state.raw<StyleThread[] | null>(null); let failed = $state(''); let text = $state(''); let to = $state<StyleThread | null>(null); let answer = $state('');
   let busy = $state(false); let bad = $state(''); let you = $state(false); let writing = $state(false);
   const total = $derived((list ?? []).reduce((n, c) => n + (c.text ? 1 : 0) + c.replies.length, 0));
@@ -27,7 +28,7 @@
     <div class="who"><b>{c.handle}</b>{#if c.author}<span class="chip">Author</span>{/if}<span>{when(c.at)}</span></div>
     <p class="words">{c.text}</p>
     <div class="acts small">
-      <button class="btn sm ghost" onclick={() => reply(thread)} aria-label="Reply to {c.handle}">Reply</button>
+      {#if can}<button class="btn sm ghost" onclick={() => reply(thread)} aria-label="Reply to {c.handle}">Reply</button>{/if}
       {#if c.handle === hub.handle}<button class="btn sm ghost" onclick={() => remove(c)}>Delete</button>{:else}<button class="btn sm ghost" aria-label="Report the comment of {c.handle}" onclick={() => onreport({ type: 'comment', id: c.id, name: `the comment of ${c.handle}` })}>Report</button>{/if}
     </div>
   {:else}<p class="quiet">This comment was deleted.</p>{/if}
@@ -45,7 +46,7 @@
 {/snippet}
 
 <section aria-labelledby="st-comments">
-  <div class="head"><h2 id="st-comments">Comments</h2>{#if total}<span class="quiet num">{total}</span>{/if}{#if list && !writing}<button class="btn" onclick={write}>Write a comment</button>{/if}</div>
+  <div class="head"><h2 id="st-comments">Comments</h2>{#if total}<span class="quiet num">{total}</span>{/if}{#if list && can && !writing}<button class="btn" onclick={write}>Write a comment</button>{/if}</div>
   {#if writing}{@render box()}{/if}
   {#if failed}<p class="quiet">{failed}. <button class="btn sm" onclick={load}>Try again</button></p>
   {:else if !list}<div class="skeleton" aria-busy="true"></div>

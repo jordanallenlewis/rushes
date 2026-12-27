@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import sys
 import threading
 import time
 import traceback
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from . import outside, sharding
 from .programs import without_agent_programs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +38,19 @@ os.environ.pop("RUSHES_HUB_KEY", None)
 os.environ["PATH"] = without_agent_programs(os.environ.get("PATH", ""))
 
 
+def _one_math_thread(argv: list[str]) -> None:
+    """In a parallel run (-n) every worker gets one processor's worth of the maths libraries' threads. They start one per
+    processor each: with four workers on four processors 16 threads then wait for each other in busy loops, which made
+    the torch tests more than five times slower. A run without workers, so the time budgets too, keeps them all. The
+    libraries read this when they are loaded, so it is set before any of them is."""
+    if any(a.startswith("-n") and a not in ("-n0", "-n=0") for a in argv) or os.environ.get("PYTEST_XDIST_WORKER"):
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(name, "1")
+
+
+_one_math_thread(sys.argv[1:])
+
+
 def _import_every_stage() -> None:
     """Stage modules bind media helpers by name when first imported (``from ..media import probe``). Import them all
     before any test runs: a stage imported for the first time inside a test that monkeypatches ``rushes.media`` would
@@ -47,6 +62,31 @@ def _import_every_stage() -> None:
 
 
 _import_every_stage()
+
+
+def _import_every_engine() -> None:
+    """Every engine of Rushes is registered before any test runs. One that is registered for the first time inside a test
+    would go again with that test's stand-ins (``_engines_as_before``) and never come back."""
+    from rushes.engines import builtin_ports
+
+    builtin_ports()
+
+
+_import_every_engine()
+
+
+@pytest.fixture(autouse=True)
+def _engines_as_before():
+    """The engines a test registers go when it ends. Where no real person finder can run, ``auto`` takes any engine that is
+    registered: a stand-in that one test left behind once cut the subject out of another file's thumbnails."""
+    from rushes.engines import PORTS
+
+    before = {family: dict(port._engines) for family, port in PORTS.items()}  # noqa: SLF001
+    yield
+    for family, port in PORTS.items():
+        if family in before and port._engines != before[family]:  # noqa: SLF001
+            port._engines.clear()  # noqa: SLF001
+            port._engines.update(before[family])  # noqa: SLF001
 
 
 @pytest.fixture
@@ -162,6 +202,35 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
     else:
         monkeypatch.setenv("RUSHES_HYPERFRAMES_DIR", str(tmp_path / "no-hyperframes"))
         monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "user-data"))  # no private Node of the developer's
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _one_sound_pack(tmp_path_factory):
+    """The built-in sounds are drawn once per session: 2 to 4 seconds, in every test that makes sound, since each has an
+    empty user cache. A test's cache still gets files of its own, and whoever names a folder (the tests of the pack
+    itself do) still has them drawn there."""
+    from rushes.audio import soundpack
+    from rushes.cache import file_lock
+
+    root = tmp_path_factory.getbasetemp()
+    root = root.parent if os.environ.get("PYTEST_XDIST_WORKER") else root
+    draw = soundpack.materialise
+
+    def materialise(folder: Path | None = None) -> Path:
+        mine = soundpack.pack_dir()
+        if folder is None and not mine.exists():
+            drawn = draw(root / "sound")
+            mine.parent.mkdir(parents=True, exist_ok=True)
+            with file_lock(mine.with_name(".copy.lock")):  # two steps of one run ask at once
+                if not mine.exists():
+                    part = mine.with_name(".copy")
+                    shutil.copytree(drawn, part)
+                    part.rename(mine)
+        return draw(folder)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(soundpack, "materialise", materialise)
+        yield
 
 
 @pytest.fixture
@@ -344,30 +413,102 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     return SampleRun(dst / "take", dst / "out", info["rc"], info["envelope"], info["network"], info["seconds"], dst)
 
 
-def pytest_collection_modifyitems(config, items):
-    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices.
+@pytest.fixture
+def share_run(tmp_path_factory):
+    """``share_run(name, run, make)``: what ``make()`` does to the private ``run`` (a `sample_run`) and returns (JSON),
+    done once per test session. Every other test that asks for ``name`` gets a copy of the result in its own ``run``, so
+    it may change it freely, as with the sample run itself."""
+    from rushes.cache import file_lock
 
-    Whole files go to the lightest shard first (largest file first, weight = number of tests), so module fixtures stay
-    together and every shard computes the same split. Every test lands in exactly one shard; unset = run everything.
-    """
-    spec = os.environ.get("RUSHES_TEST_SHARD", "")
-    if not spec:
-        return
-    index, count = (int(x) for x in spec.split("/"))
-    assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
-    files: dict[str, list] = {}
-    for item in items:
-        files.setdefault(item.nodeid.split("::")[0], []).append(item)
-    load = [0] * count
-    owner: dict[str, int] = {}
-    for name, its in sorted(files.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        k = load.index(min(load))
-        owner[name] = k
-        load[k] += len(its)
-    keep = [i for i in items if owner[i.nodeid.split("::")[0]] == index - 1]
-    deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
-    config.hook.pytest_deselected(items=deselected)
-    items[:] = keep
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+
+    def share(name: str, run: SampleRun, make):
+        kept = root / f"shared-{name}"
+        with file_lock(root / f"shared-{name}.lock"):
+            if not (kept / "said.json").exists():
+                shutil.rmtree(kept, ignore_errors=True)  # a copy that was cut short
+                said = make()
+                shutil.copytree(run.base, kept / "run", symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
+                (kept / "said.json").write_text(json.dumps(said))
+                return said
+        shutil.rmtree(run.base)
+        shutil.copytree(kept / "run", run.base, symlinks=True)
+        return json.loads((kept / "said.json").read_text())
+
+    return share
+
+
+# ------------------------------------------------------------------------------------- who reads outside the package
+# tests/outside.py: a pull request that changes only the documents, the page or the desktop app runs only the test files
+# that read there. A file that does and is not listed fails, here and on every pull request.
+_watch = outside.Watch(ROOT)
+if os.name != "nt":
+    _watch.start()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    file = _file(collector) if isinstance(collector, pytest.Module) else None
+    before, _watch.at = _watch.at, file
+    try:
+        report = yield
+    finally:
+        _watch.at = before
+    if file and (found := _watch.undeclared(file)):
+        report.outcome, report.longrepr = "failed", outside.complaint(file, found)
+    return report
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item):
+    _watch.begin(_file(item))
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item):
+    try:
+        return (yield)
+    finally:
+        _watch.at = None
+        if found := _watch.undeclared(_file(item)):
+            pytest.fail(outside.complaint(_file(item), found), pytrace=False)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(config, items):
+    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices, whole
+    files each, balanced by measured times (tests/sharding.py) of the tests that run, so after -m has chosen. Every test
+    lands in exactly one shard; unset = run everything. With several workers the slow tests come first, so no worker is
+    left alone with one at the end."""
+    every = [i.nodeid for i in items]
+    result = yield
+    known = sharding.times()
+    readers = os.environ.get("RUSHES_TEST_ONLY", "") == "readers"  # all of them, in one slice
+    if readers:
+        config.hook.pytest_deselected(items=[i for i in items if _file(i) not in outside.READERS])
+        items[:] = [i for i in items if _file(i) in outside.READERS]
+    if (spec := os.environ.get("RUSHES_TEST_SHARD", "")) and not readers:
+        index, count = (int(x) for x in spec.split("/"))
+        assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
+        extra = float(os.environ.get("RUSHES_TEST_FIRST_SHARD_EXTRA_S") or 0)
+        owner = sharding.split(sharding.costs(every, [i.nodeid for i in items], known), count, extra)
+        keep, deselected = [], []
+        for i in items:
+            (keep if owner[_file(i)] == index - 1 else deselected).append(i)
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = keep
+    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
+    if workers > 1 and config.getoption("dist", "no") == "worksteal":
+        tests = [(i.nodeid, frozenset(getattr(i, "fixturenames", ()))) for i in items]
+        items[:] = [items[k] for k in sharding.order(tests, workers, known["slow"])]
+    return result
+
+
+def _file(item) -> str:
+    return item.nodeid.split("::")[0]
 
 
 @pytest.fixture

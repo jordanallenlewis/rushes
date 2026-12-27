@@ -180,7 +180,8 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
             ]
             report["warnings"] = result["warnings"]
             if result["edits_changed"]:
-                ctx.profile = Ctx(ctx.take, ctx.outdir, profile).profile
+                fresh = Ctx(ctx.take, ctx.outdir, profile)
+                ctx.profile, ctx.own = fresh.profile, fresh.own
                 if any(a["job"] == "critic" and a["outcome"] == "accepted" for a in attempts):
                     draft.run_draft(ctx, reviewer=review)
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:

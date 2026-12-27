@@ -160,12 +160,15 @@ def test_edits_v2_fields_validate(ctx_factory):
         ("overlays", [{"kind": "lower-third"}]),  # no sid
         ("thumbnail", {"text": 5}),
         ("shorts", [{"from": 2}]),
-        ("shorts", [{"from": 5, "to": 2}]),
+        ("shorts", [{"from": -1, "to": 2}]),
     ]:
         (ctx.take / "edits.json").write_text(json.dumps({**good, field: bad}))
         with pytest.raises(RushesError) as e:
             ctx.edits()
         assert e.value.kind == "usage", (field, bad)
+    # an opening can put sentence 5 before sentence 2: only the finished video knows (rushes.shorts_choice)
+    (ctx.take / "edits.json").write_text(json.dumps({**good, "shorts": [{"from": 5, "to": 2}]}))
+    assert ctx.edits()["shorts"] == [{"from": 5, "to": 2}]
     # v1 files still load
     (ctx.take / "edits.json").write_text(json.dumps({"cut": [3]}))
     assert ctx.edits()["cut"] == [3] and ctx.edits()["schema"] == "rushes.edits/2"

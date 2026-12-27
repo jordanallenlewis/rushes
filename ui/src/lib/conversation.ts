@@ -1,7 +1,9 @@
 import { STEPS, stepInSentence, stepName } from './stepNames';
 import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
-import type { ThreadMessage } from './types';
+import type { DirectionAnswer, ReviewPack, ThreadMessage } from './types';
+import { edgeEffect } from './cutEdges';
+import { stretches } from './words';
 import { isUnsure as unsure } from './reviewFilters';
 import { groupDecisions, type DecisionGroup } from './decisionGroups';
 import type { Decided, Uncertain } from './agentModel';
@@ -13,6 +15,10 @@ export interface Pending {
   about?: string;
   /** set when it goes out: how many messages the conversation had then */
   sent?: number;
+  /** the server's id of a change that a run picks up; it and its answer join the conversation then */
+  held?: string;
+  /** why it could not be applied */
+  why?: string;
 }
 export interface Answering {
   id: string; label: string; options: string[]; send: (choice: string, words: string) => void;
@@ -63,9 +69,51 @@ export function estimate(run: RunView, previous: Record<string, number>) {
   return Math.ceil([...names].reduce((s, k) => s + (previous[k] || run.stages[k]?.secs || 0), 0));
 }
 
-export function nextTurn(queue: Pending[], active: boolean, sending: boolean) {
+// Sections whose decisions lie over the cut: whatever happens to them, the video stays as long as it is.
+const OVER_CUT = /^(caption|chapter|graphic|overlay|move|broll|sfx|music|ambience|layout):/;
+const OVER_CUT_KEYS = /^(captions|camoverlay|sound|graphics|moves)\./;
+type Read = DirectionAnswer['changes'][number];
+
+/** How much longer (or shorter, below 0) one change makes the video, in seconds; null when only the run can tell. */
+function longerBy(c: Read, pack: ReviewPack | null): number | null {
+  const d = c.decision;
+  if (!d) return Object.keys(c.profile ?? {}).every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  if (OVER_CUT.test(d.id)) return 0;
+  const gone = pack?.removed.find((r) => r.id === d.id);
+  if (gone) return d.action === 'reject' ? gone.src1 - gone.src0 : 0;
+  const piece = pack?.cuts.find((x) => x.id === d.id);
+  if (!pack || !piece) return null;
+  if (d.action === 'reject') return piece.out0 - piece.out1;
+  const spans = (list: [number, number][]) => list.reduce((n, [a, b]) => n + b - a, 0);
+  const w = d.words ? stretches(piece, d.words) : { out: [], back: [] };
+  if (!d.edges) return d.words ? spans(w.back) - spans(w.out) : null;
+  if (d.words) return null; // an edge and words at once: the run can tell
+  const e = edgeEffect(pack, piece, d.edges.src0 ?? piece.src0, d.edges.src1 ?? piece.src1);
+  if (e.refuse) return null;
+  const out = (piece.sentences ?? []).filter((x) => e.gone.includes(x.sid)).map((x): [number, number] => [Math.max(x.src0, piece.src0), Math.min(x.src1, piece.src1)]);
+  return spans(e.back.map((r) => [r.src0, r.src1])) + spans(e.longer) - spans(e.shorter) - spans(out);
+}
+
+/** Before a change that takes minutes: what was understood, where, and what it does to the length. '' when nothing was. */
+export function understoodLine(read: DirectionAnswer | null, pack: ReviewPack | null): string {
+  if (!read?.understood || !read.changes.length) return '';
+  const said = read.changes.map((c) => {
+    const at = c.t ?? pack?.cuts.find((x) => x.id === c.decision?.id)?.out0 ?? null;
+    const text = plain(c.say).trim().replace(/[\s.;]+$/, '');
+    return at === null || /\bat \d+:\d\d/.test(text.split(';')[0]) ? text : `At ${fmtTime(at)}: ${text[0].toLowerCase()}${text.slice(1)}`;
+  });
+  const by = read.changes.map((c) => longerBy(c, pack));
+  const sum = by.some((n) => n === null) ? null : by.reduce<number>((n, x) => n + x!, 0);
+  const length = sum === null ? '' : Math.abs(sum) < 0.05 ? ' The video stays as long as it is.' : ` The video gets about ${Math.abs(sum).toFixed(1)} s ${sum > 0 ? 'longer' : 'shorter'}.`;
+  return sentence(said.join('; ')) + length;
+}
+
+/** `active`: a run is going; `during`: that run picks changes up, so only a part of the storyboard waits for its end. */
+export function nextTurn(queue: Pending[], active: boolean, sending: boolean, during = false) {
   if (sending) return undefined;
-  return active ? queue.find(turn => turn.mode === 'ask') : queue[0];
+  const open = queue.filter(turn => !turn.held && !turn.why);
+  if (!active) return open[0];
+  return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you
@@ -196,7 +244,7 @@ const reasons: [RegExp, string][] = [
   [/^no .*: text would go soft/, 'to keep the text sharp'],
   [/^no .*: .*too short to (zoom|move)/, 'because there wasn’t enough time for a smooth change'],
   [/^\d+-frame (morph cut|soft cut|crossfade)/, 'to make the change between shots less noticeable'],
-  [/^(push-in toward|punch-in on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
+  [/^(push-in toward|punch-in on|close-up on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
   [/^transcript phrase from kept sentence/, 'using your own words'],
 ];
 
@@ -245,26 +293,13 @@ export function candidateLabel(label: string) {
   return Number(scale[1]) === 1 ? 'No zoom' : `Zoom to ${Math.round(Number(scale[1]) * 100)}%`;
 }
 
-export function noticeLine(text: string) {
-  const face = text.match(/no face track on piece (\d+)/i);
-  if (face) return 'I lost track of your face, so the camera stays still here.';
-  if (/no face track/i.test(text)) return 'I couldn’t follow your face, so I skipped the camera moves that depend on it.';
-  if (/no camera moves/i.test(text)) return 'I kept the framing still.';
-  if (/^retakes: script line/.test(text)) return 'I couldn’t find every line of the script in the recording.';
-  if (/^graphics: off,/.test(text)) return 'I couldn’t draw the cards for this video.';
-  if (/using the built-in renderer/.test(text)) return 'I used the built-in renderer. Check how the graphics look.';
-  if (/no headroom/.test(text)) return 'I kept the picture still to avoid cutting off the top of your head.';
-  if (/^short .*layout checks failed/.test(text)) return 'Some graphics may be hard to see in the short video.';
-  return 'I found something worth checking. Open Details for the original note.';
-}
-
 /** Unsure: the agent says so and asks for a look. */
 export { unsure };
 /** At least this many sure choices of one kind fold into one quiet line. */
 export const ROUTINE = 3;
 export type DecisionRow =
   | { key: string; time: number; kind: 'decision'; decision: Decided }
-  | { key: string; time: number; kind: 'routine'; group: DecisionGroup; items: Decided[] };
+  | { key: string; time: number; kind: 'routine'; group: DecisionGroup; items: Decided[]; same?: string };
 
 /** Every decision as one message, in the order they were made; routine ones of a kind fold into one line. */
 export function decisionRows(decisions: Decided[]): DecisionRow[] {
@@ -277,6 +312,18 @@ export function decisionRows(decisions: Decided[]): DecisionRow[] {
     ];
   }).sort((a, b) => a.time - b.time);
 }
+/** Two decisions in a row that read the same are one line too: it says what they say, and how often. `merge` asks it for each
+ *  row that follows another, so that a message between them keeps them apart. Null: two lines. */
+export function joinRepeats<T extends { kind: string }>(last: T | DecisionRow, row: T | DecisionRow): DecisionRow | null {
+  const items = isDecision(last) ? [last.decision] : isRoutine(last) && last.same ? last.items : [];
+  if (!isDecision(row) || !items.length || reads(items[0]) !== reads(row.decision)) return null;
+  const all = [...items, row.decision];
+  return { key: 'same-' + items[0].id, time: (last as DecisionRow).time, kind: 'routine', group: groupDecisions(all)[0], items: all, same: spoken(items[0]).did };
+}
+const isDecision = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'decision' }> => row.kind === 'decision';
+const isRoutine = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'routine' }> => row.kind === 'routine';
+/** What a decision's message reads as. */
+const reads = (d: Decided) => JSON.stringify([spoken(d), d.video_t == null ? null : fmtTime(d.video_t), d.takes?.id]);
 
 const LINES: Partial<Record<string, (n: number) => string>> = {
   camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
@@ -288,10 +335,20 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
   return LINES[group.id]?.(count) ?? `${group.name}: ${count} choices`;
 }
 
-/** Rows from the panel and the thread's messages, oldest first. */
-export function merge<T extends { key: string; time: number }>(items: T[], messages: ThreadMessage[]): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
-  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message }));
-  return [...items.map((item) => ({ key: item.key, time: item.time, item })), ...turns].sort((a, b) => a.time - b.time);
+/** Rows from the panel and the thread's messages, oldest first. A row that reads the same as the one before it is left out:
+ *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. `join` makes one row of two that follow each other, or says null. */
+export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[], join?: (last: T, row: T) => T | null): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
+  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) + (message.status === 'noted' ? ' (not applied)' : '') }));
+  const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
+  const out: typeof all = [];
+  for (const row of all) {
+    const last = out.at(-1);
+    const one = last && 'item' in last && 'item' in row ? join?.(last.item, row.item) : null;
+    if (one) out[out.length - 1] = { key: one.key, time: one.time, item: one, undo: !!one.undo, text: one.text };
+    else if (!row.text || row.text !== last?.text) out.push(row);
+    else if (row.undo) out[out.length - 1] = row;
+  }
+  return out.map(({ text: _, undo: __, ...row }) => row);
 }
 
 export function plain(text: string) {

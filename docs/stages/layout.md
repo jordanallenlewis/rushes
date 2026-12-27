@@ -17,13 +17,15 @@ Layer: picture. Runs after `broll` (beats never cover a B-roll span), before `au
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`cam`), `work/edl.json` (pieces, chapters), `work/words.json`, `work/sentences.json`, `work/analysis.json` (camera face track, screen activity), `work/salience.json` when present, `work/broll.json` (only when a span is placed), `work/edits_layout.json` (vetoes and pins), the camera rush | `work/layout.json` (`rushes.layout/1`), `work/layout/face-NNNN.mkv`, `work/overlays/layout.json` |
+| `work/ingest.json` (`cam`), `work/edl.json` (pieces, chapters), `work/words.json`, `work/sentences.json`, `work/analysis.json` (camera face track, screen activity), `work/salience.json` when present, `work/broll.json` (only when a span is placed), `work/edits_layout.json` (vetoes and pins), `work/picture.json` (exposure), `work/redact.json`, the camera rush, `work/voice.wav` (only with `cut.split_edits`: where the voice really starts) | `work/layout.json` (`rushes.layout/1`), `work/layout/face-NNNN.mkv`, `work/overlays/layout.json` |
 
 Profile keys: `layout.*` (see the profile reference), plus `render.width`, `render.height`, `camoverlay.enabled` and
-`stages.skip` (who renders the transition).
+`stages.skip` (who renders the transition), `transitions.layout`, `cut.voice_lead_frames`, `cut.split_edits`
+and `cut.straight_joins`.
 
 Without a camera rush the stage writes an empty timeline with the reason (`needs a camera rush`): a talking-head take
-is the face throughout. Off in `base` (`layout.enabled = false`), on in `screen-tutorial`.
+is the face throughout. Off in `base` (`layout.enabled = false`), on in `screen-tutorial` and
+`news-explainer`.
 
 ## How beats are chosen
 
@@ -31,7 +33,7 @@ All of it is `rushes.layout.solve`: pure, deterministic, no model.
 
 1. **Units.** Every kept sentence is a unit, from its first kept word to its last on the output. The boundary
    between two units is a cut join that lies between them (the switch hides the join), else the middle of the
-   pause. Boundaries snap to output frames. With `cut.voice_lead_frames` set, a boundary is that
+   pause. Boundaries snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, a boundary is that
    many frames into the next sentence instead, and a beat's crossfade out starts there. A switch happens only at a boundary, so a beat starts and ends on a
    complete thought.
 2. **Cues** (value per second of the unit; the reference's trigger scores divided by 4):

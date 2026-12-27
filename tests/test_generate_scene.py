@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import types
 from importlib.machinery import ModuleSpec
@@ -19,16 +20,31 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
     calls: list[dict] = []
 
     class Pipe:
+        """Says when it is loaded, used and freed, and with which of its parts."""
+
+        def __init__(self, parts):
+            self.parts = parts
+            self.transformer = types.SimpleNamespace(to=lambda device: calls.append({"transformer": device}))
+
         @classmethod
         def from_pretrained(cls, model, **kwargs):
-            calls.append({"load": model, **kwargs})
-            return cls()
+            parts = [p for p in ("text_encoder", "tokenizer", "transformer", "vae") if p not in kwargs]
+            calls.append({"load": parts, "model": model, **{k: v for k, v in kwargs.items() if v is not None}})
+            return cls(parts)
 
-        def enable_model_cpu_offload(self):
-            calls.append({"offload": True})
+        def __del__(self):
+            calls.append({"freed": self.parts})
+
+        def encode_prompt(self, **kwargs):
+            calls.append(kwargs)
+            return f"meaning of {kwargs['prompt']}", "ids"
 
         def __call__(self, **kwargs):
             calls.append(kwargs)
+            for step in range(kwargs["num_inference_steps"]):
+                calls.append({"step": step})
+                kwargs["callback_on_step_end"](self, step, 0, {})
+            calls.append({"develop": True})
             return types.SimpleNamespace(images=[Image.new("RGB", (kwargs["width"], kwargs["height"]), "orange")])
 
     class Generator:
@@ -42,9 +58,10 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
     cuda = types.SimpleNamespace(
         is_available=lambda: gpu_gb > 0,
         device_count=lambda: 1,
+        empty_cache=lambda: calls.append({"card": "emptied"}),
         get_device_properties=lambda _i: types.SimpleNamespace(total_memory=gpu_gb * 1e9),
     )
-    torch = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=Generator)
+    torch = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=Generator, no_grad=contextlib.nullcontext)
     diffusers = types.SimpleNamespace(__version__="0.43", **({"Flux2KleinPipeline": Pipe} if pipeline else {}))
     hub = types.SimpleNamespace(try_to_load_from_cache=lambda repo, name: "/cache/model_index.json" if cached else None)
     for name, module in (("torch", torch), ("diffusers", diffusers), ("transformers", types.SimpleNamespace())):
@@ -52,7 +69,8 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
     # a real spec: coverage calls find_spec too and reads .origin
     monkeypatch.setattr("importlib.util.find_spec", lambda name: ModuleSpec(name, None))
-    monkeypatch.setattr(scene_module, "_PIPES", {})
+    monkeypatch.setattr(scene_module, "mem_headroom_bytes", lambda: 12 * 1024**3)
+    monkeypatch.setattr(scene_module, "total_ram_gb", lambda: 16.0)
     return calls
 
 
@@ -90,11 +108,60 @@ def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
     made = provider.generate(request)
     assert made.path.is_file() and made.model == MODEL
     assert made.version == "0.43"
-    load, offload, run = calls
-    assert load == {"load": MODEL, "dtype": "bf16", "local_files_only": True}
-    assert offload == {"offload": True}
+    loads = [c for c in calls if "load" in c]
+    common = {"model": MODEL, "dtype": "bf16", "device_map": "cuda", "local_files_only": True}
+    assert loads == [{"load": ["text_encoder", "tokenizer"], **common}, {"load": ["transformer", "vae"], **common}]
+    (run,) = (c for c in calls if "width" in c)
+    assert run["prompt_embeds"] == "meaning of a bright kitchen"
     assert (run["width"], run["height"]) == (1280, 720)
     assert run["num_inference_steps"] == 4 and run["guidance_scale"] == 1.0 and run["generator"].seed == 4
+
+
+def test_the_halves_of_the_model_are_never_in_memory_together(monkeypatch, tmp_path):
+    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    for n in range(2):
+        SceneProvider().generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / f"{n}.png", seed=n))
+    story = []
+    for c in calls:
+        key = next(iter(c))
+        if key in ("load", "freed"):
+            story.append(f"{key} {c[key][0]}")
+        elif key in ("transformer", "step", "develop", "card"):
+            story.append(f"{key} {c[key]}")
+    one = [
+        "card emptied", "load text_encoder", "freed text_encoder", "card emptied",
+        "load transformer", "step 0", "step 1", "step 2", "step 3",
+        "transformer meta", "card emptied", "develop True", "freed transformer", "card emptied",
+    ]  # fmt: skip
+    assert story == one * 2  # and the second picture starts with empty hands
+
+
+def test_a_failed_picture_is_freed_before_the_next(monkeypatch, tmp_path):
+    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    monkeypatch.setattr(scene_module, "STEPS", "four")
+    with pytest.raises(TypeError):
+        SceneProvider().generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / "x.png"))
+    monkeypatch.setattr(scene_module, "STEPS", 4)
+    SceneProvider().generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / "y.png"))
+    keys = [f"{k} {c[k][0]}" for c in calls for k in ("load", "freed") if k in c]
+    assert keys == ["load text_encoder", "freed text_encoder", "load transformer", "freed transformer"] * 2
+
+
+def test_too_little_system_memory_is_said_before_anything_is_loaded(monkeypatch, tmp_path):
+    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    monkeypatch.setattr(scene_module, "mem_headroom_bytes", lambda: 2 * 1024**3)
+    provider = SceneProvider()
+    assert provider.unavailable_reason() == (
+        "the scene model needs 3 GB of free system memory and 2.0 GB is free: close other programs"
+    )
+    with pytest.raises(RuntimeError, match="3 GB of free system memory"):
+        provider.generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / "x.png"))
+    monkeypatch.setattr(scene_module, "total_ram_gb", lambda: 4.0)
+    assert "a machine with 8 GB of system memory and this one has 4.0 GB" in provider.unavailable_reason()
+    assert calls == []
+    monkeypatch.setattr(scene_module, "total_ram_gb", lambda: 15.5)  # as a machine with 16 GB
+    monkeypatch.setattr(scene_module, "mem_headroom_bytes", lambda: 9 * 1024**3)
+    assert provider.available()
 
 
 class _Fixed(Provider):

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,7 +21,17 @@ from .test_agent import needs_mcp
 from .test_disclosure import SECRET
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-take"
-TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE)
+TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES)
+NEEDS = {  # what a call must have beside its take
+    "rushes_run_stage": {"stage": "plan"},
+    "rushes_footage": {"action": "list"},
+    "rushes_storyboard_edit": {"changes": [{"do": "title", "text": "A title"}]},
+    **dict.fromkeys(("rushes_edits", "rushes_versions"), {"action": "list"}),
+    "rushes_project": {"action": "show"},
+    "rushes_signoff": {"action": "status"},
+    "rushes_say": {"text": "shorter"},
+    "rushes_feedback": {"action": "show"},
+}
 
 
 def _take(root: Path, *texts: str) -> Path:
@@ -42,8 +53,7 @@ def _answers(monkeypatch, data: dict, ok: bool = True) -> None:
 
 
 def _call(root: Path, tool: str, **args) -> dict:
-    extra = {"stage": "plan"} if tool == "rushes_run_stage" else {}
-    return tools.call_tool(tool, {"take": "take", **extra, **args}, root=root)
+    return tools.call_tool(tool, {"take": "take", **NEEDS.get(tool, {}), **args}, root=root)
 
 
 def _withheld(env: dict, *why: str) -> bool:
@@ -54,7 +64,7 @@ def _withheld(env: dict, *why: str) -> bool:
 
 def test_every_tool_names_its_take_or_is_listed_as_having_none():
     for name, spec in tools.TOOLS.items():
-        assert (name in gate.NO_TAKE) != ("take" in spec.schema["required"]), name
+        assert (name in gate.NO_TAKE | gate.NAMES) != ("take" in spec.schema["required"]), name
     assert gate.refusal("rushes_new_tool", {}, {"ok": True})  # an unlisted tool without a take fails closed
 
 
@@ -128,9 +138,80 @@ def test_a_check_that_fails_withholds(tmp_path, monkeypatch):
 
 
 def test_tools_without_a_take_need_none(tmp_path):
-    for tool in sorted(gate.NO_TAKE):
-        env = tools.call_tool(tool, {}, root=tmp_path)
+    calls = {"rushes_styles": {"action": "list"}, "rushes_projects": {}}
+    calls |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor", "rushes_devices"), {})
+    calls |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {})
+    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {
+        "rushes_style_new",
+        "rushes_style_change",
+        "rushes_style_from_video",
+        "rushes_style_get",
+    }  # these write
+    for tool, args in calls.items():
+        env = tools.call_tool(tool, args, root=tmp_path)
         assert env["ok"], env["error"]
+
+
+def test_a_private_name_in_the_list_of_projects_withholds_it(tmp_path):
+    (tmp_path / "call 415 555 0133").mkdir()
+    (tmp_path / "call 415 555 0133" / "a.mp4").write_bytes(b"x")
+    assert _withheld(tools.call_tool("rushes_projects", {}, root=tmp_path), "personal data")
+
+
+def _board_words(take: Path, *texts: str) -> None:
+    work = take / "_rushes" / "talking-head" / "work" / "storyboard" / "work"
+    work.mkdir(parents=True)
+    sents = [{"id": i, "t0": 2.0 * i, "t1": 2.0 * i + 1.5, "text": t} for i, t in enumerate(texts)]
+    write_artifact(work / "sentences.json", "sentences", sents)
+
+
+def test_a_storyboard_is_checked_against_its_own_transcript(tmp_path, monkeypatch):
+    """Before the first run only the storyboard has heard the recording."""
+    take = _take(tmp_path)
+    _answers(monkeypatch, {"parts": [{"text": "a clean line"}]})
+    assert _withheld(_call(tmp_path, "rushes_storyboard"), "unchecked")
+    _board_words(take, "a clean line")
+    assert _call(tmp_path, "rushes_storyboard")["ok"]
+
+
+@pytest.mark.parametrize("run", [("a clean line",), ()])
+def test_a_secret_only_the_storyboard_heard_withholds_every_result(tmp_path, monkeypatch, run):
+    _board_words(_take(tmp_path, *run), f"the key is {SECRET}")
+    _answers(monkeypatch, {"x": "clean"})
+    for tool in ("rushes_storyboard", "rushes_run", "rushes_project"):
+        assert _withheld(_call(tmp_path, tool), "sentence 0 (aws-access-key)")
+
+
+class _Reads:
+    """An OCR engine that finds the text a test put in the file."""
+
+    def __call__(self, path: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(txts=[Path(path).read_text()], boxes=None)
+
+
+def test_a_picture_needs_leave_a_transcript_and_clean_text(tmp_path, monkeypatch):
+    from rushes.stages import scan
+
+    take, clean, secret = _take(tmp_path), tmp_path / "a.jpg", tmp_path / "b.jpg"
+    clean.write_text("a sign")
+    secret.write_text(f"key {SECRET}")
+    args = {"take": str(take)}
+    monkeypatch.delenv(gate.PICTURES_ENV, raising=False)
+    assert "has not allowed" in gate.pictures_refusal(args, [clean])
+    monkeypatch.setenv(gate.PICTURES_ENV, "1")
+    assert "no transcript" in gate.pictures_refusal(args, [clean])
+    _board_words(take, "a clean line")
+    monkeypatch.setattr(scan, "_ocr_engine", lambda: None)
+    assert "rushes[ocr]" in gate.pictures_refusal(args, [clean])
+    monkeypatch.setattr(scan, "_ocr_engine", _Reads)
+    assert gate.pictures_refusal(args, [clean]) is None
+    why = gate.pictures_refusal(args, [clean, secret])
+    assert "aws-access-key" in why and SECRET not in why
+    box = {"rush": "main", "t0": 0.0, "t1": 1.0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}
+    (take / "edits.json").write_text(json.dumps({"redact": [box]}))
+    assert "restricted" in gate.pictures_refusal(args, [clean])
 
 
 def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
@@ -155,6 +236,129 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
     assert "RUSHES_AGENT_GUARD" not in os.environ
 
 
+STYLE_TOOLS = {  # every call about a style that reads one
+    "rushes_profile_show": [{}],
+    "rushes_profile_validate": [{}],
+    "rushes_styles": [{"action": "explain"}, {"action": "explain", "keys": ["scan"]}, {"action": "history"}, {"action": "list"}],
+    "rushes_style_new": [{"extends": "HIDES"}],
+    "rushes_style_change": [
+        {"text": "tight cuts, hide the word bluebird no more"},
+        {"text": "tight cuts", "save": True},
+        {"settings": {"scan.words": "x"}},
+        {"settings": {"cut.max_pause": 0.5}},
+        {"restore": 1},
+        {"restore": 99},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[scan]\nwords = ["bluebird"]\n',
+        '[scan]\nwords = "bluebird"\n',
+        "[scan]\nwords = bluebird\n",
+        '[scan]\nwords = [["bluebird"]]\n',
+        '[scan.words]\na = "bluebird"\n',
+        'scan = "bluebird"\n',
+        "[scan]\nbluebird = 1\n",
+        'locks = ["bluebird"]\n[scan]\nwords = ["bluebird"]\n[brand_values]\nname = "Bluebird"\n[lint.proper]\nbluebird = "Bluebird"\n',
+        'locks = ["scan.words", "cut.max_pause"]\n[scan]\nwords = ["bluebird"]\n',
+    ],
+)
+def test_no_style_tool_says_a_hidden_word(tmp_path, monkeypatch, text):
+    from .test_signoff import _styles
+
+    folder = _styles(tmp_path, monkeypatch, HIDES=text, child=text)
+    (folder / "child.toml").write_text('extends = "HIDES"\n')
+    said = {}
+    for tool, calls in STYLE_TOOLS.items():
+        for n, args in enumerate(calls):
+            for name in ("HIDES", "child"):
+                own = {**args, "name": f"new{n}{name}" if tool == "rushes_style_new" else name}
+                env = tools.call_tool(tool, own, root=tmp_path)
+                text_ = json.dumps({**env, "data": _without(env["data"], args.get("text"))}).lower()
+                assert "bluebird" not in text_, (tool, own, env)
+                said[tool, n, name] = env
+    if 'words = ["bluebird"]' in text:  # it is said that there are some
+        rows = {r["key"]: r["value"] for r in said["rushes_styles", 0, "child"]["data"]}
+        assert rows["scan.words"] == gate.HIDDEN and rows["scan.secrets"] is True
+
+
+def _without(data, sent: str | None):
+    """An answer without what the agent itself wrote in this call."""
+    return (
+        json.loads(json.dumps(data).replace(json.dumps(sent)[1:-1], "").replace("hide the word bluebird no more", ""))
+        if sent
+        else data
+    )
+
+
+def test_every_tool_about_styles_is_looked_at_for_hidden_words():
+    about = {n for n in tools.TOOLS if n.startswith(("rushes_style", "rushes_profile"))}
+    # what people share holds no such setting, and a comparison is about one video, which the check reads
+    assert about - set(STYLE_TOOLS) == {"rushes_style_get", "rushes_style_match", "rushes_style_from_video"}  # the last: below
+
+
+def test_a_style_from_a_video_says_no_hidden_word_of_the_style_it_extends(tmp_path, monkeypatch):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, HIDES='[scan]\nwords = ["bluebird"]\n')
+    made = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=s=320x180:r=12:d=3",
+        "-pix_fmt",
+        "yuv420p",
+        str(tmp_path / "v.mp4"),
+    ]
+    subprocess.run(made, check=True)
+    for extends, ok in (("HIDES", True), ("bluebird", False)):
+        args = {"video": "v.mp4", "name": f"own-{extends}", "extends": extends}
+        env = tools.call_tool("rushes_style_from_video", args, root=tmp_path)
+        assert env["ok"] is ok, env
+        assert ok is False or "bluebird" not in json.dumps(env).lower(), env
+
+
+def test_a_word_hidden_in_one_style_of_a_recording_is_hidden_in_all(tmp_path, monkeypatch):
+    """The agent uses a style of its own on a recording the person made a video of with their style."""
+    from .test_signoff import _styles
+
+    # an agent may not run this one, for its model; its words are private all the same
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["bluebird"]\n[llm]\nprovider = "openai"\nmodel = "m"\n')
+    take = _take(tmp_path, "we named it project Bluebird")
+    assert _call(tmp_path, "rushes_status")["ok"]
+    (take / "_rushes" / "mine").mkdir()
+    env = _call(tmp_path, "rushes_status")
+    assert _withheld(env, "sentence 0 (scan.words)") and "bluebird" not in json.dumps(env).lower()
+    (take / "_rushes" / ".trash").mkdir()  # an agent may put it there
+    (take / "_rushes" / "mine").rename(take / "_rushes" / ".trash" / "mine~20260101T000000")
+    assert _withheld(_call(tmp_path, "rushes_status"), "sentence 0 (scan.words)")
+
+
+def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["bluebird"]\n')
+    for name in ("harbour", "blue-day", "Bluebird_2"):
+        (tmp_path / name / "_rushes" / "talking-head").mkdir(parents=True)
+    listed = lambda: tools.call_tool("rushes_projects", {}, root=tmp_path)  # noqa: E731
+    assert len(listed()["data"]["takes"]) == 3
+    (tmp_path / "harbour" / "_rushes" / "mine").mkdir()
+    env = listed()
+    assert [t["take"] for t in env["data"]["takes"]] == ["blue-day", "harbour"] and "1 project" in env["warnings"][0]
+    assert "bluebird" not in json.dumps(env).lower()
+    (tmp_path / "Bluebird_2" / "_rushes" / "mine").mkdir()
+    named = tools.call_tool("rushes_projects", {}, root=tmp_path / "Bluebird_2")
+    assert "bluebird" not in json.dumps(named).lower()
+    monkeypatch.setattr(gate, "hidden_words", lambda *a: 1 / 0)
+    assert _withheld(listed(), "could not run (ZeroDivisionError)")
+
+
 def test_run_ids_are_not_read_as_phone_or_card_numbers_but_numbers_are():
     """A run id's time and a hex part that starts with digits read as a phone or card number (about 7.6% of random run
     ids): the gate withheld rushes_run results at random once a turn carried its run id (#747). A string that is
@@ -175,6 +379,9 @@ def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
     assert digest not in gate.outgoing_text({"key": digest, "input": f"edl.json:cut:{digest}"})
     inputs = {"work/edl.json": f"edl.json:cut:{digest}", "work/other.json": digest}
     assert digest not in gate.outgoing_text({"inputs": inputs, "qa_inputs": digest})
+    made_for = {"cut": digest, "storyboard/cut": digest, "scan": "call 555 123 4567"}  # only a whole digest is left out
+    assert gate.outgoing_text({"made_for": made_for}).endswith("call 555 123 4567")
+    assert digest not in gate.outgoing_text({"made_for": made_for})
     for text in ("4111111111111111", "call 415 555 0133", f"key={SECRET}"):
         assert text in gate.outgoing_text({"error": text})
 
@@ -294,6 +501,136 @@ def test_failed_retranscription_with_old_sentences_is_withheld(tmp_path, monkeyp
     assert _withheld(_call(tmp_path, "rushes_status"), "transcribe did not finish")
 
 
+def test_the_settings_a_sign_off_is_about_are_not_a_phone_number():
+    """They stand in state.json, which rushes_status returns, as digests; now and then one reads like a number."""
+    from rushes import agent_rights, detect
+
+    odd = "a" * 20 + "4155550123" + "b" * 34
+    state = {"stages": {"sfx": {}}}
+    agent_rights.note_settings(state, "sfx", "done", "k", None, {"sound.sfx": "off"})
+    said = {"stages": {"sfx": dict.fromkeys(state["stages"]["sfx"], odd)}, "made_with": dict.fromkeys(state["made_with"], odd)}
+    for value, clean in ((said, True), ({"settings": "415-555-0123"}, False)):
+        assert (not detect.scan_text(gate.outgoing_text({"data": value}), True, True, [])) is clean
+
+
+def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
+    """One random id in a hundred has only digits: a review pack or a status must not be withheld for it."""
+    digest = "a2125551234bcdef"  # holds a ten-digit run
+    made = {
+        "cuts": [{"id": "cut:2125551234", "ref": "music:2125551234"}],
+        "stages": {
+            "cut": {"asked_key": digest, "edits": digest * 2, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}
+        },
+    }
+    assert "2125551234" not in gate.outgoing_text({"data": made})
+    for text in ("cut:2125551234", "call 2125551234", f"sentences.json:{digest}"):
+        assert "2125551234" in gate.outgoing_text({"data": {"text": text}})
+    assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
+
+
+def test_a_busy_project_is_said_while_its_words_are_unchecked(tmp_path, monkeypatch):
+    work = _take(tmp_path) / "_rushes" / "talking-head" / "work"
+    work.mkdir(parents=True)
+    (work / "words.json").write_text("[]")  # a run is hearing them now
+    busy = {"rushes_json": 1, "command": "run", "ok": False, "data": {}, "warnings": []}
+    busy["error"] = {
+        "kind": "locked",
+        "message": "another rushes run (pid 7) holds it",
+        "fix": "wait",
+        "stage": None,
+        "file": None,
+    }
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy)
+    assert _call(tmp_path, "rushes_run")["error"]["kind"] == "locked"
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy | {"error": busy["error"] | {"message": f"held {SECRET}"}})
+    assert _withheld(_call(tmp_path, "rushes_run"))
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy | {"data": {"text": "words"}})
+    assert _withheld(_call(tmp_path, "rushes_run"), "did not finish")
+
+
+def test_an_id_the_agent_named_may_come_back_and_a_number_may_not(tmp_path, monkeypatch):
+    take = _take(tmp_path, "Nothing private here.")
+    sent = {"decisions": [{"id": "cut:4155550123", "action": "reject"}]}
+    _answers(monkeypatch, {"said": "unknown decision id 'cut:4155550123'"}, ok=False)
+    assert "withheld" not in _call(tmp_path, "rushes_feedback", **sent, action="save")["data"]
+    assert _withheld(_call(tmp_path, "rushes_feedback_apply"), "phone")  # nobody named it here
+    (take / "feedback.json").write_text(json.dumps(sent))
+    assert "withheld" not in _call(tmp_path, "rushes_feedback_apply")["data"]
+    _answers(monkeypatch, {"said": "call 415-555-0123"}, ok=False)
+    assert _withheld(_call(tmp_path, "rushes_feedback", **sent, action="save"), "phone")
+
+
+def test_a_change_of_large_words_is_not_a_phone_number():
+    from rushes.detect import scan_text
+
+    for name in ("beats/beat:8437217701/type@2400", "beat:8437217701/type@2400"):
+        assert not scan_text(gate.outgoing_text({"data": {"entry": name, name: 1}}), True, True, [])
+    assert scan_text(gate.outgoing_text({"data": {"entry": "beats/beat:8437217701/type@415-555-0132"}}), True, True, [])
+
+
+def test_a_hash_in_state_json_is_not_a_phone_number(tmp_path, monkeypatch):
+    """The hash that held back a clean run (#1022), where state.json has it; a phone number beside it still counts."""
+    from rushes.detect import scan_text
+
+    digest = "5c7964702545133f"
+    assert scan_text(digest, True, True, []), "it must read as a phone number, or this proves nothing"
+    _take(tmp_path, "A clean sentence.")
+
+    def status(**record) -> dict:
+        _answers(monkeypatch, {"stages": {"scan": {"status": "done", **record}}})
+        return _call(tmp_path, "rushes_status")
+
+    for field in ("asked_key", "key", "planned_key"):
+        env = status(**{field: digest})
+        assert env["ok"] and env["data"]["stages"]["scan"][field] == digest, (field, env["error"])
+        _withheld(status(**{field: "call 212-555-1234"}), "personal data")
+    for field in ("note", "error", "asked", "message"):
+        _withheld(status(asked_key=digest, **{field: "call 212-555-1234"}), "personal data")
+        _withheld(status(**{field: digest}), "personal data")
+
+
+def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
+    """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
+    from rushes.detect import scan_text
+
+    part = "beat:8437217701"
+    env = {
+        "data": {
+            "entries": {f"beats/{part}/keep": {"keep": False}},
+            "undone": [f"beats/{part}/start", part],
+            "to": {"entry": f"order/{part}"},
+        }
+    }
+    assert not scan_text(gate.outgoing_text(env), True, True, [])
+    for said in ("call beat:8437217701", "beats/8437217701/keep", "phone:8437217701"):
+        assert scan_text(gate.outgoing_text({"data": {"text": said}}), True, True, []), said
+
+
+def test_no_name_rushes_makes_reads_as_personal_data():
+    """Every place a whole video over MCP put such a name in an answer, with the unlucky names."""
+    from rushes.detect import scan_text
+
+    cut, digest = "cut:2125551234", "a2125551234bcdef"
+    env = {
+        "turn": {"decisions": [cut, "caption:2125551234-2"]},
+        "changes": [{"source": cut}],
+        "options": [{"id": "drop:beat:2125551234"}, {"id": "cut:212555123456"}],
+        "applied": [{"entry": digest, "id": cut}],
+        "ops": [digest * 2],
+        "history": [digest * 2],
+        "listed": [{"op": digest * 2, "say": "Left out a part"}],  # the history as rushes edits lists it
+        "undo": digest * 2,
+        "redo": digest * 2,
+        "conflicts": [{"id": cut, "message": f"{cut}: changed since you reviewed it"}],
+    }
+    assert not scan_text(gate.outgoing_text({"data": env}), True, True, [])
+    for field in ("source", "decisions", "entry", "ops", "history", "op", "undo", "text"):
+        for said in ("212-555-1234", "call 2125551234", "2125551234"):
+            for value in (said, [said], [{"text": said}]):
+                assert scan_text(gate.outgoing_text({"data": {field: value}}), True, True, []), (field, value)
+    assert scan_text(gate.outgoing_text({"data": {"notes": [cut]}}), True, True, [])
+
+
 def test_thumbnail_digest_is_exempt_only_in_the_run_file_index():
     digest = "a1037945926bcdef" * 4
     path = f"work/thumbs/candidate-1/generated/none/{digest}.png.json"
@@ -310,3 +647,12 @@ def test_qa_result_on_a_realistic_run_is_not_withheld(tmp_path):
     env = tools.call_tool("rushes_qa_result", {"take": take.name, "out": run.name}, root=tmp_path)
     assert env["ok"] is True and env["data"]["failed"] == ["true_peak"], env
     assert not env["data"].get("withheld")
+
+
+def test_what_a_library_says_of_its_pictures_is_not_of_the_take(tmp_path, monkeypatch):
+    _take(tmp_path, "a clean line")
+    row = {"id": "1234567890123456", "page": "https://example.org/details/+1-202-555-0143"}
+    _answers(monkeypatch, {"words": "glacier", "results": [row]})
+    assert _call(tmp_path, "rushes_footage")["data"]["results"] == [row]
+    _answers(monkeypatch, {"text": f"the key is {SECRET}", "results": [row]})
+    assert _withheld(_call(tmp_path, "rushes_footage"), "aws-access-key")

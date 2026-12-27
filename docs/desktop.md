@@ -1,14 +1,17 @@
 # The desktop app
 
 The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux. It starts the engine for you, so you
-need no terminal and no Python. Your footage stays where it is and is never uploaded.
+need no terminal and no Python. Your footage stays where it is. It leaves the computer only through something you set up or start: another
+computer of yours, a hosted AI service or an upload ([the full list](../SECURITY.md#what-can-use-the-network)).
 
-**Status:** new. The first installers come with Rushes 0.4.
+**Status:** new with Rushes 0.4. The installers are on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). Test versions are marked Pre-release there.
 
 ## Install
 
-These links always give the newest version. Every version, with its notes and checksums, is on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases).
+These links give the newest finished version, from Rushes 0.4 on. Every version, with its notes and checksums, is on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). If a link finds nothing, take the file of the same
+name from the newest version there.
 
 | Computer | Download | How |
 |---|---|---|
@@ -72,13 +75,30 @@ The app does this by itself, each once:
    [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac), under the GPL. The app checks the SHA-256 of what it gets.
 3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
 4. On Windows and Linux, if the NVIDIA driver reports a card, the welcome page offers NVIDIA support and shows
-   its download size (about 1.8 GB on Windows or 2.2 GB on Linux). You can skip it even while it downloads.
+   its download size (about 1.8 GB on Windows or 2.1 GB on Linux). You can skip it even while it downloads.
    These are NVIDIA's own libraries from PyPI, under
    [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They are not open source and not part of the installer.
    Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
    the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
    The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
    Other graphics cards need no download. Models run on the processor, and video export can still use the card.
+
+**Graphics filters** are a download you choose yourself, in **Hardware**: Add graphics filters. With them, smoothing the
+skin and blurring the background run on this computer's graphics card instead of its processor, also for the computers
+paired with it.
+
+| Computer | Download | On disk |
+|---|---|---|
+| Windows with an NVIDIA card | 2.1 GB | 3.1 GB |
+| Linux with an NVIDIA card | 2.7 GB | 4.4 GB |
+| Mac with Apple silicon | 0.15 GB | 0.6 GB |
+
+- They are [PyTorch](https://pytorch.org) (BSD-3-Clause). For NVIDIA cards NVIDIA's libraries come with it, under
+  [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They need NVIDIA driver 580 or newer. Other graphics
+  are not supported, and Hardware says so.
+- The app checks the SHA-256 of every file, then runs a small sum on the card. If that fails, it removes them again.
+- **Stop** deletes what has arrived. After a lost connection it is kept for a week, and trying again goes on from there.
+- An update of the app keeps them. **Remove** in Hardware takes them away.
 
 Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
 
@@ -87,8 +107,9 @@ footage go into that project. A notification tells you when a run ends or needs 
 
 **Signing in** opens your own browser. When you have confirmed the code there, the window of Rushes comes back by itself.
 
-**Links.** `rushes://` opens the app, for example `rushes://take/holiday`. A link only shows a page: it cannot start a
-run or change anything.
+**Links.** `rushes://` opens the app, for example `rushes://take/holiday` or, for the page of a [shared
+style](reference/shared-styles.md#a-link-to-a-style), `rushes://style/paper-boat/quick-cuts`. A link only shows a page: it
+cannot start a run or change anything.
 
 ## Keep it running in the background
 
@@ -240,7 +261,8 @@ broken file: macOS then says the app is damaged. Each release is checked for it 
 
 Not signed either: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
 offer an older one that was signed. They could not make an app install anything that the update key did not sign. The
-engine's packages come from PyPI and each must have the SHA-256 that is written in the signed app.
+engine's packages come from PyPI, and the graphics filters from PyPI and pytorch.org. Each file must have the SHA-256 that
+is written in the signed app.
 
 ## Signing setup
 

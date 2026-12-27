@@ -161,8 +161,9 @@ def test_a_big_stage_runs_alone_and_waits_say_why():
         on_state=lambda n, s, pl, w: said.append((n, s, tuple(w))),
         poll_s=0.01,
     ).run()
-    assert rec.peak_mem == 10.0
-    assert ("b", "waiting", ("memory",)) in said
+    assert rec.peak_mem == 10.0  # never 11: the big stage did not share the machine
+    # Placements are looked up side by side, so either stage may come first; the other one waits and says why.
+    assert [n for n, s, w in said if s == "waiting" and w == ("memory",)] in (["a"], ["b"])
 
 
 def test_waiting_names_the_missing_inputs():
@@ -477,6 +478,57 @@ def test_the_cpu_lane_runs_several_stages_and_a_gpu_stage_beside_them_under_the_
                   budget_gb=16.8, poll_s=0.02)  # fmt: skip
     assert ex.run().ok
     assert max(peak) >= 4 and overlapped == ["render"]
+
+
+def test_long_thumbnails_never_hold_up_the_film():
+    """#1077: thumbnails were ready before captions, took every thread, and the film waited for them to the end."""
+    ended: list[str] = []
+    threads: dict[str, int] = {}
+
+    def run_one(n, pl):
+        threads[n] = pl.threads
+        time.sleep({"thumbnails": 0.8, "scenes": 0.1}.get(n, 0.02))
+        ended.append(n)
+        return True
+
+    deps = {"scenes": set(), "thumbnails": set(), "captions": {"scenes"}, "render": {"captions"}, "qa": {"render"}}
+    # scenes is kept from the last build: it claims nothing, so thumbnails are alone when the threads are shared out
+    place = {"scenes": Placement("cpu", free=True), "render": Placement("gpu:vaapi")}
+    ex = Executor(list(deps), deps, lambda n: place.get(n, Placement("cpu")), run_one, slots=lambda lane: 4 if lane == "cpu" else 1,
+                  budget_threads=8, poll_s=0.01, background=["thumbnails"])  # fmt: skip
+    assert ex.run().ok
+    assert ended[-1] == "thumbnails" and threads["thumbnails"] <= 4 and threads["render"] >= 4
+
+
+def test_a_background_stage_alone_takes_every_thread():
+    threads = {}
+    ex = Executor(["cut", "thumbnails"], {"thumbnails": {"cut"}}, lambda n: Placement("cpu"),
+                  lambda n, pl: threads.update({n: pl.threads}) or True, budget_threads=8, poll_s=0.01, background=["thumbnails"])  # fmt: skip
+    assert ex.run().ok and threads == {"cut": 8, "thumbnails": 8}
+
+
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(dags(), st.integers(1, 6), st.data())
+def test_background_stages_share_half_the_threads_until_the_film_has_started(g, budget, data):
+    names, deps = g
+    apart = data.draw(st.sets(st.sampled_from(names)))
+    rec = Recorder(deps)
+    over: list[str] = []
+
+    def run_one(n, pl):
+        with ex._cv:
+            film_waits = any(ex.state[m] == "pending" for m in names if m not in ex.background)
+            used = sum(p.threads for m, p in ex._running.items() if m in ex.background)
+            if n in ex.background and film_waits and used > budget // 2:
+                over.append(n)
+            if sum(p.threads for p in ex._running.values()) > budget:
+                over.append(f"{n} over the budget")
+        return rec.run(n, pl)
+
+    ex = Executor(names, deps, lambda n: Placement("cpu", cost=1 + len(n) % 3), run_one, slots=lambda lane: 4,
+                  budget_threads=budget, poll_s=0.01, background=apart)  # fmt: skip
+    assert ex.run().ok and not rec.violations and not over, over  # one thread too: nothing waits for ever
+    assert not any(a in ex.background for n in names if n not in ex.background for a in deps[n])
 
 
 def test_the_run_lock_is_held_until_every_straggling_stage_thread_has_ended(ctx_factory, monkeypatch):

@@ -9,7 +9,9 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   await expect(strip).toContainText('Stopped · Separating you from the background');
   const resume = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await strip.getByRole('button', { name: 'Resume' }).click();
-  expect((await resume).postDataJSON()).toMatchObject({ profile: 'screen-tutorial', from: 'matte' });
+  const sent = (await resume).postDataJSON();
+  expect(sent).toMatchObject({ profile: 'screen-tutorial' });
+  expect(sent.from, 'every step is looked at again: an update may have changed one before the stop').toBeUndefined();
   await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
 
   // Another profile's view of the same take points at the live run.

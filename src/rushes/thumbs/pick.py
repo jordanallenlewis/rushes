@@ -63,7 +63,7 @@ from PIL import Image
 
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import fitting_command, log
-from . import pictures
+from . import burned, pictures
 
 MIN_GAP_S = 2.0
 POSE_FLOOR = 0.06  # pose proxies are 0..1: at least this much spread before a deviation counts
@@ -1307,6 +1307,7 @@ def pick_frame_scores(
     headline: list[str] | None = None,
     screens: list[tuple[float, float]] | None = None,
     unusable: list[dict] | None = None,
+    loud: list[tuple[float, float]] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1314,7 +1315,7 @@ def pick_frame_scores(
     boxes)`` gives the part of a frame that the cover shows (the whole frame by default): a picture is judged on that part.
     ``pictures_only``: no search for a presenter's portrait; the edit's pictures and portraits of whoever is in them
     compete on one scale (`rushes.thumbs.pictures`). ``height_share`` and ``headline``: the room and the words of the headline.
-    ``screens``: the take-time spans that show a recorded screen. Every picture's ``strength`` is its score before what the
+    ``loud``: the take-time spans the cut kept for their sound, only noted. ``screens``: the ones that show a recorded screen. Every picture's ``strength`` is its score before what the
     edit prefers (a story moment, a shot the video shows), and ``scene`` the same without what a portrait adds.
     ``unusable`` receives the best record of each shot without a usable picture.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
@@ -1369,8 +1370,10 @@ def pick_frame_scores(
         plan.setdefault(t, (shot, 0.0))
     rows = []
     previews = {}
+    written: dict[tuple[int, int], list[tuple[float, list[burned.Box]]]] = {}  # per camera shot: when looked, what is there
+    whole: dict[float, np.ndarray] = {}  # two crops of one still scene are no two pictures
     palettes: dict[float, np.ndarray] = {}
-    shown: dict[float, bytes] = {}  # what the cover shows of each frame, small enough to keep
+    shown: dict[float, bytes] = {}  # each frame, small enough to keep
     cuts = [t + off for t in scenes]
     meas = default_measure() if boxed and pictures_only and measure is True else None
     hint = _face_hints() if pictures_only else None
@@ -1387,7 +1390,26 @@ def pick_frame_scores(
         crops = {view(rgb, boxes) for boxes in ([], sure)} if view else {(0, 0, frame_w, frame_h)}
         hints = hint(rgb) if hint else []
         screen = any(a <= t - off <= b for a, b in screens or [])
-        best = None
+        text = []
+        if pictures_only and not screen:  # a counter stays in its place while a camera shot lasts: not read in every frame
+            reads = written.setdefault((shot, sum(cut <= t for cut in cuts)), [])
+            if len(reads) < burned.LOOKS or t - reads[-1][0] >= TEXT_EVERY_S:
+                reads.append((t, burned.text_boxes(rgb)))
+            text = burned.steady([boxes for _t, boxes in reads[-burned.LOOKS :]])
+        if text:  # the same picture closer, without the counter or the clock in its corner
+            for x, y, w, h in list(crops):
+                where = pictures.subject_map(np.ascontiguousarray(rgb[y : y + h, x : x + w]))
+                closer = burned.clear_view((x, y, w, h), text, where)
+                if closer and all(burned.within(box, closer) for box in sure):
+                    crops.add(closer)
+        wide = max(w for _x, _y, w, _h in crops)
+        if pictures_only and not screen and not sure:  # a small subject is hard to see in a feed: also closer on it
+            for x, y, w, h in list(crops):
+                where = pictures.subject_map(np.ascontiguousarray(rgb[y : y + h, x : x + w]))
+                closer = pictures.closer_view((x, y, w, h), where)
+                if closer:
+                    crops.add(closer)
+        framings: dict[bool, tuple[dict, np.ndarray]] = {}  # the best wide view and the best close one
         for x, y, w, h in sorted(crops, reverse=True):  # the whole view, and closer on the person
             part = np.ascontiguousarray(rgb[y : y + h, x : x + w])
             inside_part = [{**face, "box": [face["box"][0] - x, face["box"][1] - y, *face["box"][2:]]} for face in people]
@@ -1400,29 +1422,34 @@ def pick_frame_scores(
                 height_share,
                 [[b[0] - x, b[1] - y, *b[2:]] for b in hints],
                 screen,
+                burned.inside(text, (x, y, w, h)),
             )
-            if best is None or scored["total"] > best[0]["total"]:
-                best = scored, preview, part, [x / frame_w, y / frame_h, w / frame_w, h / frame_h]
-        assert best is not None
-        metrics, previews[t], part, metrics["view"] = best
+            close = w < 0.8 * wide
+            if close not in framings or scored["total"] > framings[close][0]["total"]:
+                scored.update(view=[x / frame_w, y / frame_h, w / frame_w, h / frame_h], close=close)
+                framings[close] = scored, preview
+        whole[t] = np.asarray(Image.fromarray(rgb).resize((24, 14)), np.float32)
         palettes[t] = pictures.palette(rgb)
         packed = io.BytesIO()
-        Image.fromarray(part).save(packed, "JPEG", quality=95)
+        Image.fromarray(rgb).save(packed, "JPEG", quality=95)
         shown[t] = packed.getvalue()
         transition = any(abs(cut - t) < 0.2 for cut in cuts)
-        metrics["strength"] = metrics["total"]
-        metrics["total"] *= (1 + STORY * story) * (0.1 if transition else 1)
         away = 0.0 if t in inside else pictures.outside_edit(t - off, windows)
-        if away:
-            metrics["total"] *= OUTSIDE_EDIT
+        for scored, _preview in framings.values():
+            scored["strength"] = scored["total"]
+            scored["total"] *= (1 + STORY * story) * (0.1 if transition else 1) * (OUTSIDE_EDIT if away else 1)
+        (metrics, previews[t]), *others = sorted(framings.values(), key=lambda framing: -framing[0]["total"])
         rows.append(
             {
                 "t": t,
                 "shot": shot,
+                "camera": sum(cut <= t for cut in cuts),
                 "in_edit": not away,
                 "screen": screen,
                 "story": story,
+                "loud": any(a <= t - off <= b for a, b in loud or []),
                 "transition": transition,
+                "instead": others[0] if others else None,
                 "pose": None,
                 "eye_contact": None,
                 "expression": None,
@@ -1448,11 +1475,17 @@ def pick_frame_scores(
         from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
 
         part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
+        x, y, w, h = row["view"]
+        part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
         return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
 
-    return pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable)
+    picked = pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
+    for row in rows:
+        row.pop("instead", None)
+    return picked
 
 
+TEXT_EVERY_S = 2.0  # text burned into the footage is looked for this often once it is known
 FACE_HINT = 0.35  # detector score from which words stay off a place
 
 

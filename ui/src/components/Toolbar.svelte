@@ -43,6 +43,12 @@
   .centre { display: flex; justify-content: center; min-width: 0; }
   .trail { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-width: 0; }
   .nav-open { display: none; }
+  /* a 28 px icon button is pressed on 40 x 40: the toolbar is 44 px high and its buttons are 8 px apart */
+  @media (pointer: fine) {
+    .toolbar :global(.btn.icon), .toolbar :global(.seg > button), .toolbar :global(.seg > a) { position: relative; }
+    .toolbar :global(.btn.icon)::before { content: ''; position: absolute; inset: -6px; }
+    .toolbar :global(.seg > button)::before, .toolbar :global(.seg > a)::before { content: ''; position: absolute; inset: -8px 0; }
+  }
   :global(html[data-inactive]) .toolbar { color: var(--c-faint); }
   /* native window chrome. macOS: the three window buttons reach 68 px from the left, past a 52 px rail and over a
      hidden sidebar. Windows: the page's own caption buttons take 138 px at the end. Mica shows through the toolbar. */

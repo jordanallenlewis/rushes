@@ -28,7 +28,7 @@ use floating-point values from 0 to 1.
   matting model. Source-frame sides that remain visible after placement are measured by the four-side edge gates below. A
   bottom-touching subject is deliberately placed 2% beyond the canvas.
 - `subject.retouch` controls frequency-separation blemish healing, cheek-redness reduction, and optional lower-frame fingertip
-  removal. It contains `enabled`, `strength`, and and optional `remove_intruders` (default true: skin-coloured blobs entering from the bottom edge well below the chin, such as a fingertip, are healed). The skin zone comes from face landmarks. It excludes eyes, brows, lips, nostrils, and a narrow nose ridge/tip region while retaining the alar sides and adjacent cheeks; beard, hair, and dark pixels remain excluded. With no landmarker or no face nothing is retouched.
+  removal. It contains `enabled`, `strength`, and optional `remove_intruders` (default true: skin-coloured blobs entering from the bottom edge well below the chin, such as a fingertip, are healed). The skin zone comes from face landmarks. It excludes eyes, brows, lips, nostrils, and a narrow nose ridge/tip region while retaining the alar sides and adjacent cheeks; beard, hair, and dark pixels remain excluded. With no landmarker or no face nothing is retouched.
 - `subject.grade` controls the explicit black point and floor, S-curve, face ellipse, local contrast and warmth,
   skin vibrance, face-local and eye/mouth sharpening, and body/shirt darkening, saturation, curve, and colour
   cast. Ellipse regions contain `cx`, `cy`, `rx`, and `ry` in source-crop coordinates. Optional
@@ -99,7 +99,7 @@ above), `face_covered`, `font_size`, `lines`, `pill`, `text_px_at_320`, `text_co
 
 ## Assembler
 
-`rushes.thumbs.assemble` converts a `rushes.thumb-creative/1` document plus a full-resolution frame, its head-and-shoulders
+`rushes.thumbs.assemble` converts a `rushes.thumb-creative/2` document plus a full-resolution frame, its head-and-shoulders
 alpha, optional MediaPipe face landmarks, and plate/panel assets into this complete brief. It derives the crop from the matte,
 sizes the subject from the detected head, places the eyes on the upper-third line, fits Anton headlines into the opposite column,
 and writes crop-relative subject PNGs under the requested work directory. With no landmarks it uses a documented matte-height

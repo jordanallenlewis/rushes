@@ -24,7 +24,7 @@ A [paired computer](how-to/two-computers.md#check-for-missing-parts) exposes `GE
 `POST /v1/prepare` over the pinned connection. The environment worker and its ordinary bearer token cannot
 install parts. The only request field is `ids`, a list of missing model identifiers. The receiving Rushes checks
 its own registry, reserves free space on the model disk and verifies file sizes and hashes before publishing files.
-A running worker job blocks preparation. A download blocks new worker jobs. Setup never changes the Python
+A running worker job blocks preparation. A download blocks new worker jobs, except while it is paused for disk space. Setup never changes the Python
 environment. Older workers can still answer health checks without supporting preparation.
 
 ## Set up the worker (GPU machine)
@@ -73,6 +73,8 @@ environment. Older workers can still answer health checks without supporting pre
    (into `RUSHES_MODELS` when set).
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
+   In the desktop app, open Hardware on that computer and choose Add graphics filters
+   ([what that is](desktop.md#what-the-app-does-then)); the rest of this step is for a worker you installed yourself.
    Skin evening and background blur run there too (`skin/torch`, `bokeh/torch`; add them to `--engines` when you use
    that option). They need PyTorch for the worker's GPU, built for the same CUDA version as `onnxruntime-gpu`
    (`uv pip install --python worker-venv torch --index https://download.pytorch.org/whl/cu135`; stop the worker first,
@@ -112,8 +114,10 @@ retries. If it answers inside that window, its GPU lane is used. The worker heal
 registry models are actually fetched; Rushes resolves `model = "auto"` separately for the worker and each possible
 local fallback, then verifies all of them. A worker missing its selected model is skipped with the worker-side fix
 (`rushes models fetch <id>`), and the local lane is planned. A missing local model is fetched before ingest only when
-`models.auto_fetch_core = true`; otherwise the run fails immediately with that same exact command. Model absence is
-never first discovered after a heavy stage has started.
+`models.auto_fetch_core = true`; otherwise the run fails immediately with that same exact command. On this computer `auto` goes on
+with the best downloaded model that fits ([stages/matte.md](stages/matte.md)); a worker is asked for the model that fits
+its card. One case does not stop the run: the graphics card here has its model and only the CPU behind it lacks the
+smaller one. The run says so at its start, and stops at that step should the card fail.
 
 The resulting engine, concrete model, lane, candidates, decision and cold-start wait are in the `run_start` event and
 `work/schedule.json`, beside the plan of the whole run (`plan`: the device mesh, expected and real seconds per step, the
@@ -211,7 +215,7 @@ A few details:
   was queued. Later tries send only the seconds still left.
 - **No estimate at selection.** When the worker is already busy at the health check (the engine is chosen without it),
   the notice has no frame count and no time estimate. The stage has not built a request yet.
-- **Only Ctrl-C stops a wait.** A wait can only be interrupted with Ctrl-C; the run then stops like any interrupted
+- **Cancelling stops a wait.** Press Ctrl-C, or cancel the run in the studio; the run then stops like any interrupted
   run, and finished stages stay cached.
 
 The policy is never part of a stage key. It changes when and where a result is made, not the result (the backend class

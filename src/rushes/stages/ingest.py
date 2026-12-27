@@ -36,6 +36,8 @@ from ..media import (
     fps_of,
     holds_nothing,
     open_recording,
+    play_rate,
+    probe,
     real_duration,
     video_stream,
 )
@@ -244,7 +246,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     if not values.get("ingest.clips"):  # one recording: the key a take had before ingest.clips existed
         values = {k: v for k, v in values.items() if k != "ingest.clips"}
     if not _wants_generation(values):
-        values = {k: v for k, v in values.items() if not k.startswith("generate.")}
+        values = {k: v for k, v in values.items() if not k.startswith("generate.") and k != "render.fps"}
     elif _storyboard_waits(ctx):
         values = {**values, "generate.waits": True}
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
@@ -259,7 +261,28 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 GENERATED_DIR = "generate/broll"
 
 
-def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tuple[Path | None, dict | None]:
+def fit_rate(clip: Path, video_fps: float) -> tuple[Path, dict | None]:
+    """A generated clip that plays evenly in a video at ``video_fps``: its pictures at ``media.play_rate``, copied, not
+    encoded again. Returns the file and what was done, or the clip and None when its rate fits (#1082)."""
+    made = fps_of(video_stream(probe(clip)) or {})
+    rate = play_rate(made, video_fps)
+    if made <= 0 or rate == made:
+        return clip, None
+    out = clip.with_name(f"{clip.stem}-{rate:.3f}fps.mp4")
+    if not out.is_file():
+        k = f"{made / rate:.9f}"
+        scale = f"setts=pts=PTS*{k}:dts=DTS*{k}:duration=DURATION*{k}"  # the last picture's length too
+        with atomic_write(out) as temp:
+            run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", clip, "-map", "0:v:0", "-c", "copy", "-bsf:v", scale]
+                + ["-f", "mp4", temp]
+            )
+    return out, {"made_fps": round(made, 3), "plays_fps": round(rate, 3), "speed": round(rate / made, 3)}
+
+
+def generate_insert(
+    ctx: Ctx, name: str, ins: dict, size: tuple[int, int], video_fps: float = 0.0
+) -> tuple[Path | None, dict | None]:
     """An insert's clip generated from its ``generate`` prompt (rushes#259), when no file matched: (file, provenance)
     or (None, None) with the reason logged as an ingest warning; the run then goes on without that insert. The
     provenance ``asset`` is the clip's path relative to the work folder, which is how later stages find it."""
@@ -271,13 +294,20 @@ def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tu
     seconds = float((ins or {}).get("generate_s") or 5.0)
     if str((ins or {}).get("generate_as") or "clip") == "still":
         return _generated_still(ctx, name, prompt, size, seconds)
-    res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR)
+    res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR, video_fps=video_fps)
     for note in res.notices:
         log(f"ingest: broll {name}: {note}")
     if res.path is None:
         return None, None
-    asset = res.path.resolve().relative_to(ctx.work.resolve()).as_posix()
-    return res.path, {"provider": res.provider, "model": res.model, "version": res.version, "prompt": res.prompt, "asset": asset}
+    clip, rate = fit_rate(res.path, video_fps)
+    if rate:
+        log(
+            f"ingest: broll {name}: made at {rate['made_fps']:g} pictures per second, plays at {rate['plays_fps']:g} "
+            f"({rate['speed']:g} times as fast), so that no move stutters in this video"
+        )
+    asset = clip.resolve().relative_to(ctx.work.resolve()).as_posix()
+    made = {"provider": res.provider, "model": res.model, "version": res.version, "prompt": res.prompt, "asset": asset}
+    return clip, made | ({"rate": rate} if rate else {})
 
 
 def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], seconds: float) -> tuple[Path | None, dict | None]:
@@ -299,6 +329,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(res.path)]
         cmd += ["-frames:v", str(max(1, round(seconds * fps))), "-c:v", "libx264", "-tune", "stillimage", "-crf", "16"]
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        cmd += ["-metadata", "comment=rushes.generate: picture"]  # known again where somebody copies it (`made_facts`)
         try:
             with atomic_write(clip) as temp:
                 subprocess.run(
@@ -769,7 +800,8 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
 
 @stage(
     "ingest",
-    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate"],
+    version=2,
+    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate", "render.fps"],
     inputs=_inputs,
     outputs=["work/ingest.json", "work/voice.wav"],
     tool="ffmpeg",
@@ -849,13 +881,15 @@ def ingest(ctx: Ctx) -> None:
         info["originals"] = originals
     if spans:
         info["clips"] = spans
+        info["clip_files"] = [str(c) for c in clips]  # where each lies: its source file is beside it (rushes.footage)
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}
         for name, f in brolls.items():
             made = None
             if f is None and not _storyboard_waits(ctx):
-                f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, (int(info["width"]), int(info["height"])))
+                size, rate = (int(info["width"]), int(info["height"])), float(ctx.p("render.fps") or info["fps"])
+                f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, size, rate)
             if f is None:
                 wanted = str((inserts_cfg.get(name) or {}).get("generate") or "").strip()
                 msg = (
@@ -948,21 +982,27 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
-    hold_short_pictures(info, probes)
+    for message in hold_short_pictures(info, {role: (p, Path(str(info[role]))) for role, p in probes.items()}):
+        ctx.events.notice("warning", message)
     write_artifact(ctx.w("ingest.json"), "ingest", info)
 
 
-def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
+SEEN_S = 0.5  # a shorter freeze at the very end is no news: most recorders stop sound and picture a few frames apart
+
+
+def hold_short_pictures(info: dict, probes: dict[str, tuple[dict, Path]]) -> list[str]:
     """Record where each picture rush's video ends (``picture_end``, rush seconds). A picture that stops before the
     take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
-    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise."""
+    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise. Returns what is
+    worth telling the user while the run goes on: a freeze of ``SEEN_S`` or longer."""
     from ..media import picture_end  # noqa: PLC0415
     from ..timeline import video_offset_s  # noqa: PLC0415
 
-    ends = {role: end for role, pr in probes.items() if (end := picture_end(pr)) is not None}
+    ends = {role: end for role, (pr, path) in probes.items() if (end := picture_end(pr, path)) is not None}
     if not ends:
-        return
+        return []
     info["picture_end"] = ends
+    told = []
     for role, end in ends.items():
         gap = float(info["duration"]) + video_offset_s(info, role) - end
         if gap > 1.0 / float(info["fps"]):
@@ -972,3 +1012,5 @@ def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
             )
             info["warnings"].append(msg)
             log("ingest: WARNING: " + msg)
+            told += [msg] if gap >= SEEN_S else []
+    return told

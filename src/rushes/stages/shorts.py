@@ -1,5 +1,9 @@
 """shorts: find self-contained vertical clips in the passed master and render them for 9:16 platforms (DESIGN 10.17).
 
+When Shorts are on, saved choices (``edits.json`` ``shorts``, `rushes.shorts_choice`) set the order and number of clips,
+regardless of score and length settings; a choice that cannot be made is left out with a message
+(``not_made`` in shorts.json, a warning event). Without a choice the window finder picks.
+
 Window finder (deterministic): runs of whole kept sentences between min_s and max_s of output time that start on a
 strong opener (not a connective), end on a full stop, avoid back-references ("as I said") and are low on filler.
 
@@ -26,17 +30,24 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
+- The picker and the upload see only the edited words. Test: tests/test_shorts_choice.py::test_only_kept_words_reach_the_picker_and_the_upload
+- Turning Shorts off keeps the choices but makes no clips. Test: tests/test_shorts_choice.py::test_off_makes_no_shorts_and_keeps_the_choices
 - On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 - A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
+- A Short carries the credit of every picture of others it shows. Test: tests/test_credit_everywhere.py::test_a_rendered_short_names_whom_it_owes
+- A build that stops never leaves a Short with the entry or the credit text of another. Test: tests/test_credit_everywhere.py::test_a_build_that_stops_at_the_second_short_loses_no_credit
+- A build that stops never leaves a Short with half of its entry: credit, note on generated media and id come at once,
+  and no two Shorts share an id. Test: tests/test_join_kill.py::test_shorts_stopped_after_every_file_step
 - A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 import shutil
 from pathlib import Path
@@ -44,14 +55,17 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
-from .. import exposure_match, mezzanine, roles
+from .. import credit as CR
+from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..cache import atomic_write
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
+from ..footage import owed
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, source_frame, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import (
     Source,
@@ -69,7 +83,7 @@ from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log, norm_words
+from ..util import cut_mark, log, norm_words, put_in_place
 from .captions import (
     HIGHLIGHTS,
     Reading,
@@ -206,12 +220,16 @@ def sentence_bounds(spans: list[dict], t0: float, fps: float, n: int, group_s: f
     return sorted(set(out))
 
 
-def _ids(win: dict, sents: dict, crop: dict | None, fit: str) -> dict:
-    """The Short's review id (``short:<h>``: the take time of its first sentence) and one per crop group."""
+def _ids(win: dict, sents: dict, crop: dict | None, fit: str, taken: set[str] | None = None) -> dict:
+    """The Short's review id (``short:<h>``: the take time of its first sentence) and one per crop group. ``taken``: the
+    ids so far; two chosen Shorts can start on the same sentence, so a later one adds where it ends."""
     from ..review_pack import decision_key, ms, rev_of  # noqa: PLC0415
 
     s = sents.get(int(win["from"]))
     key = ["short", ms(float(s["t0"])) if s else ms(float(win["t0"]))]
+    more = [int(win["to"]), *range(1, 1000)]
+    while taken is not None and decision_key("short", key) in taken:
+        key.append(more.pop(0))
     holds = [[g.get("take_ms"), g.get("x")] for g in (crop or {}).get("groups") or []]  # what a person could change
     moves = [[m.get("kind"), m.get("f0"), m.get("f1")] for m in (crop or {}).get("moves") or []]
     out = {"id": decision_key("short", key), "key": key, "rev": rev_of([win["from"], win["to"], fit, holds, moves])}
@@ -253,7 +271,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed = [
         "edl.json",
         "ingest.json",
+        "words.json",
         "words_out.json",
+        "audio.json",
         "captions.json",
         "mix.wav",
         "picture.json",
@@ -270,14 +290,33 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
+    if _credited(ctx):
+        fixed.append("broll.json")  # only while there is somebody to credit: every other Short keeps its key
+    intro += owed.notes(ctx.outdir, {"render.intro": ctx.p("render.intro")}.get)
     return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
+
+
+def _broll(ctx: Ctx) -> dict:
+    p = ctx.w("broll.json")
+    return read_artifact(p, "broll") if p.exists() else {}
+
+
+def _credited(ctx: Ctx) -> bool:
+    """Whether a picture laid over the voice asks for credit: by its source, or tagged in the profile (rushes.credit)."""
+    doc = _broll(ctx)
+    return bool(doc.get("sources")) or any((v or {}).get("credit") for v in (doc.get("inserts") or {}).values())
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
+    return {**values, "vertical_captions": vertical_captions(ctx), **more}
 
 
 @stage(
     "shorts",
     edits=("shorts", "redact?"),
-    version=9,
-    key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
+    version=12,
+    key_values=_key_values,
     reads=[
         "llm",
         "scan.words",
@@ -301,10 +340,20 @@ def _inputs(ctx: Ctx) -> list[Path]:
     needs=[
         *(
             f"work/{f}"
-            for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
+            for f in (
+                "edl.json",
+                "ingest.json",
+                "words.json",
+                "words_out.json",
+                "captions.json",
+                "mix.wav",
+                "picture.json",
+                "sentences.json",
+            )
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
+        *("work/audio.json", "work/broll.json", "work/cards.json"),  # what was generated in it, and whose pictures it shows
         *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],
     writes=[
@@ -312,50 +361,237 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/short*.wav",
         "work/short*.crop",
         "work/short*/**",
+        "work/short-credits/**",
         "work/short_*.filter",
         "out/short_*.part.sound/**",
         "out/short_*.mp4",
         "out/short_*.part.mp4",
+        "out/short_*.txt",
     ],
 )
 def shorts(ctx: Ctx) -> None:
     """Find stand-alone 9:16 clips (whole sentences, strong opener) and render them from the master's picture."""
     S = ctx.profile.section("shorts")
-    n = int(S["count"]) if S.get("enabled", True) is not False else 0
-    if n <= 0:
+    if not ctx.shorts_enabled:
+        _drop_after(ctx, 0)
         write_artifact(ctx.o("shorts.json"), "shorts", [])
         return
-    edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    sents = read_artifact(ctx.w("sentences.json"), "sentences")
-    spans = []
-    for s in sents:
-        if s["id"] not in edl["kept_sentences"]:
-            continue
-        a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
-        if a is not None and b is not None:
-            spans.append({"id": s["id"], "t0": round(a, 3), "t1": round(b, 3), "text": s["text"]})
-    wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n, ctx.profile.section("llm"))
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    try:
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        sents = read_artifact(ctx.w("sentences.json"), "sentences")
+        words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError) as e:
+        raise StageFailed("Rushes could not read the edited words, so it left the Shorts alone.") from e
+    choices = ctx.edits().get("shorts") or []
+    lost: list[dict] = []
+    if choices:
+        where = shorts_choice.places(edl, sents, words)
+        got = shorts_choice.windows(choices, where, sents)
+        wins, lost = [w for w in got if "message" not in w], [w for w in got if "message" in w]
+        spans = [p for p in where if not p["opening"] or any(w["t0"] <= p["t0"] and p["t1"] <= w["t1"] for w in wins)]
+        for w in lost:
+            log(f"WARNING: shorts: {w['message']} (fix: {w['fix']})")
+            ctx.events.notice("warning", w["message"], fix=w["fix"])
+        for w in wins:
+            if "note" in w:
+                log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
+    else:
+        spans = []
+        for s in sents:
+            if s["id"] not in edl["kept_sentences"]:
+                continue
+            a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
+            if a is not None and b is not None:
+                a, b = round(a, 3), round(b, 3)
+                spans.append({"id": s["id"], "t0": a, "t1": b, "text": shorts_choice.text_in(words, a, b)})
+        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), int(S["count"]), ctx.profile.section("llm"))
+    for win in wins:
+        win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
+        if not win["text"]:
+            raise StageFailed("Rushes could not find the words for a Short, so it left the Shorts alone.")
+        win["title"] = shorts_choice.title_of(win["text"])
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
-    res = []
+    cut_hash = cut_mark(edl)
+    if wins and _sound_of(ctx) not in (None, cut_hash):
+        raise StageFailed("The sound belongs to an older cut, so Rushes left the Shorts alone.", fix="Run the edit again.")
+    res: list[dict] = []
+    ids: set[str] = set()
+    old = _made_before(ctx)
+
+    def listed(items: list[dict]) -> list[dict] | dict:
+        """``out/shorts.json`` with these Shorts: beside a choice, also what was chosen and could not be made."""
+        return {"items": items, "chosen": choices, "not_made": lost} if choices else items
+
     for k, win in enumerate(wins, 1):
-        S0 = round(max(0.0, win["t0"] - PAD_IN) * f)
-        S1 = round(min(float(edl["runtime"]), win["t1"] + PAD_OUT) * f)
+        a, b = win["t0"] - PAD_IN, win["t1"] + PAD_OUT
+        if choices:
+            a, b = shorts_choice.room(words, win["t0"], win["t1"], PAD_IN, PAD_OUT)
+        S0 = round(max(0.0, a) * f)
+        S1 = round(min(float(edl["runtime"]), b) * f)
         T0, T1 = S0 / f, S1 / f
         aud = ctx.w(f"short{k}.wav")
         loud = short_audio(ctx.w("mix.wav"), T0, T1, aud, float(S["target_lufs"]), float(S["true_peak"]))
-        if S["fit"] == "reframe":
-            info = render_reframe(ctx, k, win, S0, S1, spans, aud)
-        else:
-            info = render_fit(ctx, k, T0, T1, aud)
-        item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
-        item.update(_ids(win, by_id, item.get("crop"), S["fit"]))
+        try:
+            if S["fit"] == "reframe":
+                info = render_reframe(ctx, k, win, S0, S1, spans, aud)
+            else:
+                info = render_fit(ctx, k, T0, T1, aud)
+            item = dict(win, **info, audio=loud, fit=S["fit"], cut_hash=cut_hash)
+            item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
+            ids.add(str(item["id"]))
+            item["generated"] = _generated(ctx, edl, item, S0, S1).record(_new(ctx, k))
+            _owe(ctx, item, (T0, T1))
+            old = [_apart(o, ids) for o in old if Path(str(o.get("file"))).name != f"short_{k}.mp4"]
+            _put(ctx, k, item, listed([*res, *old]))
+        finally:
+            _new(ctx, k).unlink(missing_ok=True)
         res.append(item)
-        log(f"shorts: short_{k}.mp4 {T1 - T0:.1f}s (score {win['score']}, {S['fit']}, {loud['lufs']:.1f} LUFS)")
-    if not wins:
+        write_artifact(ctx.o("shorts.json"), "shorts", listed([*res, *old]))
+        log(
+            f"shorts: short_{k}.mp4 {T1 - T0:.1f}s ({'chosen' if choices else 'score ' + str(win['score'])}, {S['fit']}, {loud['lufs']:.1f} LUFS)"
+        )
+    if not wins and not choices:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
-    write_artifact(ctx.o("shorts.json"), "shorts", res)
+    _drop_after(ctx, len(res))
+    write_artifact(ctx.o("shorts.json"), "shorts", listed(res))
+
+
+def _sound_of(ctx: Ctx) -> str | None:
+    """The cut the mix was made from; empty when its report does not say, None without a report."""
+    path = ctx.w("audio.json")
+    return str(read_artifact(path, "audio").get("cut_hash") or "") if path.exists() else None
+
+
+def _drop_after(ctx: Ctx, made: int) -> None:
+    """The clips of an earlier choice with a higher number than this run made: left there they would pass for one of it.
+    Each goes before its text, and the list still names it: whenever the build is stopped, none is left without them."""
+    for kind in (".mp4", ".txt"):
+        for f in ctx.o("shorts.json").parent.glob(f"short_*{kind}"):
+            if (m := re.fullmatch(r"short_(\d+)", f.stem)) and int(m[1]) > made:
+                f.unlink(missing_ok=True)
+
+
+def _generated(ctx: Ctx, edl: dict, item: dict, f0: int, f1: int) -> made_facts.Facts:
+    """What the Short of output frames ``[f0, f1)`` shows and plays that was generated."""
+
+    def find() -> made_facts.Facts:
+        laid = {o["id"] for o in item.get("overlays") or []}  # what `render_reframe` drew; the other fits lay nothing over
+        overlays = [o for o in overlays_mod.composited(overlays_mod.load(ctx)) if o["id"] in laid] if laid else []
+        sting = _intro_run(ctx, edl, f0, f1)
+        pieces = [p for p in edl["pieces"] if "f0" not in p or (int(p["f0"]) < f1 and f0 < int(p["f1"]))]
+        return made_facts.in_video(ctx, overlays, *([Path(sting[1].path)] if sting else []), pieces=pieces)
+
+    return made_facts.safely(find)
+
+
+def _made_before(ctx: Ctx) -> list[dict]:
+    """The Shorts of the last build: each stays listed until its file is replaced or the build is finished."""
+    try:
+        return read_artifact(ctx.o("shorts.json"), "shorts")
+    except (OSError, ValueError, RushesError):
+        return []
+
+
+def _apart(old: dict, ids: set[str]) -> dict:
+    """An entry of the last build beside the new ones. The same passage can have another number now: until its file goes,
+    the older one takes an id of its own, so that no two Shorts of the list share one."""
+    from ..review_pack import decision_key  # noqa: PLC0415
+
+    if old.get("id") not in ids:
+        return old
+    crop, key = old.get("crop") or {}, [*(old.get("key") or []), "earlier", Path(str(old.get("file"))).name]
+    groups = [{**g, "id": decision_key("crop", [*key, g.get("take_ms")])} for g in crop.get("groups") or []]
+    return {**old, "id": decision_key("short", key), "key": key, **({"crop": {**crop, "groups": groups}} if groups else {})}
+
+
+def _put(ctx: Ctx, k: int, item: dict, others: list[dict] | dict) -> None:
+    """Put the finished Short in its place, with the text for a person who uploads it by hand where it owes a credit.
+    The build can stop at any moment: an old entry or text never stands beside a new video, and the new entry has the
+    credit, the note on generated media and the id at once. ``others``: the list without this one."""
+    video, said = ctx.o(f"short_{k}.mp4"), ctx.o(f"short_{k}.txt")
+    was = said.read_bytes() if said.is_file() else None
+    write_artifact(ctx.o("shorts.json"), "shorts", others)
+    said.unlink(missing_ok=True)
+    try:
+        put_in_place(_new(ctx, k), video)
+    except BaseException:
+        if was is not None and _new(ctx, k).exists():  # the old one is still there
+            said.write_bytes(was)
+        raise
+    if "description" in item:
+        with atomic_write(said) as tmp:
+            tmp.write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
+
+
+def _new(ctx: Ctx, k: int) -> Path:
+    """Where a Short is made and checked before it takes its place."""
+    return ctx.o(f"short_{k}.part.mp4")
+
+
+def _owe(ctx: Ctx, item: dict, window: tuple[float, float] | None = None) -> None:
+    """Note whom the Short owes a credit."""
+    shown = owed.of_short(ctx.outdir, item, ctx.p, window=window)
+    item["shown"] = shown
+    own = _own_credit(ctx, item)
+    if not own and not any(d is None or owed.S.wants_credit(d) for d in shown.values()):
+        return
+    item["credits"] = [*([own] if own else []), *owed.lines(shown)]
+    item["description"] = owed.short_text(item, shown, own)
+
+
+def _own_credit(ctx: Ctx, item: dict) -> str:
+    """The profile's credit line, when the Short shows footage it is for (``credit = true``, ``graphics.credit.main``)."""
+    cfg = CR.config(ctx.p("graphics.credit", {}))
+    doc, kept = _broll(ctx), {str(o["id"]) for o in item.get("overlays") or []}
+    tagged = {n for n, v in (doc.get("inserts") or {}).items() if (v or {}).get("credit")}
+    shows = any(str(sp.get("overlay")) in kept and sp.get("insert") in tagged for sp in doc.get("spans") or [])
+    return cfg["text"] if cfg["main"] or cfg["when"] == "always" or shows else ""
+
+
+def _credit_inserts(ctx: Ctx, k: int, placed: list[dict], W: int, min_text_px: float) -> None:
+    """Every insert the Short shows keeps its credit on the picture where the video has one: a line that was laid out with
+    it, else one drawn into a corner of the insert. An insert without room for it is left out. Changes ``placed``."""
+    cfg, doc = CR.config(ctx.p("graphics.credit", {})), _broll(ctx)
+    spans = {str(sp.get("overlay")): sp for sp in doc.get("spans") or []}
+    px, gap = math.ceil(min_text_px * W / 1080), 8
+    for o in [o for o in placed if o.get("insert") and o["px"] and str(o["id"]) in spans]:
+        name = str(spans[str(o["id"])]["insert"])
+        text = CR.line_of(name, doc.get("sources") or {}, doc.get("within")) if cfg["found"] else ""
+        wants: list[dict | None] = [{"insert": name, "text": text}] if text else []
+        if cfg["text"] and ((doc.get("inserts") or {}).get(name) or {}).get("credit"):
+            wants.append(None)  # the profile's own line
+        for n, credit in enumerate(wants):
+            has = [(c["out0"], c["out1"]) for c in placed if c.get("kind") == CR.KIND and c["px"] and c.get("credit") == credit]
+            if not CR.uncovered([(o["out0"], o["out1"], (name,))], has, 0.05):
+                continue
+            x, y, w, h = o["px"]
+            text = CR.wrap(credit["text"] if credit else cfg["text"], px, w - 2 * gap)
+            tw, th = CR.measure(text, px)
+            spots = [(cx, cy) for cy in (y + h - th - gap, y + gap) for cx in (x + w - tw - gap, x + gap)]
+            taken = [
+                c["px"] for c in placed if c["px"] and not c.get("insert") and c["out0"] < o["out1"] and o["out0"] < c["out1"]
+            ]
+            free = [
+                s
+                for s in spots
+                if all(s[0] >= t[0] + t[2] or t[0] >= s[0] + tw or s[1] >= t[1] + t[3] or t[1] >= s[1] + th for t in taken)
+            ]
+            if th > h - 2 * gap or tw > w - 2 * gap or not free:
+                o |= {"px": None, "skipped": "no room for the credit its terms ask for"}
+                break
+            clip = ctx.w(FONTS_DIR).parent / "short-credits" / f"{k}-{o['id']}-{n}.png"
+            CR.draw(text, px, clip)
+            placed.append(
+                {
+                    **{"id": f"credit-{o['id']}-{n}", "kind": CR.KIND, "owner": "shorts", "clip": str(clip), "z": CR.Z},
+                    **{"out0": o["out0"], "out1": o["out1"], "px": (*free[0], tw, th), "host": o["id"]},
+                    **{"text_px": px, "short_text_px": float(px), "box": {}, "credit": credit},
+                    **({"fade": o["fade"]} if o.get("fade") else {}),
+                }
+            )
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
@@ -369,8 +605,9 @@ def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tu
 
 
 def _caption_words(ctx: Ctx, T0: float, T1: float) -> list[list]:
-    ow = read_artifact(ctx.w("words_out.json"), "words_out")
-    return [[w[0] - T0, w[1] - T0, w[2]] for w in ow if T0 <= w[0] and w[1] <= T1]
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
+    return [[a - T0, b - T0, w] for a, b, w in words if T0 <= a and b <= T1]
 
 
 def caption_reach(C: dict, fs: float) -> float:
@@ -559,7 +796,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         if b <= a:
             continue
         # Slice the master's runs, preserving the donor even when it lies outside the Short.
-        start = max(0, round((p.src0 + main_off) * f))
+        start = source_frame(p.src0, main_off, fps)
         for at, src in held_runs(p.f0, ing["main"], start, p.frames, p.hold):
             x, y = max(at, a), min(at + src.frames, b)
             if y > x:
@@ -614,11 +851,11 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         last = "joined"
         inputs.append(["-i", src.path])
     graph += f";[{last}]{ass_filter(ass, burn_fontsdir(ctx, ctx.w(FONTS_DIR)))},format=yuv420p[v]"
-    dst = ctx.o(f"short_{k}.mp4")
+    dst = _new(ctx, k)
     frames = F1 - F0
     used = encode(ctx, graph, inputs, aud, fps, frames, dst, colour)
     _check(dst, frames, fps)
-    return {"file": str(dst), "encoder": used, "frames": frames}
+    return {"file": str(ctx.o(f"short_{k}.mp4")), "encoder": used, "frames": frames}
 
 
 def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[dict], aud: Path) -> dict:
@@ -662,9 +899,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         m = mezz.get(i)
         runs = (
-            held_runs(p.f0, str(m), 0, p.frames, p.hold)
+            held_runs(p.f0, str(m), 0, p.frames, p.held(role))
             if m
-            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.hold, rush_tail)
+            else held_runs(p.f0, rush, source_frame(p.src0, off, fps), p.frames, p.held(role), rush_tail)
         )
         for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
             x, y = max(at, a), min(at + src.frames, b)
@@ -711,7 +948,11 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     master = (int(plan["width"]), int(plan["height"]))
     shown = []
     for o in overlays_mod.composited(overlays_mod.load(ctx)):
-        if o.get("owner") == "chapterstrip":  # the long-form current-chapter label is never carried into a Short
+        if o.get("owner") in (
+            "chapterstrip",
+            "scenes",
+            "spokentype",
+        ):  # made for the long form\'s frame: never carried into a Short
             continue
         if role == "cam" and o.get("kind") == "face":  # layout's full-frame camera beats: the camera is the base
             continue
@@ -725,6 +966,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     face = _face_band(samples, sh, ch, H, cy)
     min_text = float(ctx.p("qa.min_text_px", 30.0))
     placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=face, min_text_px=min_text)
+    _credit_inserts(ctx, k, placed, W, min_text)
     ovs, skipped = {}, []
     for o in placed:
         if o["px"] is None:
@@ -770,6 +1012,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     src_pix = video_stream(probe(rush)).get("pix_fmt")
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
+        warn=lambda text: ctx.events.notice("warning", text),
         fps=fps,
         rate=f"{r.numerator}/{r.denominator}",
         width=W,
@@ -806,7 +1049,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             parts.append((dst, w.frames))
         listing = rd / "joined.ffconcat"
         concat_windows(parts, f, listing)
-        dst, used, last = ctx.o(f"short_{k}.mp4"), None, None
+        dst, used, last = _new(ctx, k), None, None
         for choice in delivery_choices(ctx):
             try:
                 encode_delivery(
@@ -849,7 +1092,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "path": cmds.relative_to(ctx.outdir).as_posix(),
     }
     return {
-        "file": str(dst),
+        "file": str(ctx.o(f"short_{k}.mp4")),
         "encoder": used,
         "frames": N,
         "windows": len(windows),

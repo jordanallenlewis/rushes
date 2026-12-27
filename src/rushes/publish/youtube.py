@@ -54,7 +54,6 @@ def build_body(meta: dict, privacy: str | None = None, confirm_public: bool = Fa
         raise PublishError("publishAt (scheduled publish) only works with privacy private")
     status["privacyStatus"] = want
     status.setdefault("selfDeclaredMadeForKids", False)
-    status.setdefault("containsSyntheticMedia", False)
     sn = meta.get("snippet") or {}
     for k in ("title", "description"):
         if "<" in sn.get(k, "") or ">" in sn.get(k, ""):
@@ -100,6 +99,8 @@ def read_privacy(yt: Any, video_id: str) -> str:
 
 def upload(meta: dict, privacy: str | None = None, confirm_public: bool = False, service: Any = None) -> dict:
     body, part = build_body(meta, privacy, confirm_public)
+    if not isinstance(body["status"].get("containsSyntheticMedia"), bool):  # never sent as a silent no
+        raise PublishError("it is not known whether the video has generated media: set publish.synthetic_media to true or false")
     video = Path(meta["video"])
     if not video.exists():
         raise PublishError(f"video not found: {video}")

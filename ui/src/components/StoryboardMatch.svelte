@@ -3,19 +3,25 @@
   difference with its reason. Nothing shows for a video that was not made from an approved storyboard.
 -->
 <script lang="ts">
-  import { matchLine, type StoryboardMatch } from '../lib/storyboard';
+  import { fileName, matchLine, type LeftOut, type StoryboardMatch } from '../lib/storyboard';
   import Icon from './Icon.svelte';
 
   interface Props { load: () => Promise<Record<string, unknown>>; run: string; onboard?: () => void }
   let { load, run, onboard }: Props = $props();
 
   let match = $state<StoryboardMatch | null>(null);
+  let without = $state<LeftOut[]>([]);
   $effect(() => {
     void run;
     let dead = false;
     load().then(
-      (qa) => { if (!dead) match = ((qa.info as { storyboard_match?: StoryboardMatch } | undefined)?.storyboard_match) ?? null; },
-      () => { if (!dead) match = null; }, // no check yet: the video is not finished
+      (qa) => {
+        if (dead) return;
+        const info = qa.info as { storyboard_match?: StoryboardMatch; storyboard_left_out?: LeftOut[] } | undefined;
+        match = info?.storyboard_match ?? null;
+        without = info?.storyboard_left_out ?? [];
+      },
+      () => { if (!dead) { match = null; without = []; } }, // no check yet: the video is not finished
     );
     return () => { dead = true; };
   });
@@ -68,6 +74,17 @@
         {@render checked(!!match.unsure?.length)}
       </details>
     {:else}<p>{@render head()}</p>{/if}
+    {#if without.length}
+      <details data-testid="left-out">
+        <summary><span class="mark some"><Icon name="image" size={14} /></span><span class="line">{without.length === 1 ? '1 picture of your style is not in the storyboard you approved' : `${without.length} pictures of your style are not in the storyboard you approved`}</span><span class="more">{without.length === 1 ? 'See it' : 'See them'}</span></summary>
+        <ul>
+          {#each without as x, i (i)}
+            <li><b>{fileName(x.file)}</b><span>{x.part ? `Part ${x.part}${x.title ? `, “${x.title}”` : ''}` : ''}{x.word ? `, when “${x.word}” is said` : ''}.</span></li>
+          {/each}
+        </ul>
+        {#if onboard}<button class="btn sm" onclick={onboard}>Add them in the storyboard</button>{/if}
+      </details>
+    {/if}
   </section>
 {/if}
 

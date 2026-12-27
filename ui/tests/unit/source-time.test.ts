@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editToSource, sourceLayout, sourceToEdit } from '../../src/lib/sourceTime';
+import { editToSource, sourceLayout, sourceToEdit, whyOut } from '../../src/lib/sourceTime';
 import type { EdlPiece, RemovedEntry, TrimEntry } from '../../src/lib/types';
 
 const piece = (src0: number, src1: number, out0: number, rush = 'main'): EdlPiece => ({ src0, src1, out0, out1: out0 + (src1 - src0), f0: 0, f1: 0, rush });
@@ -48,4 +48,11 @@ describe('sourceLayout (#459)', () => {
     expect(sourceLayout([piece(0, 1, 0, 'a'), piece(0, 1, 1, 'b')], [], [], 2)).toBeNull();
     expect(sourceLayout([], [], [], 2)).toBeNull();
   });
+});
+
+it('says why a part is out as a sentence, for every reason a gap can have', () => {
+  expect(whyOut('pause')).toBe('A pause with nothing said, closed to keep the pace.');
+  expect(whyOut('retake')).toMatch(/^Left out because you said it again/);
+  expect(whyOut('scan')).toBe('Left out by the cut.');
+  expect(whyOut(null)).toBe('Left out by the cut.');
 });

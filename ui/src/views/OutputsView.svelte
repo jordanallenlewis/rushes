@@ -10,16 +10,19 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
+  import FirstPicture from '../components/FirstPicture.svelte';
+  import ShortsChooser from '../components/ShortsChooser.svelte';
   import Transport from '../components/Transport.svelte';
 
-  let { s, runs }: { s: Session; runs: TakeRuns } = $props();
+  let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
@@ -29,26 +32,42 @@
   let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
-  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
-  async function read(f: OutputFile) {
+  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
+  let listing = 0;
+  async function read(f: OutputFile, turn = listing) {
     if (f.path in texts || !out?.text) return;
+    if (/short_\d+\.txt$/.test(f.path)) {
+      const video = out.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
+      if (!video || (f.mtime != null && video.mtime != null && f.mtime < video.mtime)) return;
+    }
     try {
-      const r = await fetch(fileUrl(app.client, take, profile, f.path, false));
-      if (r.ok) texts[f.path] = await r.text();
+      const r = await fetch(fileUrl(app.client, take, profile, f.path, false), { cache: 'no-store' });
+      if (!r.ok) return;
+      const text = await r.text();
+      if (turn === listing) texts[f.path] = text;
     } catch {
       /* shown as a plain file */
     }
   }
   async function load() {
+    const turn = ++listing;
     try {
-      out = await loadOutputs(app.client, take, profile);
+      const latest = await loadOutputs(app.client, take, profile);
+      if (turn !== listing) return;
+      texts = {};
+      out = latest;
       failed = false;
     } catch (e) {
+      if (turn !== listing) return;
+      texts = {};
       failed = true;
       app.error(e, 'Could not list the outputs');
       return;
     }
-    for (const f of out.files) if (wanted(f)) await read(f);
+    for (const f of out.files) {
+      if (turn !== listing) return;
+      if (wanted(f)) await read(f, turn);
+    }
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
       const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
@@ -61,7 +80,7 @@
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
-  const items = $derived(outputItems(out?.files ?? [], draftOk));
+  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -114,7 +133,10 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; });
+  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
+  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
+  let untouched = $state(true);
+  $effect(() => { if (playing || t > 0) untouched = false; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
 
@@ -131,14 +153,10 @@
   const desc = $derived(texts['out/description.txt'] ?? '');
   const title = $derived(meta?.title ?? desc.split('\n')[0] ?? '');
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
-  const thumbInfo = $derived.by(() => {
-    try {
-      const list = (JSON.parse(texts['out/thumbnails.json'] ?? '{}').items ?? []) as { file?: string; pass?: boolean; fails?: string[] }[];
-      return Object.fromEntries(list.map((x, i) => [x.file ?? `out/thumbnail_${i + 1}.jpg`, x]));
-    } catch {
-      return {};
-    }
-  });
+  /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
+  const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
+  const generated = $derived(generatedNote(texts['out/meta.json']));
+  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -154,11 +172,26 @@
       app.toast('error', `Could not copy ${what}`);
     }
   }
+  async function copyShort() {
+    if (!current) return;
+    const path = shortText(current.id);
+    const text = out?.files.find((f) => f.path === path);
+    if (!text) return;
+    const before = texts[path];
+    delete texts[path];
+    await read(text);
+    if (!current || shortText(current.id) !== path) return;
+    if (before !== texts[path]) {
+      app.toast('error', 'The description changed or is missing, so nothing was copied.');
+      return;
+    }
+    await copy(shortBody, 'the description');
+  }
   async function reveal() {
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
     try {
       const r = await app.client.openFolder(take, profile, 'out');
-      app.toast('ok', `Opened ${r.path}`);
+      app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
     }
@@ -255,12 +288,15 @@
           {#if current.kind === 'video' && duration}<dt>Length</dt><dd class="num">{fmtTime(duration)}</dd>{/if}
           {#if natural}<dt>Picture</dt><dd class="num">{natural.w} × {natural.h}</dd>{/if}
           {#if file.mtime}<dt>Written</dt><dd class="num">{new Date(file.mtime * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd>{/if}
-          <dt>Path</dt><dd class="mono path">{pathOf(file)}</dd>
+          <dt>Folder</dt><dd class="mono path">{folderName(outdir, file.path)}</dd>
         </dl>
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
           {#if line}<p class="gate" class:bad={line.bad}>{line.text}</p>{/if}
+          {#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}
         {/if}
+      {:else if current.kind === 'choose'}
+        <p class="dim">Each Short runs from its first to its last sentence in the finished video.</p>
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
       {/if}
@@ -297,7 +333,7 @@
               {#each rows as it (it.id)}
                 <li>
                   <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
+                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
                   </button>
@@ -315,6 +351,7 @@
           </section>
         {/if}
       </div>
+      <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
         {#if qa.skills.length}
           <details class="checks">
@@ -352,7 +389,9 @@
         {/if}
       </header>
 
-      {#if !current}
+      {#if current?.kind === 'choose'}
+        <ShortsChooser {s} {readOnly} {onbuild} />
+      {:else if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         <div class="stage">
@@ -361,24 +400,30 @@
             <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
               onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
               onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
+            <FirstPicture src={videoUrl} shown={untouched} />
           {/key}
         </div>
         <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>
           <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
           <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
         </Transport>
+        {#if shortBody}
+          <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
+        {/if}
       {:else if current.kind === 'thumbnails'}
         <div class="stage scrolls">
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
+              {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
-                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>
@@ -393,6 +438,7 @@
             <div class="field"><span class="label">Title</span><p class="big">{title}</p><button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
             {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+            {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p></div>{/if}
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}
@@ -467,6 +513,7 @@
   .checks { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .checks summary { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); padding: 0 var(--s-6); color: var(--c-muted); list-style: none; }
   .checks summary::-webkit-details-marker { display: none; }
+  .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
   .checks.bad summary { color: var(--c-danger); }
   .checks.bad summary :global(svg) { color: var(--c-danger); }
@@ -499,12 +546,14 @@
   .stage.empty { background: var(--c-surface); }
 
   /* thumbnails: three across, the result of the checks as a line under each */
+  .unmade:not(:empty) { padding: 0 var(--s-5) var(--s-4) var(--s-6); }
   .grid3 { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6); }
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .th[aria-pressed='true'] { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
   .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
+  .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }
   .gate.bad { color: var(--c-danger); }
   .hint { margin-top: var(--s-8); font-size: var(--fs-sm); }
@@ -515,6 +564,7 @@
   .text > * { max-width: 720px; }
   .field { position: relative; padding: var(--s-4) 72px var(--s-4) 0; }
   .field + .field { border-top: 1px solid var(--c-line); }
+  .field.owes { flex: none; max-height: 34%; overflow: auto; padding: var(--s-6) 88px var(--s-6) var(--s-6); border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .field p { margin-top: var(--s-2); overflow-wrap: anywhere; }
   .big { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 550; }
   .pre { color: var(--c-muted); white-space: pre-wrap; }

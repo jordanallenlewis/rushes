@@ -41,6 +41,8 @@ const SCHED = !argv.includes('--no-sched');
 // reviewed key (rushes.setkeys.SAFE_SET_KEYS; it comes with the v03-cam branch). `--cam-corner` acts as a serve that
 // has it, so the studio's corner pinning can be tested before it merges.
 CAPS.outputs = !NO_OUTPUTS;
+CAPS.shorts = !NO_OUTPUTS; // choose the Shorts by sentence (#1074); in memory only
+const HELD = { waits_for: 'signoff', group: 'look', message: 'the final render needs cut, look and package signed: look (not signed)', fix: 'sign off the look' };
 CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
 // `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
@@ -51,7 +53,7 @@ const KEEP_BUILT_IN = argv.includes('--keep-built-in');
 CAPS.keep = argv.includes('--keep') || KEEP_BUILT_IN;
 const keepAnswers = new Map(); // take/profile -> {key: answer}, once answered or closed
 const NO_NEW = argv.includes('--no-new-take');
-Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
+Object.assign(CAPS, { start: !NO_NEW && !argv.includes('--no-start'), new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
 // Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
 CAPS.projects = !argv.includes('--no-projects');
@@ -165,9 +167,9 @@ function sendFile(req, res, file, extraHeaders = {}) {
 
 // ---------------------------------------------------------------- state
 function listTakes() {
-  const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
+  const made = [...created.entries()].filter(([, c]) => c.files.size || c.start).map(([take, c]) => {
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
+    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file', updated: c.at ?? null } : {}), ...(boards.has(take) && boardView(take).making?.state === 'running' ? { making: boards.get(take).profile } : {}), profiles: boards.has(take) ? [boards.get(take).profile] : [], runs: boards.has(take) ? [{ profile: boards.get(take).profile, outdir: '', status: 'none', master: false, draft: false, running: null, storyboard: boardView(take).state === 'ready', updated: boards.get(take).at / 1000, ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file' } : {}) }] : [], hidden: hiddenTakes.has(take) };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -307,8 +309,8 @@ function startRun(take, profile, argvList, filter) {
       } else {
         evs = [...kept,
           { type: 'start', stage: 'render', layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('render')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
-          { type: 'error', stage: 'render', kind: 'gate_failed', message: 'sign-off missing: look is not signed (the render is held until you sign off cut, look and package)', fix: 'sign off the look', t: base + .2 },
-          { type: 'run_end', stage: null, ok: false, failed: 'render', t: base + .3 },
+          { type: 'held', stage: 'render', ...HELD, secs: 0, t: base + .2 },
+          { type: 'run_end', stage: null, ok: false, failed: null, secs: 1, ...HELD, t: base + .3 },
         ];
       }
     }
@@ -449,13 +451,16 @@ route('GET', '/api/profile/questions', (req, res) => send(res, 200, env('profile
 // sample piece at draft quality. `--no-profile-keys` and `--no-profile-preview`: a serve without them.
 CAPS.profile_keys = !argv.includes('--no-profile-keys');
 CAPS.profile_preview = !argv.includes('--no-profile-preview');
+// the person's own beside the reviewed keys: how much their profile asks at first (rushes.profile_builder)
+const LEVELS = ['', 'hands-off', 'guided', 'hands-on'];
 function takeSet(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b) || !('set' in b)) return { set: {}, rest: b, error: null };
   const { set, ...rest } = b;
   if (!CAPS.profile_keys) return { error: "unknown profile field 'set'" };
   if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of profile keys' };
   for (const [key, value] of Object.entries(set)) {
-    if (!MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
+    if (key === 'review.level' && !LEVELS.includes(value)) return { error: `${key} must be one of ${LEVELS.filter(Boolean).join(', ')}` };
+    if (key !== 'review.level' && !MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
     if (!['string', 'number', 'boolean'].includes(typeof value)) return { error: `${key} must be text, a number, or true or false` };
   }
   return { set, rest, error: null };
@@ -541,6 +546,7 @@ route('GET', '/api/profile/preview/{id}', (req, res, p) => {
   }));
 });
 
+const SLOW_MS = Number(opt('--slow-upload', '0')); // so many ms for every piece that arrives
 const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
 const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'audio' : 'video');
 const created = new Map();
@@ -570,11 +576,26 @@ route('GET', '/api/profiles', (req, res) => {
     gameplay: 'Edits gameplay around the action (on the roadmap).',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
+  const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
+function freeName(name, self) {
+  const used = new Set([...created].filter(([take]) => take !== self).flatMap(([take, c]) => [take, c.start?.name ?? take]).map((n) => n.toLowerCase()));
+  let shown = name;
+  for (let n = 2; used.has(shown.toLowerCase()); n++) shown = `${name} ${n}`;
+  return shown;
+}
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
   const b = await body(req); if (!b) return fail(res, 400, 'serve take new', 'usage', 'bad JSON', 'send a JSON body');
+  if (typeof b.file === 'string') { // like serve: a new project called after a recording, always one of its own
+    if (!CAPS.start) return fail(res, 400, 'serve take new', 'usage', "unknown field 'file'", '');
+    const called = b.file.replace(/\.[^.]*$/, '').trim(); const plain = called.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._]+$/g, '') || `Video ${new Date().toISOString().slice(0, 10)}`;
+    let n = 1; while (takeExists(n === 1 ? plain : `${plain} ${n}`)) n++;
+    const take = n === 1 ? plain : `${plain} ${n}`; const name = freeName(called || plain, take);
+    created.set(take, { files: new Map(), start: { name, named: 'file' }, at: Date.now() / 1000 });
+    return send(res, 201, env('serve take new', { take, path: path.join(SHOWN, take), created: true, name }));
+  }
   const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
   if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
   created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
@@ -588,20 +609,86 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');
   if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
 });
+// What the start page shows of a project, and the speech model: `--speech missing|offline` (default: it is here).
+const starts = new Map(); // of projects that were not begun here
+const startOf = (take) => { const c = created.get(take); if (c) return (c.start ??= { name: take, named: 'folder' }); if (!starts.has(take)) starts.set(take, { name: take, named: 'folder' }); return starts.get(take); };
+const startView = (take) => ({ take, name: take, named: 'folder', style: null, shape: null, length: null, about: '', likely: [], ...startOf(take) });
+route('GET', '/api/takes/{take}/start', (req, res, p) => { if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (takeOk(res, p.take)) send(res, 200, env('serve start', startView(p.take))); });
+route('POST', '/api/takes/{take}/start', async (req, res, p) => {
+  const b = await body(req); if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (!takeOk(res, p.take)) return;
+  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
+  const old = startOf(p.take); const picked = (b.likely ?? []).filter((k) => old[k] != null && !(old.likely ?? []).includes(k)); // picked on another page: it stays
+  for (const k of picked) delete b[k]; if (b.likely) b.likely = b.likely.filter((k) => !picked.includes(k));
+  if (b.name) b.name = freeName(b.name, p.take);
+  Object.assign(startOf(p.take), { likely: (startOf(p.take).likely ?? []).filter((k) => !(k in b)) }, b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
+});
+route('POST', '/api/takes/{take}/discard', (req, res, p) => {
+  if (!takeOk(res, p.take)) return; if (!created.has(p.take) || created.get(p.take).files.size) return fail(res, 400, 'serve start', 'usage', `${p.take} has files in it, so it stays.`, 'Remove it from the list instead: your files are kept.');
+  created.delete(p.take); send(res, 200, env('serve start', { take: p.take, removed: true }));
+});
+const speech = { state: { missing: 'missing', offline: 'missing' }[opt('--speech', '')] ?? 'ready', since: 0, offline: opt('--speech', '') === 'offline' };
+const SPEECH = 486_000_000, SPEECH_MS = 4000;
+function speechView() {
+  const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '', transcript: speech.own ?? '' };
+  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'Your footage is safe, but Rushes could not download the speech model, so check your internet connection.', reason: 'network' } : base;
+  const share = (Date.now() - speech.since) / SPEECH_MS;
+  if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
+  if (share >= 1) { speech.state = 'ready'; return speechView(); }
+  return { ...base, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
+}
+route('GET', '/api/speech', (req, res) => (CAPS.start ? send(res, 200, env('serve speech', speechView())) : fail(res, 404, 'serve', 'usage', 'not found', '')));
+route('POST', '/api/speech', async (req, res) => {
+  const b = (await body(req)) ?? {}; if (b.stop && speech.state === 'downloading') speech.state = 'missing';
+  else if (!b.stop && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
+  send(res, 200, env('serve speech', speechView()));
+});
+// `--board`: a storyboard that is made when somebody asks for one: first the speech model, then the example of the tests.
+const BOARD = argv.includes('--board'); if (BOARD) Object.assign(CAPS, { storyboard: true, storyboard_approval: true });
+const boards = new Map(); const BOARD_MS = 900;
+const boardData = BOARD ? JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'data', 'storyboard-edits.json'), 'utf8')) : null;
+function boardView(take) {
+  const b = boards.get(take); const brief = startOf(take).about ? { brief: startOf(take).about } : {};
+  if (!b) return { state: 'none', stamp: '', making: null, ...brief };
+  const making = { state: 'running', step: 'files', started: b.at / 1000, files: b.waits ? [] : filesOf(take).map((f) => ({ name: f.name, kind: f.kind, duration: 51, words: null, pictures: false })), improved: 0, problems: [], error: '' };
+  if (b.waits) {
+    const v = speechView();
+    if (v.state === 'failed' || v.state === 'missing') return { state: 'none', stamp: '', making: { ...making, state: 'failed', step: 'speech-model', error: v.message ?? '', needs: 'speech-model' }, ...brief };
+    if (v.state === 'downloading') return { state: 'none', stamp: '', making: { ...making, step: 'speech-model', waits: v }, ...brief };
+    b.waits = false; b.at = Date.now();
+  }
+  if (Date.now() - b.at < BOARD_MS) return { state: 'none', stamp: '', making, ...brief };
+  const start = { ...(startOf(take).about ? { brief: startOf(take).about } : {}) };
+  const frame = startOf(take).shape === 'upright' ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
+  const file = (key) => ({ key, kind: 'video', duration: 25, width: 1920, height: 1080, fps: 30, voice: true, light: [true] });
+  return { state: 'ready', stamp: `s${b.at}`, making: { ...making, state: 'done', step: 'done' }, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: boardData.board, words: boardData.words, captions: boardData.captions, frame, files: { 'harbour.mov': file('h'), 'low-water.mp4': file('l') }, pictures: [], offers: [], log: { start, operations: [] }, approval: { state: 'none', seen: '00000000', at: null, by: null, changes: [] } };
+}
+if (BOARD) {
+  route('GET', '/api/takes/{take}/storyboard', (req, res, p) => { if (takeOk(res, p.take)) send(res, 200, env('storyboard show', boardView(p.take))); });
+  route('POST', '/api/takes/{take}/storyboard/make', async (req, res, p) => {
+    const b = (await body(req)) ?? {}; if (!takeOk(res, p.take)) return;
+    if (b.stop) { boards.delete(p.take); if (speech.state === 'downloading') speech.state = 'missing'; return send(res, 200, env('storyboard make', { making: null })); }
+    if (!b.silent && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
+    boards.set(p.take, { profile: b.profile, at: Date.now(), waits: !b.silent && speech.state !== 'ready' });
+    send(res, 202, env('storyboard make', { making: boardView(p.take).making }));
+  });
+}
 Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
-const partials = new Map();
+const partials = new Map(), sentAs = new Map(); // by take, name and which file of that name it is
+const markOf = (req) => new URL(req.url, 'http://x').searchParams.get('mark') ?? '';
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, take)) return;
   const done = filesOf(take).some((file) => file.name === name);
-  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}`) ?? 0, done }));
+  const mark = markOf(req);
+  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}~${mark}`) ?? 0, done, ...(mark ? { there: filesOf(take).find((file) => sentAs.get(`${take}/${file.name}`) === mark)?.name ?? '' } : {}) }));
 });
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
-  if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
-  let size = 0; for await (const chunk of req) size += chunk.length;
+  if (!takeOk(res, p.take)) return; if (/^transcript\.(srt|vtt)$/.test(p.name)) { for await (const _ of req); speech.state = 'ready'; speech.own = p.name; return send(res, 201, env('serve upload', { take: p.take, file: p.name, size: 1 })); }
+  if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
+  let size = 0; for await (const chunk of req) { size += chunk.length; if (SLOW_MS) await new Promise((go) => setTimeout(go, SLOW_MS)); }
   if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');
-  const key = `${p.take}/${p.name}`;
+  const key = `${p.take}/${p.name}~${markOf(req)}`;
   const range = req.headers['content-range'];
   if (range) {
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
@@ -615,10 +702,56 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
     }
     size = total;
   }
-  partials.delete(key);
-  const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
+  partials.delete(key); sentAs.set(`${p.take}/${p.name}`, markOf(req));
+  const file = { name: p.name, mark: markOf(req), size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
+});
+// Footage the server fetches itself (capabilities.imports): `--imports google,dropbox` names the places, `--imports ""` has
+// none switched on. `rushes serve` has no such thing. The start page stands in for the place's own window.
+const IMPORTS = argv.includes('--imports') ? opt('--imports', '').split(',').filter(Boolean) : null;
+CAPS.imports = IMPORTS !== null;
+const importFiles = []; // newest first
+// `--here`: a recording that arrived before there was a project for it.
+const importHere = argv.includes('--here') ? [{ id: 'up1', name: 'garden walk.mp4', bytes: 8_801_252, until: Math.floor(Date.now() / 1000) + 80_000 }] : [];
+const IMPORTABLE = {
+  'interview.mp4': { bytes: 36_912_209, takes: 1500 }, 'long talk.mov': { bytes: 734_003_200, takes: 600_000 },
+  'view only.mp4': { refused: "The owner of this file doesn't allow downloading it. Ask them to allow it, or for a copy of your own." },
+};
+/** The file as it is now: it waits a moment, moves at a steady pace, and is footage of the project once it is whole. */
+function importNow(f) {
+  const { bytes, takes, refused } = IMPORTABLE[f.name]; const ms = Date.now() - f.at;
+  const base = { id: f.id, source: f.source, project: f.take, name: f.name, bytes: bytes ?? null, moved: 0, retrying: false, message: null };
+  if (ms < 400) return { ...base, name: null, bytes: null, state: 'waiting' };
+  if (refused) return { ...base, state: 'failed', message: refused };
+  if (ms < 400 + takes) return { ...base, state: 'moving', moved: Math.max(1, Math.floor((bytes * (ms - 400)) / takes)) };
+  if (!f.kept) { f.kept = true; const file = { name: f.name, size: bytes, mtime: Date.now() / 1000, kind: kindOf(f.name) }; if (created.has(f.take)) created.get(f.take).files.set(f.name, file); else overlay.set(f.take, [...(overlay.get(f.take) ?? []), file]); }
+  return { ...base, state: 'done', moved: bytes };
+}
+route('GET', '/api/imports', (req, res) => {
+  if (!IMPORTS) return fail(res, 404, 'serve', 'usage', 'not found', 'this server imports nothing');
+  const take = new URL(req.url, 'http://x').searchParams.get('take');
+  send(res, 200, env('serve imports', { sources: IMPORTS, files: importFiles.filter((f) => f.take === take).map(importNow), here: importHere }));
+});
+route('POST', '/api/imports', async (req, res) => {
+  const b = (await body(req)) ?? {}; if (!IMPORTS || !takeOk(res, b.take)) return;
+  const at = importHere.findIndex((f) => f.id === b.id); if (at < 0) return fail(res, 404, 'serve', 'usage', 'That recording is no longer here, or another project uses it.', '');
+  const [f] = importHere.splice(at, 1); const file = { name: f.name, size: f.bytes, mtime: Date.now() / 1000, kind: kindOf(f.name) };
+  if (created.has(b.take)) created.get(b.take).files.set(f.name, file); else overlay.set(b.take, [...(overlay.get(b.take) ?? []), file]);
+  send(res, 200, env('serve imports', {}));
+});
+route('DELETE', '/api/imports/{id}', (req, res, { id }) => {
+  const at = importFiles.findIndex((f) => f.id === id); if (at >= 0) importFiles.splice(at, 1);
+  send(res, 200, env('serve imports', {}));
+});
+route('GET', '/api/imports/start/told.js', (req, res) => { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end("new BroadcastChannel('rushes-import').postMessage({ r: 'ok' });"); });
+route('GET', '/api/imports/start/{place}', (req, res, { place }) => {
+  if (!IMPORTS?.includes(place)) return fail(res, 404, 'serve', 'usage', 'not found', 'this server imports nothing');
+  const q = new URL(req.url, 'http://x').searchParams; const take = q.get('take'); const pick = q.get('pick');
+  if (!takeOk(res, take)) return;
+  if (pick in IMPORTABLE) importFiles.unshift({ id: `im${crypto.randomBytes(4).toString('hex')}`, source: place, take, name: pick, at: Date.now() });
+  q.delete('pick'); res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><title>Choose a file</title><h1>${pick ? 'You can close this window' : 'Choose a file'}</h1>${pick ? '<script src="told.js"></script>' : Object.keys(IMPORTABLE).map((n) => `<p><a href="?${new URLSearchParams([...q, ['pick', n]]).toString().replace(/&/g, '&amp;')}">${n}</a></p>`).join('')}`);
 });
 route('POST', '/__mock/drop', async (req, res) => {
   const b = (await body(req)) ?? {}; if (!created.has(b.take)) return fail(res, 404, 'mock', 'usage', 'no such created take', 'create it first');
@@ -818,25 +951,26 @@ liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', (
 const PAIR_CODE = '246810';
 const paired = [];
 const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
-const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+const NO_WALL = { id: '', state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
 const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
 sharing.copies = { bytes: 18.2e9, files: 14, limit: 20e9, about: 'These are copies of footage that paired devices sent here. Removing them never touches an original: a device that needs one again sends it again. One that no edit used for 3 days goes by itself.' };
 // The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
 // owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
 let wall = null;
-const ASK = { ...NO_WALL, state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
+const ASK = { ...NO_WALL, id: 'private', state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: only an administrator may change the firewall, and Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
 const SAID_NO = { ...ASK, text: 'Windows did not get your permission, so nothing is shared and nothing was changed.', steps: ['To try again, press Continue and choose Yes when Windows asks.', ...ASK.steps.slice(1)] };
-const PUBLIC = { ...NO_WALL, state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
+const PUBLIC = { ...NO_WALL, id: 'public', state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
 /** Switch sharing on, unless the firewall has a question first: whether it is on. */
 function shareNow(allow) {
   if (sharing.on) return true;
   const stop = wall === 'public' ? PUBLIC : wall && !allow ? ASK : wall === 'no' ? SAID_NO : null;
   if (stop) { sharing.firewall = stop; return false; }
   const permission = !!wall || sharing.firewall.permission;
-  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
+  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, id: 'open', state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
   return true;
 }
-route('POST', '/mock/firewall', async (req, res) => { wall = (await body(req))?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
+// {out: [names]}: paired devices that get no answer from this one, with what the firewall says then ("public" or lets others in)
+route('POST', '/mock/firewall', async (req, res) => { const b = await body(req); if (b?.out) { sharing.firewall = { ...(b.wall === 'public' ? PUBLIC : { ...sharing.firewall, id: 'open', state: 'open' }), reached: false, kept_out: b.out }; return send(res, 200, env('mock firewall', {})); } if (b?.undo) { sharing.firewall = { ...NO_WALL, undo: b.undo }; return send(res, 200, env('mock firewall', {})); } wall = b?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -878,7 +1012,7 @@ liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: har
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
-  if (b.share && !shareNow(b.allow === true)) {
+  if (b.share && !shareNow(b.allow === ASK.id)) {
     const asked = { ...sharing };
     sharing.firewall = { ...NO_WALL };
     return { worker: null, pair: null, sharing: asked };
@@ -914,27 +1048,33 @@ liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing 
 CAPS.readiness = CAPS.workers;
 const prepared = new Set();
 // What this device misses (POST /mock/readiness {missing: [{task, parts}]}); a download then takes a few looks.
-let lacking = null; let fetching = null;
-route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; if (b.fails) lacking.fails = b.fails; send(res, 200, env('mock readiness', {})); });
+let lacking = null; let fetching = null; let added = [];
+route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; added = b.added ?? []; if (b.fails) lacking.fails = b.fails; if (b.full) lacking.full = true; send(res, 200, env('mock readiness', {})); });
+const lackingParts = () => [...new Map(lacking.flatMap((t) => t.parts).map((p) => [p.id, p])).values()]; // two tasks may miss the same part
 function lackingReport() {
-  const parts = lacking.flatMap((t) => t.parts);
-  const report = { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
+  const parts = lackingParts();
+  const report = { ...(added.length ? { added } : {}), tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
   if (!fetching) return report;
   fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
   if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
+  if (lacking.full) { fetching.done = fetching.total * 0.4; return { ...report, job: { ...fetching, state: 'paused', need: 160e6, message: 'Paused: the disk is full. Free 160 MB more on this computer, and it goes on by itself.' } }; }
   if (fetching.done < fetching.total) return { ...report, job: { ...fetching, state: 'downloading', message: '' } };
   return { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'ready', missing: [] })), parts: [], job: { ...fetching, state: 'done', message: '' } };
 }
 const readiness = (id) => {
   if (id === 'local' && lacking) return lackingReport();
   const ready = id === 'local' || prepared.has(id);
-  const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
-  return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
+  const part = { id: 'birefnet-general-lite', name: 'Person separation', does: 'Separates you from the background', size: 224005088, licence: 'MIT', download: true };
+  const summary = ready ? { state: 'ready', text: 'Ready to help. It can separate a person, smooth skin and export video.' } : { state: 'partly', text: 'Partly ready. It can smooth skin and export video. Parts are missing to separate a person.' };
+  const tasks = [{ id: 'matte/birefnet', name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }, { id: 'skin/torch', name: 'Smooth skin', state: 'ready', missing: [] }, { id: 'encode/ffmpeg', name: 'Export video', state: 'ready', missing: [] }];
+  return { summary, tasks, parts: ready ? [] : [part] };
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (p.worker === 'local' && lacking && b.stop) { fetching = null; return lackingReport(); }
+  if (p.worker === 'local' && lacking && b.remove) { added = added.filter((a) => a.id !== b.remove); return lackingReport(); }
   if (p.worker === 'local' && lacking) {
-    fetching = { done: 0, total: lacking.flatMap((t) => t.parts).filter((x) => b.ids.includes(x.id)).reduce((n, x) => n + x.size, 0) };
+    fetching = { done: 0, total: lackingParts().filter((x) => b.ids.includes(x.id)).reduce((n, x) => n + x.size, 0) };
     return lackingReport();
   }
   if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
@@ -943,6 +1083,7 @@ liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readine
 });
 liveRoute('POST', '/api/sharing/preparation', 'readiness', 'serve sharing preparation', b => {
   if ('automatic' in b) sharing.automatic = b.automatic;
+  else if (b.allow) sharing.preparation = { ...sharing.preparation, state: 'downloading', done: 90e6 };
   else sharing.preparation = null;
   return sharing;
 });
@@ -976,7 +1117,7 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => {
-  if (b.on === true) shareNow(b.allow === true);
+  if (b.on === true) shareNow(b.allow === ASK.id);
   else {
     const permission = b.forget ? false : sharing.firewall.permission;
     Object.assign(sharing, { on: false, declined: true, asks: [], automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, firewall: { ...NO_WALL, permission } });
@@ -1250,6 +1391,31 @@ function pastStep(take, b) {
 route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
   if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take)));
 });
+// The Shorts a person chooses, by the rule of src/rushes/shorts_choice.py. Sentence 4 opens the video as well.
+const shortsOf = new Map();
+const SAID = ['Welcome to this short sample.', 'It shows how a take becomes a video.', 'First we cut the pauses.', 'Then the picture gets its look.', 'Here is the part that surprises people.', 'The captions follow the words as they are said.', 'And that is the whole idea.'];
+function shortsView(take) {
+  const chosen = shortsOf.get(take) ?? [];
+  let t = 0;
+  const sentences = [4, 0, 1, 2, 3, 4, 5, 6].map((id, i) => ({ id, t0: t, t1: (t += 4 + SAID[id].length / 12), text: SAID[id], opening: i === 0 }));
+  const rows = chosen.map((c) => {
+    if (c.to > 6 || c.from > 6) return { ...c, message: `There is no sentence ${Math.max(c.from, c.to)} in this recording.`, fix: 'choose again' };
+    const pairs = sentences.flatMap((a) => sentences.filter((b) => a.id === c.from && b.id === c.to && a.t0 <= b.t0 && (a.id !== b.id || a === b)).map((b) => [a, b]));
+    const [a, b] = pairs.sort((x, y) => x[1].t1 - x[0].t0 - (y[1].t1 - y[0].t0))[0];
+    return { ...c, t0: a.t0, t1: b.t1, dur: b.t1 - a.t0, text: sentences.filter((x) => x.t0 >= a.t0 && x.t1 <= b.t1).map((x) => x.text).join(' '), chosen: true };
+  });
+  return { sentences, chosen: rows, changed: !!chosen.length, off: false, written: true };
+}
+route('GET', '/api/takes/{take}/shorts', (req, res, { take }, url) => {
+  if (takeOk(res, take, prof(url))) send(res, 200, env('edits shorts', shortsView(take)));
+});
+route('POST', '/api/takes/{take}/shorts', async (req, res, { take }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const b = (await body(req)) ?? {};
+  if (!Array.isArray(b.shorts)) return fail(res, 400, 'edits shorts', 'usage', 'shorts is a list of passages', '"shorts": [{"from": 3, "to": 10}]');
+  shortsOf.set(take, b.shorts);
+  send(res, 200, env('edits shorts', shortsView(take)));
+});
 route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
   if (!takeOk(res, take)) return;
   const { rows } = pastOf(take);
@@ -1493,6 +1659,12 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   feedback.set(fbKey(p), fb);
   // like serve: the file is the take's own <take>/feedback.json
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
+});
+// The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
+// was applied stays in the log and in the edits, and the same change applied again then changes nothing.
+route('POST', '/api/mock/forget/{take}', (req, res, p) => {
+  for (const kept of [feedback, appliedLog, edits]) kept.delete(fbKey(p));
+  send(res, 200, env('mock forget', { take: p.take }));
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
 // no run (the studio re-runs the take when edits.json changed; the cache picks the stages).

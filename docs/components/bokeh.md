@@ -8,7 +8,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Licence:** BSD-3-Clause
 - **Pinned:** `2.9.1`  **Update source:** `pypi:torch`
 - **Repo:** https://github.com/pytorch/pytorch  **Home:** https://pytorch.org
-- **Install:** `pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org)`
+- **Install:** `pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org); the desktop app downloads it on request (Hardware, Add graphics filters)`
 - **Used by:** bokeh, skin  **Formats:** all  **Hardware:** cuda, rocm, mps
 - **Fallback:** each stage's numpy frame path on the CPU (same equations, the reference)
 

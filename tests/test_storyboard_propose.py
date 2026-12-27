@@ -7,7 +7,7 @@ import pytest
 
 from rushes.llm import TierAnswer
 from rushes.pipeline import Ctx
-from rushes.storyboard import board, propose
+from rushes.storyboard import board, propose, review
 from rushes.storyboard.propose import Story, insert_wishes, mend, rules_plan, sentence_case, unsupported
 from tests.storyboard_look import TEXT, profile, row, shot, silent, spoken
 
@@ -206,6 +206,31 @@ def maker(tmp_path, monkeypatch):
     monkeypatch.setattr(propose, "library", lambda ctx: [])
     m.reader.read = read
     return m, told
+
+
+def test_the_storyboard_knows_the_style_its_edge_notes_are_of(maker, monkeypatch):
+    from rushes.storyboard.read import edges_tag
+
+    answers(monkeypatch)
+    assert maker[0].make()["made"]["edges"] == edges_tag(maker[0].prof)
+
+
+def test_an_order_from_the_model_opens_and_ends_where_the_sound_allows_it(tmp_path):
+    look = spoken()
+    last = len(look["files"][0]["words"]) - 1
+    look["files"][0]["edges"] = {"starts": {"0": "runs_on"}, "ends": {str(last): "runs_on"}}
+    st, _ = story(tmp_path, look)
+    row = [u["n"] for u in st.units if not u["flag"]]
+    plan = st.settle(board.Plan(order=list(row)))
+    assert plan.drop == {row[0]: board.NO_START, row[-1]: board.NO_END}
+    # nor does it cut everything after a place that is no ending
+    st.by_n[row[-3]]["no_end"] = True
+    plan = board.Plan(order=list(row))
+    st._close(plan, row[-3], 100.0, 1.0)
+    assert plan.drop == {}
+    del st.by_n[row[-3]]["no_end"]
+    st._close(plan, row[-3], 100.0, 1.0)
+    assert plan.drop.keys() == set(row[-2:])
 
 
 def test_the_sketch_comes_first_and_is_on_disk(maker, monkeypatch):
@@ -466,3 +491,43 @@ def test_split_only_describes_requested_beats(tmp_path, monkeypatch):
     st.no_room = False
     st._pictures(plan, groups, [(1, groups[0])], "model")
     assert "detail-1" in asked[0] and "detail-2" not in asked[0]
+
+
+# ---------------------------------------------------------------------------------------- a loud moment nobody talks over
+def with_loud(kept, rest=()):
+    look = spoken()
+    talk = look["files"][0]
+    if kept[0] < 1.0:  # the action comes first: the words after it
+        for w in talk["words"]:
+            w["t0"], w["t1"] = w["t0"] + kept[1] + 0.5, w["t1"] + kept[1] + 0.5
+    talk["duration"] = max(talk["words"][-1]["t1"], kept[1], *(r[1] for r in rest)) + 0.5
+    talk["shots"] = [shot(0.0, talk["duration"], 0.0)]
+    talk["loud"] = [{"kept": list(kept), "rest": list(rest)}]
+    return look
+
+
+def test_a_model_cannot_drop_the_loud_moment(tmp_path, monkeypatch):
+    end = spoken()["files"][0]["words"][-1]["t1"]
+    st, plan = story(tmp_path, with_loud((end + 0.6, end + 8.6), [(end + 8.6, end + 30.0, "the rest of the loud moment")]))
+    loud, rest = (u["n"] for u in st.units if u.get("loud"))
+    assert "much louder than the voice" in st.parts_text(st.units)
+    by_kind(monkeypatch, story=understood(cut=[{"first": 1, "last": rest, "why": "nobody speaks"}], ending=2))
+    new = st.understand(plan)
+    kept = [n for g in board.group(st.by_n, new) for n in g]
+    assert kept[-1] == loud and rest in new.drop and [loud] in board.group(st.by_n, new)
+    for fix in ("drop", "end_on"):
+        fault = {"fix": fix, "first": loud if fix == "drop" else 2, "last": loud, "what": "it is empty", "beat": 1, "after": 0}
+        assert review.repair(st, new, fault)[0] is None
+    assert not st.set_picture(new, [loud], "P1", "", "", st.options(), st.source())
+
+
+def test_the_action_may_come_before_the_first_word(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, with_loud((0.0, 6.0)))
+    assert st.units[0].get("loud") and st.speech and plan.drop == {}
+    by_kind(monkeypatch, story=understood(ending=last(st)))
+    new = st.understand(plan)
+    doc = board.lay_out(st.look, st.units, new, st.prof)
+    assert not doc["waiting"] and doc["beats"][0]["title"] and doc["beats"][0]["at"]["t0"] == 0.0
+    assert doc["beats"][0]["heard"]["text"] == "" and doc["beats"][1]["heard"]["text"].startswith("Hello")
+    assert board.show(doc) and review.board_text(st, new) and isinstance(review.faults(st, new), list)
+    review.tidy(st, new)

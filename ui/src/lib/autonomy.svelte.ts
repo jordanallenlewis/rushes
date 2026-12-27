@@ -79,3 +79,10 @@ export function runRequestFor(profile: string, level: Autonomy = autonomy.level,
   if (level === 'hands-on' && canSignoff) return { ...request, signoff: true };
   return request;
 }
+
+/** What `rushes publish` names (#1117), as the body of a run. Unlike a run that starts a video it says nothing of the
+ * storyboard: the video is there, and a run that is told to ask would stop before it has updated anything. A storyboard
+ * that somebody did want to see first holds this run as well (`rushes.storyboard.approve`). */
+export function updateRequestFor(profile: string, what: RunRequest, level: Autonomy = autonomy.level, canSignoff = true): RunRequest {
+  return { ...runRequestFor(profile, level, canSignoff), ...what };
+}

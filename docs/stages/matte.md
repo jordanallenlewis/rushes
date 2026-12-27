@@ -1,6 +1,6 @@
 # matte
 
-**Layer:** picture (after audio). Off in `base`; on in `talking-head` and `screen-tutorial`.
+**Layer:** picture (after moves, before skin). Off in every built-in profile: turn it on together with what uses it.
 
 ## What it does
 
@@ -8,7 +8,7 @@ For the kept ranges that a picture stage will actually consume, a soft alpha of 
 `work/matte/<range>.mkv`, FFV1 `gray16le`, exactly that range's frames at the **output rate**, at the rush's own size
 (0 = background, 65535 = subject). Bokeh consumes whole visible main-picture pieces. A cut-out camera overlay consumes
 only its shown sentence groups outside full-face layout beats; its ranges are expanded on both sides by
-`camoverlay.morph_s + layout.transition_s`. Hidden groups and the rest of the full-frame camera beats are not matted.
+`camoverlay.morph_s + layout.transition_s`. Large spoken words ([spoken type](spoken-type.md)) consume the pieces of the chosen sentences. Hidden groups and the rest of the full-frame camera beats are not matted.
 Thumbnail cut-outs infer their selected still independently, and skin does not read alpha. The camera rush is the
 take's camera file when it has one, else the main file; ranges are mapped to it with its sync offset.
 
@@ -42,8 +42,9 @@ its colour lies inside the range of the visible background within 12 px; the mor
 background, stays. The soft edge beside the core and the core itself are never changed. The work runs at 960 px wide.
 
 A piece must lie on the camera rush: one that starts before the rush does (a camera started after the main
-recording) or ends more than 2 frames after its last frame is **skipped** with a reason. Up to 2 frames past the end
-are clones of the last frame, as render clones them.
+recording) or ends after its last frame by more than the hold is **skipped** with a reason. The hold is 2 frames, plus
+the picture delay or the time the sound runs on past the picture, whichever is longer. Those frames are clones of the
+last one, as render clones them.
 
 Every engine's raw matte goes through the same steps: inference at low resolution, a guided-filter upsample against the
 full-resolution luma that may only move the edge inside the low-resolution matte's own 3x3 band (no dark-hair smear),
@@ -84,6 +85,34 @@ temporal filter. A hand that really went away shows the background and stays awa
 frame is judged, at most 4 more full-size frames (100 MB at 4K) are held beside the frame budget. The comparison needs a still camera; on a moving one only a part that rests can be
 put back. The log names the restored frames.
 
+**A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
+a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
+makes such a patch clearly subject or clearly room, where the model itself says which just before or after: a sure answer that
+lasts at least 8 frames, 5 of them with the same, unchanged picture as the frame in doubt. A shorter sure answer is taken for a
+slip, so a few wrong frames open no hole and fill no gap, also at the start or end of a piece. Light and folds move with a
+sleeve, so where the gap was surely room on one side of the doubt and surely sleeve on the other, the sleeve is also
+recognised when it has moved. A place is only made room where the picture has not changed at all. A doubt is decided once: all
+its frames and the whole patch, or nothing. With a short sure answer at that place within 4 frames, or while a part of the
+subject elsewhere comes and goes, it is left alone. When the gap grows or shrinks, each frame is compared with the
+same part of the room, leaving out the sleeve beside it. Both checks for lost parts skip uncertain patches inside
+the outline, so a hand can be put back without filling a gap. If the picture is unclear, the log says the patch was left
+unchanged and the final check can still report a fault.
+That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
+enough on both sides of a moving arm, when the gap is shut for two frames or more of the doubt while the sleeve still moves, when
+the arm turns or moves fast, at times (about one in five) when it is smeared by its movement, when it shows a side that was not seen or moves on
+by more than its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the doubt,
+when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
+somewhere within about 30 of 255 steps of the room behind it. Three mistakes are left. If the model is surely wrong for 8 frames
+or more, the patch follows it. A sleeve within about 1 of 255 steps of the room behind it cannot be told from that room; it is a
+little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows. And a shadow or a
+thing with nearly the colours of the sleeve is filled where it covers only a part of the gap while the arm moves, or for one
+frame all of a gap that is almost shut; so is a thing with a pattern so fine that it evens out to the sleeve's colour.
+Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
+stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
+0.3 s on one processor core, one with a patch over a quarter of the picture about 1.5 s for each of its
+frames. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
+4K, 90 MB at 1080p) beside the frame budget. The log names the settled frames.
+
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside
 the edge, and now and then a soft blob on a nearby object. Background blur over it leaves out-of-range pixels in that
@@ -107,6 +136,10 @@ records `refine` per refined piece, and `state.json` the refine cache hits and m
 over any engine but MediaPipe) BiRefNet's alphas, range-cache keys and stage keys are what they were before the key
 existed.
 
+Where the edit holds the picture over another shot (a title card under the first or last frames of a piece, a
+transition under speech), the cut-out is the one of the still the picture shows, and the range the engine is asked for
+leaves the other shot out at the piece's start and end. Depth and background blur work on the same still.
+
 A piece where the analyze face track has no face at any sample (a screen-only piece, the camera pointed away) is
 **skipped** with a reason in `matte.json`; it never gets an empty subject. Without a face track (analyze skipped, or no
 face engine installed) every piece is matted.
@@ -127,6 +160,11 @@ the activations (an estimated 24 GB), so on a CPU-only machine with less memory 
 of the GPU ONNX Runtime runs on (device 0 of `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES`, else device 0): CPU, or a
 GPU whose memory is unknown or under 10 GB, gets `general-lite` (measured 6.2 GB peak, clean edges); 10 GB or more gets
 `portrait`; 24 GB or more gets `hr-matting`. Total, not free, memory: the choice is the same on every run of a machine.
+Where that model is not downloaded, `auto` takes the next smaller one that is, and a notice of the run names the better
+one and the command that fetches it; with `models.auto_fetch_core = true` it is fetched instead. Only when none that
+fits is there does the run stop. A matte that is finished stays as it is when you fetch the better model later: make it
+again with `rushes run <take> --only matte --force`. A model you name yourself is never replaced: when it is missing,
+the run stops.
 It is made once per stage and backend, so every piece of a run gets the same model; a fallback from a GPU to the CPU
 switches to the CPU choice. A model named explicitly always wins. `rushes doctor` shows the resolved model and why; the
 run records it once in `state.json` (`resolved`), and the range cache is keyed on the resolved model. With several

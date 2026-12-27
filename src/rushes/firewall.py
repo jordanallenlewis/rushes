@@ -9,23 +9,26 @@ Cancel there stores nothing. macOS has no such rule by port, so its own question
 asks; the command that opens the port is shown.
 
 A computer cannot test from the inside whether others reach it. `check` says what the firewall is set to; the proof is
-another computer that connected (`rushes.worker.Sharing.reached`).
+another computer that connected (`rushes.worker.Sharing.reached`), and a paired one that tries on request and gets no
+answer proves the opposite (`rushes.mesh.Files.kept_out`).
 
 Invariants:
-- Reading changes nothing, and a firewall that cannot be read never stops sharing. Test: tests/test_firewall.py::test_a_firewall_that_cannot_be_read_does_not_stop_sharing
+- When the firewall cannot be read, nothing listens before the person was told what may come. Test: tests/test_firewall.py::test_an_unreadable_firewall_waits_for_the_owner
 - The Windows rule is only for this program, its ports, the current private network and its local subnet. Test: tests/test_firewall.py::test_the_windows_rule_is_narrow
 - Only blocks that Windows' own question stored for this program are removed. Test: tests/test_firewall.py::test_only_the_blocks_of_the_question_are_removed
 """
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import ntpath
 import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -46,16 +49,34 @@ class Answer:
     text: str
     steps: tuple[str, ...] = ()
     command: str = ""  # for a terminal (Linux)
+    undo: str = ""  # the command that takes the permission of ``command`` back
     announce: bool = True  # announcing this computer would raise no question of its own
     remove: tuple[str, ...] = field(default=(), repr=False)  # the question's stored blocks that `allow` removes
     profile: str = "Private"
+    unread: bool = False  # nobody could read the firewall: there is something to say first, and nothing to change
 
     @property
     def stops(self) -> bool:
         return self.state in ("ask", "blocked")
 
+    def told(self) -> Answer:
+        """The same after the person read it: a firewall that nobody can read stops nothing then."""
+        return Answer("check", self.text) if self.unread else self
+
+    @property
+    def id(self) -> str:
+        question = json.dumps((self.state, self.unread, self.profile, self.remove))
+        return hashlib.sha256(question.encode()).hexdigest()[:16]
+
     def public(self) -> dict[str, Any]:
-        return {"state": self.state, "text": self.text, "steps": list(self.steps), "command": self.command}
+        return {
+            "id": self.id,
+            "state": self.state,
+            "text": self.text,
+            "steps": list(self.steps),
+            "command": self.command,
+            "undo": self.undo,
+        }
 
 
 def program() -> str:
@@ -85,11 +106,12 @@ def check(host: str, port: int) -> Answer:
         if sys.platform == "darwin":
             return macos(program())
         return linux(host, port)
-    except Exception:  # noqa: BLE001 - an unreadable firewall must not prevent sharing
+    except Exception:  # noqa: BLE001 - some offices lock it: the person is told what may come, and can go on
         return Answer(
-            "check",
-            "Rushes could not read this device's firewall. If the system asks about Python, that is the part of "
-            "Rushes that shares: choose Allow.",
+            "ask",
+            "Rushes could not read this device's firewall. If the system asks about Python, that is the part of Rushes "
+            "that shares: choose Allow.",
+            unread=True,
         )
 
 
@@ -302,7 +324,8 @@ def windows(st: WindowsState, host: str, port: int, exe: str) -> Answer:
         f"{before}Windows keeps other devices out until you allow Rushes.",
         (
             "Press Continue. Windows then asks if an app may make changes to this device.",
-            "The question names Windows PowerShell, not Rushes: Rushes uses that part of Windows to add its permission.",
+            "The question names Windows PowerShell, not Rushes: only an administrator may change the firewall, and Rushes "
+            "uses that part of Windows to add its permission.",
             "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.",
             "No question in sight? Look for a shield in the taskbar and press it.",
         ),
@@ -412,23 +435,25 @@ def elevate(script: str) -> str:
             ole.CoUninitialize()
 
 
-def allow(host: str, port: int) -> Answer:
+def allow(host: str, port: int, shown: str, *, sharing: bool = False) -> Answer:
     """The person chose Continue: ask the system for the permission now, and say what the firewall does after it."""
     answer = check(host, port)
-    if answer.state != "ask":
+    if answer.state != "ask" or answer.id != shown:
         return answer
+    if answer.unread:
+        return answer.told()
     if sys.platform != "win32":  # macOS asks by itself once Rushes listens
         return Answer("check", answer.text, answer.steps)
     did = elevate(allow_script(answer, port, program()))
     after = check(host, port)
-    if after.state != "ask":
-        return after
-    why = (
-        "Windows did not get your permission, so nothing is shared and nothing was changed."
-        if did == "cancelled"
-        else "Windows could not add the permission, so nothing is shared."
-    )
-    return Answer("ask", why, ("To try again, press Continue and choose Yes when Windows asks.", *after.steps[1:]))
+    if after.state != "ask" or (did == "done" and after.unread):
+        return after.told()
+    why = "Windows did not get your permission" if did == "cancelled" else "Windows could not add the permission"
+    if sharing:
+        why += ", but sharing is still on."
+    else:
+        why += ", so nothing is shared and nothing was changed." if did == "cancelled" else ", so nothing is shared."
+    return replace(answer, text=why, steps=("To try again, press Continue and choose Yes when Windows asks.", *answer.steps[1:]))
 
 
 def permitted() -> bool:
@@ -491,14 +516,50 @@ def macos(exe: str) -> Answer:
 
 
 # ------------------------------------------------------------------------------------------------- Linux
-_BLOCKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10")
 UFW = Path("/etc/ufw/ufw.conf")
+VPN_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def _linux_network(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+    """The network configured for the address Rushes shares, if it is unambiguous."""
+    try:
+        result = _run(["ip", "-j", "address", "show"])
+        if result.returncode:
+            return None
+        networks = set()
+        for device in json.loads(result.stdout):
+            for address in device["addr_info"]:
+                if ipaddress.ip_address(address["local"]) == ip:
+                    prefix = address["prefixlen"]
+                    if type(prefix) is not int or prefix <= 0:
+                        return None
+                    networks.add(ipaddress.ip_network((ip, prefix), strict=False))
+        if len(networks) == 1:
+            network = networks.pop()
+            if network.num_addresses == 1:
+                from .serve.guard import LAN_NETS  # noqa: PLC0415
+
+                return next((str(n) for n in (*VPN_NETS, *LAN_NETS) if ip in n), None)
+            return str(network)
+    except (OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _own_rules() -> str:
+    """A service that loads firewall rules somebody wrote for this device, when one is active."""
+    for name in ("nftables", "iptables", "netfilter-persistent"):
+        try:
+            if _run(["systemctl", "is-active", "--quiet", name]).returncode == 0:
+                return name
+        except (OSError, subprocess.TimeoutExpired):  # another way to start services
+            return ""
+    return ""
 
 
 def linux(host: str, port: int) -> Answer:
     """Nothing asks on Linux. Only an administrator reads the rules, so Rushes says what it can see and the command."""
     ip = ipaddress.ip_address(host)
-    near = next((b for b in _BLOCKS if ip in ipaddress.ip_network(b)), str(ip))
     terminal = (
         "If another device gets no answer, run this in a terminal. It asks for your password, because only an "
         "administrator may change the firewall:",
@@ -507,25 +568,48 @@ def linux(host: str, port: int) -> Answer:
         ufw = re.search(r"^\s*ENABLED\s*=\s*yes", UFW.read_text(encoding="utf-8"), re.I | re.M)
     except OSError:
         ufw = None
+    unknown = Answer("check", "Rushes could not tell which network to allow, so it cannot suggest a firewall rule.")
     if ufw:
+        if not (near := _linux_network(ip)):
+            return unknown
         return Answer(
             "check",
             "The firewall ufw is on. Rushes may not read its rules, so it cannot say if other devices get in.",
             terminal,
             f"sudo ufw allow proto tcp from {near} to any port {port}",
+            f"sudo ufw delete allow proto tcp from {near} to any port {port}",
         )
     try:
         on = _run(["firewall-cmd", "--state"]).returncode == 0
     except OSError:  # not installed
         on = False
     if not on:
+        if name := _own_rules():
+            if not (near := _linux_network(ip)):
+                return Answer(
+                    "check",
+                    f"Rushes could not tell which network to allow in {name}.",
+                    (f"Ask your administrator to check TCP port {port}.",),
+                )
+            return Answer(
+                "check",
+                f"This device has firewall rules of its own ({name}). Only an administrator can read them, so Rushes cannot "
+                "say if other devices get in.",
+                (f"If another device gets no answer, allow TCP port {port} from {near} in those rules.",),
+            )
         return Answer("open", "Rushes found no firewall on this device that keeps others out.")
-    rule = f'rule family="ipv{ip.version}" source address="{near}" port port="{port}" protocol="tcp" accept'
-    if any(_run(["firewall-cmd", q]).returncode == 0 for q in (f"--query-port={port}/tcp", f"--query-rich-rule={rule}")):
+    if _run(["firewall-cmd", f"--query-port={port}/tcp"]).returncode == 0:
         return Answer("open", "The firewall on this device lets others reach Rushes.")
+    if not (near := _linux_network(ip)):
+        return unknown
+    rule = f'rule family="ipv{ip.version}" source address="{near}" port port="{port}" protocol="tcp" accept'
+    undo = f"sudo firewall-cmd --remove-rich-rule='{rule}'"
+    if _run(["firewall-cmd", f"--query-rich-rule={rule}"]).returncode == 0:
+        return Answer("open", "The firewall on this device lets others reach Rushes.", undo=undo)
     return Answer(
         "check",
         "The firewall firewalld is on and does not list the port Rushes shares on, so other devices may not get in.",
         terminal,
         f"sudo firewall-cmd --add-rich-rule='{rule}'",
+        undo,
     )

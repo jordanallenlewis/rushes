@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle } from './util';
+import { drawn, waitIdle } from './util';
 
 test('take list shows single and multi-file takes', async ({ page }) => {
   await page.goto('');
@@ -16,6 +16,7 @@ test('take list shows single and multi-file takes', async ({ page }) => {
 
 test('shortcut sheet opens with ? and closes with Escape', async ({ page }) => {
   await page.goto('');
+  await drawn(page);
   await page.keyboard.press('Shift+?');
   const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(sheet).toBeVisible();
@@ -49,11 +50,11 @@ test('bad deep links show an error instead of a fake run', async ({ page }) => {
   await page.goto('#/take/no-such-take/talking-head/run');
   await expect(page.getByRole('heading', { name: 'No project called no-such-take' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Back to projects' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
   await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
 });
 
-test('completed projects lead to their output', async ({ page }) => {
+test('a finished project opens where its video can be watched and changed', async ({ page }) => {
   await page.route('**/api/takes', (route) =>
     route.fulfill({
       contentType: 'application/json',
@@ -65,7 +66,10 @@ test('completed projects lead to their output', async ({ page }) => {
     }),
   );
   await page.goto('');
-  await page.getByRole('button', { name: 'Open video', exact: true }).click();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/review$/);
+  await page.goBack();
+  await page.getByRole('button', { name: 'Outputs', exact: true }).click(); // the files it made are one press away too
   await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/outputs$/);
 });
 
