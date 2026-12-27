@@ -1,4 +1,4 @@
-"""The agent port (spike, v0.3 D1b): run the user's own agent CLI with Rushes exposed to it as tools.
+"""The agent port (v0.3 D1b): run the user's own agent CLI with Rushes exposed to it as tools.
 
 An adapter launches an agent program the user installed and logged in to themselves (Claude Code, Codex CLI), gives it the
 Rushes tools (``rushes mcp``, which wraps the CLI/JSON surface) and turns its output into ``AgentEvent``s. Rules every

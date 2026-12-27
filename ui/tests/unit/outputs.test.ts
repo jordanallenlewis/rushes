@@ -29,11 +29,10 @@ describe('the outputs list', () => {
   it('offers the presets for the master and marks what needs a new encode', () => {
     const items = outputItems(RUN);
     const master = exportChoices(items[0], RUN);
-    expect(master.map((c) => c.label)).toEqual(['YouTube', 'Shorts / vertical', 'ProRes master', 'H.264 small']);
+    expect(master.map((c) => c.label)).toEqual(['YouTube', 'Shorts / vertical']) // only what can be saved: a format nothing makes is not offered;
     expect(master[0].files.map((x) => x.path)).toEqual(['out/master.mp4']);
-    expect(master[1]).toMatchObject({ detail: '2 clips', soon: false });
+    expect(master[1]).toMatchObject({ detail: '2 clips' });
     expect(master[1].files).toHaveLength(2);
-    expect(master.filter((c) => c.soon).map((c) => c.id)).toEqual(['prores', 'small']);
     expect(exportChoices(items[0], [RUN[1]])[1]).toMatchObject({ detail: 'No Shorts in this run', files: [] });
     expect(exportChoices(items.find((i) => i.label === 'Captions')!, RUN).map((c) => c.label)).toEqual(['Save captions.srt', 'Save captions.vtt']);
     expect(exportChoices(items.find((i) => i.label === 'Short 1')!, RUN).map((c) => c.label)).toEqual(['Shorts / vertical']);

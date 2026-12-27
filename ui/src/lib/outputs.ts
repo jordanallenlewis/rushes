@@ -227,23 +227,21 @@ export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: 
   return { text: 'Passes checks', bad: false };
 }
 
-/** One line of the Quick Export menu. No `files` and not `soon`: nothing in this run fits it. */
-export interface ExportChoice { id: string; label: string; detail: string; files: OutputFile[]; soon: boolean }
+/** One line of the Quick Export menu. No `files`: nothing in this run fits it. */
+export interface ExportChoice { id: string; label: string; detail: string; files: OutputFile[] }
 /**
- * What "Export…" offers for a row. The master gets the presets: the ones a file of this run already satisfies save
- * it, the ones that need a new encode are marked as coming. Everything else saves its files.
+ * What "Export…" offers for a row. The master gets the presets that a file of this run satisfies. Everything else saves
+ * its files.
  */
 export function exportChoices(item: OutputItem, all: OutputFile[]): ExportChoice[] {
   if (item.id === 'out/master.mp4') {
     const shorts = grouped(all).shorts ?? [];
     return [
-      { id: 'youtube', label: 'YouTube', detail: `The master as it is, ${bytes(item.files[0]?.size)}`, files: item.files, soon: false },
-      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : 'No Shorts in this run', files: shorts, soon: false },
-      { id: 'prores', label: 'ProRes master', detail: 'Needs a new encode', files: [], soon: true },
-      { id: 'small', label: 'H.264 small', detail: 'Needs a new encode', files: [], soon: true },
+      { id: 'youtube', label: 'YouTube', detail: `The master as it is, ${bytes(item.files[0]?.size)}`, files: item.files },
+      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : 'No Shorts in this run', files: shorts },
     ];
   }
-  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: bytes(f.size), files: [f], soon: false }));
+  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: bytes(f.size), files: [f] }));
 }
 
 /** Where a file is on disk, when the run's folder is known: the separator follows the folder's own. */

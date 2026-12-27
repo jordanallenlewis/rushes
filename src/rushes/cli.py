@@ -31,7 +31,7 @@
   rushes contract                                   the JSON contract: commands, flags, error kinds, exit codes
   rushes qa <take-dir> --profile ...                the QA verdict of a run (out/qa.json)
   rushes mcp [--list]                               the Rushes tools over MCP on stdio (rushes[agent])
-  rushes agent --prompt ... [--adapter claude-code] run your own logged-in agent CLI with the Rushes tools (spike)
+  rushes agent --prompt ... [--adapter claude-code] run your own logged-in agent CLI with the Rushes tools
   rushes serve [--root DIR] [--open]                local API + web UI on 127.0.0.1 (token; extra rushes[serve])
 
 Every command takes --json: one envelope object on stdout, logs on stderr (see docs/agents.md).
@@ -4107,7 +4107,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
 
-    p = sub.add_parser("agent", help="run your own logged-in agent CLI with the Rushes tools (spike)")
+    p = sub.add_parser("agent", help="run your own logged-in agent CLI with the Rushes tools")
     p.add_argument("--prompt", required=True, help="what to ask the agent")
     p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT), codex or fake")
     p.add_argument(

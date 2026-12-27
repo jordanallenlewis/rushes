@@ -73,7 +73,7 @@ export function takeNameProblem(name: string): string {
 
 const PROFILE_NAMES: Record<string, string> = {
   'talking-head': 'Talking head',
-  'podcast-2cam': 'Two-camera podcast',
+  'podcast-2cam': 'Podcast',
   'screen-tutorial': 'Screen tutorial',
   shorts: 'Short vertical',
   'short-vertical': 'Short vertical',

@@ -1132,9 +1132,9 @@ test.describe('outputs', () => {
     await expect(row(page, /^Master/)).toBeFocused();
     await page.keyboard.press('Control+e');
     const menu = page.getByRole('menu', { name: 'Quick export' });
-    await expect(menu.getByRole('menuitem')).toHaveText([/YouTube/, /Shorts \/ vertical/, /ProRes master.*soon/, /H\.264 small.*soon/]);
+    await expect(menu.getByRole('menuitem')).toHaveText([/YouTube/, /Shorts \/ vertical/]);
     await expect(menu.getByRole('menuitem', { name: /YouTube/ })).toBeFocused();
-    await expect(menu.getByRole('menuitem', { name: /ProRes master/ })).toHaveAttribute('aria-disabled', 'true');
+    await expect(menu).not.toContainText('soon');
     const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
     expect(saved.suggestedFilename()).toBe('master.mp4');
     await expect(menu).toHaveCount(0);

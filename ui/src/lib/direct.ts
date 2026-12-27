@@ -17,7 +17,7 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
   const say = (tone: 'ok' | 'info', message: string) => { if (!quiet) app.toast(tone, message); return message; };
   if (!app.caps.feedback || s.fbAvailable === false) {
     asNote(s, clean);
-    return say('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
+    return say('info', 'This server cannot read a request in plain words. It is kept as a note and NOT applied.');
   }
   try {
     const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });

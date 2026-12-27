@@ -111,7 +111,7 @@ export class ApiError extends Error {
   get changedElsewhere(): boolean {
     return (this.envelope?.data as { code?: string } | null | undefined)?.code === 'changed';
   }
-  /** 501: the feature is not in this server's build (an older serve); the UI shows "coming soon". */
+  /** 501: the feature is not in this server's build (an older serve); the page leaves it out. */
   get notYet(): boolean {
     return this.status === 501;
   }

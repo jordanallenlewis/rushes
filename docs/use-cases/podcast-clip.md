@@ -53,7 +53,7 @@ steady level target of -14 LUFS (the YouTube reference). It adds no music, ambie
 
 ## Limits today
 
-- `podcast-2cam` is a stub: it works on the wide shot only. Switching between two cameras by who is speaking
+- `podcast-2cam` shows the wide shot for the whole video. Switching between two cameras by who is speaking
   (speaker detection) is on the roadmap ([cut.md](../stages/cut.md)).
 - There are no speaker labels in the transcript or captions yet; the transcript is a single stream.
 - A separate recorder file is used for audio alone, and multi-track mixing per speaker is not done.
