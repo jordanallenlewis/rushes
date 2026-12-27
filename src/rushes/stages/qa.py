@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Measure the master against the person's own recording. Test: tests/test_recording_sync.py::test_the_final_check_fails_a_film_out_of_step
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
@@ -287,7 +288,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
         r.info["audio_offset_ms"] = skip
         r.notices.append(f"audio_offset: {skip}")
     else:
-        # the spliced source audio is in sync with the picture by construction: the delivered audio must line up with it
+        # the spliced voice stands where the edit has it (recording_sync measures that): the delivered audio must line up
         off = audio_offset_ms(voice, wav, skip_s=skip)
         tol = min(float(r.Q["av_sync_ms"]), 500.0 / r.fps)
         r.info["audio_offset_ms"] = {"value": off, "tolerance": round(tol, 1), "after_intro_s": round(skip, 3)}
@@ -1684,6 +1685,23 @@ def lip_sync_gate(r: QARun) -> None:
             f"difference {expected:+d} ms +/- {LIP_SYNC_TOLERANCE_MS} ms); re-render, and report it if it persists"
         )
     r.info["lip_sync"] = info
+
+
+def recording_sync_gate(r: QARun) -> None:
+    """``recording_sync`` (#1145): the sound and the picture stand in the video as they do in the person's own recording,
+    measured in both (``rushes.recording_sync``). Every other check compares two steps, which share what ``ingest`` got
+    wrong. No gate where nothing could be measured."""
+    from .. import recording_sync  # noqa: PLC0415
+
+    ing, pieces = r.art("work/ingest.json", "ingest", {}) or {}, r.edl.get("pieces") or []
+    if not ing.get("main") or not r.master.is_file() or any("src0" not in p or "out0" not in p for p in pieces):
+        return
+    got = recording_sync.measure(r.master, r.fps, master_offset_s(r.edl, r.master_json), pieces, ing, r.ctx.take)
+    r.info["recording_sync"] = got
+    if got["status"] == "measured":
+        r.gates["recording_sync"] = not got["wrong"]
+    for x in got["wrong"]:
+        log(f"qa: recording_sync: at {x['t']} s sound {x['sound_ms']} ms, picture {x['picture_ms']} ms off the recording")
 
 
 def _screen_sample(path: Path, t: float, width: int = 960):  # noqa: ANN202
@@ -5015,6 +5033,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     tail_continuity_gate,
     lip_sync_gate,
     join_sync_gate,
+    recording_sync_gate,
     screen_master_gates,
     edit_gates,
     static_stretch_gate,
