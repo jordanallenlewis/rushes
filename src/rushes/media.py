@@ -58,9 +58,11 @@ def duration(p: str | Path) -> float:
 
 # Decoded sound on the file's own clock, the one its picture is read on: silence where the sound starts late or has a
 # hole, no stretching. Without it ffmpeg writes the samples back to back and everything after the hole comes too early.
-ON_FILE_CLOCK = "aresample=async=1:first_pts=0"
+# A step under 40 ms is left alone (FFmpeg by itself: under 100 ms): recorders stamp their sound that unevenly, and a
+# correction can be heard, while an error of 40 ms cannot be seen.
+ON_FILE_CLOCK = "aresample=async=1:min_hard_comp=0.04:first_pts=0"
 TAIL_LOOK_S = 2.0  # the last packets are looked for from this long before the end a file claims
-CUT_OFF_S = 1.0  # a file whose last packet ends this long before the end it claims was cut off
+CUT_OFF_S = 0.5  # a file whose last packet ends this long before the end it claims was cut off
 
 
 def open_recording(p: str | Path) -> dict:
@@ -78,6 +80,12 @@ def open_recording(p: str | Path) -> dict:
             why = f"{p.name} is damaged or not a video or sound file"
             fix = "check that it plays in a video player; copy or export it again, or take it out of the folder"
         raise RushesError("bad_input", why, file=str(p), fix=fix) from e
+
+
+def one_picture(p: str | Path) -> bool:
+    """Whether a video holds a single picture: a photo with a sound under it, or a recording that stopped at once."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "V:0", "-read_intervals", "%+#2", "-show_entries", "packet=pts"]
+    return len(out([*cmd, "-of", "csv=p=0", p]).split()) == 1
 
 
 def _is_mp4(p: Path) -> bool:

@@ -1396,7 +1396,7 @@ def _program_error(e: Exception) -> RushesError | None:
     said = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else str(e.stderr or "")
     lines = [x.strip() for x in said.splitlines() if x.strip()]
     return StageFailed(
-        f"{Path(cmd[0]).name} could not finish: {lines[-1][:300] if lines else f'it ended with {e.returncode}'}",
+        f"{Path(cmd[0]).name} could not finish" + (f": {lines[-1][:300]}" if lines else ""),
         fix="check that every recording in the folder plays to its end; if they all do, report a bug with the log of this run",
         reportable=True,
     )
@@ -2089,6 +2089,7 @@ class Schedule:
             },
         }
         self.lock = threading.Lock()
+        self.told = False  # said once that it cannot be written
         self.write()
 
     def update(self, name: str, state: str, pl: Any, waits: list[str]) -> None:
@@ -2121,7 +2122,9 @@ class Schedule:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
                 tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
-            log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            if not self.told:
+                log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            self.told = True
 
 
 def load_schedule(outdir: Path) -> dict:

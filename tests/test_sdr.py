@@ -196,6 +196,42 @@ def test_what_is_read_past_ingest_has_the_same_colours(tmp_path):
         assert np.abs(got - want).max() < 7, name
 
 
+@pytest.mark.parametrize("kind", ["wide", "ten", "hlg"])
+def test_an_odd_size_is_no_reason_to_stop(take, capsys, kind):
+    from rushes.serve import media as studio
+
+    film(take.parent / "even.mkv", kind)
+    size = f"crop={W - 1}:{H - 1}:0:0:exact=1"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(take.parent / "even.mkv"), "-vf", size, "-c:v", "ffv1", "-c:a", "copy"]
+    subprocess.run([*cmd, "-pix_fmt", "yuv420p10le", str(take / "take.mkv")], check=True)
+    _env, ing = ingest(take, capsys)
+    assert ordinary(ing["main"]) == PLAIN and (ing["width"], ing["height"]) == (W - 2, H - 2)
+    assert studio.frame_png(take / "take.mkv", 0.5, 100)
+
+
+@pytest.mark.parametrize("kind", ["hlg", "ten"])
+def test_full_range_is_read_once(tmp_path, kind):
+    """A picture is made smaller before it is converted: that may change its range already."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from rushes.serve import media as studio
+    from rushes.thumbs import pick
+
+    lying, src = film(tmp_path / "tv.mkv", kind), tmp_path / "full.mkv"
+    trc, primaries, matrix, _fmt = KINDS[kind]
+    tags = ["-color_primaries", primaries, "-color_trc", trc, "-colorspace", matrix, "-color_range", "pc"]
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(lying), "-vf", "scale=out_range=pc,format=yuv420p10le", *tags]
+    subprocess.run([*cmd, "-c:v", "ffv1", "-an", str(src)], check=True)
+    assert media.video_stream(media.probe(src))["color_range"] == "pc"
+    half = np.asarray(Image.open(BytesIO(studio.frame_png(src, 0.5, H // 2))).convert("RGB")).astype(float)
+    small = pick.grab_rgb(src, 0.5, W // 2).astype(float)
+    for a in (half, small):
+        got = np.array([a[30:75, k * W // 12 + 10 : (k + 1) * W // 12 - 10].mean((0, 1)) for k in range(6)])
+        assert np.abs(got - wanted(kind)).max() < 6
+
+
 def test_an_intro_in_hdr_has_ordinary_colours_in_the_video(tmp_path):
     from rushes.hardware import mezzanine_encoder
     from rushes.render.compose import Source, WindowSources, conform_bumper

@@ -66,6 +66,27 @@ def test_a_hole_in_the_sound_does_not_pull_the_rest_forward(take, capsys):
     assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(4.0, abs=0.06)
 
 
+def test_small_holes_in_the_sound_do_not_add_up(take, capsys):
+    """90 ms once, or 50 ms many times: FFmpeg by itself lets every hole under 100 ms pass."""
+    holes = "aselect='not(between(t,1,1.09)+between(t,2,2.05)+between(t,3,3.05))'"
+    tone = "aevalsrc='0.5*sin(2*PI*440*t)*gte(t,4)':s=48000:d=6"
+    pcm = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le")
+    ff(*PICTURE, "-f", "lavfi", "-i", tone, "-af", holes, *pcm, take / "take.mkv")
+    env, _ing = ingest(take, capsys)
+    assert env["ok"], env["error"]
+    assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(4.0, abs=0.04)
+
+
+def test_a_joined_clip_that_was_cut_off_is_named(take, capsys):
+    for name in ("line1.mkv", "line2.mkv"):
+        ff(*PICTURE, *SOUND, *CODECS, take / name)
+    data = (take / "line2.mkv").read_bytes()
+    (take / "line2.mkv").write_bytes(data[: len(data) // 2])
+    env, ing = ingest(take, capsys, "--set", "ingest.clips=line*.mkv")
+    assert env["ok"], env["error"]
+    assert [w.split(":")[0] for w in ing["warnings"] if "cut off" in w] == ["line2.mkv was cut off"]
+
+
 def test_a_clip_with_late_sound_or_picture_keeps_them_in_step_when_joined(take, capsys):
     ff(*PICTURE, "-itsoffset", "1", *SOUND, *CODECS, take / "line1.mp4")
     ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", *SOUND, "-t", "2", *CODECS, take / "line2.mp4")
@@ -85,7 +106,7 @@ def test_a_cut_off_recording_is_used_as_far_as_it_goes(take, capsys, live):
     assert 2.0 < ing["duration"] < 4.0
     assert ing["picture_end"]["main"] == pytest.approx(ing["duration"], abs=0.1)
     assert ing["originals"] == {"main": "take.mkv"}
-    assert "cut off" in ing["warnings"][0]
+    assert ("does not say how long it is" if live == "1" else "cut off") in ing["warnings"][0]
     assert media.conformed_frame_count(ing["main"], 30) == pytest.approx(ing["duration"] * 30, abs=3)
 
 
@@ -150,6 +171,24 @@ def test_a_recording_with_nothing_to_edit_says_so(take, capsys, args, said):
     env, _ = ingest(take, capsys)
     assert env["error"]["kind"] == "bad_input"
     assert said in env["error"]["message"] and env["error"]["fix"]
+
+
+def test_one_picture_under_a_long_sound_says_so(take, capsys):
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=0.03", *SOUND, *CODECS, take / "take.mp4")
+    env, _ = ingest(take, capsys)
+    assert env["error"]["kind"] == "bad_input" and "take.mp4 has only one picture" in env["error"]["message"]
+
+
+def test_a_recording_damaged_in_the_middle_is_named_in_plain_words(take, capsys):
+    film = take / "take.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=12", "-f", "lavfi", "-i", "sine=440:d=12", *CODECS, "-g", "30", film)
+    data = bytearray(film.read_bytes())
+    data[len(data) // 2 : len(data) * 3 // 4] = b"\x55" * (len(data) * 3 // 4 - len(data) // 2)
+    film.write_bytes(data)
+    main(["run", str(take), "--to", "analyze", "--profile", "gameplay", "--out", str(take.parent / "out"), "--json"])
+    said = json.loads(capsys.readouterr().out)["error"]
+    assert "the picture of the recording" in said["message"] and "copy the recording again" in said["fix"]
+    assert "Command" not in said["message"] and "Traceback" not in said["message"]
 
 
 def test_thumbnail_frames_of_ten_bit_footage(tmp_path):

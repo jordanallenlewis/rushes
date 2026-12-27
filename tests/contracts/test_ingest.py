@@ -34,6 +34,9 @@ def calls(ctx_factory, monkeypatch):
         if "packet=pts_time" in cmd:  # the last picture of a file (media.last_picture): 1/30 s before its stream ends
             seen["tail"].append([str(c) for c in cmd])
             return "9.433333\n9.466667\n"
+        if "packet=pts" in cmd:  # whether there is more than one picture (media.one_picture): only the first two are asked
+            assert "%+#2" in cmd
+            return "0\n512\n"
         seen["probe"].append([str(c) for c in cmd])
         return json.dumps(answer)
 

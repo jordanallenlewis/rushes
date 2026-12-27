@@ -14,13 +14,14 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from .media import ON_FILE_CLOCK, cfr_filter
+from .media import cfr_filter
 from .timeline import heard_pieces, video_offset_s
 
 RATE = 8000  # Hz: enough for a voice
@@ -48,10 +49,17 @@ def _sound(path: Path, start: float, seconds: float, track: int = 0) -> np.ndarr
     """The sound from ``start`` (it may lie before the file) on, by its time stamps, silence where the file has none."""
     n, before = round(seconds * RATE), max(0, round(-start * RATE))
     cut = ["-ss", f"{max(0.0, start):.6f}", "-t", f"{max(0.0, seconds - before / RATE):.6f}", "-i", path]
-    raw = _ffmpeg(*cut, "-map", f"0:a:{track}", "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", RATE, "-f", "s16le", "-")
-    out = np.zeros(n, np.float64)
-    got = np.frombuffer(raw[: len(raw) // 2 * 2], np.int16)[: n - before] / 32768.0
-    out[before : before + len(got)] = got
+    af = f"aresample={RATE},aformat=sample_fmts=s16:channel_layouts=mono,ashowinfo"
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "info", *cut, "-map", f"0:a:{track}", "-af", af]
+    done = subprocess.run([*map(str, cmd), "-f", "s16le", "-"], capture_output=True, check=False)
+    got, out, at = np.frombuffer(done.stdout[: len(done.stdout) // 2 * 2], np.int16) / 32768.0, np.zeros(n, np.float64), 0
+    # each frame at its own time: a filter that fills holes leaves small ones, and other ones with every start
+    for t, many in re.findall(rb"\] n:\d+ .*?pts_time:(-?[\d.]+) .*?nb_samples:(\d+)", done.stderr):
+        k, part = before + round(float(t) * RATE), got[at : at + int(many)]
+        at += int(many)
+        a, b = max(0, k), min(n, k + len(part))
+        if b > a:
+            out[a:b] = part[a - k : b - k]
     return out
 
 

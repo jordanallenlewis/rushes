@@ -172,6 +172,7 @@ def chain(stream: dict | None) -> str:
     vs = stream or {}
     if ordinary(vs):
         return ""
+    # the range is taken from the pictures as they come: a scale in front of this may have changed it already
     own = output_colour(vs)
     if re.match(r"(gbr|rgb|bgr|x2|gray|ya|xyz)", str(vs.get("pix_fmt"))):  # no matrix of its own: one for the steps below
         space = "bt2020nc" if curve(vs) or vs.get("color_primaries") == "bt2020" else "bt709"
@@ -184,19 +185,18 @@ def chain(stream: dict | None) -> str:
     if kind := curve(vs):
         cube = table(kind, peak(vs) if kind == "pq" else PEAK)
         steps = [
-            f"scale=in_color_matrix={own.matrix}:in_range={own.src_range}",
+            f"scale=in_color_matrix={own.matrix}",
             f"format=gbrp16le,lut3d=file='{_quoted(cube)}':interp=tetrahedral",
             "scale=out_color_matrix=bt709:out_range=tv",
         ]
     elif own.space == "bt709" and own.primaries != "bt2020":
-        steps = [f"scale=in_range={own.src_range}:out_range=tv"]
+        steps = ["scale=out_range=tv"]
     else:  # BT.2020 without HDR, or the older colours of SD video: FFmpeg's own filter knows them all
         steps = [
-            "format=yuv420p10le|yuv422p10le|yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le",
+            "crop='trunc(iw/2)*2':'trunc(ih/2)*2':0:0,format=yuv444p10le",  # it refuses an odd width or height
             # it stays above 8 bits here: this filter's own dither comes out otherwise with every number of threads
-            f"colorspace=ispace={own.space}:iprimaries={_known(own.primaries)}:itrc={_known(own.trc)}:irange={own.src_range}"
-            ":space=bt709:primaries=bt709:trc=bt709:range=tv",
-            "format=yuv420p10le|yuv422p10le|yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le",
+            f"colorspace=ispace={own.space}:iprimaries={_known(own.primaries)}:itrc={_known(own.trc)}:space=bt709:primaries=bt709:trc=bt709:range=tv",
+            "format=yuv444p10le",
         ]
     return ",".join([*([read] if read else []), *steps, "format=yuv420p", ORDINARY.setparams()])
 

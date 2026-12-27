@@ -762,7 +762,7 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
                 return data
 
         def make() -> bytes:
-            jpg = _poster_frame(src, t, plain)
+            jpg = _poster_frame(src, t, *([plain] if plain else []))
             with contextlib.suppress(OSError, Refused):  # a folder that is a link: answered, not cached
                 _cache_beneath(tdir, segs, fname, jpg, prune=("", ".jpg", POSTER_KEEP))
             return jpg

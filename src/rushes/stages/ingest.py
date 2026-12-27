@@ -38,6 +38,7 @@ from ..media import (
     detect_vfr,
     fps_of,
     holds_nothing,
+    one_picture,
     open_recording,
     output_colour,
     play_rate,
@@ -526,36 +527,58 @@ def plain_filters(v: dict) -> list[str]:
     fields = ["bwdif=mode=send_frame:parity=auto:deint=interlaced"] if interlaced(v) else []
     colours = [chain] if (chain := sdr.chain(v)) else []
     square = ["scale='trunc(iw*sar/2+0.5)*2':'trunc(ih/2+0.5)*2':flags=lanczos,setsar=1"] if pixel_shape(v) != 1 else []
-    return fields + colours + square
+    odd = int(v.get("width") or 0) % 2 or int(v.get("height") or 0) % 2
+    even = ["crop='trunc(iw/2)*2':'trunc(ih/2)*2':0:0"] if odd and (fields or colours) and not square else []  # for H.264
+    return fields + colours + square + even
+
+
+def told(v: dict, pr: dict, seconds: float, cut_off: bool) -> list[str]:
+    """What is done to a recording and why, each to go on behind its name; empty when it is read as it is."""
+    whys = []
+    if cut_off and (pr.get("format") or {}).get("duration"):
+        whys.append(f"was cut off: the first {seconds:.1f} s can be used")
+    elif cut_off:  # a browser writes no length, and neither does a recorder that crashed
+        whys.append(f"does not say how long it is: all {seconds:.1f} s that are there are used")
+    whys += ["is interlaced: each pair of fields became one whole frame"] if interlaced(v) else []
+    whys += ["has stretched pixels: they were made square"] if pixel_shape(v) != 1 else []
+    if sdr.curve(v):
+        whys.append("was recorded in HDR: it was brought to ordinary colours, which look right on every screen")
+    elif not sdr.ordinary(v):
+        whys.append("has colours in more than 8 bits: they were brought to the ordinary 8 bits")
+    return whys
+
+
+def tell(ctx: Ctx, name: str, whys: list[str]) -> str:
+    """Say it in the log, and in the studio when a part of the recording is missing. The sentence, for ``warnings``."""
+    said = f"{name} {' and '.join(whys)}"
+    log("ingest: WARNING: " + said)
+    if any(w.startswith("was cut off") for w in whys):
+        ctx.events.notice("warning", f"{name} is not complete: only its first part could be read.", fix=COPY_AGAIN)
+    return said
 
 
 # Near-lossless, with a keyframe a second or two apart: every later step starts reading somewhere in the middle.
 PLAIN_ENCODE = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-g", "60", "-pix_fmt", "yuv420p")
 
 
-def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, str]:
-    """``(file, probe, why)``: ``src`` itself, or a copy every later step reads right, in ``work/clips``. A recording
+def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, list[str]]:
+    """``(file, probe, what was done)``: ``src`` itself, or a copy every later step reads right, in ``work/clips``. A recording
     that was cut off has no end and no index: its streams are copied, so nothing is lost. Interlaced frames, stretched
     pixels and colours of more than 8 bits are made plain with a near-lossless encode, in a MOV file: it keeps the exact
     time of every picture. A copy that is there already is not made again."""
     vs = sdr.described(video_stream(pr) or {}, src)
     seconds, cut_off = real_duration(pr, src)
     filters = plain_filters(vs)
-    whys = [f"was cut off: the first {seconds:.1f} s can be used"] if cut_off else []
-    whys += ["is interlaced: each pair of fields became one whole frame"] if interlaced(vs) else []
-    whys += ["has stretched pixels: they were made square"] if pixel_shape(vs) != 1 else []
-    if sdr.curve(vs):
-        whys.append("was recorded in HDR: it was brought to ordinary colours, which look right on every screen")
-    elif not sdr.ordinary(vs):
-        whys.append("has colours in more than 8 bits: they were brought to the ordinary 8 bits")
+    whys = told(vs, pr, seconds, cut_off)
     if not whys:
-        return src, pr, ""
+        return src, pr, []
     made = vhash([str(src.resolve()), src.stat().st_size, src.stat().st_mtime_ns, filters, PLAIN_ENCODE, seconds, sdr.RECIPE])
     dst = ctx.w(CLIPS_DIR) / f"{role}-{made[:12]}{'.mov' if filters else '.mkv'}"
     if not dst.is_file():
         for old in dst.parent.glob(f"{role}-*"):  # of another recording or an older Rushes
             old.unlink(missing_ok=True)
-        log(f"ingest: making a plain copy of {src.name} ({' and '.join(whys)})")
+        long = " (a long recording in 4K can take longer than it plays)" if filters and seconds > 60 else ""
+        log(f"ingest: making a plain copy of {src.name}{long}")
         tracks = audio_streams(pr)
         if filters:
             tag = [] if not sdr.ordinary(vs) else [output_colour(vs).tag()]
@@ -573,7 +596,7 @@ def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, st
         with atomic_write(dst) as tmp:
             cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-fflags", "+genpts", "-i", src, "-map", "0:v:0", "-map", "0:a?"]
             run([*cmd, *picture, *sound, "-f", kind, tmp])
-    return dst, open_recording(dst), " and ".join(whys)
+    return dst, open_recording(dst), whys
 
 
 def _shown_size(v: dict) -> tuple[int, int]:
@@ -871,10 +894,7 @@ def ingest(ctx: Ctx) -> None:
         picks[role], probes[role], why = plain_copy(ctx, src, probes[role], role)
         if why:
             originals[role] = src.name
-            notes.append(f"{src.name} {why}")
-            log("ingest: WARNING: " + notes[-1])
-            if "cut off" in why:
-                ctx.events.notice("warning", f"{src.name} is not complete: only its first part could be read.", fix=COPY_AGAIN)
+            notes.append(tell(ctx, src.name, why))
     name, own = main.name, main
     main, cam, pr = picks["main"], picks.get("cam"), probes["main"]
     vs, aud = video_stream(pr) or {}, audio_streams(pr)
@@ -885,6 +905,13 @@ def ingest(ctx: Ctx) -> None:
             kind="bad_input",
             fix=f"use a recording of at least {MIN_TAKE_S:g} s",
             detail="The recording is too short to edit.",
+        )
+    if one_picture(main):
+        raise StageFailed(
+            f"{name} has only one picture: there is nothing to edit",
+            kind="bad_input",
+            fix="use a recording that moves; a photo can be shown over somebody who talks, as an extra picture",
+            detail="The recording is a single picture.",
         )
     info: dict = {
         "main": str(main),
@@ -902,6 +929,10 @@ def ingest(ctx: Ctx) -> None:
     }
     if originals:
         info["originals"] = originals
+    for c in clips if len(clips) > 1 else []:
+        clip_pr = open_recording(c)
+        if why := told(video_stream(clip_pr) or {}, clip_pr, *real_duration(clip_pr, c)):
+            notes.append(tell(ctx, c.name, why))
     if "main" in originals:  # who looks for the recording behind the edit finds it as it finds the clips of a joined one
         clips, spans = [own], [{"file": name, "t0": 0.0, "t1": round(seconds, 6)}]
     if spans:

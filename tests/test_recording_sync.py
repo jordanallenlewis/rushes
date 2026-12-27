@@ -76,6 +76,17 @@ def test_what_cannot_be_heard_or_seen_is_not_judged(tmp_path, own):
     assert not measured(tone, own)["wrong"]
 
 
+def test_a_hole_in_the_recording_is_no_false_alarm(tmp_path, own):
+    """The recording is read by its own time stamps: small holes in front of a place must not move what is found there."""
+    holes = "aselect='not(between(t,3,3.06)+between(t,9,9.05)+between(t,12,12.06))'"
+    whole = tmp_path / "take.mkv"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(own), "-map", "0", "-c:v", "copy", "-af", holes, "-c:a", "pcm_s16le"]
+    subprocess.run([*cmd, str(whole)], check=True)
+    got = measured(film(tmp_path / "m.mp4", KEPT), whole)
+    assert got["sounds_measured"] >= 2 and not got["wrong"]
+    assert all(abs(r["sound_ms"]) < 3 for r in got["places"] if r["sound_ms"] is not None)
+
+
 def test_the_files_behind_the_take_are_asked(tmp_path):
     ing = {
         "main": "/x/work/clips/joined.mp4", "clip_files": ["/gone/a.mp4", "/gone/b.mp4"], "video_delays": {},
