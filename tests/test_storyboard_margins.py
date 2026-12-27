@@ -15,8 +15,8 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import qa
 from rushes.storyboard import check
 
-from .conftest import atomic_ffmpeg, has_ffmpeg
-from .test_storyboard_approve import approve_cli, board, edit, go
+from .conftest import atomic_ffmpeg, has_ffmpeg, sketch
+from .test_storyboard_approve import approve_cli, edit, go
 from .test_storyboard_check import faults, judge, over
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -264,24 +264,36 @@ def test_a_move_in_a_part_held_still_is_reported():
 LOOKS = {
     # an upright video in 24 frames a second from noisy sound, with music, strong colours, captions over the pictures
     "upright": [
-        "render.width=360",
-        "render.height=640",
+        "render.width=216",
+        "render.height=384",
         "render.fps=24",
         "picture.fit=crop",
         "captions.burn=true",
         "picture.eq=contrast=1.35:saturation=1.7:brightness=0.05",
     ],  # fmt: skip
     # quick black and white pictures in 60 frames a second, with bars
-    "quick": ["render.fps=60", "picture.fit=pad", "picture.eq=saturation=0:contrast=1.2", "captions.burn=true"],
+    "quick": [
+        "render.width=384",
+        "render.height=216",
+        "render.fps=60",
+        "picture.fit=pad",
+        "picture.eq=saturation=0:contrast=1.2",
+        "captions.burn=true",
+        "captions.scrim=always",
+    ],
 }
 
 
-@pytest.mark.e2e
-@pytest.mark.parametrize("look", LOOKS)
-def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsys, look):
+def _recording(sample_run, capsys):
+    """Both frame rates use the same raw footage, voice, music and sketch. Four kept sentences
+    suffice for the sound comparisons, including the two long ones covered by inserts."""
     import soundfile as sf
 
-    take, sets = sample_run.take, [x for s in LOOKS[look] for x in ("--set", s)]
+    take = sample_run.take
+    transcript = take / "transcript.json"
+    doc = json.loads(transcript.read_text())
+    doc["words"] = [w for w in doc["words"] if w["t1"] <= 27]
+    transcript.write_text(json.dumps(doc))
     noise = "[1:a]volume=0.02[n];[0:a][n]amix=inputs=2:duration=first:normalize=0[a]"
     was = ["-i", take / "take.mp4", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=1:c=pink:seed=849", "-stream_loop", "-1"]
     picture = [
@@ -296,21 +308,29 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
         "-vf",
         "fps=30,scale=640:360",
     ]
-    atomic_ffmpeg(take / "new.mp4", *was, *picture, "-t", "51", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+    atomic_ffmpeg(take / "new.mp4", *was, *picture, "-t", "27", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
     (take / "new.mp4").replace(take / "take.mp4")
-    y = music(48000 * 40, 48000)
+    y = music(48000 * 27, 48000)
     sf.write(sample_run.base / "bed.wav", np.stack([y, y], 1) * 0.2, 48000)
     lic = {"id": "bed", "title": "bed", "kind": "music", "licence": "CC0-1.0", "source": "made by the test", "author": "test"}
     (sample_run.base / "bed.licence.json").write_text(json.dumps(lic))
+    sketch(sample_run, capsys)
+    for n in ("1200", "1800"):
+        loop = ["-stream_loop", "-1", "-i", REAL / f"spacewalk-{n}.webm", "-vf", "fps=30,scale=640:360", "-t", "4", "-an"]
+        atomic_ffmpeg(take / f"walk-{n}.mp4", *loop, "-pix_fmt", "yuv420p")
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("look", LOOKS)
+def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsys, look, share_run):
+    """Each look needs its own master: the check must survive both the crop and the frame-rate change."""
+    share_run("margin-recording", sample_run, lambda: _recording(sample_run, capsys))
+    take, sets = sample_run.take, [x for s in LOOKS[look] for x in ("--set", s)]
     sets += [
         "--set",
         'qa.warn_only=["edges_clean", "true_peak", "pause_floor"]',
     ]  # the noise is meant; what is judged here is the storyboard
     sets += ["--set", f"audio.music={sample_run.base / 'bed.wav'}", "--set", "audio.music_duck_db=9"]
-    board(sample_run, capsys)
-    for n in ("1200", "1800"):
-        loop = ["-stream_loop", "7", "-i", REAL / f"spacewalk-{n}.webm", "-vf", "fps=30,scale=640:360", "-an"]
-        atomic_ffmpeg(take / f"walk-{n}.mp4", *loop, "-pix_fmt", "yuv420p")
     f = sample_run.out / "work/storyboard/proposal.json"
     doc = json.loads(f.read_text())
     kept = sorted((b for b in doc["beats"] if b["keep"]), key=lambda b: b["at"]["t0"] - b["at"]["t1"])
@@ -321,7 +341,7 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     write_artifact(f, "storyboard", doc)
     edit(sample_run, f"order/{kept[2]['id']}", {"rank": -1.0}, "first")
     assert approve_cli(sample_run) == 0
-    rc, out = go(sample_run, capsys, *sets)
+    rc, out = go(sample_run, capsys, *sets, "--to", "qa")
     got = json.loads((sample_run.out / "out/qa.json").read_text())
     failed = {k: got["info"].get(k) for k, v in got["gates"].items() if not v}
     assert rc == 0, (out.get("error"), failed, got["info"].get("loudness"), got["gates"])
@@ -336,7 +356,7 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     edl = read_artifact(sample_run.out / "work/edl.json", "edl")
     lead = qa.master_offset_s(edl, read_artifact(sample_run.out / "out/master.json", "master"))
     spans = {s["insert"]: s for s in read_artifact(sample_run.out / "work/broll.json", "broll")["spans"]}
-    w, h = (360, 640) if look == "upright" else (640, 360)
+    w, h = (216, 384) if look == "upright" else (384, 216)
     # the other of the two similar views
     s = spans["walk-1200.mp4"]
     fit = f"[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}[c]"

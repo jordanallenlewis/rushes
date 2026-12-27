@@ -19,7 +19,7 @@ from .test_graphics import fake_graphics  # noqa: F401 - a fixture
 from .test_pages import _screenshot, browser
 from .test_serve_storyboard import URL, A, client, take  # noqa: F401 - fixtures
 from .test_serve_storyboard import C as THIRD
-from .test_storyboard_approve import approve_cli, board, go
+from .test_storyboard_approve import approve_cli, go
 from .test_storyboard_check import ENGINE, faults, judge
 from .test_storyboard_offers import it  # noqa: F401 - the fixture
 
@@ -334,15 +334,14 @@ def test_all_four_corners_show_in_the_preview_and_every_frame(take, out, x, y, w
 # ------------------------------------------------------------------------------------------------------- the video
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_the_finished_video_shows_the_part_that_was_chosen(sample_run, capsys, fake_graphics):  # noqa: F811
-    board(sample_run, capsys)
-    doc = pages.own(sample_run.take, _screenshot(), address=ARTICLE)
-    shot = pages.take_shot(sample_run.take, doc["id"], (1920, 1080), area=[100, 100, 900, 506])
-    beside = sample_run.take / pages.FOLDER / (shot["file"] + ".json")
+def test_the_finished_video_shows_the_part_that_was_chosen(sample_board, capsys, fake_graphics):  # noqa: F811
+    doc = pages.own(sample_board.take, _screenshot(), address=ARTICLE)
+    shot = pages.take_shot(sample_board.take, doc["id"], (1920, 1080), area=[100, 100, 900, 506])
+    beside = sample_board.take / pages.FOLDER / (shot["file"] + ".json")
     side = json.loads(beside.read_text())
     side["line"] = {"text": "x", "box": [200.0, 200.0, 700.0, 60.0]}  # a page has its lines, a screenshot has none
     beside.write_text(json.dumps(side))
-    f = sample_run.out / "work/storyboard/proposal.json"
+    f = sample_board.out / "work/storyboard/proposal.json"
     made = json.loads(f.read_text())
     long = max((b for b in made["beats"] if b["keep"]), key=lambda b: b["at"]["t1"] - b["at"]["t0"])
     long["seen"] = {
@@ -354,18 +353,18 @@ def test_the_finished_video_shows_the_part_that_was_chosen(sample_run, capsys, f
         "otherwise": long["seen"],
     }
     write_artifact(f, "storyboard", made)
-    assert approve_cli(sample_run) == 0
-    rc, out = go(sample_run, capsys, "--set", ENGINE)
+    assert approve_cli(sample_board) == 0
+    rc, out = go(sample_board, capsys, "--set", ENGINE, "--to", "qa")
     assert rc == 0, out.get("error")
-    (span,) = read_artifact(sample_run.out / "work/broll.json", "broll")["spans"]
+    (span,) = read_artifact(sample_board.out / "work/broll.json", "broll")["spans"]
     page = span["picture"]["page"]
     assert page["still"] > 0 and page["line"][1] + page["line"][3] < 0.8
-    done = read_artifact(sample_run.out / "work/followed/broll.json", "followed")["rows"]
+    done = read_artifact(sample_board.out / "work/followed/broll.json", "followed")["rows"]
     assert all(r["state"] == "followed" for r in done)
-    ok, res = judge(sample_run)
+    ok, res = judge(sample_board)
     assert ok and not faults(res)
-    (sample_run.take / pages.FOLDER / shot["file"]).write_bytes(_screenshot((1280, 720)))
-    assert approve.load(sample_run.out)["parts"]
+    (sample_board.take / pages.FOLDER / shot["file"]).write_bytes(_screenshot((1280, 720)))
+    assert approve.load(sample_board.out)["parts"]
 
 
 # --------------------------------------------------------------------------------- faults an independent review found

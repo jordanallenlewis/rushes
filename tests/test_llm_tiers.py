@@ -177,18 +177,36 @@ def test_requests_made_together_all_wait_for_the_model(detect_on, fake, waking):
     assert got == ["local"] * 3
 
 
-def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking):
+def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, monkeypatch):
     """A model that loads for longer than the full wait: later requests look again briefly and find it."""
     fake.replies = [json.dumps({"topic": "three good words"})]
-    waking.delay = 1.0
-    cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
-    t0 = time.perf_counter()
-    for _ in range(3):
+    brief, full = 0.05, 30
+    cfg = {"provider": "openai-compatible", "base_url": fake.url, "detect_timeout": brief, "timeout": full}
+    ready = False
+    probes = []
+    real = llm._DIRECT.open
+
+    def respond(req, timeout):
+        if req.full_url == f"{fake.url}/models":
+            probes.append(timeout)
+            if not ready:
+                raise TimeoutError
+        return real(req)  # the fake server itself need not beat the brief probe timeout
+
+    monkeypatch.setattr(llm._DIRECT, "open", respond)
+    for expected_waits in ([full], [], []):
+        probes.clear()
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.5 < time.perf_counter() - t0 < 1.3, "one long wait, then only brief looks"
-    time.sleep(0.7)
-    assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
+        assert probes and probes[0] == brief
+        assert [t for t in probes if t != brief] == expected_waits
+
+    assert not fake.completions
+    ready = True
+    probes.clear()
+    ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
+    assert probes == [brief]
+    assert ans.tier == "local" and ans.data == {"topic": "three good words"}
 
 
 def test_hosted_only_when_configured(detect_on):

@@ -125,8 +125,15 @@ def _cut(t: float) -> dict:
 
 
 def _take(ctx_factory, tmp_path, drawn, title="GLS is go for core stage", tier="rules", **values):  # noqa: ANN001, ANN003, ANN202
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, runtime=4.0 * len(drawn), size=drawn[0].size, **values)
-    scenes.film(ctx.take / "take.mp4", drawn)
+    ctx = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        face=False,
+        runtime=4.0 * len(drawn),
+        size=drawn[0].size,
+        make_video=lambda path: scenes.film(path, drawn),
+        **values,
+    )
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edl["pieces"] = [dict(edl["pieces"][0], src0=4.0 * i + 0.3, src1=4.0 * i + 3.7) for i in range(len(drawn))]
     write_artifact(ctx.w("edl.json"), "edl", edl)

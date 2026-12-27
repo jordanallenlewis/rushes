@@ -61,7 +61,7 @@ def test_the_gate_warns_and_fails_an_end_card_only_on_request():
 
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_a_short_hold_on_the_sample_take_is_reported(sample_take, tmp_path):
+def test_a_short_hold_on_the_sample_take_is_reported(sample_run):
     from rushes.engines.graphics import GRAPHICS, fake_engine
 
     title = {
@@ -75,10 +75,10 @@ def test_a_short_hold_on_the_sample_take_is_reported(sample_take, tmp_path):
     GRAPHICS.register(engine)
     try:
         prof = load("talking-head", hardware="cpu", overrides=[*SAMPLE_SET, *keys])
-        run(Ctx(take=sample_take, outdir=tmp_path / "out", profile=prof), stop="qa")
+        run(Ctx(take=sample_run.take, outdir=sample_run.out, profile=prof), stop="qa")
     finally:
         GRAPHICS._engines.pop(engine.manifest.id, None)  # noqa: SLF001
-    qa = json.loads((tmp_path / "out" / "out" / "qa.json").read_text())
+    qa = json.loads((sample_run.out / "out" / "qa.json").read_text())
     assert qa["gates"]["card_reading_time"] is False
     assert "card_reading_time" in qa["warned"] and "card_reading_time" not in qa["failed"]
     [short] = qa["info"]["card_reading_time"]["short"]

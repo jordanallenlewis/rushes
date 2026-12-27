@@ -319,11 +319,12 @@ def test_job_settings_round_trip(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.e2e
-def test_draft_audit(sample_take, tmp_path, monkeypatch):
+def test_draft_audit(sample_run, tmp_path, monkeypatch):
     from rushes.draft import run_draft
     from tests.test_draft import _ctx as draft_context
 
-    ctx = draft_context(sample_take, tmp_path / "run")
+    # Reuse the take store but give the draft an empty output folder to prove it writes no final QA.
+    ctx = draft_context(sample_run.take, tmp_path / "run", ["render.width=320", "render.height=180"])
     ctx.profile.values.update(
         {
             "llm.routing": "local",
@@ -362,12 +363,12 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.e2e
-def test_local_run_audit_without_network(sample_take, tmp_path, monkeypatch):
+def test_local_run_audit_without_network(sample_run, monkeypatch):
     from rushes.pipeline import run
     from tests.conftest import _blocked
     from tests.test_draft import _ctx as context
 
-    ctx = context(sample_take, tmp_path / "run")
+    ctx = context(sample_run.take, sample_run.out)
     ctx.profile.values.update(
         {
             "llm.routing": "local",
@@ -382,9 +383,12 @@ def test_local_run_audit_without_network(sample_take, tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", refuse("connect"))
     monkeypatch.setattr(socket, "getaddrinfo", refuse("lookup"))
     monkeypatch.setattr("rushes.agent.text.complete", lambda *args: pytest.fail("ran external program"))
-    assert run(ctx)
+    # Exercise every routed job again, including those with no answer. A cached audit cannot pass.
+    ctx.w("ai_jobs.json").unlink(missing_ok=True)
+    assert run(ctx, only=list(job_report.STAGE_JOBS), force=True)
     assert calls == []
     audit = json.loads(ctx.o("qa.json").read_text())["ai_jobs"]
+    assert audit == json.loads(ctx.w("ai_jobs.json").read_text())
     assert {"retakes", "plan", "package", "ideas"} <= {a["job"] for a in audit}
     assert all(a["service"] == "rules" and a["sent"] == [] for a in audit)
 

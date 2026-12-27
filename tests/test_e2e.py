@@ -18,6 +18,19 @@ from .conftest import PHONE_TAGS, SAMPLE_SET, has_ffmpeg
 pytestmark = [pytest.mark.e2e, pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")]
 
 
+def test_shortening_a_copy_leaves_the_finished_sample_intact(sample_run, _sample_run_base):
+    master = sample_run.out / "out/master.mp4"
+    original = _sample_run_base / "out/out/master.mp4"
+    assert not master.samefile(original)
+    assert master.stat().st_mtime_ns == original.stat().st_mtime_ns
+    assert master.read_bytes() == original.read_bytes()
+    sample_run.cut_sentences(start=2)
+    cut = json.loads((sample_run.take / "edits.json").read_text())["cut"]
+    assert cut and min(cut) == 2 and not (_sample_run_base / "take/edits.json").exists()
+    master.write_bytes(b"damaged")
+    assert original.stat().st_size > master.stat().st_size
+
+
 @pytest.mark.budget
 def test_sample_take_end_to_end(sample_run):
     out = sample_run.out

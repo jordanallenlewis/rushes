@@ -16,7 +16,7 @@ from rushes.storyboard.follow_cut import PLANNED
 from rushes.timeline import from_dicts, words_in_pieces
 
 from .test_edges import _cut_ctx
-from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
+from .test_storyboard_approve import approve_cli, ctx_of, go, started  # noqa: F401 - a fixture
 
 SAID = [
     "Hello there everyone.",
@@ -673,45 +673,42 @@ def test_pins_change_only_the_steps_they_are_for(sample_run):
     assert {n: cache_key(ctx, st) for n, st in load_stages().items()} == was and not (ctx.work / "pins").exists()
 
 
-def test_an_approved_storyboard_is_cut_as_approved(sample_run, capsys):
-    board(sample_run, capsys)
-    assert approve_cli(sample_run) == 0
+def test_an_approved_storyboard_is_cut_as_approved(sample_board, capsys):
+    assert approve_cli(sample_board) == 0
     capsys.readouterr()
-    rc, doc = go(sample_run, capsys, "--only", "cut")
+    rc, doc = go(sample_board, capsys, "--only", "cut")
     assert rc == 0, doc
-    ctx = ctx_of(sample_run)
+    ctx = ctx_of(sample_board)
     words = read_artifact(ctx.w("words.json"), "words")
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    doc = approve.load(sample_run.out)
+    doc = approve.load(sample_board.out)
     want = " ".join(w[0] for p in doc["parts"] for w in p["words"])
     assert heard(edl, words) == want
     assert all(r["state"] == "followed" for r in rows_of(ctx))
 
 
-def test_a_part_the_recording_does_not_say_holds_the_run(sample_run, capsys, started):  # noqa: F811
-    board(sample_run, capsys)
-    assert approve_cli(sample_run) == 0
-    doc = approve.load(sample_run.out)
+def test_a_part_the_recording_does_not_say_holds_the_run(sample_board, capsys, started):  # noqa: F811
+    assert approve_cli(sample_board) == 0
+    doc = approve.load(sample_board.out)
     first = doc["parts"][1]
     for w in doc["heard"][first["file"]]:
         if first["t0"] <= w[1] <= first["t1"]:
             w[0] = "xyzzy"
-    write_artifact(sample_run.out / approve.FILE, "storyboard_approved", doc)
-    rc, out = go(sample_run, capsys)
+    write_artifact(sample_board.out / approve.FILE, "storyboard_approved", doc)
+    rc, out = go(sample_board, capsys)
     assert rc != 0 and not set(started) - set(approve.LIGHT)
     assert f'Part 2 ("{first["title"]}") does not fit the recording' in out["error"]["message"]
-    assert not (sample_run.out / "work/pins").exists()
-    assert approve_cli(sample_run) == 0  # looked at, and approved as it is
-    doc = approve.load(sample_run.out)
+    assert not (sample_board.out / "work/pins").exists()
+    assert approve_cli(sample_board) == 0  # looked at, and approved as it is
+    doc = approve.load(sample_board.out)
     assert [u["accepted"] for u in doc["unsupported"]] == [True]
 
 
-def test_withdrawing_takes_the_pins_away(sample_run, capsys):
-    board(sample_run, capsys)
-    assert approve_cli(sample_run) == 0
+def test_withdrawing_takes_the_pins_away(sample_board, capsys):
+    assert approve_cli(sample_board) == 0
     capsys.readouterr()
-    assert go(sample_run, capsys, "--only", "cut", ask=None)[0] == 0
-    assert (sample_run.out / "work/pins/cut.json").is_file()
-    assert approve_cli(sample_run, "withdraw") == 0
-    assert go(sample_run, capsys, "--only", "cut", ask="off")[0] == 0
-    assert not (sample_run.out / "work/pins").exists() and not (sample_run.out / "work/followed/cut.json").exists()
+    assert go(sample_board, capsys, "--only", "cut", ask=None)[0] == 0
+    assert (sample_board.out / "work/pins/cut.json").is_file()
+    assert approve_cli(sample_board, "withdraw") == 0
+    assert go(sample_board, capsys, "--only", "cut", ask="off")[0] == 0
+    assert not (sample_board.out / "work/pins").exists() and not (sample_board.out / "work/followed/cut.json").exists()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE_SET, has_ffmpeg
 from .test_agent import needs_mcp
 
 KEEP = os.environ.get("RUSHES_TEST_TRANSCRIPT")  # a file: write down every call and answer
@@ -86,7 +86,8 @@ async def _a_whole_video(call: Client) -> None:
     await call("rushes_storyboard_approve", seen=board["approval"]["seen"], **take)
 
     await call.read("edit")
-    run = dict(take, hands_on=True, hardware="cpu")
+    # Both versions must be made over MCP from an empty project. Only the content and sign-offs matter here.
+    run = dict(take, hands_on=True, hardware="cpu", set=[*SAMPLE_SET, "render.width=320", "render.height=180"])
     await _look_and_sign(call, run)
     done = await call.job("rushes_run", **run)
     assert done["ok"], done["error"]

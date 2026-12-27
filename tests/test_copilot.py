@@ -158,12 +158,16 @@ def test_no_recursive_tool():
 
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_local_draft_and_gated_run(sample_take, monkeypatch):
+def test_local_draft_and_gated_run(sample_run, monkeypatch):
     from rushes.copilot import prepare
 
     from .test_draft import _ctx
 
-    ctx = _ctx(sample_take, sample_take / "_rushes" / "talking-head")
+    # The review tools confine their files to the take. Move just this copy into their project.
+    out = sample_run.take / "_rushes" / "talking-head"
+    out.parent.mkdir(exist_ok=True)
+    sample_run.out.rename(out)
+    ctx = _ctx(sample_run.take, out)
     ctx.profile.values.update(
         {
             "llm.provider": "openai-compatible",
@@ -203,9 +207,9 @@ def test_local_draft_and_gated_run(sample_take, monkeypatch):
     monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "test"))
     prepare(ctx, ctx.profile, "run-it")
     assert seen == ["copilot", "copilot", "critic", "critic"]
-    assert read_artifact(sample_take / "edits.json", "edits")["captions"]
+    assert read_artifact(sample_run.take / "edits.json", "edits")["captions"]
     ctx.profile.values["llm.provider"] = "none"
-    assert pipeline.run(ctx)
+    assert pipeline.run(ctx, stop="qa")
     qa = read_artifact(ctx.o("qa.json"), "qa")
     assert qa["copilot"]["brief"] == BRIEF
     assert [a["sent"] for a in qa["ai_jobs"] if a["job"] == "copilot"] == [["text", "frames"], ["text"]]

@@ -162,13 +162,18 @@ def test_cli_eval_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
 
 
 @pytest.mark.e2e
-def test_two_replayed_evals_of_the_public_corpus_are_identical(tmp_path: Path) -> None:
+def test_two_replayed_evals_of_the_public_corpus_are_identical(tmp_path: Path, unchanged_code) -> None:
     import shutil
 
     shutil.copytree(ROOT / "examples" / "sample-take", tmp_path / "sample-take")  # a run keeps its lock in the take
     (tmp_path / "corpus").mkdir()
     corpus = tmp_path / "corpus" / "public.toml"
-    shutil.copy(PUBLIC, corpus)
+    # The corpus pins the original recording. Recording and both forced replays are the subject
+    # of the test, but the size of the delivered pictures does not enter the comparison.
+    from .conftest import SAMPLE_SET
+
+    small = [*SAMPLE_SET, "render.width=320", "render.height=180", "shorts.width=180", "shorts.height=320"]
+    corpus.write_text(PUBLIC.read_text() + f"\nset = {json.dumps(small)}\n")
     out = tmp_path / "eval"
     assert main(["eval", str(corpus), "--out", str(out)]) == 0
     runs = []
