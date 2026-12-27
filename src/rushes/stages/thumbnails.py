@@ -3,7 +3,7 @@
 Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
-- Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
+- An automatic portrait needs measured open eyes and a clear expression, even for the last slot. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
 - A stronger outtake gets a notice only. Test: tests/test_thumbs_without_face.py::test_a_strong_outtake_is_only_a_suggestion_and_never_from_an_excluded_span
@@ -416,12 +416,8 @@ def _expressions_distinct(row: dict, other: dict) -> bool:
 
 
 def flattering_first(rows: list[dict]) -> list[dict]:
-    """The picked rows a thumbnail may use, best first: when any frame passes `frame_flattering` (eyes open, mouth
-    closed or smiling, face sharp; a manual pick always passes), only those; an unflattering frame (mid-word, eyes
-    narrowed, face not measured) is never chosen over repeating a flattering one. With no flattering frame at all (no
-    face measure), every row stays, in the picker's order, and the stage flags each card."""
-    good = [row for row in rows if frame_flattering(row)[0]]
-    return good or list(rows)
+    """Keep ranked shots and verified portraits. No usable portrait means no speaker."""
+    return [row for row in rows if "shot" in row or frame_flattering(row)[0]]
 
 
 def expression_note(candidates: list[dict]) -> str | None:
@@ -880,10 +876,7 @@ def _band_frames(
     best gives its place to the next, and is returned in the second list."""
     spare = count + SPARE_FRAMES if count > 1 else count
     presenter: list[dict] = []
-    flattering = [row for row in rows if frame_flattering(row)[0]]
-    if any("shot" in row for row in rows):  # pictures have no measured expression: beside the person's own frame they stay
-        flattering = [row for row in rows if row.get("manual") or "shot" in row]
-    for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
+    for row in flattering_first(rows):
         at = float(row["t"])
         if "shot" in row or all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
             presenter.append({"t": at, "row": row, "kind": "presenter"})
@@ -1554,6 +1547,9 @@ def _staged_thumbnails(
             concept = {**concept, "words": fixed_text}
         if not _cleared(ctx, concept["words"]):
             concept = {**concept, "words": ""}
+        # Don't reserve half the generated picture for a portrait we can't use.
+        if concept["person"] != "none" and not frame_flattering(candidates[index].get("score"))[0]:
+            concept = {**concept, "person": "none"}
         panels = ("before", "scene") if concept["layout"] == "before_after" else ("scene",)
         for attempt in range(SCENE_TRIES):
             seed = index + 1 + 100 * attempt
@@ -1938,7 +1934,7 @@ def _measured(
     excluded = options["excluded"] + pick.exclusions(presenter)
     rows = [
         row
-        for row in rows
+        for row in flattering_first(rows)
         if row.get("in_edit", True)
         and not row.get("transition")
         and not row.get("head_cropped")
@@ -1946,7 +1942,6 @@ def _measured(
         and pick.clear(row["t"] - offset, excluded)
         and not integrity.blinked(row.get("expression") or {})
         and not integrity.blinked(row)
-        and (row.get("eye_open") is None or frame_flattering(row)[0])
     ]
     # An alternate crop can still contain the picker's array of pixels. It is never used for a rejected shot.
     for row in lost:
@@ -1959,13 +1954,12 @@ def _measured(
 def _frame_choices(rows: list[dict], offset: float, pieces: list[dict], redacted: list, presenter: dict) -> list[float]:
     """The picker's best frames in recording (take) seconds, with the same margins as a manual choice."""
     damaged = take_spans(presenter, pad=0.2)
-    measured_faces = any(row.get("eye_open") is not None for row in rows)
     choices = []
     for row, weak in zip(rows, offer.weak_rows(rows), strict=True):
         at = round(float(row["t"]) - offset, 3)
         if weak or row.get("manual") or row.get("transition") or row.get("head_cropped"):
             continue
-        if "shot" not in row and measured_faces and not frame_flattering(row)[0]:
+        if "shot" not in row and not frame_flattering(row)[0]:
             continue
         if at not in choices and usable(at, pieces, redacted) and not hits(damaged, at, at):
             choices.append(at)
@@ -1997,7 +1991,7 @@ def _automatic(work: Path, key: str, editing: bool) -> dict | None:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=22,
+    version=23,
     mem_gb=4.0,
     reads=[
         "thumbnails",

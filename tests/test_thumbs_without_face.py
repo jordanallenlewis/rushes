@@ -92,7 +92,7 @@ def test_covers_without_a_good_portrait_come_from_shots_without_a_face(ctx_facto
 
     def none_flattering(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
         if analysis["rushes"]["main"]["faces"]:
-            return [{"t": 1.0, "eye_open": 0.1, "face_sharpness_rel": 1.0}]
+            return [{"t": 1.0, "eye_open": 0.1, "face_sharpness_rel": 1.0}, {"t": 2.0, "eye_open": None}]
         return portraits(analysis, *args, **kwargs)
 
     monkeypatch.setattr(stage_module, "pick_frame_scores", none_flattering)
@@ -387,7 +387,7 @@ def test_a_cover_without_a_title_still_carries_the_words_of_a_card_or_the_person
     for n, (over, want) in enumerate(
         [
             ({"thumbnails.poster.text": "OVER *THE* EDGE"}, "OVER THE EDGE"),
-            ({"package.title": "Down the north face"}, "HONEST FALLBACK"),
+            ({"package.title": "Down the north face"}, "LAYOUTS SAVE TIME"),
         ]
     ):
         ctx = _stage_ctx(ctx_factory, tmp_path / str(n), face=False, **{"thumbnails.style": "poster"}, **over)

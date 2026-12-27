@@ -1,4 +1,8 @@
-"""Validated, model-proposed creative direction for thumbnail assembly."""
+"""Validated, model-proposed creative direction for thumbnail assembly.
+
+Invariants:
+- Automatic words make sense without the video or its title. Test: tests/test_thumbs_integrity.py::test_interview_headlines
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ import secrets
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -17,7 +21,7 @@ from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, Provider, ask_tiers
-from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, whole_spans
+from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, tokens, whole_spans
 from ..util import extract_json, log
 
 SCHEMA_ID = "rushes.thumb-creative/2"
@@ -160,6 +164,7 @@ _VERB_LIKE = frozenset(
     {
         "BECAME",
         "BECOMES",
+        "BROKE",
         "BUILT",
         "CAN",
         "CHANGED",
@@ -169,6 +174,7 @@ _VERB_LIKE = frozenset(
         "FAILED",
         "FAILS",
         "FOUND",
+        "FROZE",
         "GETS",
         "HAS",
         "HAVE",
@@ -176,6 +182,7 @@ _VERB_LIKE = frozenset(
         "MAKES",
         "MUST",
         "NEEDS",
+        "PAID",
         "RETURNED",
         "RETURNS",
         "SAVED",
@@ -228,7 +235,7 @@ Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genui
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
-Write a short line that makes sense without the transcript and raises a question the video answers. Prefer a specific question or a subject and a surprising result. Avoid abstract topic labels and fractions without a unit. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad) and "HISTORY OF" (dangling fragment). Good generic examples: "3 TREES SURVIVED" (number, noun, result) and "WINTER GARDEN" (plain noun phrase).
+Write a question, a claim or a number with its meaning. A stranger must understand the words without seeing the title or hearing the recording. Reject topic labels, scraps of a sentence and fractions without a unit. Bad generic examples include "WINTER GARDEN" and "HISTORY OF". Good generic examples include "3 TREES SURVIVED" and "RIVER FROZE".
 
 For a number with a comparison or change, name what changed. Only these headlines may use a fifth word to include the subject. Use "RIVER 2 METERS HIGHER" or "CITY TRAINS 20 PERCENT FASTER", never just "20 PERCENT FASTER". Avoid a bare measurement followed by a past-tense verb. Put the verb first ("ROSE 2 METERS") or supply a subject ("RIVER ROSE 2 METERS").
 
@@ -305,15 +312,15 @@ def written_as(line: str, request: CreativeRequest) -> str:
     """``line`` with each word spelled as the video's own text has it, most often: headlines are all capitals, and only the
     text tells an abbreviation from a word."""
     seen: dict[str, Counter[str]] = {}
-    for word in _words(" ".join([request.title, request.transcript_excerpt, *request.onscreen_text])):
+    # On a tie prefer speech to an all-caps title or title card.
+    for word in _words(" ".join([request.transcript_excerpt, request.title, *request.onscreen_text])):
         seen.setdefault(word.upper(), Counter())[word] += 1
     return " ".join(seen[w.upper()].most_common(1)[0][0] if w.upper() in seen else w.lower() for w in _words(line))
 
 
 def _picture_errors(words: list[str], request: CreativeRequest) -> list[str]:
-    """What is wrong with a headline on a picture that nobody presents: it must be clear on its own, and new."""
-    line = written_as(" ".join(words), request)
-    errors = [f"nobody understands {line!r} without the video: {why}"] if (why := needs_context(line)) else []
+    """A headline on a picture that nobody presents must also differ from the other offers."""
+    errors = []
     content = {_stem(w) for w in words if not is_function(w)}
     for earlier in request.earlier_candidates:
         before = {_stem(w) for w in _words(str(earlier.get("headline") or "")) if not is_function(w)}
@@ -388,12 +395,19 @@ def _is_number(word: str) -> bool:
 
 
 def _verb_like(word: str) -> bool:
-    return word in _VERB_LIKE or (len(word) > 5 and word.endswith(("ED", "ING")))
+    # An -ing word alone can be part of a topic label, as in "global warming".
+    return word in _VERB_LIKE or word.removesuffix("S") in _ACTIONS or _past_verb(word)
 
 
 def _has_number_noun_pair(words: list[str]) -> bool:
     return any(
-        _is_number(word) and index + 1 < len(words) and words[index + 1] not in _CONNECTORS for index, word in enumerate(words)
+        _is_number(number)
+        and not _is_number(noun)
+        and not is_function(noun)
+        and not is_adverb(noun)
+        and noun not in _CHANGES
+        and not _past_verb(noun)
+        for number, noun in zip(words, words[1:], strict=False)
     )
 
 
@@ -430,7 +444,7 @@ def _past_verb(word: str) -> bool:
     }
 
 
-def _measurement_errors(words: list[str]) -> list[str]:
+def _measurement_errors(words: list[str], *, check_length: bool = True) -> list[str]:
     numbered_change = any(map(_is_number, words)) and bool(_CHANGES.intersection(words))
     excluded = (
         _CONNECTORS
@@ -446,7 +460,7 @@ def _measurement_errors(words: list[str]) -> list[str]:
     )
     errors = []
     limit = 5 if numbered_change and subject is not None else 4
-    if not 2 <= len(words) <= limit:
+    if check_length and not 2 <= len(words) <= limit:
         errors.append(f"headline must contain 2-{limit} words, got {len(words)}")
     for i, (number, unit, verb) in enumerate(zip(words, words[1:], words[2:], strict=False)):
         if subject is not None and subject < i:
@@ -476,34 +490,41 @@ def _is_date(word: str) -> bool:
     return bool(re.fullmatch(r"(?:1[5-9]|20)\d\d(?:['’]?S)?|\d0['’]?S|\d{1,2}(?:ST|ND|RD|TH)", word))
 
 
-def headline_fragment(words: list[str]) -> str | None:
-    """Why a grounded headline is still a fragment, not a complete hook (``None``: it is complete).
+_QUESTIONS = set("WHO WHAT WHEN WHERE WHY HOW WHICH".split())
+_COPULAS = {"IS", "ARE", "WAS", "WERE"}
+_COMMANDS = {"BAKE", "BUILD", "MAKE", "FIX", "SAVE"}
+# A plural noun also ends in S. Require a known verb for that ambiguous ending.
+_ACTIONS = _COMMANDS | set(
+    "BREAK COST FAIL WORK SURVIVE WIN LOSE DOUBLE MELT FREEZE BOIL RISE FALL LIFT "
+    "LEAK MOVE SHAKE OPEN CLOSE WARM COOL LIGHT".split()
+)
 
-    A headline needs something a reader can hold: a plain noun phrase, a count with its noun, or a subject with a
-    claim. A date only places a fact in time, so a dated headline needs both a subject and a claim (``20TH CENTURY
-    CHANGED CLIMATE``, not ``20TH CENTURY`` or ``1980S WE WENT``). A headline never ends on a preposition or an
-    auxiliary (``12 SAMPLES FROM``, ``2023 WAS``)."""
-    words = [word.upper() for word in words if word]
+
+def headline_fragment(words: list[str], *, brief: bool = False) -> str | None:
+    """A grounded line still needs a question, a result or a count with its meaning."""
+    line = " ".join(words)
+    spoken = tokens(line)
+    words = [word.upper() for word in spoken]
     content = [word for word in words if word not in _CONNECTORS and word not in _PREPOSITIONS and word != "SINCE"]
-    if not content or all(_is_number(w) or _is_date(w) or w in _DATE_WORDS or w in _UNITS for w in content):
+    if not content or all(_is_number(w) or _is_date(w) or w in _DATE_WORDS for w in content):
         return "headline fragment: a bare date or number, with no subject or claim"
     if words[-1] in _PREPOSITIONS | _AUXILIARIES | _CONNECTORS | {"SINCE"}:
         return f"headline fragment: ends on {words[-1]!r}, half a phrase"
-    if (half := half_phrase(words)) or is_adverb(words[-1]):
-        return f"headline fragment: {half or f'ends on {words[-1]!r}'}"
+    numbered = any(map(_is_number, words))
+    if (brief or numbered) and (errors := _measurement_errors(words, check_length=brief)):
+        return f"headline fragment: {errors[0]}"
+    # In a question an initial auxiliary precedes its subject ("Is ice melting?").
+    inverted = words[0] in _AUXILIARIES | _COPULAS and len(words) >= 3
+    if (why := needs_context(" ".join(spoken[1:]) if inverted else line)) or is_adverb(words[-1]):
+        return f"headline fragment: {why or f'ends on {words[-1]!r}'}"
     if words[-2:] != ["IN", "HALF"] and re.fullmatch(
         r"(?:HALF|HALVES|QUARTERS?|THIRDS?|FOURTHS?|FIFTHS?|SIXTHS?|SEVENTHS?|EIGHTHS?|NINTHS?|TENTHS?|HUNDREDTHS?)", words[-1]
     ):
         return "headline fragment: a fraction needs to say what it measures"
-    if len(content) == 2 and not (_is_number(content[0]) or _verb_like(content[0])):
-        if content[-1].endswith(("ABILITY", "IBILITY", "ALITY", "IVITY", "NESS")) or (
-            content[0] in _CHANGES and content[-1] in {"BASELINE", "LEVEL", "RATE", "AVERAGE"}
-        ):
-            return "headline fragment: a topic label needs a question or result"
     dated = any(_is_date(word) or word in _DATE_WORDS - _LOOSE_DATES for word in words)
     if dated:
         rest = [word for word in content if not _is_date(word) and word not in _DATE_WORDS]
-        claim = any(_verb_like(w) or _past_verb(w) or w in _CHANGES or w in _CONTRASTS for w in rest)
+        claim = any(_verb_like(w) or w in _CHANGES or w in _CONTRASTS for w in rest)
         subject = any(
             w not in _PRONOUNS
             and w not in _GENERIC_FILLER
@@ -511,12 +532,22 @@ def headline_fragment(words: list[str]) -> str | None:
             and w not in _AUXILIARIES
             and not _is_number(w)
             and not _verb_like(w)
-            and not _past_verb(w)
             for w in rest
         )
         if not (claim and subject):
             return "headline fragment: a date needs a subject and a claim (e.g. 20TH CENTURY CHANGED CLIMATE)"
-    return None
+        return None
+    if numbered:
+        if not _has_number_noun_pair(words) or (words[0] in _PREPOSITIONS and words[-1] in _UNITS):
+            return "headline fragment: a number needs its subject or unit"
+        return None
+    if inverted or words[0] in _QUESTIONS or any(w in _CONTRASTS | {"OR"} for w in words[1:-1]):
+        return None
+    if words[0] in _COMMANDS or (words[-1] == "TWICE" and _verb_like(words[0])):
+        return None
+    if any(w in _COPULAS or _verb_like(w) for w in words[1:]):
+        return None
+    return "headline fragment: a topic label needs a question or result"
 
 
 def allows_fifth_word(headline: str) -> bool:
@@ -534,7 +565,6 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         return errors
     lines = option["lines"]
     words = [word.upper() for line in lines for word in _words(line["text"])]
-    errors.extend(_measurement_errors(words))
     if len(lines) > 1:
         for line in lines:  # a lone number on a small support line reads as a stray figure, not "12 SAMPLES"
             line_words = [word.upper() for word in _words(line["text"])]
@@ -546,7 +576,7 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     elif not any(len(word) >= 3 and word.upper() not in _EMPHASIS_STOP for word in _words(lines[emphasized[0]]["text"])):
         errors.append("the emphasized line must contain a content word of at least 3 letters, not a connector or short filler")
 
-    if words and (words[0] in _CONNECTORS or words[-1] in _CONNECTORS):
+    if words and (words[0] in _CONNECTORS - _COPULAS or words[-1] in _CONNECTORS):
         errors.append("headline starts or ends on a connector or auxiliary")
     content = [word for word in words if word not in _CONNECTORS]
     if len(content) < 2:
@@ -562,7 +592,7 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         errors.append("headline does not read as a natural English phrase")
     if _topic_label(words, request):
         errors.append("headline merely repeats the title as a topic label; add a number, contrast, or claim")
-    if words and (fragment := headline_fragment(words)):
+    if words and (fragment := headline_fragment(written_as(" ".join(words), request).split(), brief=True)):
         errors.append(fragment)
     if words and not request.person:
         errors.extend(_picture_errors(words, request))
@@ -694,6 +724,8 @@ def select_creative(data: dict[str, Any], request: CreativeRequest) -> dict[str,
 def _title_words(title: str) -> list[str]:
     """At most four words of the title that are a complete phrase; else its longest content word, never a cut."""
     words = title.split()
+    if len(words) <= 4 and title.endswith("?") and not headline_fragment(words):
+        return _words(title.upper())
     found = shorten(words, 4) if half_phrase(words) is None else None
     part = " ".join(words[found[0] : found[1]] if found else [])
     out = [word.upper() for word in re.findall(r"[A-Za-z0-9]+", part)]
@@ -710,7 +742,7 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
         words[-1] += "?"
     while len(words) > 1 and words[-1] in _CONNECTORS:  # never end on a dangling "AND" / "OF"
         words.pop()
-    while len(words) > 1 and words[0] in _CONNECTORS:
+    while len(words) > 1 and words[0] in _CONNECTORS - _COPULAS:
         words.pop(0)
     if not words:
         words = ["VIDEO"]
@@ -760,12 +792,21 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
     }
 
 
+def headline_spans(spoken: list[str], maximum: int) -> Iterator[tuple[int, int]]:
+    """Include qualified counts inside longer sentences, keeping 'only' with the number and unit."""
+    yield from whole_spans(spoken, maximum)
+    for k, word in enumerate(spoken[:-2]):
+        if k and word.lower() == "only" and _is_number(spoken[k + 1].upper()):
+            # One more word preserves the right boundary of the phrase.
+            yield from ((k, k + j) for i, j in whole_spans(spoken[k : k + maximum + 1], maximum) if i == 0)
+
+
 def transcript_headline(request: CreativeRequest, *, taken: Callable[[str], bool]) -> dict[str, Any] | None:
     """A plain brief from the first transcript phrase that passes every option check, fragments included, and that
     ``taken`` does not reject; ``None`` when the transcript has no such phrase. The title in ``request`` stays the
     reference for the topic-label check."""
     spoken = request.transcript_excerpt.split()
-    spans = [[word.upper() for word in _words(" ".join(spoken[i:j]))] for i, j in whole_spans(spoken, 4)]
+    spans = [[word.upper() for word in _words(" ".join(spoken[i:j]))] for i, j in headline_spans(spoken, 4)]
     for size in (3, 2, 4):
         for part in (part for part in spans if len(part) == size):
             phrase = " ".join(part)

@@ -1197,6 +1197,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "The image lacks contrast or has several competing areas of interest.",
         "Choose a thumbnail.frame with one well-lit subject.",
     ),
+    "one_promise": GateHelp(
+        "The words, picture and title don’t make one clear promise.",
+        None,
+        "The words need context, repeat the title, or don’t fit the picture.",
+        "Use thumbnail.text for a short question, claim or number that the picture helps explain.",
+    ),
     "detail_visible": GateHelp(
         "There’s no clear detail to highlight in this picture.",
         None,

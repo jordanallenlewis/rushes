@@ -237,7 +237,7 @@ def test_a_models_headline_on_a_picture_is_clear_alone_and_new():
     assert "abbreviation" in wrong("GLS", "IS GO CORE")
     assert "earlier candidate" in wrong("ENGINES LIGHT")
     assert not wrong("PAD IN", "8 MINUTES")
-    assert "abbreviation" not in wrong("GLS", "IS GO CORE", request=replace(REQUEST, person=True)), "a presenter explains it"
+    assert "abbreviation" in wrong("GLS", "IS GO CORE", request=replace(REQUEST, person=True))
     asked = creative.build_prompt(REQUEST)[0]
     assert "nobody presents" in asked and "nobody presents" not in creative.build_prompt(replace(REQUEST, person=True))[0]
 

@@ -324,7 +324,7 @@ def test_picker_expands_the_reduced_pool_on_the_relax_path(tmp_path, monkeypatch
 
 
 @ffmpeg_only
-def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path):
+def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path, monkeypatch):
     """The stage was silent for 20+ minutes (a stall alarm): it now reports progress while picking frames and for
     every slot attempt, the fraction never running backwards, with an estimate of the time left."""
     import io
@@ -337,6 +337,7 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
 
     from .test_thumbs import _stage_ctx
 
+    monkeypatch.setattr("rushes.thumbs.pick.default_measure", lambda: lambda *_: {"ear": 0.3, "mar": 0.03, "smile": 0.6})
     eng = fake_matte("disc", id="matte/fake-progress")
     MATTE.register(eng)
     try:

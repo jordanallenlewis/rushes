@@ -62,6 +62,23 @@ def test_isolated_dissolve_cannot_be_pinned_or_suggested(tmp_path, monkeypatch):
     assert not pick.pick_frame_scores(_analysis([_row(2, 0, 0)]), rush, 1, windows=[(1, 3)], measure=False)
 
 
+def test_a_pinned_portrait_needs_a_clear_expression(tmp_path, monkeypatch):
+    frame, _ = scenes()
+    monkeypatch.setattr(pick, "grab_many", lambda _, times, *a, **kw: (([t], frame) for t in times))
+    face = [0.4, 0.2, 0.2, 0.36]
+    monkeypatch.setattr(pick, "default_measure", lambda: None)
+    assert pick.clean_frame(tmp_path, 2) and not pick.clean_frame(tmp_path, 2, face)
+    measured = {"ear": 0.3}
+    monkeypatch.setattr(pick, "default_measure", lambda: lambda *_: measured)
+    assert not pick.clean_frame(tmp_path, 2, face)
+    measured.update(mar=0.3)
+    assert not pick.clean_frame(tmp_path, 2, face)
+    measured.update(mar=0.02)
+    assert pick.clean_frame(tmp_path, 2, face)
+    measured.update(blink=0.5)
+    assert not pick.clean_frame(tmp_path, 2, face)
+
+
 def test_only_a_clear_gain_earns_an_outtake_notice(tmp_path, monkeypatch):
     frame, _ = scenes()
     monkeypatch.setattr(pick, "_src_fps", lambda _: 10)
@@ -177,6 +194,27 @@ def test_retry_head(ctx_factory, tmp_path, monkeypatch, spare_passes):
     assert any("9 s" in note and "outside the edit" in note for note in card["notices"])
     assert len(attempts) >= 2 and card["source_t"] == 6.0 and card["pass"]
     assert any("Another frame" in note for note in card["notices"])
+
+
+def test_interview_headlines():
+    from rushes.thumbs.concept import concept_errors
+    from rushes.thumbs.creative import CreativeRequest, select_creative, transcript_headline
+
+    from .test_thumbs_concept import _concept
+    from .test_thumbs_creative import _lines, _option, _response
+
+    sentence = "The last ice age was only 10 degrees in the other direction."
+    script = sentence + " We started from a higher baseline."
+    request = CreativeRequest("Climate", script, [], "", {})
+    pool = ideas.propose(request.title, speech(script), [], [(0, 10)], bool)
+    assert [(i["words"], i["evidence"]) for i in pool if i["words"]] == [("ONLY 10 DEGREES", sentence)]
+    assert transcript_headline(request, taken=lambda _: False)["claim"] == "ONLY 10 DEGREES"
+    for line in ("other direction", "higher baseline", "last ice age", "only 10 degrees"):
+        good = line == "only 10 degrees"
+        assert ideas.adds(line, request.title) == good
+        assert (not concept_errors(_concept(words=line, claim=line), request)) == good
+        option = _option(lines=_lines(*line.upper().split(" ", 1)), claim=line)
+        assert (select_creative(_response(option), request) is not None) == good
 
 
 def test_standalone_hook_from_a_kept_question():

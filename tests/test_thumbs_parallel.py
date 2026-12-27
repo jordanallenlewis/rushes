@@ -45,14 +45,14 @@ def test_parallel_layouts_match_serial_jpegs_gates_and_rank(ctx_factory, tmp_pat
     from rushes.stages import thumbnails as stage
 
     from .conftest import has_ffmpeg
-    from .test_thumbs import _stage_ctx
+    from .test_thumbs import _picked, _stage_ctx
 
     if not has_ffmpeg():
         pytest.skip("needs ffmpeg")
     ctx = _stage_ctx(ctx_factory, tmp_path, True, **{"thumbnails.min_phash_distance": 0})
     monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
     monkeypatch.setattr(stage, "_cutout_engine", lambda _: (None, "no matte"))
-    monkeypatch.setattr(stage, "pick_frame_scores", lambda *a, **k: [{"t": t} for t in (1.0, 4.0, 7.0)])
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *a, **k: [_picked(t) for t in (1.0, 4.0, 7.0)])
 
     def render(workers):
         monkeypatch.setattr(stage, "picture_workers", lambda *_: workers)

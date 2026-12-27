@@ -12,10 +12,10 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from itertools import combinations
 
-from ..phrases import is_function, needs_context, tokens, whole_spans
+from ..phrases import is_function, tokens, whole_spans
 from .band import card_texts
 from .concept import word_key
-from .creative import headline_fragment
+from .creative import headline_fragment, headline_spans
 
 LAYOUTS = {
     "number": "One large number with its unit or subject",
@@ -76,7 +76,7 @@ def adds(words: str, title: str) -> bool:
         re.I,
     ):
         return True
-    return not needs_context(words) and not headline_fragment(tokens(words))
+    return not headline_fragment(words.split())
 
 
 def layout(words: str) -> str:
@@ -174,7 +174,7 @@ def propose(
                     sentence = []
                     continue
                 # An outcome can be the complete predicate after the auxiliary ("were paid twice").
-                spans = list(whole_spans(spoken, maximum))
+                spans = list(headline_spans(spoken, maximum))
                 if len(spoken) <= maximum:
                     spans.append((0, len(spoken)))
                 for k, w in enumerate(spoken):

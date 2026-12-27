@@ -33,7 +33,7 @@ With a face track (the ``analyze`` stage):
    the **face's own focus**: the variance of the Laplacian on the face crop (landmark box, else the track's box) over
    the take's sharp-face level (90th percentile). A face under ``MIN_FACE_SHARPNESS`` of it ranks below every sharp
    one, a face smeared along one axis (motion blur) loses a little, and a frame whose eyes were not measured ranks
-   below every measured one. ``frame_flattering(record)`` is the thumbnail stage's gate on the result. The
+   below every measured one. ``frame_flattering(record)`` requires measured eyes and mouth for a portrait. The
    first pass keeps expressions apart by a normalised landmark/blendshape embedding as well as ``MIN_GAP_S``; only
    when the take has no three distinct expressions does it fill from the remaining flattering frames. Each pick is
    then refined to the best of the ``REFINE`` source frames on either side by EAR (mouth penalty kept).
@@ -711,7 +711,7 @@ def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
 def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[bool, str | None]:
     """The thumbnail gate on a picked frame's record (`pick_frame_scores`): eyes measured and open against the take,
     mouth closed or smiling (not open, not pursed) and the face at least ``min_face_sharpness`` of the take's
-    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) is the user's call and passes. When
+    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) has already passed ``clean_frame``. When
     the picker had to relax its limits for this take, the record's own ``limits`` apply (the stage records a notice)."""
     lim = {**LIMITS, **(limits or {}), **((record or {}).get("limits") or {})}
     if not record:
@@ -722,19 +722,20 @@ def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[b
         return False, "eyes narrowed or closed"
     if record.get("manual") and eye_open is None:
         return True, None
-    if eye_open is None:
+    if eye_open is None or record.get("eyes_measured") is False:
         return False, "eyes not measured (no face landmarks on this frame)"
     if eye_open < float(lim["min_eye_open"]):
         return False, f"eyes narrowed: {eye_open:.2f} of the take's open-eye level (min {float(lim['min_eye_open']):.2f})"
-    if expr.get("mouth_open") is None:
-        return False, "mouth not measured"
+    # The eye-only fallback cannot tell a closed mouth from a syllable.
     mar_v = expr.get("mar")
+    if expr.get("mouth_open") is None or mar_v is None:
+        return False, "mouth not measured"
     if expr.get("mouth_open") or (
-        mar_v is not None
-        and mar_v > float(lim["max_mouth_open"])
-        and not real_smile(expr.get("smile"), mar_v, expr.get("jaw_open"))
+        mar_v > float(lim["max_mouth_open"]) and not real_smile(expr.get("smile"), mar_v, expr.get("jaw_open"))
     ):
-        return False, f"mouth open mid-word (MAR {mar_v if mar_v is not None else 'n/a'}, max {float(lim['max_mouth_open']):.2f})"
+        return False, f"mouth open mid-word (MAR {mar_v}, max {float(lim['max_mouth_open']):.2f})"
+    if expr.get("pass") is False:
+        return False, "expression failed the face checks"
     pucker = record.get("pucker")
     if pucker is not None and pucker > float(lim["max_pucker"]):
         return False, f"lips pursed (pucker {pucker:.2f} > {float(lim['max_pucker']):.2f})"
@@ -1312,9 +1313,12 @@ def clean_frame(rush: Path | str, t: float, face: list[float] | None = None) -> 
     views = {at: integrity.sample(rgb) for at, rgb in frames.items()}
     if t not in views or integrity.broken(views[t], face) or t in integrity.transitions(views):
         return False
-    if face and (measure := default_measure()):
+    if face:
+        if not (measure := default_measure()):
+            return False
         try:
-            return not integrity.blinked(measure(t, frames[t]) or {})
+            m = measure(t, frames[t]) or {}
+            return m.get("ear") is not None and m.get("mar") is not None and expression_score(m, None, None)["pass"]
         finally:
             if close := getattr(measure, "close", None):
                 close()

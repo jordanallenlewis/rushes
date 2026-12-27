@@ -170,7 +170,7 @@ def look(card: dict, size: tuple[int, int], limits: dict) -> dict:
         # Window chrome or letterbox bars alone can give a blank slide high contrast.
         gates["picture_detail"] = float(plain[10:-10, 12:-12].std()) >= 8
     row = card.get("frame_scores") or {}
-    if row.get("eye_open") is not None:
+    if "shot" not in row and ("eye_open" in row or "expression" in row or card.get("cutout")):
         gates["flattering"] = frame_flattering(row)[0] and not row.get("head_cropped", False)
     if "score" not in card:
         px, contrast = comp.get("glyph_height_px_at_168"), comp.get("text_contrast")
@@ -309,7 +309,7 @@ def review(
         used = [c["text"] for c in kept]
         seen = [word_key(c) for c in used if c]
         taken = {c["design"] for c in kept}
-        if base["pass"] and not base["text"]:
+        if base["pass"] and not base["text"] and not base.get("staged"):
             # A new crop of a wordless frame must leave room for a later shot's own headline.
             taken.update(_design(c) for c in cards[slot:] if c["text"] and c["pass"])
 
@@ -323,7 +323,7 @@ def review(
                 card["gates"]["different_idea"] = all(word_key(card["idea"]) != word_key(c["idea"]) for c in kept) and not any(
                     key and (key <= old or old <= key) for old in seen
                 )
-                card["gates"]["adds_to_title"] = not card["text"] or ideas.adds(card["text"], title)
+                card["gates"]["one_promise"] = judge.promise(card, title, pool)
                 card["gates"]["few_words"] = len(card["text"].split()) <= limits["max_words"]
             with Image.open(card["file"]) as im:
                 thumb = im.resize(small)
@@ -373,11 +373,7 @@ def review(
             words = best["text"]
             design = best["design"]
             another = None
-            if (
-                not fixed
-                and alternatives
-                and (n == 2 or not best["gates"].get("different_idea", True) or not best["gates"].get("adds_to_title", True))
-            ):
+            if not fixed and alternatives and (n == 2 or not best["gates"]["different_idea"] or not best["gates"]["one_promise"]):
                 another = alternatives.pop(0)
                 words, design = another["words"], another["layout"]
             if design in ("scene", "before_after"):
@@ -396,11 +392,7 @@ def review(
                 design = "frame"
             if not fixed and (design in taken or n == 2 and not alternatives and not words and design == best["design"]):
                 design = next((d for d in ("object", "frame", "detail") if d not in taken and d != best["design"]), design)
-            if (
-                not fixed
-                and (not best["gates"].get("adds_to_title", True) or not best["gates"].get("different_idea", True))
-                and words == best["text"]
-            ):
+            if not fixed and (not best["gates"]["one_promise"] or not best["gates"]["different_idea"]) and words == best["text"]:
                 design = next((d for d in ("frame", "object", "detail") if d not in taken), design)
                 words = ""
             if design == "frame":
@@ -525,6 +517,7 @@ def redraw(
         raise ValueError(f"Choose up to {limits['max_words']} words that pass the privacy check.")
     if (card.get("staged") or card["layout"] in ("subject", "plain") and words) and set(change) == {"text"}:
         trial = restage(card, words, size, work / f"edit-{card['slot']}.jpg", 0)
+        trial["gates"].pop("one_promise", None)  # the automatic verdict applied to the old words
         if look(trial, size, limits)["pass"]:
             return trial
         raise ValueError("Check " + ", ".join(_faults(trial)) + ".")

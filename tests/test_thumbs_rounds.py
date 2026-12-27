@@ -146,7 +146,8 @@ def test_frame_choices():
     ]
     presenter = {"damaged": [{"t0": 5, "t1": 5.1}]}
     assert stage._frame_choices(rows, 1, [{"src0": 0, "src1": 6}], [(2.9, 3.1)], presenter) == [4.5, 1.5]
-    assert stage._frame_choices([{"t": 2.0}], 1, [{"src0": 0, "src1": 6}], [], {}) == [1.0]
+    assert stage._frame_choices([{"t": 2.0}], 1, [{"src0": 0, "src1": 6}], [], {}) == []
+    assert stage._frame_choices([{"t": 2.0, "shot": 0}], 1, [{"src0": 0, "src1": 6}], [], {}) == [1.0]
 
 
 def test_words_can_replace_an_automatic_number_or_contrast():

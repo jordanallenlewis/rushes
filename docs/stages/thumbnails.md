@@ -14,14 +14,19 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 Before drawing, Rushes compares at least eight written directions in pairs. Each comparison sees the title, question,
 words and layout, with no author or earlier score. `out/thumbnails.json` records the `ideas`, the evidence from the
 kept edit and each win count. A silent edit can suggest a revealing detail, a close view or a moment to show without
-making a claim. A count needs its subject. A phrase that drops a qualification or echoes the title stays out.
+making a claim. Automatic words must make sense on their own as a question, a claim or a number with its meaning.
+“Only 10 degrees” keeps the qualifier and unit. “Other direction” and “higher baseline” need the rest of the sentence.
 
 The seven designs are a large number, two contrasting words, before and after, a marked detail, one object, a staged
 scene and a frame without words. `design` identifies the composition and `layout` the renderer. Automatic choices
 must differ in both idea and design. The stage keeps explicit series words and checks the resulting pictures too.
 
-Rushes measures the finished pictures at 168 pixels wide, with room for the duration in the lower right. It tries
-two rounds of changes, then makes the final selection. For instance, it can move type off a face, tighten the crop
+Rushes measures the finished pictures at 168 pixels wide, with room for the duration in the lower right.
+Before comparisons, `one_promise` checks each rendered version once, even when there is only one candidate.
+It uses the visible subject, the final words and the video title. The words must add to the title and fit the
+staged scene’s claim or the passage that goes with the chosen shot. A picture can also stand alone.
+
+Rushes tries two rounds of changes before the final selection. It can move type off a face, tighten the crop
 or try another idea. Each `rounds` entry names faults, the action taken and any votes. A 448-pixel study gets a cheap
 comparison first. A challenger has to pass and win both ways round at delivery quality. When picture sharing is
 enabled, the judge gets one side-by-side feed image with the duration on each tile. A split vote leaves the original
@@ -83,11 +88,10 @@ It cannot establish audience click rates or how real presenters will fare.
    frame, and to frames chosen in Review or the storyboard. Private spans, damaged frames and pictures replaced by
    holds are excluded, even when the edit keeps their audio. The picker checks the uncropped picture for black blocks
    and compares nearby frames for frozen regions and dissolves. A portrait needs room for the whole head and hair.
-   The last pass still rejects blinks, half-closed eyes and cropped heads. The stage then offers only the
-   picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
-   passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
-   fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
-   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
+   The last pass still rejects blinks, half-closed eyes and cropped heads. An automatic portrait needs measured
+   open eyes, a closed mouth or a smile, and a sharp face (`frame_flattering`). If no portrait qualifies, Rushes
+   leaves the speaker out. A staged scene can then use the whole frame. On a locked-off camera, two distinct
+   expressions can qualify even if the rest of the picture looks the same. A frame shows once:
    when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
    `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
@@ -404,8 +408,9 @@ feed-size total and is flagged as too close to call. King of the hill: the curre
 `n` candidates need `n - 1` comparisons.
 
 With `thumbnails.judge.provider = "auto"`, each pair is also put to the model tiers (a detected local server first,
-then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
-reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
+then a configured hosted one). The judge gets the title, headlines, gate results and measurements. When pictures
+stay local, the judge gets the staged scene description if available. The reply must match a strict schema
+(`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
 candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
 goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies. With saved
 job choices (`llm.routing`, [models](../models.md#choosing-services-by-job)) `llm.frames` decides instead: the judge job
