@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::background::OnClose;
+use crate::managed::Engines;
 use crate::updates::Later;
 
 /// A version gets this many starts to show the studio; the next start offers the version before it.
@@ -84,6 +85,8 @@ pub struct State {
     pub auto_update: bool,
     /// Continue without FFmpeg was chosen.
     pub without_ffmpeg: bool,
+    /// Use the NVIDIA card, or not. `None`: not asked yet. Every update brings a new engine, so its folder cannot keep it.
+    pub nvidia: Option<bool>,
     /// The folder whose subfolders are projects.
     pub root: Option<PathBuf>,
     /// The user's own `rushes` program, used instead of the app's engine. Set by hand (docs/desktop.md).
@@ -116,6 +119,7 @@ impl Default for State {
             welcomed: false,
             auto_update: true,
             without_ffmpeg: false,
+            nvidia: None,
             root: None,
             engine: None,
             good: None,
@@ -196,6 +200,20 @@ impl State {
             .filter(|e| *e != engine)
     }
 
+    /// What was answered about the NVIDIA card. An app that did not save it left it with its engine, this one or the one before.
+    pub fn nvidia_answer(&self, engines: &Engines, engine: &str) -> Option<bool> {
+        self.nvidia.or_else(|| {
+            [Some(engine), self.engine_before(engine)]
+                .into_iter()
+                .flatten()
+                .find_map(|e| match engines.graphics(e).as_str() {
+                    "cuda" => Some(true),
+                    "skipped" => Some(false),
+                    _ => None,
+                })
+        })
+    }
+
     /// After going back from `app`: do not update to it again.
     pub fn skip_version(&mut self, app: &str) {
         if !self.skip.iter().any(|v| v == app) {
@@ -267,6 +285,56 @@ pub(crate) mod tests {
         };
         state.save(&path).unwrap();
         assert_eq!(State::load(&path).on_close, OnClose::Keep);
+    }
+
+    fn engine(engines: &Engines, version: &str, graphics: &str) {
+        fs::create_dir_all(engines.folder(version)).unwrap();
+        let bundle = serde_json::from_str(&format!(
+            r#"{{"version": "{version}", "python": "3.13", "wheel": "w", "wheel_sha256": "aa", "requirements": "r"}}"#
+        ))
+        .unwrap();
+        engines.mark_graphics(&bundle, graphics).unwrap();
+    }
+
+    #[test]
+    fn the_answer_about_nvidia_outlives_an_update() {
+        for answer in [true, false] {
+            let data = folder("nvidia-answer");
+            let (path, engines) = (data.join("state.json"), Engines::new(&data));
+            let mut state = State {
+                nvidia: Some(answer),
+                ..State::default()
+            };
+            state.studio_shown("0.4.0", "0.4.0");
+            state.save(&path).unwrap();
+            engine(&engines, "0.5.0", "cpu"); // an update brings an engine that knows nothing of it
+            assert_eq!(
+                State::load(&path).nvidia_answer(&engines, "0.5.0"),
+                Some(answer)
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_from_before_it_was_saved_is_read_from_the_engine_that_has_it() {
+        let engines = Engines::new(folder("nvidia-older"));
+        let mut state = State::default();
+        engine(&engines, "0.5.0", "cpu");
+        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), None, "never asked");
+        state.studio_shown("0.4.0", "0.4.0");
+        for (kept, answer) in [
+            ("cuda", Some(true)),
+            ("skipped", Some(false)),
+            ("failed", None), // stopped by hand, or did not work: that alone starts no large download
+            ("cpu", None),
+        ] {
+            engine(&engines, "0.4.0", kept);
+            assert_eq!(state.nvidia_answer(&engines, "0.5.0"), answer, "{kept}");
+        }
+        engine(&engines, "0.5.0", "skipped"); // the state file was lost
+        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(false));
+        state.nvidia = Some(true); // what was saved comes first
+        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(true));
     }
 
     #[test]

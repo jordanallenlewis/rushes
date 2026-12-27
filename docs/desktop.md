@@ -80,6 +80,8 @@ The app does this by itself, each once:
    [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They are not open source and not part of the installer.
    Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
    the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
+   The app remembers your answer: an update does not ask again. If you chose NVIDIA support, it installs the files the new version
+   needs. Hardware can change the answer later.
    The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
    Other graphics cards need no download. Models run on the processor, and video export can still use the card.
 

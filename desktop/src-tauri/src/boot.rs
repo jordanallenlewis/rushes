@@ -155,21 +155,20 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         return;
     }
     match id.as_str() {
-        "skip-graphics" => {} // clearing the button above cancels the running step
+        // clearing the button above cancels the running step
+        "skip-graphics" => shared.change(|s| s.nvidia = Some(false)),
         "welcome" | "welcome-nvidia" | "welcome-cpu" => {
             shared.change(|s| {
                 s.welcomed = true;
                 s.auto_update = ticked.unwrap_or(s.auto_update);
+                match id.as_str() {
+                    "welcome-nvidia" => s.nvidia = Some(true),
+                    "welcome-cpu" => s.nvidia = Some(false),
+                    _ => {}
+                }
             });
             crate::menu::show_auto_update(&app);
-            launch_with(
-                &app,
-                match id.as_str() {
-                    "welcome-nvidia" => Some(true),
-                    "welcome-cpu" => Some(false),
-                    _ => None,
-                },
-            );
+            launch(&app);
         }
         "move-steps" => {
             if let Err(e) = app.opener().open_url(MAC_STEPS, None::<&str>) {
@@ -220,10 +219,6 @@ pub fn show_logs(app: &AppHandle) {
 
 /// Start, or start again, in the background.
 pub fn launch(app: &AppHandle) {
-    launch_with(app, None);
-}
-
-fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
@@ -234,11 +229,11 @@ fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
         show(&shared, Screen::busy("Opening Rushes", ""));
         window::show_start_page(&app);
         shared.stop_engine();
-        start(&app, &shared, graphics_choice);
+        start(&app, &shared);
     });
 }
 
-fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
+fn start(app: &AppHandle, shared: &Shared) {
     if shared.not_installed && !shared.stays.load(Ordering::SeqCst) {
         return show(
             shared,
@@ -319,7 +314,7 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
 
     let mut error = None;
     if let Some(choice) = choice {
-        match open_current(app, shared, &choice, &root, graphics_choice) {
+        match open_current(app, shared, &choice, &root) {
             Ok(()) => return,
             // the one on the PATH may lack the studio's packages: the app brings its own
             Err(_) if choice.source == Source::Path => {}
@@ -340,7 +335,7 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
         match install(shared, bundle) {
             Ok(()) => {
                 let choice = managed(shared, &bundle.version);
-                match open_current(app, shared, &choice, &root, graphics_choice) {
+                match open_current(app, shared, &choice, &root) {
                     Ok(()) => return,
                     Err(e) => error = Some((Source::Managed, e)),
                 }
@@ -471,7 +466,6 @@ fn open_current(
     shared: &Shared,
     choice: &Choice,
     root: &std::path::Path,
-    graphics_choice: Option<bool>,
 ) -> Result<(), StartError> {
     let base = shared.outside(choice.launcher.serve(root));
     let Some(bundle) = shared
@@ -503,6 +497,10 @@ fn open_current(
     if let Ok(path) = std::env::join_paths(path) {
         base = base.env("PATH", path);
     }
+    let answer = lock(&shared.state).nvidia_answer(engines, version);
+    if lock(&shared.state).nvidia != answer {
+        shared.change(|s| s.nvidia = answer); // before the engine that has it is deleted
+    }
     let mut cpu = base.clone().env("RUSHES_DESKTOP", "cpu");
     if cfg!(target_os = "macos") && engines.graphics(version) == "cpu" {
         let check = shared.outside(Invocation::new(engines.python(version)).args([
@@ -521,11 +519,16 @@ fn open_current(
     }
     if let Some(mb) = nvidia_download(shared) {
         if engines.graphics(version) == "cpu" {
-            if graphics_choice.unwrap_or_else(|| window::ask(
-                app, "Use your NVIDIA card?",
-                &format!("NVIDIA support downloads about {mb} MB from NVIDIA, under NVIDIA's own licence. You can also install it later in Hardware."),
-                "Install", "Use processor",
-            )) {
+            let wanted = answer.unwrap_or_else(|| {
+                let yes = window::ask(
+                    app, "Use your NVIDIA card?",
+                    &format!("NVIDIA support downloads about {mb} MB from NVIDIA, under NVIDIA's own licence. You can also install it later in Hardware."),
+                    "Install", "Use processor",
+                );
+                shared.change(|s| s.nvidia = Some(yes));
+                yes
+            });
+            if wanted {
                 install_graphics(shared, bundle, mb);
             } else {
                 let _ = engines.mark_graphics(bundle, "skipped");
@@ -642,11 +645,12 @@ pub fn retry_graphics(app: &AppHandle) {
         {
             return;
         }
+        shared.change(|s| s.nvidia = Some(true));
         *lock(&shared.route) = window::current_route(&app);
         window::show_start_page(&app);
         shared.stop_engine();
         install_graphics(&shared, bundle, mb);
-        start(&app, &shared, None);
+        start(&app, &shared);
     });
 }
 
