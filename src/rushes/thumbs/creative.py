@@ -778,6 +778,14 @@ def _creative_settings(cfg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _asked(cfg: dict[str, Any], settings: dict[str, Any]) -> str:
+    """Who writes the words: ``thumbnails.creative.provider``, the jobs' own choice with routing, and nobody with No AI."""
+    provider, llm = str(settings.get("provider", "auto")), _llm_settings(cfg, 0)
+    if llm.get("provider") == "none":
+        return "none"
+    return "auto" if llm.get("routing") and provider != "none" else provider
+
+
 def _llm_settings(cfg: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     llm = dict(cfg.get("llm") or {}) if isinstance(cfg.get("llm"), dict) else {}
     for key, value in cfg.items():
@@ -827,10 +835,8 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
     """Ask the configured creative tier and return an honest plain fallback on failure."""
     started = time.monotonic()
     settings = _creative_settings(cfg)
-    provider = str(settings.get("provider", "auto"))
+    provider = _asked(cfg, settings)
     routed = _llm_settings(cfg, 0).get("routing")
-    if routed and provider != "none":
-        provider = "auto"
     timeout_s = max(1.0, float(settings.get("timeout_s", 300.0)))
     include_frames = not routed and bool(settings.get("send_frames", False)) and request.send_frames
     system, user = build_prompt(request, include_frames=include_frames and provider != "cli:codex")

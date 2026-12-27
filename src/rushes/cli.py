@@ -2710,6 +2710,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_agent(args: argparse.Namespace) -> int:
+    from . import profiles  # noqa: PLC0415
     from .agent import AgentSession, get_adapter  # noqa: PLC0415
 
     if args.max_turns < 1:
@@ -2722,6 +2723,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
         ad = FakeAgent.from_file(Path(args.script))
     else:
         ad = get_adapter(args.adapter)
+    if ad.name != "fake" and profiles.load("builtin:base").get("llm.provider") == "none":
+        raise RushesError(
+            "usage",
+            "No AI is chosen in Settings, so no agent is started",
+            fix="choose a service in Settings, or run `rushes setup`",
+        )
     why = ad.unavailable()
     if why:
         raise RushesError("missing_tool", f"agent adapter {ad.name}: {why}", fix="install it, or pick another with --adapter")
