@@ -1051,7 +1051,7 @@ def test_a_long_comment_of_a_generated_clip_is_kept_whole(tmp_path):
     from rushes.media import probe
     from tests.test_generate_wangp import _ff
 
-    recipe = json.dumps({"text": "a=b; #c \\ d\nnext", "steps": ["ä" * 200] * 1000})
+    recipe = "one\r\ntwo" + json.dumps({"text": "a=b; #c \\ d\nnext", "steps": ["ä" * 200] * 1000})
     note = tmp_path / "note.txt"
     note.write_text(";FFMETADATA1\ncomment=" + G._escaped(recipe) + "\n", encoding="utf-8")
     _ff("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-i", note, "-map_metadata", "1", tmp_path / "in.mp4")

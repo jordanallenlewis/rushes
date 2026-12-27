@@ -609,7 +609,7 @@ XMP = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")  # Adobe's XMP metadata 
 
 def _escaped(text: str) -> str:
     """A value of ffmpeg's metadata file."""
-    return re.sub(r"([=;#\\\n])", r"\\\1", text)
+    return re.sub(r"([=;#\\\r\n])", r"\\\1", text)
 
 
 def _labelled(path: Path) -> bool:
