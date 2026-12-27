@@ -13,7 +13,7 @@
   const GAP = 8;
   const EDGE = 12;
   /** What a card never lies on: the main controls of every page. */
-  const HARD = '.tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
+  const HARD = '.status-strip, .stage, video, canvas, img, .preview, button, [role="button"], .sidebar a, .btn, input, select, textarea, .tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
   /** Left free as well while there is another place: the answers of the other rows, what each project offers, and what a setting is changed with. */
   const SOFT = '.dec:not(.current) .acts, article .actions, .set-row > :last-child';
   let root = $state<HTMLElement>();
@@ -41,7 +41,7 @@
   }
   const boxes = (what: string): Box[] => [...document.querySelectorAll(what)].filter((el) => !el.closest('.notices, .toolbar, [role="dialog"], [role="menu"]')).map(seen).filter((b) => b !== null);
 
-  let stands = false;
+  let stands = $state(false);
   /** Find the place. `afresh`: the page changed, so the cards need not stay where they are. */
   function measure(afresh = false) {
     const first = cards.find((c) => !c.leaving);
@@ -58,8 +58,11 @@
     const pane = shell.phone ? undefined : document.querySelector('.inspector')?.getBoundingClientRect();
     // beside a right-hand pane there are two more: the free part of the pane, and next to it
     if (pane?.width) strips.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
+    const side = document.querySelector('.sidebar')?.getBoundingClientRect();
+    if (side && side.width > 200) strips.push(strip(side.left + GAP, side.right - GAP));
     const next = choose(strips, boxes(HARD), boxes(SOFT), need, GAP, stands && !afresh ? place : null);
-    stands = true;
+    // A taller card scrolls inside the gap. If even one line will not fit, it stays in Notices.
+    stands = !!next && next.room >= Math.min(need, 64);
     if (next && (next.left !== place.left || next.top !== place.top || next.width !== place.width || next.room !== place.room)) place = next;
   }
   // when a card comes or grows
@@ -108,7 +111,7 @@
     if (j === asked) return;
     asked = j;
     const first = cards.find((c) => !c.leaving);
-    if (first && !root?.contains(document.activeElement)) { before = document.activeElement as HTMLElement | null; card(first)?.focus(); }
+    if (first && stands && !root?.contains(document.activeElement)) { before = document.activeElement as HTMLElement | null; card(first)?.focus(); }
     else notices.show();
   });
   function arrows(e: KeyboardEvent) {
@@ -129,7 +132,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  class="notices" aria-label="Notices" bind:this={root} style="left:{place.left}px;top:{place.top}px;width:{place.width}px;height:{height}px"
+  class="notices" style:visibility={stands ? 'visible' : 'hidden'} aria-label="Notices" bind:this={root} style="left:{place.left}px;top:{place.top}px;width:{place.width}px;height:{Math.min(height, place.room)}px"
   onpointerenter={() => (over = true)} onpointerleave={() => (over = false)}
   onfocusin={() => (inside = true)} onfocusout={(e) => (inside = !!root?.contains(e.relatedTarget as Node | null))} onkeydown={arrows}
 >
@@ -139,5 +142,5 @@
 <div class="sr-only" aria-live="assertive" data-testid="notices-said-now">{now}</div>
 
 <style>
-  .notices { position: fixed; z-index: 39; pointer-events: none; }
+  .notices { position: fixed; overflow: clip; z-index: 39; pointer-events: none; }
 </style>

@@ -228,9 +228,9 @@ test.describe('command palette', () => {
     await review(page);
     await page.keyboard.press('Control+k');
     await field(page).fill('@piece 2');
-    await expect(rows(page).first()).toContainText('Piece 2');
+    await expect(rows(page).first()).toContainText('Part 2');
     await page.keyboard.press('Enter');
-    await expect(decisions(page).locator('li.dec[aria-current="true"]')).toContainText('Piece 2');
+    await expect(decisions(page).locator('li.dec[aria-current="true"]')).toContainText('Part 2');
     // off the Review screen there are no decisions to list
     await home(page);
     await page.keyboard.press('Control+k');
@@ -280,8 +280,10 @@ test.describe('command palette', () => {
     test(`every button that names a command has it in the registry: ${path || 'home'}`, async ({ page }) => {
       await page.goto(path);
       await expect(page.locator('#app button').first()).toBeVisible();
-      await page.waitForLoadState('networkidle').catch(() => undefined);
-      const named = await page.locator('#app [data-command]:visible:not([disabled])').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-command')!))]);
+      // Review can keep streaming video while every command is already available.
+      if (path.endsWith('/review')) await expect(page.locator('.viewer .ctrl')).toBeVisible();
+      else await page.waitForLoadState('networkidle').catch(() => undefined);
+      const named = await page.locator('#app [data-command]:visible:not([disabled], [aria-disabled="true"])').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-command')!))]);
       await page.keyboard.press('Control+k');
       await expect(rows(page).first()).toBeVisible();
       const listed = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-command')));
@@ -346,7 +348,7 @@ test.describe('app shell', () => {
     expect(toolbar).toMatchObject({ x: 232, y: 0, width: 1920 - 232, height: 44 });
     expect(inspector.width).toBe(320);
     expect(inspector.x + inspector.width).toBe(1920);
-    expect(inspector.y).toBe(44);
+    expect(inspector.y).toBe(44 + (await box(page, '.status-strip')).height);
     expect(status).toMatchObject({ x: 232, y: 1080 - 28, height: 28 });
     // one tonal step: the sidebar is the window's background, the content sits on the surface above it
     const fill = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -411,7 +413,7 @@ test.describe('app shell', () => {
     const recent = page.getByRole('list', { name: 'Recent projects' });
     await expect(recent.getByRole('link', { name: /obs-take/ })).toHaveCount(1); // other files add projects to the shared mock
     const sample = recent.getByRole('link', { name: /Welcome to the sample take/ });
-    await expect(sample).toHaveAccessibleName(/, (Done|Running|Needs review|Stopped|Part done)/);
+    await expect(sample).toHaveAccessibleName(/, (Ready|Running|Needs review|Stopped|Part done)/);
     await sample.click();
     await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/(run|review)$/);
     await expect(sample).toHaveAttribute('aria-current', 'page');
@@ -453,16 +455,16 @@ test.describe('app shell', () => {
     expect((await box(page, 'aside.inspector')).width).toBe(320);
   });
 
-  test('the status bar says what the project is doing and gives up to three shortcuts', async ({ page }) => {
+  test('the run line says what the project is doing and the footer gives up to three shortcuts', async ({ page }) => {
     await review(page);
     const bar = page.locator('footer.statusbar');
-    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Waiting for you|Paused/);
+    await expect(page.locator('.status-strip h1')).toHaveText(/Ready|Running|Stopped|Waiting for you|Paused/);
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem')).toHaveText(['SpacePlay', 'AKeep', 'RReject']);
     await page.keyboard.press('1');
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
     expect(await bar.getByRole('listitem').count()).toBeLessThanOrEqual(3);
     await home(page);
-    await expect(bar.getByRole('status')).toHaveCount(0); // no project open: nothing to report
+    await expect(bar).toHaveCount(0); // no shortcuts or message on this page
     // nothing in the status bar is the only way to do something: it has no controls at all
     await expect(bar.locator('button, a, input, select')).toHaveCount(0);
   });
@@ -547,8 +549,7 @@ test.describe('review', () => {
     expect(census.deepest).toBeLessThanOrEqual(2);
     expect(census.radii.length).toBeLessThanOrEqual(5);
     expect(census.heights.length).toBeLessThanOrEqual(4);
-    // one filled button in the toolbar (Apply) and one in the inspector (Keep), and no third
-    expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(2);
+    expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   });
 
   test('a row is 52 px with a state bar; its buttons show on the row you are on; each decision is listed once', async ({ page }) => {
@@ -580,14 +581,19 @@ test.describe('review', () => {
     const rows = decisions(page).locator('li.dec');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('unsure');
-    await rows.first().locator('button.body').click();
+    await expect(rows.first()).toHaveAttribute('aria-current', 'true');
     const item = page.getByLabel('Selected decision');
     await expect(item.getByRole('heading')).toHaveText('Camera zoom');
     await expect(item.getByRole('meter', { name: 'How sure the agent was' })).toHaveAttribute('aria-valuenow', '62');
     await expect(item).toContainText('Unsure · 62%');
     await expect(item).toContainText('to make a long pause feel shorter.');
     await expect(item.getByRole('button', { name: 'Use this instead' })).toBeVisible();
-    await expect(item.getByRole('button', { name: 'Keep', exact: true })).toHaveClass(/primary/);
+    await expect(item.locator('.pair .btn.primary')).toHaveCount(0);
+    await item.getByRole('button', { name: 'Reject', exact: true }).click();
+    await expect(item.getByRole('button', { name: 'Rejected', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.btn.primary:visible')).toHaveText(/Apply 1 change/);
+    await item.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(item.getByRole('button', { name: 'Kept', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(decisions(page).getByRole('tab', { name: /^Worth a look/ })).toContainText('2');
     await expect(decisions(page).getByRole('tab', { name: /^Unsure/ })).toContainText('1');
   });
@@ -660,18 +666,24 @@ test.describe('review', () => {
     await review(page);
     const tl = page.getByRole('region', { name: 'Timeline' });
     expect((await tl.boundingBox())!.height).toBe(200);
-    expect((await page.getByTestId('overview').boundingBox())!.height).toBe(40);
+    expect((await page.getByTestId('overview').boundingBox())!.height).toBe(28);
     const heights = await tl.locator('.lane').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
-    expect(heights).toEqual([48, 24, 28, 16]);
+    expect(heights).toEqual([63, 24, 44]);
+    await expect(tl.locator('.lane.pins')).toHaveCount(0);
+    await expect(tl.locator('.marks .mark').first()).toHaveCSS('font-size', '12px');
+    expect(await tl.locator('.marks .mark').evaluateAll(els => els.every(e => e.getBoundingClientRect().height >= 20))).toBe(true);
+    await expect(tl.locator('.word-tick').first()).toBeAttached();
+    await expect(tl.locator('.words i').first()).toBeAttached();
+    expect(await tl.locator('.words i').evaluateAll(els => els.every(e => e.textContent?.trim() && e.scrollWidth <= e.clientWidth))).toBe(true);
     expect(await tl.locator('.lab').first().evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(88);
     // one playhead element, as tall as both timelines
     await expect(tl.getByTestId('playhead')).toHaveCount(1);
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
-    const notes = (await tl.locator('.lane.pins').boundingBox())!;
+    const last = (await tl.locator('.lane.marks').boundingBox())!;
     expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
-    expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
+    expect(head.y + head.height).toBeGreaterThanOrEqual(last.y + last.height - 1);
     // a click on the overview moves the playhead there and the detail window with it
     const window0 = await tl.locator('.detail').getAttribute('data-t0');
     await page.mouse.click(over.x + over.width * 0.8, over.y + over.height / 2);
@@ -681,7 +693,7 @@ test.describe('review', () => {
     expect(now.x).toBeGreaterThan(port.x);
     expect(now.x).toBeLessThan(port.x + port.width);
     expect(Math.abs(now.x - (over.x + over.width * 0.8))).toBeLessThan(2);
-    // the edge between the viewer and the timelines: arrow keys, 140 to 360 px
+    // the edge between the viewer and the timelines: the minimum leaves space for both rows
     const grip = page.getByRole('separator', { name: 'Height of the timelines' });
     await grip.focus();
     await page.keyboard.press('Shift+ArrowUp');
@@ -689,7 +701,11 @@ test.describe('review', () => {
     await page.keyboard.press('Home');
     expect((await tl.boundingBox())!.height).toBe(360);
     await page.keyboard.press('End');
-    expect((await tl.boundingBox())!.height).toBe(140);
+    expect((await tl.boundingBox())!.height).toBe(157);
+    await expect(grip).toHaveAttribute('aria-valuenow', '157');
+    await page.keyboard.press('ArrowUp');
+    expect((await tl.boundingBox())!.height).toBe(167);
+    await expect(tl.locator('.lane.marks')).toBeInViewport({ ratio: 1 });
     await grip.dblclick();
     expect((await tl.boundingBox())!.height).toBe(200);
   });
@@ -701,6 +717,7 @@ test.describe('review', () => {
     const code = await page.getByTestId('timecode').innerText();
     const before = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
     await page.keyboard.press('s');
+    await page.locator('.view-menu summary').click();
     await expect(page.getByRole('button', { name: 'Skim' })).toHaveAttribute('aria-pressed', 'true');
     const lane = (await page.locator('.lane.wave').boundingBox())!;
     await page.mouse.move(lane.x + lane.width * 0.6, lane.y + lane.height / 2);
@@ -752,7 +769,7 @@ test.describe('run', () => {
     await open(page);
     const strip = page.locator('.status-strip');
     await expect(strip.locator('h1')).toHaveText('Planning the picture');
-    await expect(strip.locator('.step')).toHaveText('Step 2 of 4');
+    await expect(strip.locator('.eta')).toBeVisible();
     await expect(strip.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
     await expect(strip.getByRole('button', { name: 'Pause' })).toBeVisible();
   });
@@ -845,7 +862,7 @@ test.describe('background tasks', () => {
     await expect.poll(async () => (await pop.boundingBox())!.width).toBe(360); // once it has come in
     expect((await row.boundingBox())!.height).toBe(48);
     await expect(row.locator('.meta')).toHaveText('Picture and sound · Planning the picture');
-    await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (~\d+ min|under 1 min) left)?$/);
+    await expect(row.locator('.time')).toHaveText(/^\d:\d\d · (about \d+ min|under 1 min) left$/);
     const bar = row.getByRole('progressbar');
     await expect(bar).toHaveAttribute('aria-valuenow', '40'); // 10 s of 100 done, and half of the 60 s step
     expect(await bar.evaluate((el) => el.getBoundingClientRect().height)).toBe(2);
@@ -899,29 +916,37 @@ const fakeTakes = (page: Page, takes: unknown[]) => page.route(/\/api\/takes(\?|
 test.describe('home', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
-  test('the display row is 36 px with 24 px filter chips; New project is the one primary, in the toolbar', async ({ page }) => {
+  test('the page head has 24 px filters and New project as the one primary', async ({ page }) => {
     await home(page);
-    expect((await box(page, '.display')).height).toBe(36);
+    await expect(page.locator('.page-head .display')).toBeVisible();
     const chips = page.getByRole('group', { name: 'Show' }).getByRole('button');
     await expect(chips).toHaveText([/^All$/, /^Running/, /^Needs review/, /^Done/]);
     expect((await chips.first().boundingBox())!.height).toBe(24);
     await expect(page.locator('.btn.primary')).toHaveCount(1);
-    await expect(page.locator('header.toolbar .btn.primary')).toHaveText('New project');
-    await expect(page.locator('header.toolbar .btn.primary')).toHaveAttribute('data-command', 'project.new');
-    // the state is a dot and a word, not a pill
+    await expect(page.locator('.page-head .btn.primary')).toHaveText('New project');
+    await expect(page.locator('.page-head .btn.primary')).toHaveAttribute('data-command', 'project.new');
     const state = page.locator('article[data-take] .state').first();
     expect(await state.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.backgroundColor, s.fontSize]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', '12px']);
   });
 
-  test('the grid shows at least five cards in a row, without a border', async ({ page }) => {
+  test('the grid uses 420 px or wider cards with the actions directly under the facts', async ({ page }) => {
     await fakeTakes(page, [1, 2, 3, 4, 5, 6, 7].map((i) => fakeTake(i)));
     await page.goto('');
     const cards = page.locator('[data-layout="grid"] article[data-take]');
     await expect(cards).toHaveCount(7);
     const tops = await cards.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-    expect(tops.filter((t) => t === tops[0]).length).toBeGreaterThanOrEqual(5);
+    expect(tops.filter((t) => t === tops[0]).length).toBe(3);
+    for (const card of await cards.all()) {
+      expect((await card.boundingBox())!.width).toBeGreaterThanOrEqual(420);
+      const facts = (await card.locator('.meta').boundingBox())!;
+      const actions = (await card.locator('.actions').boundingBox())!;
+      expect(facts.height).toBe(16);
+      expect(actions.y - facts.y - facts.height).toBeGreaterThanOrEqual(8);
+      expect(actions.y - facts.y - facts.height).toBeLessThanOrEqual(12);
+      expect(actions.height).toBe(28);
+    }
     expect(await cards.first().evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.borderTopLeftRadius]; })).toEqual(['0px', '8px']);
-    expect(await cards.first().locator('h2').evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight]; })).toEqual(['13px', '550']);
+    expect(await cards.first().locator('h2').evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight]; })).toEqual(['15px', '600']);
   });
 
   test('from eight projects on the list is 56 px rows, at least fourteen without scrolling, with a 80 by 45 picture', async ({ page }) => {
@@ -931,7 +956,7 @@ test.describe('home', () => {
     await expect(rows).toHaveCount(18);
     const boxes = await rows.evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { h: b.height, bottom: b.bottom }; }));
     expect(new Set(boxes.map((b) => b.h))).toEqual(new Set([56]));
-    const floor = (await box(page, '.statusbar')).y;
+    const floor = page.viewportSize()!.height;
     expect(boxes.filter((b) => b.bottom <= floor).length).toBeGreaterThanOrEqual(14);
     const thumb = (await rows.first().locator('.thumb').boundingBox())!;
     expect([thumb.width, thumb.height]).toEqual([80, 45]);
@@ -943,6 +968,21 @@ test.describe('home', () => {
     await page.mouse.move(0, 0);
     await rows.nth(2).getByRole('button', { name: 'Open', exact: true }).focus();
     await expect(actions).toHaveCSS('opacity', '1');
+  });
+
+  test('review comes first and each project state has a different mark even without colour', async ({ page }) => {
+    const run = fakeTake(1).runs[0];
+    await fakeTakes(page, [fakeTake(1), fakeTake(2, { runs: [] }),
+      fakeTake(3, { runs: [{ ...run, status: 'failed', master: false }] }),
+      fakeTake(4, { runs: [{ ...run, status: 'partial', draft: true, master: false }] })]);
+    await page.goto('');
+    const cards = page.locator('article[data-take]');
+    await expect(cards).toHaveCount(4);
+    await expect(cards.first()).toHaveAttribute('data-state', 'review');
+    await expect(cards.first().getByTestId('project-status')).toHaveCSS('font-weight', '600');
+    const shapes = await cards.locator('.state .mark').evaluateAll(marks => marks.map(mark =>
+      mark.querySelector('path')?.getAttribute('d') ?? getComputedStyle(mark.querySelector('i')!).borderTopWidth));
+    expect(new Set(shapes).size).toBe(4);
   });
 
   test('filters, the order and the layout: the layout chosen stays after a reload', async ({ page }) => {
@@ -1104,7 +1144,7 @@ test.describe('outputs', () => {
   test('a 280 px list of 44 px rows beside the preview; one primary; no rows of bordered icon buttons', async ({ page }) => {
     await open(page);
     expect((await box(page, 'nav.olist')).width).toBe(280);
-    const heights = await page.locator('nav.olist .orow').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    const heights = await page.locator('nav.olist .orow:visible').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     expect(heights.length).toBeGreaterThanOrEqual(6);
     expect(new Set(heights)).toEqual(new Set([44]));
     await expect(page.locator('nav.olist .orow .size').first()).toHaveText(/\d (KB|MB|GB)$/);
@@ -1126,10 +1166,10 @@ test.describe('outputs', () => {
   test('export, reveal and copy the path from the keyboard', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await open(page);
-    await row(page, /^Master/).focus();
+    await row(page, /^Video/).focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowUp');
-    await expect(row(page, /^Master/)).toBeFocused();
+    await expect(row(page, /^Video/)).toBeFocused();
     await page.keyboard.press('Control+e');
     const menu = page.getByRole('menu', { name: 'Quick export' });
     await expect(menu.getByRole('menuitem')).toHaveText([/YouTube/, /Shorts \/ vertical/, /ProRes master.*soon/, /H\.264 small.*soon/]);
@@ -1152,7 +1192,7 @@ test.describe('outputs', () => {
 
   test('thumbnails: three across with the result under each, and Space peeks in under 100 ms', async ({ page }) => {
     await open(page);
-    await row(page, /^Master/).focus();
+    await row(page, /^Video/).focus();
     for (let i = 0; i < 12 && !(await row(page, /^Thumbnails/).getAttribute('aria-current')); i++) await page.keyboard.press('ArrowDown');
     await expect(row(page, /^Thumbnails/)).toBeFocused();
     const tiles = page.locator('.grid3 .th');
@@ -1180,7 +1220,7 @@ test.describe('outputs', () => {
 
   test('a row can be dragged out as a file', async ({ page }) => {
     await open(page);
-    const data = await row(page, /^Master/).evaluate((el) => {
+    const data = await row(page, /^Video/).evaluate((el) => {
       const dt = new DataTransfer();
       el.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true, cancelable: true }));
       return { download: dt.getData('DownloadURL'), link: dt.getData('text/uri-list'), draggable: (el as HTMLElement).draggable };

@@ -16,7 +16,7 @@ rushes run my-take --profile talking-head
 ```
 
 The clip is `out/short_1.mp4` in the run folder (`my-take/_rushes/talking-head/`). `out/shorts.json` lists each clip
-with its words, its start and end in the edit, and its score. In the studio, open **Outputs** to watch it.
+with its words, its start and end in the edit, and its score. In the studio, open **Export** to watch it.
 
 These profiles ask for another number: `gameplay` 2, `podcast-2cam` and `voiceover-essay` 3, `short-vertical` 0
 (there the whole video is upright already).
@@ -55,7 +55,7 @@ Rushes picks the moments by rule. A clip:
 - ends on a sentence with a full stop or an exclamation mark;
 - scores higher with a strong first sentence, few filler words, no "as I said" or "earlier", and a middling length.
 
-To choose the moment yourself, open **Outputs**, **Choose the Shorts** in the studio, or run `rushes edits shorts my-take`
+To choose the moment yourself, open **Export**, **Choose the Shorts** in the studio, or run `rushes edits shorts my-take`
 to see the sentences with their numbers and `rushes edits shorts my-take 3-10` to choose
 ([details](../stages/shorts.md#choose-them-yourself)). While Shorts are on, each choice makes one clip, even if you
 choose more than `count`. Run `rushes edits shorts my-take auto` to let Rushes pick again. To steer the automatic choice:

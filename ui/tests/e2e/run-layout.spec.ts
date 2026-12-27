@@ -72,7 +72,7 @@ for (const [width, height] of [[1440, 900], [1100, 760], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await open(page, 'running', vertical);
       await expect(page.getByAltText('Latest preview')).toHaveJSProperty('naturalWidth', vertical ? 405 : 1280);
-      await expect(page.locator('.status-strip')).toContainText('Step 2 of 5');
+      await expect(page.locator('.status-strip .eta')).toBeVisible();
       await expect(page.locator('.status-strip h1')).toHaveText('Choosing the best moments');
       await expect(page.getByRole('progressbar', { name: 'Edit progress' })).toHaveAttribute('aria-valuenow', '30');
       if (width === 1440) await capture(page, vertical ? 'running-vertical' : 'running-wide');

@@ -1,8 +1,7 @@
 # Talk to the Agent
 
-Choose **Agent** on Storyboard, Run or Review. On Storyboard and Review the top of the panel shows the current step and
-what comes next; on Run that line is above the video.
-On a phone the Agent button counts open questions. **Pause** stays available while work continues.
+On **Edit**, the conversation sits below the selection or the questions in **To check**.
+The line above the picture shows build progress. On a phone, open the sheet below the picture to answer a question. **Pause** stays available while work continues.
 A required sign-off stops the run. Choose **Sign off** to review that group.
 
 The conversation starts at the top and follows new messages as it fills up. Expand **steps completed** for
@@ -113,9 +112,9 @@ later, open the profile and use **Ask me again** under **Style → What it asks 
 
 ## Delivery and undo
 
-Questions go through during a run using the latest available context. A run also picks up changes and Undo while it
-works: the message says so until it is done, or says why it could not be. A change to a part of the storyboard waits until
-the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
+Questions go through during a run using the latest available context. A run that accepts live edits picks up changes
+and Undo in order, even if you select a part in Edit and then clear the selection. Changes to the storyboard sketch
+wait until the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
 of work, Studio asks before making a change. The estimate uses the affected steps when known, otherwise the last run.
 Without timings, the estimate is unavailable. Cached work can make the update faster.
 

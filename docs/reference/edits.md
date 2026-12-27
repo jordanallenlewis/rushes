@@ -32,6 +32,7 @@ frames, neighbours or settings changed. Every other step makes its whole file ag
 | Change or leave out a source card | `cards` | `cards` | `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `matte`, `skin`, `bokeh`, `camoverlay` |
 | Change the layout for a moment | `layout` | `layout` | `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Change the thumbnail | `thumbnail` | `thumbnails` | nothing | nothing |
+| Choose the title, description or thumbnail to export | `export` | `package` | `thumbnails` | nothing |
 | Choose the shorts | `shorts` | `shorts` | nothing | nothing |
 | Draw, change or leave out a scene | `scenes` | `scenes` | `captions`, `sfx`, `render`, `qa`, `shorts` | nothing |
 | Change, move or leave out words shown large | `type` | `spokentype` | `captions`, `sfx`, `render`, `qa`, `shorts` | nothing |

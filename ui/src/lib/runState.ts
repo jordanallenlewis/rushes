@@ -1,4 +1,4 @@
-import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
+import { deviceLabel, fmtSecs, headline, leadStage, runEta, timeLeft, type RunTiming } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
@@ -134,6 +134,8 @@ export interface RunSummary {
   headline: string;
   eta: { text: string; finish: string | null };
   warnings: number;
+  checks?: string[];
+  progress?: number | null;
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
@@ -335,12 +337,8 @@ function pieceText(stage: StageView | null): string {
   return stage?.piece != null && stage.pieces != null ? `, piece ${stage.piece + 1} of ${stage.pieces}` : '';
 }
 
-function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enabled: boolean): RunSummary['eta'] {
-  if (!enabled) return { text: '', finish: null };
-  const secs = runEta({ ...r, lastT: now }, lastSecs);
-  if (secs == null) return { text: 'Estimating...', finish: null };
-  if (secs < 120) return { text: 'Less than 2 min', finish: null }; // a clock time this close to the start only repeats it
-  return { text: `About ${Math.max(1, Math.round(secs / 60))} min left`, finish: `done around ${timeOf(now + secs)}` };
+function etaView(secs: number | null, now: number): RunSummary['eta'] {
+  return { text: timeLeft(secs), finish: secs !== null && secs >= 120 ? `done around ${timeOf(now + secs)}` : null };
 }
 
 const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
@@ -351,7 +349,7 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   'needs-you': { label: 'Waiting for you', tone: 'info' },
   failed: { label: 'Failed', tone: 'danger' },
   stopped: { label: 'Stopped', tone: 'neutral' },
-  done: { label: 'Done · checks passed', tone: 'success' },
+  done: { label: 'Ready', tone: 'success' },
 };
 
 export function summarize(i: {
@@ -366,6 +364,8 @@ export function summarize(i: {
   renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
+  timing?: RunTiming;
+  checks?: string[];
 }): RunSummary {
   const { r } = i;
   const detectedFailure = makeFailure(r, i.lastSecs);
@@ -400,19 +400,26 @@ export function summarize(i: {
     const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
     const passed = r.gates.filter((gate) => gate.ok).length;
-    parts.push(`${passed} of ${r.gates.length} checks passed`);
+    if (r.gates.length && !i.checks?.length) parts.push(`${passed} of ${r.gates.length} checks passed`);
     text = parts.join(' · ');
   } else text = 'Not started';
 
+  const checks = kind === 'done' ? [...new Set([...(i.checks ?? []), ...r.gates.filter(g => !g.ok).map(g => g.gate)])].map(checkName) : [];
   const pill = { ...PILLS[kind] };
+  if (checks.length) {
+    pill.label = `Ready. ${checks.length} ${checks.length === 1 ? 'thing' : 'things'} to check: ${checks.join(', ')}`;
+    pill.tone = 'warning';
+  }
   const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
   if (kind === 'failed' && failedChecks) pill.label = failedChecks > 1 ? `Failed · ${failedChecks} checks` : 'Failed a check';
   return {
     kind,
     pill,
     headline: text,
-    eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
-    warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
+    eta: kind === 'running' || kind === 'starting' ? etaView(i.timing ? i.timing.left : runEta({ ...r, lastT: i.now }, i.lastSecs), i.now) : { text: '', finish: null },
+    progress: i.timing?.progress,
+    checks,
+    warnings: checks.length,
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,

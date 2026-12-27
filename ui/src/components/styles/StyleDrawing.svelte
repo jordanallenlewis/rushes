@@ -18,6 +18,11 @@
       <rect fill={d.paint.near} x={b.x + b.w * 0.1} y={b.y + b.h * 0.12} width={b.w * 0.8} height={b.h * 0.6} rx="1.5" />
       <rect fill={d.paint.far} x={b.x + b.w * 0.14} y={b.y + b.h * 0.2} width={b.w * 0.18} height={b.h * 0.46} rx="0.8" />
       {#each [0.22, 0.32, 0.42, 0.52] as y, i (y)}<rect fill={d.paint.far} x={b.x + b.w * 0.37} y={b.y + b.h * y} width={b.w * (i % 2 ? 0.3 : 0.46)} height={b.h * 0.045} rx="0.6" />{/each}
+    {:else if kind === 'podcast'}
+      {#each [0.25, 0.75] as x (x)}
+        <circle fill={d.paint.near} cx={b.x + b.w * x} cy={b.y + b.h * 0.4} r={Math.min(b.w * 0.14, b.h * 0.15)} />
+        <ellipse fill={d.paint.near} cx={b.x + b.w * x} cy={b.y + b.h} rx={b.w * 0.22} ry={b.h * 0.36} />
+      {/each}
     {:else if kind === 'narrated'}
       <circle fill={d.paint.near} cx={b.x + b.w * 0.76} cy={b.y + b.h * 0.24} r={Math.min(b.w, b.h) * 0.08} />
       <path fill={d.paint.far} d="M{b.x} {b.y + b.h} V{b.y + b.h * 0.56} L{b.x + b.w * 0.28} {b.y + b.h * 0.3} L{b.x + b.w * 0.52} {b.y + b.h * 0.6} L{b.x + b.w * 0.72} {b.y + b.h * 0.42} L{b.x + b.w} {b.y + b.h * 0.64} V{b.y + b.h} Z" />

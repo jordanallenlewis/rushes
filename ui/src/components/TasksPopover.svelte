@@ -7,12 +7,12 @@
   import { popIn, popOut } from '../lib/motion';
   import { ago } from '../lib/runs';
   import { shell } from '../lib/shell.svelte';
-  import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
+  import { tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
   import { uploads } from '../lib/uploads.svelte';
   import UploadRow from './start/UploadRow.svelte';
   import Icon from './Icon.svelte';
 
-  const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
+  const rows = $derived(tasks.rows);
   let root = $state<HTMLElement>();
   let confirming = $state<string | null>(null);
   let busy = $state<string | null>(null);
@@ -49,6 +49,7 @@
     app.go({ view, take: t.take, profile: t.profile });
   }
   async function control(t: TaskRow, action: 'pause' | 'resume' | 'cancel') {
+    if (busy === t.id) return;
     busy = t.id;
     try {
       await app.client.control(t.id, action);
@@ -77,11 +78,11 @@
             <span class="meta">{confirming === t.id ? 'Cancel this run? The step it is on is lost.' : t.phase}</span>
           </button>
           {#if confirming === t.id}
-            <button class="btn sm danger" disabled={busy === t.id} onclick={() => control(t, 'cancel')}>Cancel run</button>
+            <button class="btn sm danger" aria-disabled={busy === t.id} onclick={() => control(t, 'cancel')}>Cancel run</button>
             <button class="btn sm ghost" onclick={() => (confirming = null)}>Keep</button>
           {:else}
-            <span class="time num">{taskTime(t.elapsed, t.left)}</span>
-            {#if app.caps.pause !== false}<button class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
+            <span class="time num">{taskTime(t.elapsed, t.left, t.state === 'running')}</span>
+            {#if app.caps.pause !== false}<button class="btn icon sm ghost" aria-disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
             <button class="btn icon sm ghost" aria-label="Cancel {t.name}" title="Cancel" onclick={() => (confirming = t.id)}><Icon name="x" size={14} /></button>
           {/if}
           <span class="bar" class:unknown={t.progress == null} role="progressbar" aria-label="Progress of {t.name}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={t.progress == null ? undefined : Math.round(t.progress * 100)}><i style="width:{(t.progress ?? 0) * 100}%"></i></span>
@@ -120,7 +121,7 @@
   .name, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { font-weight: 550; line-height: var(--lh-md); }
   .meta { display: flex; align-items: center; gap: var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .time { flex: none; margin-right: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
+  .time { flex: none; max-width: 46%; margin-right: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
   .task .btn { flex: none; }
   .bar { position: absolute; left: var(--s-6); right: var(--s-6); bottom: 0; height: 2px; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-panel) var(--ease); }
@@ -131,7 +132,8 @@
   @media (pointer: coarse) {
     .tasks-pop { bottom: calc(var(--h-touch) + var(--s-6)); }
     .task { height: auto; min-height: 56px; gap: var(--s-4); padding-top: var(--s-3); padding-bottom: var(--s-3); }
-    .time { display: none; }
+    .task { flex-wrap: wrap; row-gap: 0; }
+    .time { order: 1; flex-basis: 100%; max-width: none; }
   }
   @media (max-width: 600px) { .tasks-pop { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
 </style>

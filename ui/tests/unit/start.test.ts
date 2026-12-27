@@ -45,6 +45,12 @@ describe('what somebody writes about the video', () => {
 
 describe('what a recording looks like', () => {
   const v = (name: string, width: number, height: number, duration = 10) => ({ name, kind: 'video' as const, width, height, duration });
+  it('recognises both the requested shape and length of a short tip', () => {
+    const brief = 'An upright 15 second tip for beginners';
+    expect(shapeInWords(brief)).toBe('upright');
+    expect(lengthInWords(brief)).toBe(15);
+  });
+
   it('takes the longest picture for the shape', () => {
     expect(shapeOfFiles([v('a', 1920, 1080, 5), v('b', 1080, 1920, 50)])).toBe('upright');
     expect(shapeOfFiles([{ kind: 'audio', width: null, height: null, duration: 9 }])).toBeNull();

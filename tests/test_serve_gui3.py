@@ -64,6 +64,48 @@ def test_feedback_show_save_apply(reviewed):
     ed = read_artifact(root / "take1" / "edits.json", "edits")
     assert ed["profile"] == {"captions.position": 0.8, "cut.max_pause": tight}
     assert ed["captions"] == [{"t": cap["src"], "text": "Hello there"}]
+    url = "/api/takes/take1/feedback"
+    assert c.get(url, headers=AUTH).json()["data"]["applied"] == [cap["id"]]
+    doc["decisions"][0]["text"] = "A later change"
+    assert c.post(url, json=doc, headers=AUTH).status_code == 200
+    assert "applied" not in c.get(url, headers=AUTH).json()["data"]
+
+
+@pytest.mark.parametrize("undo", [True, False])
+@pytest.mark.parametrize("target", ["the first sentence", "the last sentence", "part 2"])
+def test_a_note_after_a_recut_never_repeats_a_removal(reviewed, undo, target):
+    from rushes import conversation, review_pack
+    from rushes.pipeline import Ctx
+
+    root, _ = reviewed
+    take = root / "take1"
+    ctx = Ctx(take, root / RUN, load("talking-head"))
+    reply = conversation.turn(ctx, "change", "Remove " + target, None, None, None)["reply"]
+    cut = read_artifact(take / "edits.json", "edits")["cut"]
+    profile = "talking-head" if undo else "short-vertical"
+    run = take / "_rushes" / profile
+    edit = _fixed_edit()
+    _write_run(run, (*edit[:5], [sid for sid in edit[5] if sid not in cut], [], []))
+    current = review_pack.build(run, take=take)
+    assert not set(reply["decisions"]).intersection(c["id"] for c in current["cuts"])
+    client = make_client(root)
+    client.headers.update(AUTH)
+    url = "/api/takes/take1/feedback"
+    if undo:
+        assert client.post("/api/takes/take1/edits", json={"action": "undo"}).status_code == 200
+        preview = client.post(url + "/apply", json={"dry_run": True})
+        assert preview.status_code == 200 and not preview.json()["data"]["edits_changed"], preview.text
+    data = client.get(url, params={"profile": profile}).json()["data"]
+    assert data.get("applied", []) == ([] if undo else reply["decisions"])
+    assert [d["id"] for d in data["decisions"]] == data.get("applied", [])
+    doc = {"decisions": data["decisions"], "notes": [{"text": "Check the ending", "t": 1}]}
+    saved = client.post(url, params={"profile": profile, "rev": data["rev"]}, json=doc)
+    assert saved.status_code == 200, saved.text
+    result = client.post(url + "/apply", params={"profile": profile}, json={})
+    assert result.status_code == 200 and not result.json()["data"]["edits_changed"], result.text
+    assert read_artifact(take / "edits.json", "edits").get("cut", []) == ([] if undo else cut)
+    changed = {"id": reply["decisions"][0], "action": "reject"}
+    assert client.post(url, params={"profile": profile}, json={"decisions": [changed]}).status_code == 400
 
 
 def test_feedback_apply_409_while_a_run_holds_the_folder(reviewed):

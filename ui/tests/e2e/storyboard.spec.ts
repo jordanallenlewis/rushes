@@ -1,4 +1,4 @@
-// The Storyboard tab (#849): watch the video before it is made, change it with the pointer or the keys, undo anything.
+// The storyboard in Edit (#849): watch the video before it is made, change it with the pointer or the keys, undo anything.
 // The API is a small stand-in in this file (the mock server has no storyboard); the media are real, made with ffmpeg.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -34,10 +34,12 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
+interface Board { frame?: { width: number; height: number }; ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
+  // This project has a storyboard but no rendered cut yet.
+  if (hash !== 'edit') await page.route('**/api/takes/sample-take/data/edl?**', r => json(r, { data: null }));
   await page.route('**/api/contract', async (r) => {
     const got = await (await r.fetch()).json();
     got.data.serve.capabilities.storyboard = true;
@@ -51,7 +53,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
+      state: 'ready', stamp, frame: s.frame, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
@@ -95,6 +97,42 @@ const names = (page: Page) => page.locator('.cell .name').allInnerTexts();
 const part = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^Part \\d+: ${name}`) });
 const TITLES = ['Eleven years under water', 'Tied to the wall', 'The water goes down', 'Two old tractors'];
 
+test('an edit made on the storyboard still hides its part when the first cut arrives', async ({ page }) => {
+  const id = data.board.beats[1].id;
+  const cut = 'cut:6b42507e1c';
+  await page.route('**/api/takes/sample-take/review-pack?**', async r => {
+    const json = await (await r.fetch()).json();
+    Object.assign(json.data.cuts[1], { rush: 'harbour.mov', src0: 7, src1: 10.5 });
+    await r.fulfill({ json });
+  });
+  const removed = { schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z',
+    op: 'o1', say: 'Removed part', set: [{ entry: 'beats/' + id + '/keep', to: { keep: false } }] };
+  await open(page, { ops: [removed] }, 'edit');
+  const parts = page.locator('.parts [data-part]');
+  await expect(parts).toHaveCount(7);
+  await expect(page.locator('[data-part="' + cut + '"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  await expect(page.locator('[data-mark^="cut:"]').first()).toBeVisible();
+  await expect(page.locator('[data-mark="' + cut + '"]')).toHaveCount(0);
+  await page.locator('.dl summary', { hasText: 'Left out' }).click();
+  await page.locator('.dec[data-id="' + cut + '"] .body').click();
+  await page.getByRole('button', { name: 'Bring back', exact: true }).click();
+  await expect(page.locator('[data-mark="' + cut + '"]').first()).toBeAttached({ timeout: 1000 });
+});
+
+test('a part removed on the detailed timeline leaves the strip before the first build', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  const id = data.board.beats[1].id;
+  await page.locator('[data-mark="' + id + '"]').first().click();
+  await expect(page.getByRole('tab', { name: 'Selection' })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Delete');
+  await page.getByRole('button', { name: 'Parts', exact: true }).click();
+  await expect(part(page, TITLES[1])).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(part(page, TITLES[1])).toBeVisible();
+});
+
 test('says at once when the video cannot start where a part was moved to', async ({ page }) => {
   const [a] = data.board.beats;
   await open(page, { unclean: { [a.id]: { no_start: [[2.4, 'runs_on']] } } });
@@ -111,12 +149,12 @@ test('says at once when the video cannot start where a part was moved to', async
 
 test('shows the video as parts with what is heard, seen and why', async ({ page }) => {
   await open(page);
-  await expect(page.getByRole('tab', { name: 'Storyboard' })).toHaveAttribute('aria-selected', 'true');
-  expect(await page.getByRole('tablist', { name: 'Views of this project' }).getByRole('tab').allInnerTexts()).toEqual(['Storyboard', 'Run', 'Review', 'Outputs']);
+  await expect(page.getByRole('tab', { name: 'Edit', exact: true })).toHaveAttribute('aria-selected', 'true');
+  expect(await page.getByRole('tablist', { name: 'Views of this project' }).getByRole('tab').allInnerTexts()).toEqual(['Edit', 'Export']);
   await expect(page.getByLabel('Title of the video')).toHaveValue(data.board.title);
   expect(await names(page)).toEqual(TITLES);
   await part(page, 'Tied to the wall').click();
-  const pane = page.getByRole('tabpanel');
+  const pane = page.getByRole('tabpanel', { name: 'Selection' });
   await expect(pane).toContainText('Nobody knew who had tied it to the wall.');
   await expect(pane).toContainText('Missing shot. The old iron ring in the harbour wall');
   await expect(pane).toContainText('The riddle that keeps you watching.');
@@ -219,7 +257,7 @@ test('everything works from the keyboard, with undo and redo in any order', asyn
   expect(await names(page)).toEqual([TITLES[2], TITLES[0], TITLES[1], TITLES[3]]);
   await page.getByRole('button', { name: 'Put back: Removed “Tied to the wall”' }).click();
   expect(await names(page)).toEqual([TITLES[2], TITLES[0], TITLES[3]]);
-  await expect(page.getByRole('tabpanel')).not.toContainText('/');
+  await expect(page.getByRole('tabpanel', { name: 'Selection' })).not.toContainText('/');
 });
 
 test('undoing a change a later one stands on names the later one and asks', async ({ page }) => {
@@ -309,14 +347,25 @@ test('a newer version waits until it is asked for, and can be undone', async ({ 
   await expect(page.getByText('Switched to the newer version')).toBeVisible();
 });
 
-test('the toolbar has room for the four views on a small laptop', async ({ page }) => {
+test('the toolbar and build action stay clear of the inspector on a small laptop', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await open(page);
+  await open(page, { approves: true });
   const lead = (await page.locator('.crumb').boundingBox())!;
   const tabs = (await page.getByRole('tablist', { name: 'Views of this project' }).boundingBox())!;
   const run = (await page.locator('.crumb .sw').boundingBox())!;
   expect(Math.max(lead.x + lead.width, run.x + run.width)).toBeLessThanOrEqual(tabs.x);
   await expect(page.getByTestId('project-name')).toBeInViewport();
+  for (const name of ['.crumb .here', '.cur .p']) {
+    expect(await page.locator(name).evaluate(e => e.clientWidth >= e.scrollWidth)).toBe(true);
+  }
+  await expect(page.getByRole('button', { name: 'Hide the inspector' })).toBeVisible();
+  const panel = (await page.locator('.inspector').boundingBox())!;
+  const approve = page.getByRole('button', { name: 'Build video', exact: true });
+  await approve.click({ trial: true });
+  for (const part of [page.locator('.board .screen'), approve]) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(panel.x);
+  }
 });
 
 test('a failed one says why and can be tried again', async ({ page }) => {
@@ -330,8 +379,9 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   const page = await context.newPage();
   await page.goto('');
   const s = await open(page);
-  const rows = page.locator('.line');
+  const rows = page.locator('.board [data-part]');
   await expect(rows).toHaveCount(4);
+  expect((await page.getByLabel('Title of the video').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await rows.nth(2).tap();
   await expect(page.getByText('Then the water went down in one night.')).toBeVisible();
   await page.getByRole('button', { name: 'Remove', exact: true }).tap();
@@ -342,7 +392,6 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const small = await page.locator('.board button:visible').evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 40 && !b.classList.contains('link')).map((b) => b.textContent));
   expect(small).toEqual([]);
-  expect((await page.getByLabel('Title of the video').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   s.refuse = 'This part is not in the storyboard any more.';
   await page.getByRole('button', { name: 'Remove', exact: true }).tap();
   const line = page.locator('.last').getByText(s.refuse);
@@ -357,7 +406,7 @@ test('footage for a missing shot is added from the part that needs it', async ({
   await page.getByRole('button', { name: 'Add footage' }).click();
   await expect(page).toHaveURL(/#\/new\/sample-take\/footage\/talking-head$/);
   await page.getByRole('button', { name: 'Back to the storyboard' }).click();
-  await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/storyboard$/);
+  await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/edit\/parts$/);
 });
 
 test('approve builds the video, a change asks again, and the approval can be taken back', async ({ page }) => {
@@ -367,9 +416,9 @@ test('approve builds the video, a change asks again, and the approval can be tak
     runs.push(r.request().postDataJSON());
     return r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve run', ok: true, error: null, warnings: [], data: { run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'done', argv: [] } }) });
   });
-  const approve = page.getByRole('button', { name: 'Approve and build', exact: true });
+  const approve = page.getByRole('button', { name: 'Build video', exact: true });
   await expect(approve).toBeVisible();
-  await expect(page.getByText('Nothing is rendered before you approve them.')).toBeVisible();
+  await expect(page.getByText(/Approve these parts to make|Nothing is rendered before you approve them/)).toBeVisible();
   await expect(page.getByText('The full edit follows these parts once you approve them.')).toBeVisible();
   await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-none.png` });
@@ -377,13 +426,14 @@ test('approve builds the video, a change asks again, and the approval can be tak
   await expect.poll(() => runs.length).toBe(1);
   expect(runs[0]).toMatchObject({ profile: 'talking-head', storyboard: 'ask' });
   expect(s.sent).toEqual([{ profile: 'talking-head', seen: '00000000' }]);
+  await expect(page).toHaveURL(/\/edit$/);
   await page.goto('#/take/sample-take/talking-head/storyboard');
   await expect(page.locator('.approved')).toContainText('Approved');
-  await expect(page.getByText('The full edit follows the parts you approved.')).toBeVisible();
+  await expect(page.getByText(/Approved length/)).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-done.png` });
   await part(page, TITLES[1]).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  const again = page.getByRole('button', { name: 'Approve and build again' });
+  const again = page.getByRole('button', { name: 'Approve and update video' });
   await expect(again).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('Changed since you approved it: “Tied to the wall” (removed).')).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-changed.png` });
@@ -1054,4 +1104,25 @@ test('a page that was opened again since is not marked on its old line', async (
   })();
   await expect(sheet).toBeVisible();
   await expect(box.getByTestId('page-mark')).toHaveCount(0);
+});
+
+test('upright stage, strip and thumbnail agree and the next message follows the highlight', async ({ page }) => {
+  await open(page, { frame: { width: 1080, height: 1920 }, board: { ...data.board,
+    thumbnail: { file: 'harbour.mov', time: 3, idea: 'The bare hull in the mud.', shot: 1 } } });
+  await part(page, TITLES[1]).click();
+  for (const selector of ['.screen', '.pic img', '.thumb img']) {
+    const picture = page.locator(selector).first();
+    await expect(picture).toBeVisible();
+    const rect = (await picture.boundingBox())!;
+    expect(rect.width / rect.height).toBeCloseTo(9 / 16, 2);
+  }
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.getByText('About ' + TITLES[2], { exact: true })).toBeVisible();
+  const box = page.getByLabel('Message to Rushes');
+  await box.fill('Remove this');
+  await box.press('Enter');
+  await expect.poll(() => names(page)).toEqual([TITLES[0], TITLES[3]]);
+  await box.fill('Bring back part 2');
+  await box.press('Enter');
+  await expect.poll(() => names(page)).toEqual([TITLES[0], TITLES[1], TITLES[3]]);
 });

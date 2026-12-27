@@ -59,25 +59,29 @@ const quoted = (all: PackWord[], refs: string[]) =>
   all.map((w) => (refs.includes(w.ref) ? w.text : '\n')).join(' ').split('\n').map((run) => run.trim().replace(/[,;:.]+$/, '')).filter(Boolean).join('”, “');
 const isWords = (part: string) => part.startsWith(TAKE) || part.startsWith(BACK);
 
-type Said = Partial<Record<'in' | 'out' | 'words', string>>;
+export const removedSentences = (fb?: ChangeFields) => fb?.sids ?? (fb?.sid == null ? [] : [fb.sid]);
+
+type Said = Partial<Record<'in' | 'out' | 'words' | 'sentences', string>>;
 /** What a cut's change says of each of its parts; read from its label when the page was loaded again. */
 export function saidOf(c: Change | undefined): Said {
   if (!c) return {};
   if (c.value) return { ...(c.value as Said) };
-  const parts = c.label.split('; ');
+  const labels = c.label.split('; ');
+  const sentences = labels.filter(p => p.startsWith('Remove “')).join('; ');
+  const parts = labels.filter(p => !p.startsWith('Remove “'));
   const [words, rest] = [parts.filter(isWords).join('; '), parts.filter((p) => !isWords(p)).join('; ')];
   const { src0, src1 } = c.fb?.edges ?? {};
   const two = rest.split('; ');
   const edges = src0 !== undefined && src1 !== undefined && two.length === 2 ? { in: two[0], out: two[1] } : { [src1 === undefined ? 'in' : 'out']: rest };
-  return { ...(rest ? edges : {}), ...(words ? { words } : {}) };
+  return { ...(rest ? edges : {}), ...(words ? { words } : {}), ...(sentences ? { sentences } : {}) };
 }
 
 /** The changes with this cut's change set anew: its dragged edges and its words stand side by side. */
-export function withCut(changes: Change[], cut: CutEntry, fb: ChangeFields, said: Said, t: number): Change[] {
+export function withCut(changes: Change[], cut: Pick<CutEntry, 'id' | 'rev'>, fb: ChangeFields, said: Said, t?: number): Change[] {
   const others = changes.filter((c) => c.id !== cut.id);
   const given = Object.fromEntries(Object.entries(fb).filter(([, v]) => v !== undefined)) as ChangeFields;
   if (!Object.keys(given).length) return others;
-  const label = [said.in, said.out, said.words].filter(Boolean).join('; ');
+  const label = [said.in, said.out, said.sentences, said.words].filter(Boolean).join('; ');
   return [...others, { id: cut.id, rev: cut.rev, fb: given, t, stage: 'cut', label, value: said }];
 }
 
@@ -129,12 +133,17 @@ export function stretches(cut: CutEntry, asked: NonNullable<ChangeFields['words'
 
 type Cue = { id: string; t0: number; t1: number; text: string };
 /** What a caption reads without the words that go out of it (or without `refs`); null when it stays as it is. */
-export function captionWithout(pack: ReviewPack, c: Cue, changes: Change[], refs?: string[]): string | null {
+export function captionWithout(pack: ReviewPack, c: Cue, changes: Change[], refs?: string[], removed?: Set<number>): string | null {
   const said = c.text.split(/\s+/).filter(Boolean);
   const words = wordsOf(pack, { ...c, kind: 'caption' }, changes)
     .filter((x) => !x.w.out)
-    .map((x) => ({ w: x.w, out: refs ? refs.includes(x.w.ref) : x.out }));
+    .map(({ w, cut, out }) => {
+      const mid = (w.src0 + w.src1) / 2;
+      const gone = removed?.size && cut.sentences?.some(s => removed.has(s.sid) && s.src0 <= mid && mid < s.src1);
+      return { w, gone, out: refs ? refs.includes(w.ref) : out || gone };
+    });
   if (!words.some((x) => x.out)) return null;
+  if (words.every(x => x.gone)) return '';
   let from = 0;
   const keep = said.map(() => true);
   // words with one time between them stand in one entry
@@ -167,4 +176,21 @@ export const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ');
 export function withText(changes: Change[], c: Cue & { rev: string }, text: string): Change[] {
   const others = changes.filter((k) => k.id !== c.id);
   return oneLine(text) === oneLine(c.text) ? others : [...others, { id: c.id, rev: c.rev, fb: { text: oneLine(text) }, t: c.t0, stage: 'captions', label: `Caption “${oneLine(text)}”` }];
+}
+
+/** Offer the same correction at whole-word matches in other captions. Leave hand edits alone. */
+export function similarCaptions(caption: Cue, replacement: string, captions: ReviewPack['captions'], changes: Change[]) {
+  const before = oneLine(caption.text).split(' ');
+  const after = oneLine(replacement).split(' ');
+  while (before.length && before[0] === after[0]) { before.shift(); after.shift(); }
+  while (before.length && before.at(-1) === after.at(-1)) { before.pop(); after.pop(); }
+  if (!before.length) return [];
+  const phrase = before.join(' ').replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+  const match = new RegExp('(?<![\\p{L}\\p{N}])' + phrase + '(?![\\p{L}\\p{N}])', 'gu');
+  return captions.flatMap(c => {
+    if (c.id === caption.id || c.stale || changes.some(x => x.id === c.id)) return [];
+    const original = oneLine(c.text);
+    const text = oneLine(original.replace(match, () => after.join(' ')));
+    return text && text !== original && text.length <= 300 ? [{ c, text }] : [];
+  });
 }

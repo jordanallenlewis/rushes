@@ -418,7 +418,7 @@ once per key as warnings. Other unknown profile keys remain errors.
 ## Outputs
 
 - `out/thumbnail_N.jpg`: rendered candidates in picker order. The score and the judge do not rename them:
-  `rushes publish` sends `thumbnail_1.jpg`. To choose the first one, name its frame in `edits.json`
+  `rushes publish` sends the picture named in `meta.json`, by default `thumbnail_1.jpg`. To choose the first one, name its frame in `edits.json`
   ([how-to](../how-to/titles-and-thumbnails.md#choose-the-frame)).
 - `work/thumbs/brief_N.json`: full compositor briefs (frame-and-plate recipe).
 - `work/thumbs/staged_N.json`: a staged candidate's concept, scenes (prompt, provider, model, seed), side and metrics.

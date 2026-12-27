@@ -124,7 +124,7 @@
         <span>{p.does ?? p.name}<small>{p.does ? `${p.name} · ` : ''}{size(p.size)} · {p.licence}</small></span></label>
     {/each}
     {#if downloads.length}
-      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
+      <button class="btn" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details>
       <summary>Details</summary>

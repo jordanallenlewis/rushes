@@ -143,7 +143,9 @@ export function tokenFrom(href: string): string | null {
 export class Client {
   readonly base: string;
   readonly token: string | null;
+  libraryId?: string;
   private readonly f: Fetch;
+  onUnavailable?: () => void;
 
   constructor(opts: ClientOptions) {
     this.base = opts.base;
@@ -164,19 +166,23 @@ export class Client {
   async request<T>(method: string, path: string, query: Record<string, string | number | undefined> = {}, body?: unknown, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (method === 'POST' && this.libraryId) headers['X-Rushes-Library'] = this.libraryId;
     // serve refuses a POST without a JSON content type (415), so every POST carries a JSON body.
     if (method === 'POST' && body === undefined) body = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const data = body === undefined ? undefined : JSON.stringify(body);
     let res: Response;
     try {
       res = await this.f(this.url(path, query), {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: data,
+        ...(method === 'POST' && (path.endsWith('/feedback') || path.endsWith('/thread') || path === 'api/ai/choose') && new Blob([data ?? '']).size < 65536 ? { keepalive: true } : {}),
         credentials: 'same-origin',
         ...(signal ? { signal } : {}),
       });
     } catch {
+      if (!signal?.aborted) this.onUnavailable?.();
       throw new ApiError(0, null);
     }
     let env: Envelope<T> | null = null;
@@ -185,7 +191,14 @@ export class Client {
     } catch {
       env = null;
     }
+    // A normal Rushes error (including missing_tool, HTTP 503) means the server answered.
+    if (!env && [502, 503, 504].includes(res.status)) this.onUnavailable?.();
     if (!res.ok || !env || !env.ok) throw new ApiError(res.status, env as Envelope | null);
+    if (path === 'api/contract') {
+      const library = res.headers.get('X-Rushes-Library') ?? undefined;
+      if (this.libraryId && this.libraryId !== library) window.location.reload();
+      this.libraryId ??= library;
+    }
     return env.data;
   }
 
@@ -197,8 +210,8 @@ export class Client {
   }
 
   // ---- endpoints
-  async capabilities(): Promise<Capabilities> {
-    const c = await this.get<{ serve?: { capabilities?: Partial<Capabilities> } }>('api/contract');
+  async capabilities(signal?: AbortSignal): Promise<Capabilities> {
+    const c = await this.request<{ serve?: { capabilities?: Partial<Capabilities> } }>('GET', 'api/contract', {}, undefined, signal);
     const caps = c.serve?.capabilities ?? {};
     return {
       feedback: !!caps.feedback,
@@ -209,6 +222,7 @@ export class Client {
       thread: caps.thread === true,
       versions: caps.versions === true,
       edits: caps.edits === true,
+      export_edits: caps.export_edits === true,
       shorts: caps.shorts === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
@@ -276,8 +290,8 @@ export class Client {
     return this.get<ReviewPack>(`api/takes/${enc(take)}/review-pack`, { profile });
   }
   /** `rev`: which version of the file this is (an older serve sends none). */
-  feedback(take: string, profile: string): Promise<Feedback & { rev?: string }> {
-    return this.get<Feedback & { rev?: string }>(`api/takes/${enc(take)}/feedback`, { profile });
+  feedback(take: string, profile: string): Promise<Feedback & { rev?: string; applied?: string[] }> {
+    return this.get<Feedback & { rev?: string; applied?: string[] }>(`api/takes/${enc(take)}/feedback`, { profile });
   }
   /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
   saveFeedback(take: string, profile: string, fb: Feedback, rev?: string): Promise<{ rev?: string }> {

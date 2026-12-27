@@ -128,10 +128,17 @@
             "additionalProperties": false,
             "description": "change: a kept piece's (cut:) dragged start and/or end in take seconds; a sentence is kept when the piece reaches past its middle, dropped when it does not"
           },
+          "sids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"type": "integer", "minimum": 0},
+            "description": "change: the sentences to remove from this piece"
+          },
           "sid": {
             "type": "integer",
             "minimum": 0,
-            "description": "change: the sentence (id) the video opens on (a cold_open: decision)"
+            "description": "change: the sentence to remove from a cut piece or to open the video with (cold_open)"
           }
         },
         "additionalProperties": false

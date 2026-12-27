@@ -42,7 +42,7 @@
   img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline-color: transparent; }
   img { opacity: 0; transition: opacity var(--m-base) var(--ease); } img.shown { opacity: 1; }
   .media::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--c-line); pointer-events: none; }
-  video { background: var(--c-raised); opacity: 0; transition: opacity var(--m-base) var(--ease); }
+  video { background: var(--c-media-bg); opacity: 0; transition: opacity var(--m-base) var(--ease); }
   video.running { opacity: 1; }
   .play { position: absolute; z-index: 2; right: var(--s-4); bottom: var(--s-4); display: none; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; border: 0; border-radius: 50%; background: var(--c-media-scrim); color: var(--c-on-media); transition: transform var(--m-fast) var(--ease); }
   .play:active { transform: scale(0.96); }

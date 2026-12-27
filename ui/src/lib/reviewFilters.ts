@@ -1,8 +1,10 @@
 // The review list's filters, a decision's state, and which of the agent's own accounts (its reasons, how sure it
 // was, what it turned down) belongs to which decision of the review pack. Pure.
+import type { Beat, Part } from './storyboard';
+import type { CutEntry, ReviewPack } from './types';
 import type { Decided } from './agentModel';
 import { worthALook } from './decisionGroups';
-import type { Decision, DecisionKind, FeedbackState } from './reviewModel';
+import { outdated, type Decision, type DecisionKind, type FeedbackState } from './reviewModel';
 
 export type FilterId = 'all' | 'worth' | 'unsure' | 'cuts' | 'captions' | 'graphics';
 export type RowState = 'open' | 'kept' | 'rejected';
@@ -96,3 +98,40 @@ export function nextOpen(shown: Decision[], fb: FeedbackState, from: string): De
 export const KIND_WORD: Record<DecisionKind, string> = {
   cut: 'Cut', removed: 'Cut', trim: 'Trim', caption: 'Caption', chapter: 'Chapter', graphic: 'Graphic', overlay: 'Overlay', move: 'Camera', picture: 'Picture', sound: 'Sound',
 };
+
+/** Keep the strip, the Parts list and timeline markers on the same revision of the cut. */
+export function inVideo(d: Decision, fb: FeedbackState): boolean {
+  const reversed = rowState(fb, d) === 'rejected' && !outdated(fb, d);
+  return d.kind === 'cut' ? !reversed : d.kind === 'removed' && reversed;
+}
+
+export function checksFor(list: Decision[], joined: Map<string, Decided>, fb: FeedbackState, answered: Set<string>): Decision[] {
+  const worth = worthIds(joined);
+  return list.filter(d => d.votable && !answered.has(d.id) && (outdated(fb, d) ||
+    (rowState(fb, d) === 'open' && (d.stale || isUnsure(joined.get(d.id)) || worth.has(d.id) || d.reason?.endsWith('?')))));
+}
+
+/** Cut boundaries can grow into a pause or split a part. Only join a cut to an unambiguous
+ * recording and part, never by its position (a part may have moved since the render). */
+export function partsOfCuts(cuts: CutEntry[], parts: Part[], beats: Map<string, Beat>, main?: string, approved?: ReviewPack['storyboard_parts']) {
+  const result = new Map<string, Part>();
+  for (const c of cuts) {
+    if (c.cold_open) continue;
+    if (approved && c.sids.length) {
+      const matches = approved.filter(p => c.sids.some(sid => p.sids.includes(sid)));
+      if (matches.length === 1 && c.sids.every(sid => matches[0].sids.includes(sid))) {
+        const part = parts.find(p => p.id === matches[0].id);
+        if (part) result.set(c.id, part);
+      }
+      continue;
+    }
+    const file = c.rush === 'main' ? main : c.rush;
+    const middle = (c.src0 + c.src1) / 2;
+    const matching = parts.filter(p => {
+      const at = beats.get(p.id)?.at;
+      return at && at.file === file && at.t0 <= middle && middle < at.t1;
+    });
+    if (matching.length === 1) result.set(c.id, matching[0]);
+  }
+  return result;
+}

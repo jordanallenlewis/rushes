@@ -254,10 +254,22 @@ def reopen(ctx: Ctx) -> None:
         _rewrite(ctx, lambda meta: pending(meta, chosen(meta, told(ctx.profile))))
 
 
+def available_thumbnail(ctx: Ctx, meta: dict) -> dict:
+    """The package and the pictures can finish in either order. Keep the choice for the final check."""
+    choice = meta.get("thumbnail_choice")
+    if type(choice) is not int or not 1 <= choice <= 12:
+        return meta
+    for n in (choice, 1):
+        file = ctx.o(f"thumbnail_{n}.jpg")
+        if file.is_file():
+            return {**meta, "thumbnail": str(file)}
+    return {**meta, "thumbnail": ""}
+
+
 def finish(ctx: Ctx) -> None:
     """Complete ``out/meta.json`` when the steps of a run have ended. A file that already says it is left alone."""
     with LOCK:
-        _rewrite(ctx, lambda meta: answer(meta, ctx.outdir, chosen(meta, told(ctx.profile))))
+        _rewrite(ctx, lambda meta: answer(available_thumbnail(ctx, meta), ctx.outdir, chosen(meta, told(ctx.profile))))
 
 
 def _rewrite(ctx: Ctx, change: Any) -> None:

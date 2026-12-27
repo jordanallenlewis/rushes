@@ -150,6 +150,15 @@
       },
       "description": "manual graphic cues: show a graphic of this kind at sentence sid"
     },
+    "export": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 100},
+        "description": {"type": "string", "maxLength": 5000},
+        "thumbnail": {"type": "integer", "minimum": 1, "maximum": 12}
+      },
+      "additionalProperties": false
+    },
     "thumbnail": {
       "type": "object",
       "properties": {

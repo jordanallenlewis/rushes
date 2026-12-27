@@ -44,6 +44,34 @@ def load(take: Path) -> dict:
     return read_artifact(p, "thread")
 
 
+def with_saved_cuts(ctx: Any, doc: dict, parsed: dict) -> dict:
+    """The same piece has one entry, both in the file and when applying this direction alone."""
+    targets = {c["decision"]["id"] for c in parsed.get("changes", []) if c.get("decision", {}).keys() & {"sid", "sids"}}
+    previous = {d["id"]: d for d in doc.get("decisions", []) if d["id"] in targets and d["id"].startswith("cut:")}
+    if not previous:
+        return parsed
+    _, retired = fb.reviewed_entries(ctx.take, doc, ctx.outdir / fb.LOG_FILE)
+    changes = []
+    for change in parsed.get("changes", []):
+        entry = change.get("decision", {})
+        old = previous.get(entry.get("id"))
+        if old and fb.entry_fp(old) not in retired:
+            if old.get("rev") != entry.get("rev") or old["action"] == "reject":
+                return {
+                    "understood": False,
+                    "refused": True,
+                    "changes": [],
+                    "message": "This part already has a different choice, so nothing changed.",
+                }
+            if old["action"] == "change":
+                ids = sorted({sid for d in (old, entry) for sid in d.get("sids", [d.get("sid")]) if sid is not None})
+                combined = {k: v for k, v in (old | entry).items() if k not in ("sid", "sids")}
+                combined.update({"sid": ids[0]} if len(ids) == 1 else {"sids": ids})
+                change = {**change, "decision": combined}
+        changes.append(change)
+    return {**parsed, "changes": changes}
+
+
 def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
     when nothing read it, the note (once)."""
@@ -68,13 +96,22 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
 
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
-    if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
+    if parsed.get("refused"):
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
-        said = [f"Applied the note: {what}" if what else "Applied the note"]
+        labels = {
+            "captions_bigger": "Captions 15% bigger, whole video",
+            "captions_smaller": "Captions 15% smaller, whole video",
+            "music_quieter": "Music 3 dB quieter, whole video",
+            "music_louder": "Music 3 dB louder, whole video",
+            "no_music": "Music off, whole video",
+            "no_sfx": "Sound effects off, whole video",
+            "tighter": "Maximum pause 20% shorter, whole video",
+            "looser": "Maximum pause 25% longer, whole video",
+        }
+        said = [labels.get(mine.get("intent"), mine["text"])]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""
@@ -112,6 +149,8 @@ def say(
         thread = load(take)
         said_before = thread["messages"]
         parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
+        saved = fb.read_doc(take)
+        parsed = with_saved_cuts(ctx, saved, parsed)
         note = (
             None
             if parsed.get("understood") or parsed.get("refused")
@@ -119,8 +158,9 @@ def say(
         )
         # what a language model read into the message is the model's choice, not the person's
         with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-        res = fb.apply_to_run(ctx, base_profile)
+            if not parsed.get("refused"):
+                fb.save(take, run, _merge(saved, parsed, note), base_profile)
+        res = fb.apply_to_run(ctx, base_profile, direction=_merge({}, parsed, None) if parsed.get("refused") else None)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0

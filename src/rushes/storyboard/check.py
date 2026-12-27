@@ -213,9 +213,15 @@ def growth(film: Film, main: Path, pieces: list[dict], over: list[dict], add: fl
     return size[1] / size[0]
 
 
+def length(approved: dict, duration: float) -> dict:
+    """The delivered file, including any held frames and added intro or outro, against the frozen storyboard."""
+    planned = round(sum(p["seconds"] for p in approved["parts"]), 3)
+    return {"approved": planned, "finished": round(duration, 3), "difference": round(duration - planned, 3)}
+
+
 def match(
     approved: dict, docs: dict[str, Any], said: dict[str, list[dict] | None], film: Film | None, files: dict[str, Path | None],
-    *, skipped: set[str] = frozenset(), own_music: str = "", inks: list[tuple[int, int, int]] = (),
+    *, duration: float | None = None, skipped: set[str] = frozenset(), own_music: str = "", inks: list[tuple[int, int, int]] = (),
 ) -> dict:  # fmt: skip
     """The result for ``out/qa.json``. ``docs``: artifacts by name; ``said``: each owner's record, None when there is none;
     ``files``: name -> file of what the storyboard shows; ``inks``: the colours of burned captions, none without them."""
@@ -251,6 +257,10 @@ def match(
                      "what": WHAT.get(kind) or WHOLE.get(kind, kind), "state": state, "why": why}
                 )  # fmt: skip
     found += look.order([a for a in asks["cut"] if a["key"].endswith("/words")], said.get("cut") or [])
+    timing = length(approved, duration) if duration is not None else None
+    if timing and abs(timing["difference"]) > 0.5:
+        why = f"{timing['finished']} s in the file, {timing['approved']} s approved ({timing['difference']:+g} s)"
+        found.append({"part": None, "id": "", "title": "", "what": "Length", "state": "adjusted", "why": why})
     look.captioned(inks)
     found.sort(key=lambda d: (d["part"] is None, d["part"] or 0))
     n, good = len(parts), len(parts) - len({d["id"] for d in found if d["id"]})
@@ -260,7 +270,7 @@ def match(
     if unsure:
         text += f" {len(unsure)} could not be told in the finished video."
     return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found, "unsure": unsure,
-            "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
+            "length": timing, "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
 
 
 def named(approved: dict, meta: dict | None, thumbs: list[dict] | None, said: dict[str, list[dict] | None]) -> dict:

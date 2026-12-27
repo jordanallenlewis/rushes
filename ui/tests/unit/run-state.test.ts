@@ -67,6 +67,12 @@ describe('run phases', () => {
 });
 
 describe('run summaries', () => {
+  it('names each outstanding check once, including the warnings in the finished report', () => {
+    const r = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'shot_rhythm', ok: false, warn_only: true }), done('qa'), end(true)]);
+    const summary = summarize({ ...baseInput(r), checks: ['shot_rhythm'] });
+    expect(summary.pill).toEqual({ label: 'Ready. 1 thing to check: shot rhythm', tone: 'warning' });
+    expect(summary.warnings).toBe(1);
+  });
   it('covers every run kind and exact pill copy', () => {
     seq = 0;
     const idle = emptyRun();
@@ -85,7 +91,7 @@ describe('run summaries', () => {
       summarize({ ...baseInput(finished), videoSecs: 56 }),
     ];
     expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
-    expect(rows.map((row) => row.pill.label)).toEqual(['Not started', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Not started', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Ready']);
     expect(rows[3].headline).toBe('Paused · Evening the skin, piece 4 of 13');
     expect(rows[6].headline).toBe('Stopped · Separating you from the background');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
@@ -215,9 +221,9 @@ describe('run summaries', () => {
     const known = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 1560 })]);
     expect(summarize({ ...baseInput(known), active: true }).eta.text).toBe('About 26 min left');
     const short = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 119 })]);
-    expect(summarize({ ...baseInput(short), active: true }).eta.text).toBe('Less than 2 min');
+    expect(summarize({ ...baseInput(short), active: true }).eta.text).toBe('About 2 min left');
     const unknown = fold([start(['render']), begin('render')]);
-    expect(summarize({ ...baseInput(unknown), active: true }).eta).toEqual({ text: 'Estimating...', finish: null });
+    expect(summarize({ ...baseInput(unknown), active: true }).eta).toEqual({ text: 'First run: time shows after a few steps', finish: null });
   });
 });
 

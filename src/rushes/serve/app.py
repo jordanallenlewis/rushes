@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import filecmp
 import functools
+import hashlib
 import ipaddress
 import itertools
 import json
@@ -189,6 +190,10 @@ class Config:
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
     account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
+    @property
+    def library_id(self) -> str:
+        return hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(self.root)))).hexdigest()
+
 
 def _desktop_help(value: Any, key: str = "") -> Any:
     """Stages also send terminal instructions through errors and run events. Leave project content alone."""
@@ -278,6 +283,8 @@ class Guard:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         method = scope["method"]
+        if method == "POST" and "x-rushes-library" in headers and headers["x-rushes-library"] != self.cfg.library_id:
+            return await self._refuse(scope, receive, send, 409, "The project library changed, so nothing was saved.")
         empty = headers.get("content-length") in (None, "0") and "transfer-encoding" not in headers
         control = empty and "/api/runs/" in scope["path"] and scope["path"].rsplit("/", 1)[-1] in {"cancel", "pause", "resume"}
         if method == "POST" and not _is_json(headers.get("content-type")) and not control:
@@ -312,6 +319,7 @@ class Guard:
             await send({"type": "websocket.close", "code": 1008})
             return None
         fix = {
+            409: "Reload the page to open this library.",
             401: "open the URL the server printed (it carries ?t=<token>), or send Authorization: Bearer <token>",
             421: "use the address the server printed (127.0.0.1 or its LAN address, with the port)",
             403: "load the UI from the server's own address",
@@ -417,11 +425,13 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         env, _rc = await anyio.to_thread.run_sync(call, ["contract"])
-        if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
+        if env["ok"]:
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
-        return _json(env)
+        response = _json(env)
+        response.headers["X-Rushes-Library"] = cfg.library_id
+        return response
 
     @handle("profile questions")
     async def profile_questions_ep(request: Request) -> Response:
@@ -774,12 +784,23 @@ def build_app(cfg: Config) -> Starlette:
         from .. import feedback  # noqa: PLC0415
         from ..cli import call  # noqa: PLC0415
 
-        t = take_dir(request.path_params["take"])
-        argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        argv = ["feedback", "show", str(t), "--profile", prof, *profile_flags()]
         rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
-            env["data"]["rev"] = rev
+            data = env["data"]
+            data["rev"] = rev
+            # Keep votes in feedback.json. Only this exact entry, in this edit, counts as already applied.
+            if data.get("decisions"):
+                log = in_run(run, feedback.LOG_FILE)
+
+                done, retired = await anyio.to_thread.run_sync(feedback.reviewed_entries, t, data, log)
+                data["decisions"] = [d for d in data["decisions"] if feedback.entry_fp(d) not in retired]
+                ids = [d["id"] for d in data["decisions"] if feedback.entry_fp(d) in done]
+                if ids:
+                    data["applied"] = ids
         return _json(env)
 
     @handle("feedback save")
@@ -919,10 +940,10 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, body.get("request_id"))
 
         touches = await anyio.to_thread.run_sync(look)
-        item = pickup.add(live, "chat", str(words or text), touches, write)
+        item = pickup.add(live, "chat", str(words or text), touches, write, body.get("request_id"))
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
         )
@@ -937,7 +958,21 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         unknown = sorted(
             set(body)
-            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
+            - {
+                "profile",
+                "text",
+                "at",
+                "id",
+                "propose",
+                "signoff",
+                "no_signoff",
+                "run",
+                "mode",
+                "undo",
+                "words",
+                "during",
+                "request_id",
+            }
         )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
@@ -979,7 +1014,14 @@ def build_app(cfg: Config) -> Starlette:
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
                     return turn(
-                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
+                        ctx,
+                        body["mode"],
+                        body["text"],
+                        body.get("at"),
+                        body.get("id"),
+                        body.get("undo"),
+                        body.get("words"),
+                        body.get("request_id"),
                     )
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))

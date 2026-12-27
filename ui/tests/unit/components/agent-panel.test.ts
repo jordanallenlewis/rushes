@@ -9,6 +9,7 @@ import AgentPanel from '../../../src/components/AgentPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
 import { autonomy } from '../../../src/lib/autonomy.svelte';
 import type { RunSummary } from '../../../src/lib/runState';
+import { keepWaiting } from '../../../src/lib/conversation';
 import { Session } from '../../../src/lib/session.svelte';
 import type { ThreadMessage } from '../../../src/lib/types';
 
@@ -18,6 +19,7 @@ const original = app.caps;
 beforeEach(() => {
   app.caps = { ...original, thread: true, signoff: true, feedback: true };
   saved.length = 0;
+  keepWaiting('take', 'profile', { queue: [], undecided: null });
   vi.spyOn(app.client, 'thread').mockImplementation(async () => ({ messages: saved.slice() }));
   vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => {
     const message: ThreadMessage = { id: 'm' + (saved.length+1), text: body.words ?? body.text, from: 'you', at };
@@ -61,11 +63,13 @@ it('queues changes with Cancel but sends questions immediately past them', async
 it('confirms expensive changes before writing and undoes a saved turn after remount', async () => {
   const { s, panel } = open();
   s.lastSecs = { render: 100 };
-  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, message: '', via: null });
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [{ stage: 'audio', say: 'Remove the music', t: null }], understood: true, message: '', via: 'rules' });
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ cuts: [] } as never);
   await send('No music');
   expect(await screen.findByText(/about 2 min/)).toBeVisible();
   expect(app.client.say).not.toHaveBeenCalled();
-  await fireEvent.click(screen.getByRole('button', { name: 'Go ahead' }));
+  expect(screen.getByTestId('understood')).toHaveTextContent('Remove the music');
+  await fireEvent.click(screen.getByRole('button', { name: 'Make change' }));
   expect(await screen.findByText('Changed the music.')).toBeVisible();
   panel.unmount();
   open();
@@ -132,7 +136,7 @@ it('uses the selected storyboard part and the existing board undo log', async ()
   const part = board.now!.parts.find(p => p.keep)!;
   s.point = { at: part.from, part: part.id, label: board.names[part.id] };
   await send('Remove this');
-  const undo = await screen.findByRole('button', { name: 'Undo' });
+  const undo = await screen.findByRole('button', { name: /^Undo / });
   expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(false);
   expect(app.client.say).not.toHaveBeenCalled();
   await fireEvent.click(undo);
@@ -208,7 +212,7 @@ it('suggestions fill and focus the box, never overwrite a draft or send, and hid
   const { s } = open();
   const field = screen.getByLabelText('Message to Rushes');
   s.run.stages.cut = { name: 'cut' } as never;
-  const example = 'Make the opening shorter';
+  const example = 'Remove the last sentence';
   await fireEvent.click(await screen.findByRole('button', { name: example }));
   expect(field).toHaveFocus();
   expect(field).toHaveValue(example);
@@ -417,6 +421,10 @@ it('plays and requests a scripted take by line number without sending the score'
   expect(play).toHaveBeenCalledOnce();
   expect((screen.getByLabelText('Take 1') as HTMLVideoElement).currentTime).toBe(3);
   expect(screen.getByLabelText('Take 1')).toHaveAttribute('src', expect.stringContaining('source/take.mp4'));
+  const position = screen.getByRole('slider', { name: 'Position' });
+  expect(position).toHaveAttribute('max', '2');
+  await fireEvent.input(position, { target: { value: '1.25' } });
+  expect((screen.getByLabelText('Take 1') as HTMLVideoElement).currentTime).toBe(4.25);
   expect(screen.getByText('Recommended')).toBeVisible();
   expect(screen.getByText(/score: 0.4$/)).not.toBeVisible();
   await send('Use take 1');
@@ -509,7 +517,10 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   await fireEvent.click(screen.getByText('Cancel'));
   vi.mocked(app.client.parseDirection).mockResolvedValue({ understood: false, via: null, message: '', changes: [] });
   await send('Make it feel warmer');
-  expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
+  expect(await screen.findByTestId('understood')).toHaveTextContent('Keep it as a note?');
+  expect(screen.queryByText('Make change')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Keep as note' }));
+  expect(s.fb.notes).toContainEqual(expect.objectContaining({ text: 'Make it feel warmer' }));
   expect(app.client.say).not.toHaveBeenCalled();
 });
 
@@ -552,4 +563,37 @@ it('says two decisions that read the same once, with both inside', async () => {
   await fireEvent.click(line);
   expect(screen.getAllByTestId('agent-decision')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull();
+});
+
+it('delivers a question while a change is still being sent, once each', async () => {
+  open();
+  const say = vi.mocked(app.client.say);
+  const sendNow = say.getMockImplementation()!;
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  say.mockImplementationOnce(async (take, body) => { await hold; return sendNow(take, body); });
+  await send('No music');
+  await waitFor(() => expect(say).toHaveBeenCalledTimes(1));
+  await send('Why?');
+  expect(await screen.findByText('A quieter opening.')).toBeVisible();
+  expect(saved.map(m => m.text)).toEqual(['Why?', 'A quieter opening.']);
+  release();
+  await screen.findByText('Changed the music.');
+  expect(say).toHaveBeenCalledTimes(2);
+  expect(new Set(say.mock.calls.map(([, b]) => b.request_id)).size).toBe(2);
+  expect(screen.getAllByTestId('thread-message')).toHaveLength(4);
+});
+
+it('offers working buttons for an ambiguous removal on the sketch', async () => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  s.board = board;
+  await send('Remove a part');
+  const button = await screen.findByRole('button', { name: /Tied to the wall/ });
+  expect(board.operations).toHaveLength(0);
+  await fireEvent.click(button);
+  expect(board.now!.parts.filter(p => p.keep)).toHaveLength(3);
+  expect(app.client.say).not.toHaveBeenCalled();
 });

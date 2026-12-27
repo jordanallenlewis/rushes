@@ -98,3 +98,15 @@ def test_a_word_is_taken_out_and_put_back_by_asking(tmp_path, capsys):
     assert read_artifact(take / "edits.json", "edits")["cut_words"] == [word["ref"]]
     rc, env = _cli(capsys, "edits", "undo", str(take), "--out", str(run))
     assert rc == 0 and "cut_words" not in read_artifact(take / "edits.json", "edits"), env
+
+
+def test_refusing_a_sentence_change_leaves_other_saved_choices_pending(tmp_path, capsys):
+    take, run, pack = _synthetic_run(tmp_path)
+    piece = pack["cuts"][0]
+    old = {"id": piece["id"], "rev": piece["rev"], "action": "reject"}
+    saved = {"schema": "rushes.feedback/1", "decisions": [old], "profile": {"captions.position": 0.7}}
+    (take / "feedback.json").write_text(json.dumps(saved))
+    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "Remove the first sentence")
+    assert rc == 0 and env["data"]["reply"]["status"] == "unchanged"
+    assert read_artifact(take / "feedback.json", "feedback") == saved
+    assert not (take / "edits.json").exists()

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { resetFeedback } from './util';
+import { savedFeedback, resetFeedback } from './util';
 
 // #20 Arrange: drag a graphic to a place and the camera to the other bottom corner; each becomes a feedback change
 // (graphic `place`, camera `params.corner` - MOCK-ONLY until serve has camoverlay.corner). The mock's pack carries
@@ -16,10 +16,7 @@ async function open(page: Page) {
 }
 
 async function saved(page: Page) {
-  const req = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback\?/.test(r.url()));
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  const body = (await req).postDataJSON() as { decisions: { id: string; action: string; place?: string; params?: Record<string, unknown> }[] };
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const body = await savedFeedback(page) as { decisions: { id: string; action: string; place?: string; params?: Record<string, unknown> }[] };
   return body.decisions;
 }
 

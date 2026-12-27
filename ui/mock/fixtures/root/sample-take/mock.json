@@ -1,4 +1,5 @@
 {
+ "sources": [{"file": "take.mp4", "role": "main", "duration": 51.033333}],
  "master": "examples/sample-take/take.mp4",
  "outputs": {
   "out/master.mp4": "examples/sample-take/take.mp4",

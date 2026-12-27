@@ -191,6 +191,66 @@ def test_the_storyboards_steps_and_these_are_one_history(client, take):
     assert r.status_code == 400 and "no storyboard" in r.json()["error"]["message"]
 
 
+def test_export_writes_the_chosen_words_and_picture_to_the_package(client, take):
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.package import package
+
+    _cut(take)
+    run = take / "_rushes/talking-head"
+    ctx = Ctx(take=take, outdir=run, profile=load("talking-head", hardware="cpu", overrides=["package.llm=false"]))
+    ctx.o("thumbnail_2.jpg").touch()
+    step(client, "export", field="title", value="A walk")
+    step(client, "export", field="description", value="Literal {words}")
+    step(client, "export", field="thumbnail", value=2)
+    package(ctx)
+    meta = read_artifact(ctx.o("meta.json"), "meta")
+    assert meta["snippet"]["title"] == "A walk"
+    assert meta["snippet"]["description"] == "Literal {words}"
+    assert meta["thumbnail"] == str(ctx.o("thumbnail_2.jpg"))
+    assert ctx.o("description.txt").read_text() == "A walk\n\nLiteral {words}\n"
+
+
+def test_editing_a_headline_keeps_that_candidates_moment_in_one_step(client, take):
+    step(client, "export", field="text", value="Coast", frame=5.5)
+    assert on_disk(take)["thumbnail"] == {"frame": 5.5, "text": "Coast"}
+    step(client, "undo")
+    assert "thumbnail" not in on_disk(take)
+    assert client.post(URL, json={"action": "export", "field": "text", "value": "Sky", "frame": -2}).status_code == 400
+
+
+def test_export_choices_are_undoable_and_kept_across_builds(client, take):
+    out = take / "_rushes/talking-head/out"
+    out.mkdir()
+    (out / "thumbnail_2.jpg").touch()
+    finished(take, on_disk(take))
+    step(client, "export", field="title", value="A new title")
+    step(client, "export", field="description", value="Literal {words}")
+    step(client, "export", field="thumbnail", value=2)
+    want = {"thumbnail": 2, "title": "A new title", "description": "Literal {words}"}
+    assert show(client)["export"] == want == on_disk(take)["export"]
+    assert "package" in show(client)["waiting"]["stages"]
+    assert show(client)["waiting"]["count"] == 3
+    finished(take, on_disk(take))
+    assert show(client)["waiting"] is None and show(client)["export"] == want
+    step(client, "export", field="frame", value=3.5)
+    step(client, "export", field="text", value="Cover")
+    assert on_disk(take)["thumbnail"] == {"frame": 3.5, "text": "Cover"}
+    assert show(client)["export"]["thumbnail"] == 1
+    step(client, "undo")
+    step(client, "undo")
+    assert show(client)["export"] == want
+
+
+@pytest.mark.parametrize(
+    "field,value", [("thumbnail", 2), ("thumbnail", True), ("text", ""), ("title", " "), ("frame", -1), ("path", "x")]
+)
+def test_export_rejects_unavailable_or_invalid_choices(client, take, field, value):
+    assert client.post(URL, json={"action": "export", "field": field, "value": value}).status_code == 400
+    assert on_disk(take) == {"cut": [1]}
+
+
 def test_the_effect_of_decisions_not_saved_yet(tmp_path):
     from .test_feedback import _synthetic_run
 
@@ -421,3 +481,33 @@ def test_short_choice_says_when_the_style_is_off(take, capsys, off):
     _cut(take)
     assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
     assert "Shorts are off" in capsys.readouterr().out
+
+
+def test_export_keeps_the_choice_but_packages_only_a_thumbnail_this_build_made(client, take):
+    from rushes import generated_media
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.package import package
+
+    _cut(take)
+    run = take / "_rushes/talking-head"
+    ctx = Ctx(take=take, outdir=run, profile=load("talking-head", hardware="cpu", overrides=["package.llm=false"]))
+    first, second = ctx.o("thumbnail_1.jpg"), ctx.o("thumbnail_2.jpg")
+    second.touch()
+    step(client, "export", field="thumbnail", value=2)
+    second.unlink()
+    first.touch()
+    package(ctx)
+    generated_media.finish(ctx)
+    assert read_artifact(ctx.o("meta.json"), "meta")["thumbnail"] == str(first)
+    assert on_disk(take)["export"]["thumbnail"] == 2
+    second.touch()
+    generated_media.finish(ctx)
+    assert read_artifact(ctx.o("meta.json"), "meta")["thumbnail"] == str(second)
+    step(client, "export", field="thumbnail", value=1)
+    first.unlink()
+    second.unlink()
+    package(ctx)
+    generated_media.finish(ctx)
+    assert not read_artifact(ctx.o("meta.json"), "meta")["thumbnail"]

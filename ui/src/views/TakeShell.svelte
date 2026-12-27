@@ -22,6 +22,8 @@
   import FinalCheck from '../components/FinalCheck.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import { runClock } from '../lib/tasks.svelte';
+  import StatusStrip from '../components/StatusStrip.svelte';
   import RunNotice from '../components/RunNotice.svelte';
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import Toolbar from '../components/Toolbar.svelte';
@@ -34,6 +36,7 @@
   import OutputsView from './OutputsView.svelte';
   import PublishNote from '../components/PublishNote.svelte';
   import ReviewView from './ReviewView.svelte';
+  import Loading from '../components/Loading.svelte';
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
 
@@ -54,7 +57,7 @@
   let moreWrap = $state<HTMLDivElement>();
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
-  const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
+  let detailsOpen = $state(false);
   let panel = $state<ReturnType<typeof AgentPanel>>();
   let count = $state(0);
   let blocking = $state(false);
@@ -63,20 +66,18 @@
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
-  const onReview = $derived(app.route.view === 'review' && !s.loadError);
-  const onRun = $derived(!onBoard && app.route.view !== 'review' && app.route.view !== 'outputs');
-  const onOutputs = $derived(app.route.view === 'outputs' && !s.loadError);
-  // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself
-  const viewHasActions = $derived(onReview && !!shell.slots.actions);
-  const viewActions = $derived(viewHasActions && !shell.phone ? shell.slots.actions : undefined);
-
+  const onOutputs = $derived(app.route.view === 'export' && !s.loadError);
+  // A direct visit to Export has no list of decisions yet. A count of conversation
+  // questions alone would understate what is waiting in Edit.
+  const checksInEdit = $derived(onOutputs ? s.checks?.count : shell.slots.checks);
+  const checkCount = $derived(checksInEdit == null ? null : count + checksInEdit);
   // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
   const row = $derived(runs.row(profile));
   // an untitled project is called what its storyboard is called, once there is one
   const named = $derived.by(() => {
     const own = projectName(take, row, shell.takes.find((t) => t.take === take));
-    const board = s.board?.now?.title?.trim();
-    return own.untitled && board ? { ...own, name: board, untitled: false } : own;
+    const title = s.edits.text.title?.trim() || s.edits.view?.export?.title || (s.board?.now?.title?.trim() ?? '');
+    return own.source !== 'manual' && title ? { ...own, name: title, untitled: false } : own;
   });
   $effect(() => { document.title = tabTitle(named.name); });
 
@@ -96,10 +97,10 @@
     panel?.reveal(count > 0);
   }
   async function talk() {
-    if (shell.phone) openSheet();
-    else { shell.setInspector(true); shell.setTab('agent'); }
+    if (shell.phone && onOutputs) openSheet();
+    else { shell.setInspector(true); }
     await tick();
-    document.querySelector<HTMLTextAreaElement>(shell.phone ? 'dialog [data-agent-box]' : '.side [data-agent-box]')?.focus();
+    document.querySelector<HTMLTextAreaElement>(shell.phone && onOutputs ? 'dialog [data-agent-box]' : '.side [data-agent-box]')?.focus();
   }
   // A phone's keyboard covers the bottom of the screen without making the page smaller: the sheet stands on top of it,
   // so the box stays in view while typing.
@@ -113,18 +114,18 @@
     fit();
     return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); };
   });
-  // The history of the edit (#850). The storyboard shows its own part of it beside the board.
+  // The history of the edit (#850) stays with the project through a build.
   let pastSheet = $state<HTMLDialogElement>();
   let pastOpen = $state(false);
-  const hasHistory = $derived(!!app.caps.edits && !onBoard && !s.loadError);
-  const historyTab = $derived(hasHistory && (!!s.edits.view?.total || shell.tab(undefined, 'agent') === 'history'));
+  const hasHistory = $derived(!!app.caps.edits && !s.loadError);
+  const historyTab = $derived(hasHistory && (!!s.edits.view?.total || !!s.proposed || shell.tab(undefined, 'agent') === 'history'));
   $effect(() => {
     if (!app.caps.edits) return;
     void s.active?.run_id; // a run took the changes, or is over and the video shows them
     return untrack(() => { void s.edits.refresh(); return whileVisible(() => void s.edits.refresh(), 5000); });
   });
   function toggleHistory() {
-    if (shell.phone) {
+    if (shell.phone && onOutputs) {
       if (pastOpen) pastSheet?.close();
       else { pastOpen = true; pastSheet?.showModal(); pastSheet?.focus(); }
       return;
@@ -134,10 +135,10 @@
     if (!showing) shell.setInspector(true);
   }
   // Off the list, a step says in one line what it did; the list says it itself.
-  const listShown = $derived(shell.phone ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
+  const listShown = $derived(shell.phone && onOutputs ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
   let told = '';
   // What publish says of the video: read again when a page that shows it opens, when a run ends and when the edit changes.
-  const shownFor = $derived((onOutputs || onRun) && !s.active ? JSON.stringify([onOutputs, s.edits.view?.waiting ?? null]) : null);
+  const shownFor = $derived(onOutputs && !s.active ? JSON.stringify([onOutputs, s.edits.view?.waiting ?? null]) : null);
   $effect(() => { if (shownFor !== null) untrack(() => void s.refreshStatus()); });
   $effect(() => {
     const line = s.edits.said;
@@ -179,41 +180,112 @@
   const paused = $derived(s.active?.state === 'paused');
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
-  const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
-  const hasRun = $derived(!!run.run || !!s.status || run.ended);
+  const starting = $derived(asked || s.starting || (!!s.active && run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity)));
+  const timing = $derived(s.active ? runClock.measure(s.active, starting || !s.dataLoaded ? undefined : run, s.lastSecs, now) : undefined);
+  const checks = $derived(Object.entries(s.qa?.gates ?? {}).filter(([, ok]) => !ok).map(([name]) => name));
+  const endedRun = $derived(run.ended ? run.run : run.run ? null : '');
+  let failureOpen = $state(false);
+  $effect(() => {
+    void endedRun;
+    failureOpen = false;
+    if (endedRun === null) return;
+    let current = true;
+    app.client.qa(take, profile).then((q) => { if (current) s.qa = q; }, () => { if (current) s.qa = null; });
+    return () => { current = false; };
+  });
+  const summary = $derived(summarize({ r: run, timing, checks, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
+  const onBoard = $derived(!onOutputs && !!app.caps.storyboard && s.dataLoaded &&
+    ((!s.edl && (!live || !!s.sketch.doc || s.sketch.busy)) || (!live && summary.needsYou?.next === 'board')));
+  $effect(() => {
+    if (!app.caps.storyboard) return;
+    untrack(() => s.sketch.open());
+    return () => { s.sketch.settle(); s.sketch.close(); };
+  });
+  $effect(() => {
+    if (!app.caps.storyboard || !app.caps.edits) return;
+    void s.sketch.operations.length;
+    void s.sketch.sent.then(() => s.edits.refresh());
+  });
+  const onReview = $derived(!onOutputs && !onBoard && !!s.edl);
+  const onRun = $derived(!onOutputs && !onBoard && !onReview);
+  // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself
+  const viewHasActions = $derived(onReview && !!shell.slots.actions);
+  const viewActions = $derived(viewHasActions && !shell.phone ? shell.slots.actions : undefined);
+
+  const hasRun = $derived(!!run.run || !!run.order.length || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
-  const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
+  const answerFirst = $derived(offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou?.group);
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
-  // A direct link mounts the take before the server has reported its capabilities.
+  // A completed build can arrive before the listing knows its title or History knows
+  // which changes it included. Check both before offering the download.
   $effect(() => {
-    if (app.caps.feedback) untrack(() => void s.loadFeedback());
+    if (s.ready !== 0 || s.active || asked) return;
+    s.ready = null;
+    if (!onOutputs) untrack(() => void finished(s.video));
   });
+  async function finished(video: string) {
+    const here = app.route;
+    const editing = () => document.activeElement?.matches('input, textarea, [contenteditable=true]') ||
+      s.canUndo || s.draft || s.note || s.fb.dirty || s.board?.busy || s.sketch.draft || s.edits.busy || s.sketch.answer?.approval?.changes.length;
+    if (editing()) return;
+    await Promise.all([runs.refresh(), s.edits.refresh()]);
+    if (here === app.route && s.video === video && !s.active && !editing() && !s.unbuilt && !s.edits.failed) app.go({ view: 'export' });
+  }
+
+  let applyOnLoad = $state(false);
+  async function updateVideo() {
+    if (s.edits.view?.waiting?.approve && !onBoard) {
+      if (!s.sketch?.doc) return app.go({ view: 'storyboard' });
+      busy = true;
+      try {
+        await s.sketch.approve();
+        if (s.sketch.refused) return;
+      } catch (error) { return app.error(error, 'Could not approve the changes'); }
+      finally { busy = false; }
+    }
+    if (!s.proposed) {
+      if (s.waitingCount) s.beginRender(s.waitingCount, []);
+      return void startRun();
+    }
+    if (shell.slots.update) return shell.slots.update();
+    applyOnLoad = true;
+    app.go({ view: 'edit' });
+  }
+  $effect(() => {
+    if (applyOnLoad && shell.slots.update && s.fbAvailable) {
+      applyOnLoad = false;
+      untrack(() => shell.slots.update?.());
+    }
+  });
+
   onMount(() => {
+    shell.setTab('decisions', 'edit');
     s.open(); runs.open();
-    const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
+    if (app.caps.feedback) void s.loadFeedback();
+    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
     const unbind = commands.register([
-      { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
-      { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
-      { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
-      { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
-      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? openSheet() : shell.toggleInspector() },
+      { id: 'view.run', title: 'Edit video', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
+      { id: 'view.review', title: 'Check the edit', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
+      { id: 'view.outputs', title: 'Export', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
+      { id: 'view.storyboard', title: 'Edit parts', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
+      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? void talk() : shell.toggleInspector() },
       { id: 'panel.history', title: 'Show or hide the history of the edit', group: 'Project', keys: 'H', icon: 'clock', menu: 'View', aliases: ['changes', 'versions', 'undo older'], when: () => hasHistory, run: () => toggleHistory() },
-      { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canUndoAny, run: () => void s.undoAny() },
-      { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canRedoAny, run: () => void s.redoAny() },
+      { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => hasHistory && !onReview && !onBoard && !readOnly && s.canUndoAny, run: () => void s.undoAny() },
+      { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => hasHistory && !onReview && !onBoard && !readOnly && s.canRedoAny, run: () => void s.redoAny() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Make the video'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void makeVideo() },
+      { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active && canPause, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
       { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
       { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
       { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
     ], 'project');
-    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); shell.status = null; };
+    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
   // a part that would make the next edit better, while none is going, and never over the storyboard
@@ -221,12 +293,13 @@
 
   async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean }) {
     busy = asked = true;
+    s.ready = null;
     try {
       await autonomy.ready(app.client);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
       await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
-      await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
+      await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'edit' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
   }
@@ -236,7 +309,7 @@
     try {
       await autonomy.ready(app.client);
       await app.client.run(take, { ...updateRequestFor(profile, what, autonomy.level, app.caps.signoff), ...(app.caps.stage_devices ? { set: deviceSet(take) } : {}) });
-      await s.refreshRun(); app.go({ view: 'run' });
+      await s.refreshRun(); app.go({ view: 'edit' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
   }
@@ -256,7 +329,7 @@
     await startRun();
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
-    if (!s.active) return;
+    if (!s.active || busy) return;
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
@@ -303,21 +376,24 @@
   }
   function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
-  // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
-  async function phoneAction() {
-    if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
-    (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
+  async function signOff() {
+    const group = summary.needsYou?.group;
+    if (!group || busy || readOnly) return;
+    busy = true;
+    try {
+      s.signoff = await app.client.sign(take, profile, group, '');
+      await startRun();
+    } catch (error) { app.error(error, `Could not sign off the ${group}`); }
+    finally { busy = false; }
+  }
+  function answer() {
+    if (shell.phone && onOutputs) openSheet();
+    else {
+      shell.setInspector(true);
+      void tick().then(() => panel?.reveal(true));
+    }
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
-  // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
-  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
-  const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
-  $effect(() => {
-    const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
-    if (s.loadError) { shell.status = null; return; }
-    shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
-  });
 </script>
 
 <svelte:window onpointerdown={outside} />
@@ -326,28 +402,27 @@
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
-      {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
-      <button role="tab" data-command="view.run" title="Run (1)" aria-selected={onRun} onclick={() => app.go({ view: 'run' })}>Run</button>
-      <button role="tab" data-command="view.review" title="Review (2)" aria-selected={app.route.view === 'review'} onclick={() => app.go({ view: 'review' })}>Review</button>
-      <button role="tab" data-command="view.outputs" title="Outputs (3)" aria-selected={app.route.view === 'outputs'} onclick={() => app.go({ view: 'outputs' })}>Outputs</button>
+      <button role="tab" data-command="view.review" title="Edit (2)" aria-selected={!onOutputs} onclick={() => app.go({ view: 'edit' })}>Edit</button>
+      <button role="tab" data-command="view.outputs" title="Export (3)" aria-selected={onOutputs} onclick={() => app.go({ view: 'export' })}>Export</button>
     </div>
   {/snippet}
   {#snippet trailing()}
-    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
-    <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
-    {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
-    {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-    {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>{/if}{/if}
+    {#if viewActions}{@render viewActions()}
+    {:else if summary.kind === 'idle' && s.runKnown && !s.loadError && !readOnly && onRun && !live}
+      <button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>
+    {/if}
     {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
-    {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
+    {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={checkCount ? 'To check (' + checkCount + ')' : 'Conversation'} title="Conversation" onclick={() => {
+      if (!onOutputs && checkCount) { shell.setTab('decisions'); document.querySelector('.inspector')?.scrollTo(0, 0); }
+      else void talk();
+    }}><Icon name="bot" />{checkCount || ''}</button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
         <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
-          {#if app.route.view === 'review'}
+          {#if onReview}
             <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
             <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
@@ -356,49 +431,67 @@
           {#if s.active && viewHasActions && canPause}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void makeVideo(); }}>Make the video</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
-          {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+          {#if hasRun && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
-          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
-          <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
+          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
+          {#if app.caps.projects && row}<button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
         </div>
       {/if}
     </div>
   {/snippet}
 </Toolbar>
 
+{#if !s.loadError}
+  <StatusStrip ondetails={!onOutputs && hasRun ? () => (detailsOpen = !detailsOpen) : undefined} expanded={detailsOpen} onupdate={updateVideo} {s} {summary} {run} {busy} {readOnly} lastSecs={s.lastSecs}
+    projectName={shell.phone ? named.name : undefined} master={!!row?.master} changed={s.status?.qa_inputs_changed === true} allSigned={accepted}
+    detailsOpen={failureOpen} ontoggle={() => (failureOpen = !failureOpen)}
+    oncontrol={live ? () => canPause ? control(paused ? 'resume' : 'pause') : cancelRun() : undefined}
+    oncancel={cancelRun} onretry={() => startRun()} onresume={() => startRun()}
+    onremedy={action => startRun({ from: action.from, set: action.set })} onsign={signOff}
+    onanswer={answerFirst ? answer : undefined} onboard={() => app.go({ view: 'storyboard' })}
+    onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} />
+{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
-{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
+{#if onOutputs && !s.unbuilt && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
 
-<div class="body" class:editing={onRun} class:agent={inspectorOpen}>
-  <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
+<div class="body" class:editing={!onOutputs} class:agent={inspectorOpen}>
+  <div class="view" class:run={onRun} class:flush={!onRun}>
+    {#if !onOutputs && !onRun && !s.loadError && hasRun}
+      <RunView compact bind:detailsOpen {s} {summary} {startRun} {readOnly} master={!!row?.master} />
+    {/if}
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
-    {:else if app.route.view === 'review'}<ReviewView {s} />
-    {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
+    {:else if !s.dataLoaded && !onOutputs && !live}<Loading onretry={() => void s.refresh()} />
+    {:else if onBoard}<StoryboardView videoTitle={row?.master ? named.name : undefined} {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
+    {:else if onReview}<ReviewView {s} questions={count} onanswer={answer} />
+    {:else if onOutputs}<OutputsView {s} {runs} {readOnly} ready={summary.kind === 'done'} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
-      <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView bind:detailsOpen {s} {summary} {startRun} {readOnly} master={!!row?.master} />
+    {/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
+    <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone && onOutputs ? () => sheet?.close() : undefined} /></div>
   {/snippet}
-  {#snippet past()}<EditHistory {s} {readOnly} onupdate={() => { pastSheet?.close(); void startRun(); }} onclose={shell.phone ? () => pastSheet?.close() : undefined} />{/snippet}
-  {#if shell.phone}
+  {#snippet past()}<EditHistory {s} {readOnly} onupdate={s.unbuilt ? undefined : () => { pastSheet?.close(); void updateVideo(); }} onclose={shell.phone && onOutputs ? () => pastSheet?.close() : undefined} />{/snippet}
+  {#if shell.phone && onOutputs}
     <dialog bind:this={pastSheet} onclose={() => (pastOpen = false)} tabindex="-1" aria-label="History of the edit" style:--keyboard="{keyboard}px">{#if pastOpen}{@render past()}{@render question()}{/if}</dialog>
-    {#if (onReview || onOutputs) && shell.slots.item}
+    {#if onOutputs && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
     <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
+      {#if s.checks?.count}
+        <button class="btn" onclick={() => { shell.setTab('decisions'); app.go({ view: 'edit' }); }}>Review {s.checks.count} in Edit</button>
+      {/if}
       {@render conversation()}
     </dialog>
   {:else}
-    <div class="side" class:open={inspectorOpen}>
-      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} history={historyTab ? past : undefined} />
+    <div class="side" class:open={inspectorOpen || shell.phone}>
+      <Inspector questions={count} label="Project details" decisions={shell.slots.decisions} fallback={onOutputs ? 'item' : 'decisions'} item={shell.slots.item} agent={conversation} history={historyTab ? past : undefined} />
     </div>
   {/if}
 </div>
@@ -408,26 +501,14 @@
 
 <nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
-    {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
-    <button role="tab" aria-selected={onRun} aria-current={onRun ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
-    <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
-    <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
+    <button role="tab" aria-selected={!onOutputs} aria-current={!onOutputs ? 'page' : undefined} class:attention={awaitsReview} onclick={() => app.go({ view: 'edit' })}><Icon name="pencil" />Edit</button>
+    <button role="tab" aria-selected={onOutputs} aria-current={onOutputs ? 'page' : undefined} onclick={() => app.go({ view: 'export' })}><Icon name="film" />Export</button>
   </div>
-  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->
-  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
-  {:else if answerFirst}
-    <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
-  {:else if summary.needsYou && !readOnly}
-    {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Build</button>
-    {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
-  {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-  {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
-  {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
-  {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>{/if}
+  {#if shell.phone && onBoard && shell.slots.actions}
+    {@render shell.slots.actions()}
+  {:else if summary.kind === 'idle' && s.runKnown && !s.loadError && !readOnly && onRun && !live}
+    <button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>
+  {/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
@@ -445,16 +526,11 @@
   dialog:focus { outline: none; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
-  /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */
-  .status-pill { display: none; align-items: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-4); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
-  .status-pill.running { background: var(--c-hover); color: var(--c-text); }
-  .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
-  .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
-  .menu button.danger { color: var(--c-danger); }
+  .menu button.danger { margin-top: var(--s-2); border-top: 1px solid var(--c-line); color: var(--c-danger); }
   .menu button:disabled { opacity: 0.45; }
   .menu button .kbd { margin-left: auto; }
   .mode-row { margin-bottom: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--c-line); }
@@ -463,6 +539,7 @@
   .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-6); }
   /* Review fills the pane: its own panes meet the toolbar and the inspector along hairlines */
   .view.flush { padding: 0; }
+  .view.run { height: 100%; min-height: 0; }
   .side { display: none; min-width: 0; min-height: 0; }
   .side.open { display: flex; }
   .agent-panel { flex: 1; min-height: 0; }
@@ -472,11 +549,7 @@
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
   @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
-  @media (max-width: 1399px) {
-    /* no room beside the view: the inspector opens over it, from the right */
-    .side.open { position: fixed; z-index: 30; top: var(--w-toolbar); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
-  }
-  @media (max-width: 1099px) {
+  @media (max-width: 899px) {
     .body { display: block; overflow: auto; }
     .view { min-height: 100%; }
     .side.open { position: static; max-height: 720px; border-top: 1px solid var(--c-line); box-shadow: none; }
@@ -487,29 +560,28 @@
     .menu button { height: var(--h-touch); }
     .mode-row { margin: 0; }
   }
-  @media (pointer: coarse) and (max-height: 900px) {
-    .status-pill { display: inline-flex; height: var(--h-sm); }
-    .side.open { bottom: 0; }
-  }
   @media (max-width: 600px) {
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
-    .status-pill { display: inline-flex; }
-    .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+    .body { padding-bottom: calc(56px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
-
+    .view.run { flex: none; height: auto; }
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
-    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
-    .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
+    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); min-height: calc(52px + env(safe-area-inset-bottom)); padding: var(--s-1) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+    .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 46px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
     .phone-bar button[aria-current='page'] { color: var(--c-text); }
     .phone-bar button.attention { position: relative; color: var(--c-text); font-weight: 600; }
     .phone-bar button.attention::after { content: ''; position: absolute; top: var(--s-3); left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); }
+    .phone-bar :global(.primary) { min-height: var(--h-touch); white-space: normal; }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
   }
-  .view.run ~ .side.open { position: static; box-shadow: none; }
-  .view.run { height: 100%; min-height: 0; }
-  @media (max-width: 1099px) {
+  @media (max-width: 899px) {
     .body.editing { display: flex; flex-direction: column; }
-    .editing .side.open { position: static; flex: 0 0 36%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }
+    .editing .view { min-height: 0; }
+    .editing .side.open { position: static; flex: 0 0 39%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }
+  }
+  @media (max-width: 600px) {
+    .editing .side.open { flex: 1; }
+    .editing .view { flex: 0 0 48dvh; max-height: 61%; overflow: auto; }
   }
 </style>

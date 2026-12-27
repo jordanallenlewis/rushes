@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
 
 test('Apply offers the repeated corrections as the style, and Accept writes one row', async ({ page }, info) => {
   await expect(page.getByTestId('style-offer')).toHaveCount(0);
-  await page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Piece 2' }).getByRole('button', { name: /^Reject/ }).click();
+  await page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Part 2' }).getByRole('button', { name: /^Reject/ }).click();
   await applyButton(page).click();
   const offer = page.getByTestId('style-offer');
   await expect(offer).toBeVisible();

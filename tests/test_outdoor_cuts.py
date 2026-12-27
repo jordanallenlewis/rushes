@@ -343,3 +343,17 @@ def test_the_comma_of_a_filler_that_is_not_shown_goes_too(said, shown):
     ow = output_words(words, pieces, skipped)
     remove_filler_commas(ow, source_indices(words, pieces, skipped), words, skipped, [])
     assert " ".join(w[2] for w in ow) == shown
+
+
+def test_rejecting_the_final_sentence_does_not_trim_its_neighbour(tmp_path, monkeypatch):
+    from rushes.artifacts import write_artifact
+
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda path: None)
+    spec = [*END[:-1], ("road.", 5.7, 5.98)]
+    sound = street(-38, [(0.5, 1.2, -18), (3.6, 6.0, -18)], duration=7.0)
+    ctx = cut_ctx(tmp_path, spec, sound)
+    assert build(ctx)[0]["kept_sentences"] == [0, 1, 2]
+    write_artifact(tmp_path / "edits.json", "edits", {"cut": [2]})
+    after = build(ctx)[0]
+    assert after["kept_sentences"] == [0, 1]
+    assert any(w.startswith("review sentence 1:") and w.endswith("?") for w in after["warnings"])

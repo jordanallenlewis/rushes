@@ -5,8 +5,8 @@
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { nameOf, seconds, snap, type Part } from '../lib/storyboard';
 
-  let { b, selected, time, onselect, onmove, ontrim, onseek, onout }: {
-    b: BoardSession; selected: string | null; time: number;
+  let { b, ratio = 16 / 9, selected, time, onselect, onmove, ontrim, onseek, onout }: {
+    b: BoardSession; ratio?: number; selected: string | null; time: number;
     onselect: (id: string) => void; onmove: (id: string, to: number) => void;
     /** t: where the side is now; done: the hand let go. */
     ontrim: (id: string, side: 'start' | 'end', t: number, done: boolean) => void;
@@ -147,7 +147,7 @@
         {@const url = b.poster(p.id)}
         <div class="cell enter" class:on={p.id === selected} class:lifted={drag?.id === p.id && drag.mode === 'move' && drag.on} style:width="{box.w}px" style:translate={drag?.id === p.id && drag.mode === 'move' && drag.on ? `${drag.dx}px 0` : undefined} style:animation-delay="{Math.min(p.n ?? 0, 12) * 30}ms">
           <button class="part" data-part={p.id} aria-label={say(p)} aria-current={p.id === selected ? 'true' : undefined} onclick={(e) => click(e, p)} onpointerdown={(e) => down(e, p, 'move')} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)}>
-            <span class="pic">
+            <span class="pic" style:--portrait={ratio < 1 ? 92 * ratio + 'px' : undefined}>
               {#if url}<img src={url} alt="" draggable="false" />{:else}<span class="skeleton"></span>{/if}
               {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>
               {:else if b.offers.some((o) => o.part === p.id)}<span class="need offer" title="A picture is offered here"><Icon name="image" size={12} /></span>{/if}
@@ -173,7 +173,7 @@
   .cell { position: relative; flex: none; min-width: 0; }
   .part { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); text-align: left; cursor: pointer; }
   .pic { position: relative; display: block; width: 100%; height: 92px; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); }
-  .pic img, .pic .skeleton { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-md); }
+  .pic img, .pic .skeleton { display: block; margin: auto; width: var(--portrait, 100%); height: 100%; object-fit: cover; border-radius: var(--r-md); }
   /* a name wraps to two lines before it is cut: most part names are short sentences */
   .name { display: -webkit-box; margin-top: var(--s-3); padding: 0 var(--s-1); overflow: hidden; color: var(--c-text); font-weight: 500; line-height: var(--lh-sm); overflow-wrap: anywhere; text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .len { padding: 0 var(--s-1); font-size: var(--fs-sm); line-height: var(--lh-sm); }

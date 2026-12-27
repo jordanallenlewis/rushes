@@ -4,7 +4,7 @@ patch, so the common ones need no model and no review-pack id.
 A note is ``{t, text, scope}``: ``t`` in output seconds, ``scope`` ``video`` (this video, the default) or ``always``.
 The first phrase that matches names the note's **intent**:
 
-- **local** intents act on what is at ``t``: cut the sentence there, keep the removed sentence at the cut there, hide
+- **local** intents follow named sentences in playing order, or a reference to this moment: cut or restore a sentence, hide
   the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
   ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
 - **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
@@ -97,6 +97,8 @@ def normal(text: str) -> str:
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
     t = normal(text)
+    if names_sentence(t.rstrip(".!")):
+        return "cut_this"
     if re.search(r"\b(?:not|don'?t|never)\b", t):
         if re.search(
             r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
@@ -144,6 +146,107 @@ def marked_ids(note: dict) -> list[str]:
 def _at(entries: list[dict], t: float, sec: str) -> list[dict]:
     a, b = ("t0", "t1") if sec == "captions" else ("out0", "out1")
     return [e for e in entries if e.get(a) is not None and float(e[a]) <= t < float(e[b])]
+
+
+_ORDINAL = {"first": 1, "second": 2, "third": 3, "last": -1}
+_NOUN = r"(?:sentence|line|part|bit)"
+_REMOVE = re.compile(r"(?:please )?(?:remove|cut|delete|drop|lose|take out) (.+)")
+_QUOTE = re.compile(rf"""(?:the )?(?:{_NOUN} (?:(?:with|containing|saying|that says) )?)?["“'](.+)["”']""")
+
+
+_POSITION = re.compile(rf"(?:the )?(first|second|third|last)(?: {_NOUN})?|(?:the )?{_NOUN} #?([1-9][0-9]{{0,5}})")
+NEAR = re.compile(rf"(?:(?:this|that) {_NOUN}|(?:the {_NOUN} )?here)")
+
+
+def names_sentence(text: str) -> bool:
+    """Explicit sentence targets take precedence over commands inside a quotation."""
+    hit = _REMOVE.fullmatch(text)
+    return bool(
+        hit
+        and (
+            _POSITION.fullmatch(hit[1])
+            or _QUOTE.fullmatch(hit[1])
+            or NEAR.fullmatch(hit[1])
+            or re.fullmatch(rf"(?:the )?{_NOUN}(?: .*)?", hit[1])
+        )
+    )
+
+
+def sentences_in(pack: dict, sentences: list[dict] | None = None) -> list[dict]:
+    """One entry per sentence in playing order, even when split across cuts. Skip the opening copy."""
+    by_id = {s["id"]: s for s in sentences or []}
+    rows: dict[int, dict] = {}
+    for p in sorted(pack.get("cuts") or [], key=lambda c: c["out0"]):
+        if p.get("cold_open"):
+            continue
+        for sid in p.get("sids") or []:
+            if sid in rows:
+                continue
+            s = by_id.get(sid, {})
+            span = next((r for r in p.get("sentences", []) if r["sid"] == sid), None)
+            text = s.get("text") or (p.get("text") if len(p["sids"]) == 1 else "")
+            if not text and span:
+                text = " ".join(
+                    w["text"] for w in p.get("words", []) if not w.get("out") and span["src0"] <= w["src0"] < span["src1"]
+                )
+            rows[sid] = {"id": sid, "text": text or "", "piece": p}
+    return list(rows.values())
+
+
+def _part_sentences(rows: list[dict], parts: list[dict], part: dict) -> tuple[list[dict], bool]:
+    wanted = set(part["sids"])
+    if any(wanted.intersection(other["sids"]) for other in parts if other is not part):
+        return [], False
+    hits = [row for row in rows if row["id"] in wanted]
+    if any(row["piece"].get("stale") for row in hits):
+        return [], False
+    return hits, bool(hits)
+
+
+NO_PART = "I couldn't match that part to the video, so nothing changed."
+
+
+def part_at(pack: dict, rows: list[dict], at: float | None, selected: str | None = None) -> tuple[list[dict], bool]:
+    """Match a rendered piece to the one approved part containing all its sentences."""
+    cuts = pack.get("cuts") or []
+    if selected:
+        here = [c for c in cuts if c["id"] == selected]
+    else:
+        here = _at(cuts, at, "cuts") if at is not None else []
+    if len(here) != 1 or here[0].get("cold_open") or here[0].get("stale"):
+        return [], False
+    parts = pack["storyboard_parts"]
+    sids = set(here[0].get("sids") or [])
+    matches = [p for p in parts if sids and sids.issubset(p["sids"])]
+    return _part_sentences(rows, parts, matches[0]) if len(matches) == 1 else ([], False)
+
+
+def sentence_match(text: str, rows: list[dict], parts: list[dict] | None = None) -> tuple[list[dict], bool] | None:
+    """Matching sentences and whether the request identifies one exact target, possibly a whole part."""
+    m = _REMOVE.fullmatch(normal(text).rstrip(".!"))
+    if not m:
+        return None
+    target = m[1]
+    pos = _POSITION.fullmatch(target)
+    if pos:
+        n = _ORDINAL[pos[1]] if pos[1] else int(pos[2])
+        if parts is not None and "part" in target.split():
+            if not parts or n > len(parts):
+                return [], False
+            return _part_sentences(rows, parts, parts[n - 1 if n > 0 else -1])
+        if rows and n <= len(rows):
+            return [rows[n - 1 if n > 0 else -1]], True
+        return rows, False
+    quote = _QUOTE.fullmatch(target)
+    if quote:
+        tokens = lambda s: " " + " ".join(re.findall(r"\w+", normal(s))) + " "  # noqa: E731
+        wanted = tokens(quote[1])
+        hits = [r for r in rows if wanted.strip() and wanted in tokens(r["text"])]
+        return hits or rows, len(hits) == 1
+    if topic := re.fullmatch(rf"(?:the )?{_NOUN} (?:about|with|containing) (.+)", target):
+        hits = [r for r in rows if topic[1] in normal(r["text"])]
+        return hits or rows, False
+    return rows, False
 
 
 def _sentence_at(pack: dict, t: float, sentences: list[dict] | None) -> tuple[list[dict], dict | None]:
@@ -206,15 +309,30 @@ def resolve(
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
-        cands, _p = _sentence_at(pack, t, sentences)
-        if len(cands) == 1:
-            return out | {"status": "applied", "cut": [int(cands[0]["id"])]}
+        local = re.fullmatch(
+            rf"(?:please )?(?:(?:cut|remove|drop|lose|delete|take out) (?:(?:this|that)(?: {_NOUN})?|(?:the {_NOUN} )?here)|"
+            r"(?:we )?(?:don'?t|do not) need (?:this|that))[.!]*",
+            normal(note["text"]),
+        )
+        if local and pack.get("storyboard_parts") is not None and "part" in local[0].rstrip(".!").split():
+            cands, exact = part_at(pack, sentences_in(pack, sentences), t)
+            if not exact:
+                return out | {"status": "no_target", "why": NO_PART}
+        elif local:
+            cands, _p = _sentence_at(pack, t, sentences)
+            exact = len(cands) == 1
+        else:
+            rows = sentences_in(pack, sentences)
+            cands, exact = sentence_match(note["text"], rows, pack.get("storyboard_parts")) or (rows, False)
+        if exact:
+            return out | {"status": "applied", "cut": [int(c["id"]) for c in cands]}
         if not cands:
             return out | {"status": "no_target", "why": "no kept sentence is on screen there"}
         return out | {"status": "needs_pick", "options": [{"cut": [int(c["id"])], "text": c.get("text", "")} for c in cands]}
     if i == "keep_this":
-        cands = _removed_at(pack, t)
-        if len(cands) == 1:
+        local = re.search(r"\b(this|that|here)\b", normal(note["text"]))
+        cands = _removed_at(pack, t) if local else [r for r in pack.get("removed", []) if r.get("sid") is not None]
+        if local and len(cands) == 1:
             return out | {"status": "applied", "keep": [int(cands[0]["sid"])]}
         if not cands:
             return out | {"status": "no_target", "why": f"no removed sentence at a cut within {EDGE_S} s"}

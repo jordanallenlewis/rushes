@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -11,8 +11,7 @@
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
-  // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. Missing capabilities show as
-  // "coming soon", never as a dead button.
+  // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar.
   let {
     s,
     at = 0,
@@ -22,6 +21,7 @@
     takeMark,
     folded = false,
     onunfold,
+    transport,
   }: {
     s: Session;
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
@@ -35,11 +35,15 @@
     /** A phone: the bar is put away with the picture's tools (what is pending stays); a note asked for opens them. */
     folded?: boolean;
     onunfold?: () => void;
+    transport?: Snippet<[Snippet]>;
   } = $props();
 
-  let text = $state('');
-  let editing = $state(false);
-  let noteAt = $state(0);
+  const kept = untrack(() => s.note);
+  let text = $state(kept?.text ?? '');
+  let editing = $state(!!kept);
+  let noteAt = $state(kept?.at ?? 0);
+  let opener = $state<HTMLButtonElement>();
+  if (kept) untrack(() => onunfold?.());
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
@@ -57,6 +61,8 @@
   function closeNote() {
     editing = marking = false;
     text = '';
+    s.noteDraft('', noteAt);
+    void tick().then(() => opener?.focus({ preventScroll: true }));
   }
   function sendNote() {
     if (s.draft) return app.toast('info', 'Finish the message in the agent panel first. Your note is still here.');
@@ -73,7 +79,6 @@
     closeNote();
   }
   async function previewLook() {
-    if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');
     previewing = true;
     try {
       // A draft run streams no events (R1): poll the run, then reload the draft proxy.
@@ -95,23 +100,32 @@
     }
   }
   const groups = $derived([
-    { label: 'Proposed · Apply makes them so', list: s.changes.filter(applies), kept: false },
+    ...(!app.caps.edits ? [{ label: 'Next update', list: s.changes.filter(applies), kept: false }] : []),
     { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true },
   ]);
 </script>
 
-<section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
-  <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
-    {#if !editing}
-      <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
-    {:else}
-      <span class="label-note"><Icon name="note" size={14} /></span>
+{#snippet controls()}
+  {#if !editing}
+    <button type="button" class="btn sm" bind:this={opener} data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
+  {/if}
+  {#if app.caps.draft}
+    <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
+  {/if}
+{/snippet}
+
+{@render transport?.(controls)}
+<section class="shape" class:bare={(folded || (transport && !editing && !lookOpen)) && !groups.some(g => g.list.length) && !s.fb.notes.length} aria-label="Shape the video">
+  <form class="bar" hidden={folded || (!!transport && !editing)} onsubmit={(e) => (e.preventDefault(), submit())}>
+    {#if !transport}{@render controls()}{/if}
+    {#if editing}
+      <span class="label-note num"><Icon name="note" size={14} />{fmtTime(noteAt, true)}</span>
       <input
         bind:this={field}
-        bind:value={text} maxlength="2000"
+        bind:value={() => text, value => { text = value; s.noteDraft(value, noteAt); }} maxlength="2000"
         placeholder={`Note at ${fmtTime(noteAt, true)}…`}
         aria-label="Note at the playhead"
-        onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); if (!text) closeNote(); else field?.blur(); } }}
+        onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeNote(); } }}
       />
       <span class="kbd" aria-hidden="true">N</span>
       {#if takeMark}
@@ -120,14 +134,12 @@
       <button class="btn sm" disabled={!text.trim()}>Add</button>
       {#if text.trim() && app.caps.thread}
         <button type="button" class="btn sm" onclick={sendNote}><Icon name="bot" size={12} />Send to agent</button>
-      {:else if !text}
-        <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
       {/if}
+      <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
     {/if}
-    <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
-  {#if lookOpen && !folded}
+  {#if app.caps.draft && lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
@@ -137,13 +149,12 @@
         <span>Skin evening <b class="num">{skin.toFixed(2)}</b></span>
         <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
       </label>
-      <button class="btn sm" disabled={previewing} onclick={previewLook} title={app.caps.draft ? 'Render a draft with these values' : 'Coming soon: needs draft renders (R1)'}>
-        Preview draft{#if !app.caps.draft}<span class="soon">soon</span>{/if}
-      </button>
+      <button class="btn sm" disabled={previewing || !!s.active} onclick={previewLook}>Preview draft</button>
+      {#if s.active}<span>Preview is available when the video finishes building.</span>{/if}
     </div>
   {/if}
 
-  {#if s.changes.length || s.fb.notes.length}
+  {#if groups.some(g => g.list.length) || s.fb.notes.length}
     <div class="pending">
       {#each groups as g (g.label)}
         {#if g.list.length}
@@ -174,7 +185,7 @@
   .shape.bare { border-top: 0; }
   .bar[hidden] { display: none !important; }
   .bar { flex: none; display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; min-height: var(--h-md); padding: 0 var(--s-4); }
-  .label-note { display: grid; place-items: center; color: var(--c-faint); }
+  .label-note { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-faint); }
   .bar input { flex: 1 1 10em; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
   .bar input::placeholder { color: var(--c-faint); }
   .bar input:focus-visible { outline: none; }
@@ -182,8 +193,6 @@
   .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
-  input[type='range'] { accent-color: var(--c-accent); width: 100%; }
-  .soon { margin-left: var(--s-3); font-size: var(--fs-sm); color: var(--c-warning); }
   .pending { display: flex; flex-direction: column; gap: var(--s-3); max-height: 84px; overflow: auto; padding: var(--s-2) var(--s-5) var(--s-4); }
   .proposed { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-3) var(--s-4); }
   .proposed ul { display: contents; list-style: none; }
@@ -198,8 +207,6 @@
     .bar { height: auto; gap: var(--s-4); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .bar input { height: var(--h-touch); }
     .bar .kbd { display: none; }
-    /* the native track is thin: the whole height takes the finger */
-    .slider input { height: var(--h-touch); margin: 0; }
     .pending { max-height: 160px; }
     .proposed { gap: var(--s-4); }
     .proposed li { gap: var(--s-4); }

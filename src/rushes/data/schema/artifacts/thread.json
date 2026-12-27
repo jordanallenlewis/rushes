@@ -58,6 +58,21 @@
             ],
             "description": "the selected decision id the message was about"
           },
+          "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"},
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "rev", "sid", "text"],
+              "properties": {
+                "id": {"type": "string"},
+                "rev": {"type": "string"},
+                "sid": {"type": "integer"},
+                "text": {"type": "string"}
+              },
+              "additionalProperties": false
+            }
+          },
           "reply_to": {
             "type": "string"
           },

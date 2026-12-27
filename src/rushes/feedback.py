@@ -12,7 +12,8 @@ decision            reject                                               change
                                                                          start / end): the sentences (and cut fillers)
                                                                          it passes the middle of, kept or cut;
                                                                          ``words`` ``{out, back}``: words of the piece
-                                                                         out of it (``cut_words``) or back in
+                                                                         out of it (``cut_words``) or back in;
+                                                                         ``sid`` or ``sids``: sentences to remove
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
@@ -98,7 +99,7 @@ SECTION["cold_open"] = "cold_open"
 SECTION["split"] = "joins"
 ID_LISTS = ("sound.sfx_mute", "cut.straight_joins")  # per-take profile values that are lists of decision ids left out
 CHANGE_FIELDS = {
-    "cuts": ("edges", "words"),
+    "cuts": ("edges", "words", "sid", "sids"),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -113,7 +114,7 @@ CHANGE_FIELDS = {
     "cold_open": ("sid",),
     "joins": (),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid", "sids")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
@@ -173,6 +174,38 @@ def load(take: Path) -> dict:
 def entry_fp(entry: dict) -> str:
     """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key)."""
     return digest(entry)[:16]
+
+
+def _with_shared_cuts(take: Path, run: Path, doc: dict, rows: list[dict]) -> list[dict]:
+    """The take shares cuts and feedback across profiles, but each run keeps its own log."""
+    wanted = {entry_fp(d) for d in doc.get("decisions", []) if d["id"].startswith("cut:")}
+    wanted.difference_update(r["entry"] for r in rows)
+    root = take / "_rushes"
+    if not wanted or root.is_symlink() or not root.is_dir():
+        return rows
+    shared = []
+    for other in root.iterdir():
+        path = other / LOG_FILE
+        if other == run or other.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            log = read_artifact(path, "feedback_log")
+        except (OSError, RushesError):
+            continue
+        if isinstance(log, dict) and log.get("schema"):
+            shared.extend(r for r in log["applied"] if r["entry"] in wanted and r.get("edit"))
+    return [*rows, *shared]
+
+
+def reviewed_entries(take: Path, doc: dict, log: Path) -> tuple[set[str], set[str]]:
+    """Fingerprints already applied and cuts taken back with Undo."""
+    from . import edit_history  # noqa: PLC0415
+
+    rows = read_artifact(log, "feedback_log")["applied"] if log.is_file() else []
+    rows = _with_shared_cuts(take, log.parent, doc, rows)
+    undone = edit_history.undone(take)
+    done = {r["entry"] for r in rows if r.get("edit") not in undone}
+    return done, {r["entry"] for r in rows if r["id"].startswith("cut:")} - done
 
 
 def note_fp(note: dict) -> str:
@@ -237,6 +270,16 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: change names nothing to change (give {', '.join(allowed)})")
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
+    if sec == "cuts" and act == "change" and ("sid" in entry or "sids" in entry):
+        ids = entry.get("sids", [entry.get("sid")])
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or e.get("cold_open")
+            or ("sid" in entry and "sids" in entry)
+            or any(type(s) is not int or s not in e.get("sids", []) for s in ids)
+        ):
+            errs.append(f"decision {i}: choose sentences from this piece only")
     if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
         g = {k: v for k, v in entry["edges"].items() if k in ("src0", "src1")}
         if not g:
@@ -359,7 +402,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "cuts" and e.get("cold_open"):
         return [], COPY
     if sec == "cuts":
-        sids = {int(s) for s in e.get("sids") or []}
+        sids = {entry["sid"]} if "sid" in entry else set(entry.get("sids", e.get("sids") or []))
         if not sids:
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
         _set(ed, "cut", add=sids)
@@ -1040,6 +1083,9 @@ def apply(
             if "words" in entry:
                 more, no = _words(e, entry, ed, pack)
                 ch, why = ch + more, no
+            if "sid" in entry or "sids" in entry:
+                more, why = map_decision(sec, e, entry)
+                ch += more
         else:
             ch, why = map_decision(sec, e, entry)
         if why:
@@ -1446,8 +1492,15 @@ def apply_to_run(
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
+        applied_log = log
+        if decisions is None and direction is None and doc.get("decisions"):
+            rows = _with_shared_cuts(take, run, doc, every)
+            # Undo can restore a sentence before the next build restores the piece it came from.
+            current = {c["id"] for c in pack["cuts"]}
+            already = [r for r in rows if r.get("edit") not in undone or (r["id"].startswith("cut:") and r["id"] not in current)]
+            applied_log = {**log, "applied": already}
         res = apply(
-            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            pack, doc, edits, graphics_anchors=anchors, log=applied_log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip
@@ -1776,7 +1829,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     if pack is not None:
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
-        done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
+        rows = read_artifact(lp, "feedback_log").get("applied", []) if lp.is_file() else []
+        done = {r["entry"] for r in _with_shared_cuts(take, run, doc, rows)}
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
                 continue

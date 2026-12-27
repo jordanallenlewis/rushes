@@ -60,6 +60,7 @@ KINDS = {
     "redact": "Hide an area (the first one, or taking the last one away)", "overlays": "Add a graphic", "graphics": "Change, move or hide a graphic",
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",
     "cards": "Change or leave out a source card", "layout": "Change the layout for a moment", "thumbnail": "Change the thumbnail",
+    "export": "Choose the title, description or thumbnail to export",
     "shorts": "Choose the shorts", "scenes": "Draw, change or leave out a scene", "type": "Change, move or leave out words shown large",
 }  # fmt: skip
 
@@ -147,7 +148,25 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
     if (last := kept.last(ctx)) is None:
         return None
     (edits, was), doc, (asks, waits) = last, edit_log.document(now), approve.wanted(ctx, now)
-    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits) if was != asks or _changed(edits, doc) else None
+    changed = _changed(edits, doc)
+    if was == asks and not changed:
+        return None
+
+    # A part can supply several stages. Count it once, even when its removal also changed their order.
+    def requests(plan: dict) -> dict:
+        return {(stage, row["key"]): row for stage, rows in plan.items() for row in rows if isinstance(row, dict)}
+
+    old, new = requests(was), requests(asks)
+    parts = {(old.get(k) or new[k]).get("id") or k[1] for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+    count = max(len(parts), int(was != asks))
+    for change in changed:
+        key = change["entry"]
+        if key in ("thumbnail", "export"):
+            before, after = edits.get(key, {}), doc.get(key, {})
+            count += sum(before.get(k) != after.get(k) for k in before.keys() | after.keys())
+        else:
+            count += 1
+    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits) | {"count": count}
 
 
 def _changed(before: dict, now: dict) -> list[dict]:

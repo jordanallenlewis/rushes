@@ -1,8 +1,7 @@
 <script lang="ts">
-  // Everything the run made, in one place (#29). A list on the left (the videos, what goes with the upload, every
-  // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
-  // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
-  // A run still going shows what exists so far and keeps looking.
+  // Save directly to disk. Uploading is a separate action.
+  import { matchLine } from '../lib/storyboard';
+  import { mainRecording } from '../lib/sources';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -10,26 +9,42 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, bytes, diskPath, videoName, fileName, fileUrl, gateLine, groupOf, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
-  import { popIn, popOut, reducedMotion } from '../lib/motion';
+  import { reducedMotion } from '../lib/motion';
+  import Loading from '../components/Loading.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
-  import FirstPicture from '../components/FirstPicture.svelte';
+  import Player from '../components/Player.svelte';
   import ShortsChooser from '../components/ShortsChooser.svelte';
-  import Transport from '../components/Transport.svelte';
 
-  let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
+  let { s, runs, ready, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; ready?: boolean; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
+  let readingTitle = $state(true);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
+  const qa = $derived.by(() => {
+    if (!s.qa) return null;
+    const gates = Object.entries(s.qa.gates ?? {});
+    return { gates, skills: jobSkills(s.qa.ai_jobs), ok: s.qa.pass ?? gates.every(([, pass]) => pass) };
+  });
+  let checks = $state<HTMLDetailsElement>();
+  let checksOpen = $state(false);
+  $effect(() => { if (qa && !qa.ok) checksOpen = true; });
+  $effect(() => {
+    if (s.openChecks && checks) {
+      s.openChecks = false;
+      checksOpen = true;
+      checks.querySelector('summary')?.focus();
+      checks.scrollIntoView({ block: 'nearest' });
+    }
+  });
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
@@ -55,6 +70,7 @@
       const latest = await loadOutputs(app.client, take, profile);
       if (turn !== listing) return;
       texts = {};
+      readingTitle = true;
       out = latest;
       failed = false;
     } catch (e) {
@@ -64,23 +80,23 @@
       app.error(e, 'Could not list the outputs');
       return;
     }
+    // Start the player at once, but never offer a temporary filename while the
+    // title or the person's corrections are still on their way.
+    const words = out.files.filter(f => groupOf(f.path) === 'words');
+    await Promise.all(words.map(f => read(f, turn)));
+    if (turn !== listing) return;
+    readingTitle = false;
     for (const f of out.files) {
       if (turn !== listing) return;
-      if (wanted(f)) await read(f, turn);
-    }
-    try {
-      // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
-      const gates = Object.entries(q.gates ?? {});
-      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
-    } catch {
-      qa = null;
+      if (wanted(f) && !words.includes(f)) await read(f, turn);
     }
   }
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
   const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
+  let moreFiles = $state(false);
+  $effect(() => { if (current?.group === 'Files') moreFiles = true; });
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -99,7 +115,11 @@
     sub = hit.sub;
   });
   function select(id: string, focus = false) {
-    if (id !== current?.id) sub = 0;
+    if (items.find(i => i.id === id)?.group === 'Files') moreFiles = true;
+    if (id !== current?.id) {
+      sub = id === 'thumbnails' ? Math.max(0, items.find(x => x.id === id)?.files.findIndex(x => x.path === chosenPath) ?? 0) : 0;
+      changing = null;
+    }
     pick = id;
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
   }
@@ -124,35 +144,36 @@
   });
 
   // ---- the player: the same transport as Review, with a scrubber
-  let video = $state<HTMLVideoElement | null>(null);
-  let playing = $state(false); let t = $state(0); let duration = $state(0); let muted = $state(false);
+  let player = $state<Player>();
+  let duration = $state(0); let muted = $state(false);
   // picture sizes, read from each picture or video as it loads
   let dims = $state<Record<string, { w: number; h: number }>>({});
   const natural = $derived(dims[file?.path ?? current?.id ?? ''] ?? null);
   const sized = (e: Event, key: string) => { const el = e.currentTarget as HTMLImageElement; dims[key] = { w: el.naturalWidth, h: el.naturalHeight }; };
   const videoUrl = $derived(
-    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
+    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master', { run: s.video || undefined }) : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
-  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
-  let untouched = $state(true);
-  $effect(() => { if (playing || t > 0) untouched = false; });
-  function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
-  function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
+  $effect(() => { void videoUrl; duration = 0; });
 
   // ---- the words
   const meta = $derived.by(() => {
     try {
       if (!texts['out/meta.json']) return null;
-      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
-      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
+      const raw = JSON.parse(texts['out/meta.json']) as { thumbnail?: string; footage_credits?: string; title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
+      return { thumbnail: raw.thumbnail, credits: raw.footage_credits, title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
     } catch {
       return null;
     }
   });
+  const fields = $derived(s.edits?.view?.export ?? {});
   const desc = $derived(texts['out/description.txt'] ?? '');
-  const title = $derived(meta?.title ?? desc.split('\n')[0] ?? '');
-  const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  const title = $derived(s.edits.text.title ?? fields.title ?? meta?.title ?? desc.split('\n')[0] ?? '');
+  const missingDescription = $derived(meta?.description == null && !desc);
+  const packaged = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  const credits = $derived(meta?.credits ?? packaged.match(/(?:^|\n\n)(Footage\n[\s\S]+)$/)?.[1] ?? '');
+  const editable = $derived(s.edits.text.description ?? fields.description ??
+    (credits && packaged.endsWith(credits) ? packaged.slice(0, -credits.length).trimEnd() : packaged));
+  const body = $derived(credits && !editable.trimEnd().endsWith(credits) ? [editable, credits].filter(Boolean).join('\n\n') : editable);
   /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
@@ -210,34 +231,33 @@
     dragOut(e, { name: fileName(f.path), mime: MIME[f.kind] ?? 'application/octet-stream', url: fileUrl(app.client, take, profile, f.path, true), path: outdir ? pathOf(f) : null });
   }
 
-  // ---- Quick Export: a menu of what can be saved from this row
-  let exporting = $state(false); let exportButton = $state<HTMLButtonElement | null>(null); let exportMenu = $state<HTMLElement | null>(null);
-  const choices = $derived(current ? exportChoices(current, out?.files ?? []).filter((c) => c.soon || !c.files.length || c.files.every(canServe)) : []);
-  async function openExport() {
-    if (!choices.length) return;
-    exporting = true;
-    await tick();
-    exportMenu?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
-  }
-  function closeExport(focus = true) { exporting = false; if (focus) exportButton?.focus(); }
-  function save(c: ExportChoice) {
-    closeExport();
-    // one saved file per click of a link the page makes: several are spaced so the browser takes each
-    c.files.forEach((f, i) => setTimeout(() => {
-      const a = document.createElement('a');
-      a.href = fileUrl(app.client, take, profile, f.path, true);
-      a.download = fileName(f.path);
-      document.body.append(a);
-      a.click();
-      a.remove();
-    }, i * 400));
-    app.toast('ok', c.files.length === 1 ? `Saving ${fileName(c.files[0].path)}` : `Saving ${c.files.length} files`);
-  }
-  function exportKey(e: KeyboardEvent) {
-    const all = [...(exportMenu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? [])];
-    const at = all.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeExport(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); }
+  const master = $derived(current?.id === 'out/master.mp4');
+  const canChange = $derived(app.caps.export_edits && !readOnly);
+  const chosen = $derived([fields.thumbnail, Number(meta?.thumbnail?.match(/thumbnail_(\d+)/)?.[1]), 1]
+    .find(n => n && out?.files.some(f => f.path === 'out/thumbnail_' + n + '.jpg')));
+  const chosenPath = $derived('out/thumbnail_' + chosen + '.jpg');
+  const chosenFile = $derived(current?.kind === 'thumbnails' ? current.files.find(x => x.path === chosenPath) ?? file : file);
+  const naming = $derived(readingTitle || (app.caps.export_edits && !s.edits.view && !s.edits.failed));
+  const name = $derived(videoName(title || runs.row(profile)?.title || take));
+  const saveText = $derived(current?.kind === 'words' && (title || body));
+  const saveUrl = $derived((naming && master) || ((naming || missingDescription) && current?.kind === 'words') ? null
+    : saveText ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(title + '\n\n' + body + '\n')
+    : chosenFile && canServe(chosenFile) ? fileUrl(app.client, take, profile, chosenFile.path, true) : null);
+  const saveName = $derived(master ? name : saveText ? 'description.txt' : chosenFile ? fileName(chosenFile.path) : '');
+  const saveLabel = $derived(master ? (!ready || live ? 'Save previous video' : 'Save video') : current?.kind === 'thumbnails' ? 'Save thumbnail' :
+    current?.kind === 'captions' ? 'Save captions' : saveText ? 'Save texts' : current?.kind === 'video' ? 'Save Short' : 'Save file');
+  let download = $state<HTMLAnchorElement>();
+  let changing = $state<'text' | 'frame' | null>(null);
+  let headline = $state('');
+  let frame = $state(0);
+  const source = $derived(mainRecording(s.sources, s.sources.find(x => x.role === 'main')?.duration ?? 0));
+  function changeThumbnail(i: number, field: 'text' | 'frame') {
+    sub = i;
+    changing = field;
+    const info = thumbInfo[pictures[i].path];
+    const manual = pictures[i].path === 'out/thumbnail_1.jpg';
+    headline = (manual && fields.text) || info?.text || title;
+    frame = (manual ? fields.frame : undefined) ?? info?.source_t ?? 0;
   }
 
   // ---- Peek: the selected thumbnail (or picture) at full size
@@ -248,33 +268,31 @@
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length; }
   }
   function stepThumb(e: KeyboardEvent) {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    if (e.target instanceof HTMLInputElement || e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
     sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length;
     void tick().then(() => document.querySelector<HTMLElement>('.grid3 [aria-pressed="true"]')?.focus());
   }
 
+  $effect(() => { void s.video; void load(); });
+  $effect(() => { shell.slots = out ? { item } : {}; });
   onMount(() => {
-    void load();
-    shell.slots = { item };
     // A run still going: look again every few seconds; a finished one is read once.
     const timer = setInterval(() => {
       if (out?.running || s.active) void load();
     }, 4000);
     const off = commands.register([
-      { id: 'outputs.export', title: 'Export the selected output…', group: 'Outputs', keys: 'Mod+E', icon: 'down', hint: 'Export', aliases: ['save', 'download', 'quick export'], when: () => choices.length > 0, run: () => void openExport() },
+      { id: 'outputs.export', title: 'Save the selected output', group: 'Outputs', keys: 'Mod+E', icon: 'down', hint: 'Export', aliases: ['save', 'download', 'quick export'], when: () => !!saveUrl, run: () => download?.click() },
       { id: 'outputs.reveal', title: 'Reveal the selected output in its folder', group: 'Outputs', keys: 'Mod+Shift+R', icon: 'folder', aliases: ['open folder', 'finder', 'explorer'], when: () => !!file && (app.caps.open_folder || !!nativeShell?.reveal), run: () => void reveal() },
       { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', icon: 'copy', when: () => !!file, run: () => void copyPath() },
       { id: 'outputs.copy-link', title: 'Copy a link to the selected output', group: 'Outputs', icon: 'link', when: () => !!file && canServe(file), run: () => void copyLink() },
-      { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },
-      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek && !exporting, run: () => (peek = true) },
+      { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video', run: () => player?.toggle() },
+      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek, run: () => (peek = true) },
     ]);
     return () => { clearInterval(timer); off(); shell.slots = {}; };
   });
   const exportKeys = $derived(commands.shown('outputs.export', 'Mod+E'));
 </script>
-
-<svelte:window onpointerdown={(e) => { if (exporting && !(e.target as Element).closest('.export')) closeExport(false); }} />
 
 <!-- the inspector's Item tab: what the selected file is -->
 {#snippet item()}
@@ -293,12 +311,12 @@
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
           {#if line}<p class="gate" class:bad={line.bad}>{line.text}</p>{/if}
-          {#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}
+          {#if !canChange}{#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}{/if}
         {/if}
       {:else if current.kind === 'choose'}
         <p class="dim">Each Short runs from its first to its last sentence in the finished video.</p>
       {:else}
-        <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
+        <p class="dim">The finished video replaces this preview.</p>
       {/if}
       {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
     {:else}
@@ -309,40 +327,50 @@
 
 {#if failed && !out}
   <div class="fill">
-    <EmptyState icon="warn" title="Could not list what this run made">
-      <button class="btn" onclick={load}>Try again</button>
+    <EmptyState icon="warn" title="Could not load the video and its files">
+      <p>Your footage is safe.</p>
+      <button class="btn primary" onclick={load}>Try again</button>
     </EmptyState>
   </div>
-{:else if out && !out.files.length && !live}
+{:else if !out}
+  <Loading onretry={load} />
+{:else if !out.files.length && !live}
   <div class="fill">
     <EmptyState icon="film" title="Nothing made yet">
-      <p>The master, thumbnails, Shorts, captions and the rest show here as the run writes them.</p>
+      <p>Your video, thumbnails, Shorts and captions will appear here.</p>
+      <button class="btn primary" onclick={() => app.go({ view: 'edit' })}>Back to Edit</button>
     </EmptyState>
   </div>
 {:else}
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
-      {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
         {#each GROUPS as group (group)}
           {@const rows = items.filter((i) => i.group === group)}
           {#if rows.length}
-            <p class="label">{group}</p>
-            <ul>
-              {#each rows as it (it.id)}
-                <li>
-                  <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
-                    <span class="name">{it.label}</span>
-                    <span class="size num">{itemSize(it)}</span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
+            {#snippet links()}
+              <ul>
+                {#each rows as it (it.id)}
+                  <li>
+                    <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
+                      <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb.startsWith('out/thumbnail_') && out?.files.some(f => f.path === chosenPath) ? chosenPath : it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'file'} size={14} />{/if}</span>
+                      <span class="name">{it.label}</span>
+                      <span class="size num">{itemSize(it)}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/snippet}
+            {#if group === 'Files'}
+              <details bind:open={moreFiles}><summary class="label">For other programs</summary>{@render links()}</details>
+            {:else}
+              <p class="label">{group}</p>
+              {@render links()}
+            {/if}
           {/if}
         {/each}
-        {#if !items.length && live}<p class="dim pad">The master appears here when the render writes it.</p>{/if}
+        {#if !items.length && live}<p class="dim pad">Your video will appear here when it is ready.</p>{/if}
         {#if missingText.length}
           <section class="older" aria-label="Files in the output folder">
             <p class="dim">This version of <span class="mono">rushes serve</span> sends images and videos only. A finished run also writes these; open the folder to get them.</p>
@@ -351,6 +379,9 @@
           </section>
         {/if}
       </div>
+      {#if items.some(i => i.id === 'out/master.mp4')}
+        <a class="btn ghost upload" href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">Upload in YouTube Studio <Icon name="external" size={13} /></a>
+      {/if}
       <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
         {#if qa.skills.length}
@@ -359,7 +390,7 @@
             <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
           </details>
         {/if}
-        <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
+        <details bind:this={checks} class="checks" class:bad={!qa.ok} bind:open={checksOpen}>
           <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
         </details>
@@ -368,81 +399,108 @@
 
     <section class="pane" aria-label={current?.label ?? 'Preview'}>
       <header class="head">
-        <h2>{current?.label ?? 'Outputs'}</h2>
-        {#if file}<span class="fname mono">{fileName(file.path)}</span><span class="dim num">{bytes(file.size)}</span>{/if}
+        <h2>{current?.label ?? 'Export'}</h2>
+        {#if file && !master}<span class="dim num">{bytes(file.size)}</span>{/if}
         <div class="sp"></div>
         {#if more.length}<ProjectMenu label="More for {file ? fileName(file.path) : 'this output'}" items={more} down />{/if}
-        {#if choices.length}
-          <div class="export">
-            <button class="btn primary" bind:this={exportButton} data-command="outputs.export" aria-haspopup="menu" aria-expanded={exporting} title="Export ({exportKeys})" onclick={() => (exporting ? closeExport() : void openExport())}>Export…</button>
-            {#if exporting}
-              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-              <div class="menu-list emenu popover" role="menu" aria-label="Quick export" tabindex="-1" bind:this={exportMenu} onkeydown={exportKey} in:popIn out:popOut>
-                {#each choices as c (c.id)}
-                  <button role="menuitem" aria-disabled={c.soon || !c.files.length ? 'true' : undefined} onclick={() => { if (!c.soon && c.files.length) save(c); }}>
-                    <span class="what">{c.label}</span><span class="detail">{c.detail}</span>{#if c.soon}<small>soon</small>{/if}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
+        {#if naming && (master || current?.kind === 'words')}
+          <span class="save" role="status">Reading title…</span>
+        {:else if saveUrl}
+          <a class="btn save" class:primary={!s.unbuilt && !live} bind:this={download} data-command="outputs.export" href={saveUrl} download={saveName} title="{saveName} ({exportKeys})">{saveLabel}</a>
         {/if}
       </header>
 
       {#if current?.kind === 'choose'}
         <ShortsChooser {s} {readOnly} {onbuild} />
       {:else if !current}
-        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
+        <div class="stage empty"><p class="dim">{live ? 'Your video will appear here when it is ready.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
-        <div class="stage">
-          {#key videoUrl}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
-              onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
-              onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
-            <FirstPicture src={videoUrl} shown={untouched} />
-          {/key}
-        </div>
-        <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>
-          <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
-          <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
-        </Transport>
+        {#key videoUrl}
+          <Player bind:this={player} src={videoUrl} label={current.label} first bind:muted bind:duration command="outputs.play"
+            onsize={(w, h) => { if (current) dims[file?.path ?? current.id] = { w, h }; }} />
+        {/key}
+        {#if master && !live && s.qa?.info?.storyboard_match}
+          <p class="match">{matchLine(s.qa.info.storyboard_match)}</p>
+        {/if}
         {#if shortBody}
           <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
         {/if}
       {:else if current.kind === 'thumbnails'}
         <div class="stage scrolls">
+          {#if fields.thumbnail && chosen && fields.thumbnail !== chosen}
+            <p class="dim">Thumbnail {fields.thumbnail} is missing from this video, so Export uses thumbnail {chosen}.</p>
+          {/if}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
               {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{f.path === chosenPath ? ', in use' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => { sub = i; changing = null; if (shell.phone) peek = true; }} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if f.path === chosenPath}<span class="chip best">In use</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
                 <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                {#if canChange}
+                  {#each thumbInfo[f.path]?.needs_a_look_reasons ?? [] as why}<p class="hint">{why}</p>{/each}
+                  <div class="choices">
+                    <button class="btn sm" disabled={f.path === chosenPath} onclick={() => {
+                      sub = i;
+                      changing = null;
+                      s.edits.saveField('thumbnail', Number(f.path.match(/thumbnail_(\d+)/)?.[1]));
+                    }}>Use this</button>
+                    <button class="btn sm ghost" onclick={() => changeThumbnail(i, 'text')}>Edit words</button>
+                    <button class="btn sm ghost" onclick={() => changeThumbnail(i, 'frame')}>Another moment</button>
+                  </div>
+                  {#if sub === i && changing}
+                    <form onsubmit={e => {
+                      e.preventDefault();
+                      if (changing === 'text') {
+                        const at = i === 0 ? fields.frame ?? thumbInfo[f.path]?.source_t : thumbInfo[f.path]?.source_t;
+                        s.edits.saveField('text', headline.trim(), at ?? undefined);
+                      } else s.edits.saveField('frame', frame);
+                      changing = null;
+                    }}>
+                      {#if changing === 'text'}
+                        <label>Thumbnail words<input class="input" required maxlength="100" bind:value={headline} /></label>
+                      {:else}
+                        {#if source && app.caps.source_media}<img class="moment" alt="New moment" src={app.client.poster(take, source.file, frame)} />{/if}
+                        <label>Moment in the recording (seconds)<input class="input" type="number" min="0" max={source?.duration ?? undefined} step="any" required bind:value={frame} /></label>
+                      {/if}
+                      <p class="hint">The next update puts this change on the first thumbnail.</p>
+                      <button class="btn sm" disabled={changing === 'text' && !headline.trim()}>Use this</button>
+                      <button type="button" class="btn sm ghost" onclick={() => (changing = null)}>Cancel</button>
+                    </form>
+                  {/if}
+                {/if}
               </li>
             {/each}
           </ol>
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
-          <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
+          <p class="hint dim">{#if shell.phone}Tap a picture to enlarge it.{:else}<span class="kbd">Space</span> shows the selected picture at full size{/if}</p>
         </div>
       {:else if current.kind === 'image' && file}
-        <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
+        <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the video' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
       {:else if current.kind === 'words'}
         <div class="stage scrolls text">
-          {#if title || body}
-            <div class="field"><span class="label">Title</span><p class="big">{title}</p><button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
-            {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+          {#if naming}<Loading onretry={load} />
+          {:else if missingDescription}
+            <p class="dim">I couldn’t check the footage credits, so copying and saving the description are on hold.</p>
+            <button class="btn sm" onclick={load}>Try again</button>
+          {:else if title || body || canChange}
+            <div class="field"><span class="label">Title</span>{#if canChange}<input class="input" aria-label="Title" maxlength="100" value={title}
+              oninput={e => s.edits.type('title', e.currentTarget.value)} onblur={() => s.edits.flush()} />{:else}<p class="big">{title}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
+            {#if body || canChange}<div class="field"><span class="label">Description</span>{#if canChange}<textarea class="input" aria-label="Description" rows="8" maxlength="5000" value={editable}
+              oninput={e => s.edits.type('description', e.currentTarget.value)} onblur={() => s.edits.flush()}></textarea>
+              {#if body !== editable}<p class="pre">{credits}</p>{/if}
+              {:else}<p class="pre">{body}</p>{/if}<button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+            {#if s.edits.saving}<p class="dim" role="status">{s.edits.saving}</p>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p></div>{/if}
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}
-          {@render formats(current)}
         </div>
       {:else if current.kind === 'captions'}
         <div class="stage scrolls text">
@@ -476,9 +534,9 @@
 
 {#if peek && pictures[sub]}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
+  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {current?.label}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
     <img src={thumbOf(pictures[sub].path)} alt="{current?.label ?? 'Picture'} at full size" />
-    <p class="peekbar"><span class="mono">{fileName(pictures[sub].path)}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span><span class="kbd">Esc</span> closes</span></p>
+    <p class="peekbar"><span>{current?.label}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span>{#if shell.phone}Tap to close{:else}<span class="kbd">Esc</span> closes{/if}</span></p>
   </div>
 {/if}
 
@@ -492,6 +550,7 @@
   .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); container-type: inline-size; }
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4); }
   .olist .label { margin: var(--s-5) var(--s-4) var(--s-2); }
+  .olist summary { min-height: var(--h-sm); }
   .olist .label:first-child { margin-top: var(--s-2); }
   ul { list-style: none; margin: 0; padding: 0; }
   .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
@@ -503,8 +562,6 @@
   /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
   @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
-  .live { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); }
-  .live i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); animation: pulse 1.2s var(--ease) infinite; }
   .pad { padding: var(--s-4); }
   .older { display: grid; gap: var(--s-4); margin: var(--s-6) var(--s-4) var(--s-4); font-size: var(--fs-sm); }
   .older .btn { justify-self: start; }
@@ -512,7 +569,6 @@
   /* the checks: one line, which opens by itself when one failed */
   .checks { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .checks summary { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); padding: 0 var(--s-6); color: var(--c-muted); list-style: none; }
-  .checks summary::-webkit-details-marker { display: none; }
   .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
   .checks.bad summary { color: var(--c-danger); }
@@ -524,22 +580,20 @@
 
   /* the preview: a head with the actions, then the stage */
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .match { padding: var(--s-4) var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-4); height: var(--w-toolbar); padding: 0 var(--s-5) 0 var(--s-6); border-bottom: 1px solid var(--c-line); }
-  .head h2 { flex: none; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
-  .fname { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .head h2 { min-width: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); overflow-wrap: anywhere; }
   .head .dim { flex: none; font-size: var(--fs-sm); }
   .head :global(.pm) { margin-left: 0; }
-  .export { position: relative; flex: none; }
-  .emenu { position: absolute; z-index: 40; top: calc(100% + var(--s-2)); right: 0; width: 320px; animation: none; }
-  .emenu [role='menuitem'] { gap: var(--s-5); }
-  .emenu [aria-disabled='true'] { color: var(--c-faint); cursor: default; }
-  .emenu [aria-disabled='true']:hover { background: transparent; }
-  .what { flex: none; }
-  .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
-  .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
-  .emenu small { flex: none; color: var(--c-warning); font-size: var(--fs-micro); }
+  .save, .upload { flex: none; text-decoration: none; }
+  .upload { margin: var(--s-4); }
+  .choices { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+  .moment { width: 100%; }
+  form, form .input { margin-top: var(--s-3); }
+  .input { width: 100%; min-width: 0; }
+  textarea.input { height: auto; resize: vertical; }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
-  .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
   /* place-items also centres the children of a block box: back to normal for the panes that scroll */
   .stage.scrolls { display: block; place-items: normal; overflow: auto; padding: var(--s-8); }
   .stage.text { background: var(--c-surface); }
@@ -600,7 +654,6 @@
     .head :global(.pm) { margin-right: var(--s-4); }
     .formats .seg { flex-wrap: wrap; }
     .grid3 { gap: var(--s-6); }
-    .emenu [role='menuitem'] { min-height: var(--h-touch); margin-bottom: var(--s-4); }
   }
   @media (max-width: 1099px) {
     .outputs { display: flex; flex-direction: column; }
@@ -612,13 +665,16 @@
     .pane { flex: none; }
     .stage { min-height: 240px; }
     /* never so tall that the first files are below the screen */
-    .stage:has(video) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
+    .pane :global(.player .stage) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
     .stage.scrolls { overflow: visible; padding: var(--s-6); }
   }
   @media (max-width: 600px) {
     .grid3 { grid-template-columns: 1fr; }
-    .fname, .head .dim { display: none; }
-    .emenu { width: min(320px, calc(100vw - 2 * var(--s-6))); }
+    .head { height: auto; padding: var(--s-2) var(--s-4); gap: var(--s-2); }
+    .head h2 { flex: auto; }
+    .save { flex: none; }
+    .choices .btn, .save { min-height: 44px; }
+    .head .dim { display: none; }
     .peek { padding: var(--s-6) var(--s-4) var(--s-10); }
   }
 </style>

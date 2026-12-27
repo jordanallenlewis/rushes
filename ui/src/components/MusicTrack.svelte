@@ -46,11 +46,7 @@
   .on { clip-path: inset(0 calc(100% - var(--b)) 0 var(--a)); }
   .on path { stroke: var(--c-text); }
   .waiting .on { display: none; }
-  input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; background: transparent; cursor: ew-resize; }
-  input::-webkit-slider-runnable-track { height: 100%; }
-  input::-moz-range-track { height: 100%; background: transparent; }
-  input::-webkit-slider-thumb { appearance: none; width: 4px; height: 100%; border-radius: var(--r-xs); background: var(--c-text); }
-  input::-moz-range-thumb { width: 4px; height: 100%; border: 0; border-radius: var(--r-xs); background: var(--c-text); }
+  .wave input { position: absolute; inset: 0; height: 100%; cursor: ew-resize; --at: var(--a); }
   .says { color: var(--c-muted); font-size: var(--fs-sm); }
   .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
   small { display: block; color: var(--c-muted); font-size: var(--fs-sm); }
@@ -58,5 +54,4 @@
   .warn { color: var(--c-warning); font-size: var(--fs-sm); }
   ul { margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
   li::first-letter { text-transform: uppercase; }
-  @media (pointer: coarse) { input::-webkit-slider-thumb { width: 12px; } input::-moz-range-thumb { width: 12px; } }
 </style>

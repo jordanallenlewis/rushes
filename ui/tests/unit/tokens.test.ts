@@ -80,6 +80,7 @@ describe('design tokens', () => {
 
   it('exports the type ramp, one spacing scale, four heights and four radii', () => {
     const vars = cssVars('dark');
+    expect([TYPE['2xl'], TYPE.lg, TYPE.md, TYPE.sm].map(t => t.weight)).toEqual([650, 600, 450, 450]);
     expect(Object.values(TYPE).map((t) => `${t.size}/${t.line}`)).toEqual(['11/14', '12/16', '13/18', '15/20', '18/24', '22/28', '28/34']);
     expect(vars['--fs-micro']).toBe('11px');
     expect(vars['--fs-md']).toBe('13px');

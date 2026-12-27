@@ -17,30 +17,28 @@ async function withProfiles(page: Page, names = KNOWN) {
   });
 }
 
-test('Review at 1024 x 768: the whole picture and the decisions with their answers are visible together', async ({ page }) => {
+test('Edit at 1024 x 768: the whole picture and the decisions with their answers are visible together', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('#/');
   await page.goto(`${run}/review`);
   const decisions = page.getByRole('region', { name: 'Decisions', exact: true });
-  await expect(decisions.locator('li.dec').first()).toBeVisible();
+  const cards = decisions.locator('[data-check]');
+  await expect(cards.first()).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.stage')).toBeInViewport({ ratio: 1 });
-  for (let i = 0; i < 5; i++) await expect(decisions.locator('li.dec').nth(i)).toBeInViewport({ ratio: 1 });
-  const row = decisions.locator('li.dec').first();
-  await row.hover();
-  await row.getByRole('button', { name: /^Reject/ }).click({ trial: true });
+  await cards.first().getByRole('button', { name: 'Use that instead' }).click({ trial: true });
   const [list, stage] = [await box(decisions), await box(page.locator('.stage'))];
-  expect(list.x + list.width).toBeLessThanOrEqual(stage.x);
+  expect(stage.x + stage.width).toBeLessThanOrEqual(list.x);
   expect(stage.width).toBeGreaterThan(500);
-  // the last decision is reached inside the list; the timelines are still on the page
-  await decisions.locator('li.dec').last().scrollIntoViewIfNeeded();
-  await expect(decisions.locator('li.dec').last()).toBeInViewport();
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards.last()).toBeInViewport();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
   await page.getByTestId('overview').scrollIntoViewIfNeeded();
   await expect(page.getByTestId('overview')).toBeInViewport();
   expect(await noSideways(page)).toBe(true);
 });
 
 for (const [width, height] of [[1024, 768], [390, 844]] as const) {
-  test(`Outputs at ${width} x ${height}: the video first, then every file`, async ({ page }) => {
+  test(`Export at ${width} x ${height}: the video first, then every file`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto('#/');
     await page.goto(`${run}/outputs`);
@@ -51,6 +49,7 @@ for (const [width, height] of [[1024, 768], [390, 844]] as const) {
     expect((await box(video)).y).toBeLessThan((await box(files)).y);
     // no list inside the page: every file is there, one after the other
     expect(await files.locator('.scroll').evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    await files.getByText('For other programs').click();
     const last = files.locator('.orow').last();
     await last.click();
     await expect(last).toHaveAttribute('aria-current', 'true');
@@ -68,9 +67,9 @@ test('Profiles on a phone: one picker holds every profile', async ({ page }) => 
   await expect(picker).toBeInViewport({ ratio: 1 });
   expect((await box(picker)).height).toBeGreaterThanOrEqual(44);
   await expect(page.getByRole('navigation', { name: 'Profiles' })).toBeHidden(); // one way, not two
-  const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.pane .head'))];
+  const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.page-head'))];
   expect(pick.height).toBeLessThan(110);
-  expect(head.y - pick.y - pick.height).toBeLessThan(8);
+  expect(head.y + head.height).toBe(pick.y);
   await expect(picker.locator('option')).toHaveCount(KNOWN.length);
   await picker.selectOption('travel-day');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Travel day');
@@ -103,7 +102,8 @@ test.describe('New project, the styles', () => {
   test('a style of your own comes first, and two that read the same say which is which', async ({ page }) => {
     await withProfiles(page, ['talking-head', 'my-show', 'my_show']);
     await page.goto('#/new/sample-take');
-    await expect(page.locator('.group h3')).toHaveText(['Yours', 'Someone talking']);
+    await expect(page.locator('.group h3')).toHaveCount(0);
+    await expect(page.locator('.group .option').first()).toContainText('My Show');
     await expect(page.locator('.group .id')).toHaveText(['my-show', 'my_show']);
   });
 });
@@ -138,7 +138,7 @@ test('no page shows a step by the name the server uses', async ({ page }) => {
   await expect(page.locator('li.dec').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Before / after' }).click();
   await expect(page.getByLabel('Stage to compare').locator('option')).toHaveText([/^Skin/, 'Blur', 'Render']);
-  await page.getByRole('button', { name: /^Signed/ }).click();
+  await expect(page.getByRole('button', { name: /^Signed/ })).toHaveCount(0);
   await clean('Review');
   await page.goto(`${run}/outputs`);
   await expect(page.locator('.outputs video')).toBeVisible();

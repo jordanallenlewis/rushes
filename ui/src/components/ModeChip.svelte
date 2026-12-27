@@ -2,7 +2,6 @@
   import { app } from '../lib/app.svelte';
   import { autonomy, type Autonomy } from '../lib/autonomy.svelte';
   import AutonomyDial from './AutonomyDial.svelte';
-  import Icon from './Icon.svelte';
 
   // One mode control in every state: a compact chip that opens a small menu. Before a run it chooses the mode for the
   // next run; while a run is live it only reports the mode that run was started with.
@@ -20,7 +19,7 @@
 <svelte:window onclick={(e) => { if (open && root && !root.contains(e.target as Node)) open = false; }} onkeydown={key} />
 
 <details class="mode" class:inline bind:this={root} bind:open>
-  <summary aria-label="How often to ask: {names[shown]}">How often to ask <b>{names[shown]}</b><Icon name="chevron-down" size={12} /></summary>
+  <summary aria-label="How often to ask: {names[shown]}">How often to ask <b>{names[shown]}</b></summary>
   {#if open}<div class="pop panel">
     {#if liveMode}
       <p><b>{names[liveMode]}</b> was chosen when this run started. Change it for the next run.</p>
@@ -34,7 +33,6 @@
 <style>
   .mode { position: relative; }
   summary { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); color: var(--c-muted); list-style: none; }
-  summary::-webkit-details-marker { display: none; }
   summary b { color: var(--c-text); font-weight: 500; }
   @media (pointer: coarse) { summary { min-height: 44px; } }
   .pop { position: absolute; z-index: 45; top: calc(100% + var(--s-4)); right: 0; width: 340px; padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-4); background: var(--c-raised); }

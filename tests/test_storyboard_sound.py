@@ -221,3 +221,13 @@ def test_refused():
 def test_the_mood_fits_how_fast_somebody_speaks():
     assert strategy.mood_for(3.2) == "upbeat" and strategy.mood_for(2.0) == "calm"
     assert isinstance(sketch(spoken(WALK), **{"sound.music": "none"}), Person) and profile()
+
+
+def test_review_track_overrides_the_approved_mood(ctx_factory):
+    from rushes.audio.soundrun import settings
+    from rushes.profiles import with_take_values
+
+    ctx = ctx_factory()
+    pins.write(ctx.work, {"audio": [{"key": "sound", "id": "", "music": "calm"}]})
+    ctx.profile = with_take_values(ctx.profile, {"sound.music": "warm-keys"}, "edits.json")
+    assert settings(ctx)[1]["music"] == "warm-keys"

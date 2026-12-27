@@ -5,7 +5,7 @@ use your own words, change the look of the thumbnails and choose which one comes
 
 ## See what the run wrote
 
-The files are in the run folder (`my-take/_rushes/<profile>/out/`). The studio shows them under **Outputs**.
+The files are in the run folder (`my-take/_rushes/<profile>/out/`). The studio shows them under **Export**.
 
 | File | What it holds |
 |---|---|
@@ -115,7 +115,10 @@ You can get fewer than `count`: Rushes does not repeat a picture or keep one tha
 
 ## Choose the frame
 
-`thumbnail_1.jpg` is the one that `rushes publish` uploads. To choose its picture, name the second of the recording in
+`rushes publish` uploads the picture named in `meta.json`. Choose one in Export and update the video. If that picture
+is missing from this build, Rushes uses `thumbnail_1.jpg` when available.
+
+To choose the first picture by hand, name the second of the recording in
 `edits.json` in the take folder (add the entry when the file is already there). `text` is optional and sets the words:
 
 ```json

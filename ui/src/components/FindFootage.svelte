@@ -2,6 +2,7 @@
   // Find free footage for one part (#1100): search, look, choose the seconds, put it in. Nothing is asked of the
   // internet before Search is pressed. Switching kinds repeats the last search.
   import { onMount } from 'svelte';
+  import Player from './Player.svelte';
   import Icon from './Icon.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { factsOf, holdOf, leftOut, listed, seenOf, underWay, type Brought, type Coming, type FootageKind, type FootagePanel, type FoundItem, type FoundList } from '../lib/footage';
@@ -117,7 +118,6 @@
       <div class="stretch">
         <div class="view">
           {#if brought.kind === 'clip' && taking?.preview}
-            <!-- svelte-ignore a11y_media_has_caption -->
             <video bind:this={video} src="{b.client.footageLook(b.take, b.profile, brought.id, 'preview.mp4')}#t={from}" muted autoplay loop playsinline ontimeupdate={loop} onloadedmetadata={() => { if (video) video.currentTime = from; }}></video>
           {:else}<img src={b.client.footageLook(b.take, b.profile, brought.id, 'picture.jpg')} alt={brought.source.title} />{/if}
         </div>
@@ -168,8 +168,7 @@
                 <li>
                   <div class="pic">
                     {#if playing === f.id}
-                      <!-- svelte-ignore a11y_media_has_caption -->
-                      <video src={b.client.footageLook(b.take, b.profile, f.id, 'preview.mp4')} poster={b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg')} controls muted autoplay playsinline onerror={() => { playing = null; trouble = 'There is no preview of this one. Look at it on its own page.'; }}></video>
+                      <Player label={f.title} src={b.client.footageLook(b.take, b.profile, f.id, 'preview.mp4')} poster={b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg')} muted autoplay onerror={() => { playing = null; trouble = 'There is no preview of this one. Look at it on its own page.'; }} />
                     {:else}
                       {#if f.picture}<img src={b.client.footageLook(b.take, b.profile, f.id, 'picture.jpg')} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />{/if}
                       {#if f.preview}<button class="play" aria-label="Play {f.title}" onclick={() => (playing = f.id)}><Icon name="play" size={20} /></button>{/if}
@@ -209,8 +208,8 @@
   ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s-7) var(--s-6); margin: 0; padding: 0; list-style: none; }
   li { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .pic { position: relative; aspect-ratio: 16 / 9; margin-bottom: var(--s-2); border-radius: var(--r-sm); overflow: hidden; background: var(--c-raised); }
-  .pic img, .pic video { width: 100%; height: 100%; object-fit: cover; }
-  .pic video { object-fit: contain; background: black; }
+  .pic img { width: 100%; height: 100%; object-fit: cover; }
+  .pic :global(.player) { height: 100%; }
   .play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; border: 0; background: transparent; color: var(--c-on-media); cursor: pointer; }
   .play :global(svg) { box-sizing: content-box; padding: var(--s-4); border-radius: 50%; background: var(--c-media-scrim); }
   .play:focus-visible { outline-offset: -2px; }
@@ -223,7 +222,7 @@
   .trouble, .note { display: flex; align-items: flex-start; gap: var(--s-3); }
   .trouble :global(svg), .note :global(svg) { flex: none; margin-top: var(--s-1); color: var(--c-warning); }
   .stretch { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: var(--s-8); min-height: 0; overflow: auto; }
-  .view { align-self: start; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: black; }
+  .view { align-self: start; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: var(--c-media-bg); }
   .view video, .view img { width: 100%; height: 100%; object-fit: contain; }
   .choose { display: flex; flex-direction: column; gap: var(--s-6); min-width: 0; }
   .choose p { overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: var(--lh-sm); }
@@ -231,7 +230,6 @@
   .best .btn { justify-content: flex-start; gap: var(--s-4); }
   .best .on { background: var(--c-hover); box-shadow: inset 0 0 0 1px var(--c-text); }
   .from { display: flex; flex-direction: column; gap: var(--s-3); }
-  .from input { width: 100%; accent-color: var(--c-text); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: auto; }
   @media (max-width: 700px) {
     .backdrop { padding: 0; }

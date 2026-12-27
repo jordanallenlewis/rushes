@@ -23,7 +23,10 @@ links to it under `links.review`.
 
 ## Contents
 
-Every entry starts with five fields:
+With an approved storyboard, `storyboard_parts` lists each part's `id` and sentence ids (`sids`) in approved order.
+A part keeps its place even when none of its sentences play. A sentence can span several cuts.
+
+Every decision entry starts with five fields:
 
 | Field | What |
 |---|---|

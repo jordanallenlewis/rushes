@@ -11,6 +11,7 @@
   import { sayChanges, sayCopy, sayOldList, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { ProfileRow, Run, SharedStyle, StyleCompare, Take } from '../../lib/types';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
+  import Player from '../../components/Player.svelte';
   import Icon from '../../components/Icon.svelte';
   import ProjectMenu from '../../components/ProjectMenu.svelte';
   import Toolbar from '../../components/Toolbar.svelte';
@@ -171,8 +172,7 @@
           {#if around_done && !projects.length && !own}<p class="quiet" id="no-project">To try it, <a href="#/new">start a project</a> with some footage first.</p>{/if}
           <TryStyle bind:this={trier} bind:show {id} version={style.version} {made} {projects} look={trial} onmoved={() => isNew('nothing was made')} />
           {#if trial?.state === 'done' && show === 'mine'}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video class="mine" controls playsinline preload="auto" src={app.client.lookVideo(trial.id)} data-testid="try-video"></video>
+            <Player src={app.client.lookVideo(trial.id)} label="Style preview" testid="try-video" />
           {:else}{#key style.version}<StyleMedia {style} big drawn={real?.drawn} />{/key}{#if !style.clip}<p class="quiet">{offline ? 'The sample is on the site. This drawing is made from its settings.' : 'No sample yet. This drawing is made from its settings.'}</p>{/if}{/if}
 
           <WhatItDoes {facts} measured={style.measured} settings={real?.settings} gone={real?.gone} />
@@ -231,7 +231,7 @@
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s-10); align-items: start; }
   .left { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
   .left > :global(section:not(.try)) { margin-top: var(--s-8); }
-  .mine { width: 100%; max-height: 70vh; border-radius: var(--r-md); background: var(--c-raised); }
+  .left :global(.player) { max-height: 70vh; }
   .head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-4); margin-bottom: var(--s-3); }
   .against { display: flex; align-items: center; gap: var(--s-4); color: var(--c-muted); } .against .input { color: var(--c-text); max-width: 200px; }
   .quiet { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }

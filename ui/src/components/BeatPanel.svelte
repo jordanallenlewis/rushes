@@ -44,7 +44,7 @@
   <dl>
     {#if beat.heard.text}
       <div><dt>Heard</dt>
-        <dd class="heard">{#if words.length}{#each words as w (w.t0)}<span class:cut={w.out}>{w.text}</span>{' '}{/each}{:else}{beat.heard.text}{/if}</dd></div>
+        <dd class="heard">{#if words.length}{#each words as w}<span class:cut={w.out}>{w.text}</span>{' '}{/each}{:else}{beat.heard.text}{/if}</dd></div>
     {:else}
       <div><dt>Heard</dt><dd class="muted">Nobody speaks here</dd></div>
     {/if}
@@ -69,7 +69,9 @@
         </dd></div>
     {/if}
     {#if part.keep}<LargeWords {b} {id} /><NumbersPanel {b} {id} />{/if}
-    <div><dt>{part.keep || beat.title ? 'Why' : 'Why it is out'}</dt><dd>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : b.busy ? 'Rushes is still thinking about this one' : 'Picked by simple rules, without a reason'}</dd></div>
+    {#if beat.why || b.busy}
+      <div><dt>{part.keep || beat.title ? 'Why' : 'Why it is out'}</dt><dd>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : 'Rushes is still working on this part.'}</dd></div>
+    {/if}
   </dl>
 
   {#if part.keep}

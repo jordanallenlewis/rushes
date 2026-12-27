@@ -2,24 +2,29 @@
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
-  import { applies, draftCorrection } from '../lib/changes';
+  import { alternative, applies, draftCorrection, type Change } from '../lib/changes';
   import { saidOf, withCut } from '../lib/words';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
+  import { place, step as boardStep } from '../lib/storyboard';
+  import BeatPanel from '../components/BeatPanel.svelte';
+  import FindFootage from '../components/FindFootage.svelte';
+  import Transcript from '../components/Transcript.svelte';
+  import VersionHistory from '../components/VersionHistory.svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
-  import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
+  import { addNote, currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
+  import { checksFor, inVideo, partsOfCuts, isUnsure, joinAgent, nextOpen, rowState } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
-  import { fmtTime, headline } from '../lib/runModel';
-  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import { fmtTime } from '../lib/runModel';
+  import type { DraftFinding, Box, ChangeFields, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest } from '../lib/types';
+  import Loading from '../components/Loading.svelte';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
-  import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
@@ -49,7 +54,7 @@
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
-  let { s }: { s: Session } = $props();
+  let { s, questions, onanswer }: { s: Session; questions: number; onanswer: () => void } = $props();
 
   let dismissed = $state<DraftFinding[]>([]);
   function respond(f: DraftFinding, accept: boolean) {
@@ -68,8 +73,8 @@
   let pack = $state<ReviewPack | null>(null);
 
   let packError = $state<{ title: string; text: string } | null>(null);
+  let reload = $state(0);
   let packOf = ''; // which video `pack` belongs to
-  let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'live' | 'draft' | 'master' | 'ba'>('master');
   let chose = false; // somebody picked a picture: nothing here changes it any more
   let draftOk = $state(false);
@@ -106,9 +111,13 @@
   let element = $state<HTMLVideoElement | null>(null);
   let player = $state.raw<Playable | null>(null);
   const video = $derived<Playable | null>(source === 'live' ? player : element);
-  let t = $state(0);
+  const placeInEdit = untrack(() => s.place);
+  let t = $state(placeInEdit.time);
   let playing = $state(false);
-  let filter = $state<FilterId>('all');
+  let timeline = $state(false);
+  let transcript = $state(false);
+  let versions = $state(false);
+  let preview = $state.raw<Change | null>(null);
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
   let arrange = $state(false);
   let editCuts = $state(false);
@@ -117,22 +126,83 @@
   let toolsOpen = $state(false);
   const toolOn = $derived(arrange || editCuts || source === 'ba');
   $effect(() => { if (toolOn) toolsOpen = true; });
-  let saving = $state(false);
+  const saving = $derived(s.applyingNow);
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
 
-  const list = $derived(pack ? decisions(pack) : []);
+  const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
+  const sketch = $derived(s.sketch);
+  const beats = $derived(partsOfCuts(pack?.cuts ?? [], sketch.now?.parts ?? [], sketch.beats, recording?.file, pack?.storyboard_parts));
+  const list = $derived((pack ? decisions(pack) : []).map(d => {
+    const part = beats.get(d.id);
+    return part ? { ...d, label: sketch.names[part.id] ?? d.label } : d;
+  }));
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
-  const worth = $derived(worthIds(joined));
-  // a piece without words is told by its picture
-  const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
-  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
-  const shownList = $derived(filterDecisions(list, filter, joined, worth));
+  function pictureAt(t: number, id?: string) {
+    const removed = pack?.removed.find(r => r.id === id);
+    const piece = pack?.cuts.find(c => c.out0 <= t && t < c.out1) ?? pack?.cuts.at(-1);
+    const at = removed ? (removed.src0 + removed.src1) / 2 : piece ? Math.min(piece.src1, piece.src0 + Math.max(0, t - piece.out0)) : t;
+    if (recording && app.caps.source_media) return app.client.poster(s.take, recording.file, at);
+    return app.caps.frame_history ? app.client.keptFrame(s.take, s.profile, 'render', 0) : null;
+  }
+  const pictureOf = (d: Decision) => {
+    const beat = beats.get(d.id);
+    return (beat && sketch.poster(beat.id)) || pictureAt((d.t0 + d.t1) / 2, d.id);
+  };
+  // An edit to the sketch can still be waiting when a build hands over its first cut.
+  const feedback = $derived.by(() => {
+    const votes = { ...s.fb.votes };
+    for (const [id, part] of beats) {
+      if (!part.keep && Object.hasOwn(sketch.entries, 'beats/' + part.id + '/keep')) {
+        votes[id] = { action: 'reject', rev: list.find(d => d.id === id)!.rev };
+      }
+    }
+    return { ...s.fb, votes };
+  });
+  const parts = $derived.by(() => {
+    const kept = list.filter(d => inVideo(d, feedback));
+    if (!kept.every(d => beats.has(d.id))) return kept;
+    return kept.sort((a, b) => beats.get(a.id)!.rank - beats.get(b.id)!.rank);
+  });
+  let finding = $state<string | null>(null);
+  function movePart(id: string, by: -1 | 1) {
+    const rows = sketch.now!.parts;
+    const to = rows.filter(p => p.keep).findIndex(p => p.id === id) + by;
+    const order = place(rows, id, to);
+    sketch.edit('Moved “' + sketch.names[id] + '”', Object.fromEntries(Object.entries(order).map(([k, rank]) => ['order/' + k, { rank }])));
+  }
+  function trimPart(id: string, side: 'start' | 'end', by: -1 | 1) {
+    const part = sketch.now!.parts.find(p => p.id === id)!;
+    const to = boardStep(sketch.beats.get(id)!, sketch.answer!.words[id], part, side, by);
+    if (to !== null) sketch.shorten(id, side, to);
+  }
+  const answers = $derived.by(() => {
+    const ids = new Set(s.changes.map(c => c.id));
+    for (const [id, a] of joined) {
+      const d = list.find(x => x.id === id);
+      if (d && a.rejected.some(r => ids.has(alternative(d, r)?.id ?? ''))) ids.add(id);
+    }
+    return ids;
+  });
+  const canAnswer = $derived(!!app.caps.feedback && !!s.fbAvailable && !s.profileMissing);
+  const checks = $derived(canAnswer ? checksFor(list, joined, feedback, answers) : []);
+  const findings = $derived(!canAnswer || s.hasCopilot ? [] : (pack?.findings ?? []).filter(f => !dismissed.includes(f) && !answers.has(f.decision?.id ?? '')));
+  const shownList = $derived(list);
+  $effect(() => { if (pack) s.decisions = list; });
+  $effect(() => { if (editCuts || srcView || skimming) timeline = true; });
+  $effect(() => {
+    if (app.route.section === 'parts') {
+      untrack(() => {
+        shell.setInspector(true);
+        shell.setTab('decisions');
+      });
+    }
+  });
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
-  const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
-  const markers = $derived<Marker[]>(shownList.map((d) => ({
+  const openCount = $derived(checks.length + findings.length + questions);
+  const markers = $derived<Marker[]>(shownList.filter(d => d.kind !== 'cut' || parts.includes(d)).map((d) => ({
     id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
@@ -145,7 +215,7 @@
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
   const off = $derived(source === 'live' ? 0 : pack?.master_offset_s ?? 0);
-  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master'));
+  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master', { run: s.video || undefined }));
   const boxes = $derived(
     pack
       ? [
@@ -168,11 +238,12 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
-  const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
+  const canEdit = $derived(canAnswer && (app.caps.live_edit || (!saving && !activeId && (!runId || ended))));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
-  const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
+  const proposed = $derived(preview ? [...s.changes.filter(c => c.id !== preview?.id), preview] : s.changes);
+  const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter(k => !proposed.some(c => c.id === k.id)), ...proposed], feedback.votes));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
-  const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
+  const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], feedback.votes));
   const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
   $effect(() => {
     if (!app.caps.live_edit) return;
@@ -204,13 +275,21 @@
     if (source === to) return;
     video?.pause();
     playing = false;
-    resume = t; // every version of the edit opens at the moment the last one was on
+    resume = to === 'live' ? 0 : t; // every version of the edit opens at the moment the last one was on
     source = to;
   }
-  let resume = 0;
+  $effect(() => {
+    if (s.compare && pack) { s.compare = false; untrack(() => show('ba', true)); }
+  });
+  let resume = placeInEdit.time;
+  // Switch from the draft or live plan only once the new master has actually been made.
+  $effect.pre(() => {
+    if (s.ready === null || !s.video) return;
+    untrack(() => { resume = t; show('master', true); });
+  });
   function opened() {
     videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined;
-    if (element && resume > 0) element.currentTime = resume + off;
+    if (element && resume > 0) element.currentTime = Math.min(resume + off, element.duration);
     resume = 0;
   }
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
@@ -251,14 +330,13 @@
     app.client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
     return () => { current = false; };
   });
-  const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
     void s.edl;
     void runId;
     void ended;
     void activeId;
-    void draftN;
+    void draftN; void reload;
     let current = true;
     dismissed = [];
     // the list stays while it is read again: emptied, it would lose the focus and the keys pressed meanwhile
@@ -273,11 +351,6 @@
     return () => { current = false; };
   });
 
-  // asked once the server has said that it has sign-off
-  $effect(() => {
-    if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
-  });
-
   function load() {
     const c = app.client;
     if (app.caps.draft) {
@@ -290,8 +363,9 @@
         .catch(() => (draftOk = false));
     }
   }
-  // before there is a video there is nothing to save, apply or pick: the toolbar keeps its own Start
-  $effect(() => { shell.slots = packError && !pack ? {} : { actions, item }; });
+  $effect(() => {
+    shell.slots = pack ? { actions, item, decisions: decisionList, checks: s.checks?.count, update: apply, blocked: !!pending && blocked } : {};
+  });
   onMount(() => {
     load();
     // the arrow keys step the playhead unless the focus is in something the arrows already work (tabs, a slider, the picture)
@@ -306,19 +380,18 @@
         { id: 'review.second', title: 'One second back or forward', group: 'Review', keys: 'Shift+ArrowLeft / Shift+ArrowRight', unlisted: true, when: arrowsFree, run: (e) => seek(t + (e?.key === 'ArrowLeft' ? -1 : 1)) },
         { id: 'review.previous', title: 'Previous decision', group: 'Review', keys: 'ArrowUp', run: () => jump(-1) },
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
-        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
-        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
-        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus() },
-        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
+        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => canAnswer && !!curD?.votable, run: () => voteKey('approve') },
+        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => canAnswer && !!curD?.votable, run: () => voteKey('reject') },
+        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], when: () => canAnswer, run: () => bar?.focus() },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => canAnswer && source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
         { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose', 'direct'], run: () => shell.talk() },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
-        { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
+        { id: 'review.source', title: 'Draft or video', group: 'Review', keys: 'M', icon: 'film', when: () => draftOk, run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
-        { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
-        { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !blocked, run: () => void apply() },
+        { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => canAnswer && source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
         { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', run: () => zoomBy(1.25) },
@@ -349,8 +422,13 @@
     else video.pause();
   }
   $effect(() => {
-    s.review = { list, seek, saving, src, off };
+    if (pack) s.checks = { count: checks.length + findings.length, joined: new Set([...joined.values()].map(a => a.id)) };
+    s.review = { list, seek: x => { picked = null; seek(x); }, saving, src, off, pick: pickById };
     return () => { s.review = null; };
+  });
+  onDestroy(() => {
+    s.place = { picked, time: t };
+    s.point = null; s.preview = ''; s.previewSeconds = null;
   });
   // Until somebody plays or moves, a video that fades up from black shows its first frame that can be seen.
   let untouched = $state(true);
@@ -372,7 +450,6 @@
     unskim();
     moment = null;
     t = Math.min(Math.max(0, x), duration || 0);
-    if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
   }
   // Skimming: the picture shows the moment you point at on the timeline; the playhead and its timecode stay.
@@ -397,21 +474,66 @@
     const target = shownList[Math.min(shownList.length - 1, Math.max(0, (at < 0 ? (d > 0 ? -1 : 0) : at) + d))];
     if (target) pick(target, true);
   }
-  // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
-  // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
-  let picked = $state<string | null>(null);
+  // A click stays selected through a J/L preview. Playback or a timeline click follows the clock again.
+  let picked = $state(placeInEdit.picked);
+  function pickById(id: string) {
+    const d = list.find(x => x.id === id);
+    if (!d) return;
+    inspect(d);
+  }
+  $effect(() => {
+    const d = curD;
+    if (d) s.point = { id: d.id, part: beats.get(d.id)?.id, at: d.t0, label: d.label };
+    else s.point = { at: t };
+  });
   // a result card asked for this decision (#42): pick it once the list has it
   $effect(() => {
     const want = openRequest.decision;
     const d = want ? list.find((x) => x.id === want) : undefined;
     if (!d) return;
     openRequest.take('decision');
-    untrack(() => pick(d, true));
+    untrack(() => inspect(d));
   });
+  function selection(text = false) {
+    transcript = text;
+    shell.setInspector(true);
+    shell.setTab('item');
+  }
+  function inspect(d: Decision) {
+    pick(d);
+    selection();
+  }
+  function tryChange(d: Decision, change: Change | null) {
+    pick(d);
+    preview = change;
+    if (plan) show('live');
+    seek((d.t0 + d.t1) / 2);
+  }
+  function useChange(d: Decision, change: Change) {
+    pick(d);
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter(c => c.id !== change.id), change] }), d.id);
+  }
+  // Jump once on entry, then only on an answer. Later events must not steal the playhead.
+  let openedChecks = false;
+  $effect(() => {
+    if (openedChecks || !checks.length || !video || s.fbAvailable === null) return;
+    openedChecks = true;
+    if (app.route.section !== 'parts' && !picked && !playing && !t && shell.tab('edit', 'decisions') === 'decisions') {
+      untrack(() => nextCheck());
+    }
+  });
+  function nextCheck() {
+    if (checks.length) pick(checks[0]);
+    else if (s.questions[0]?.at != null) seek(s.questions[0].at);
+  }
   function pick(d: Decision, focus = false) {
+    preview = null;
+    video?.pause();
+    playing = false;
     seek(d.t0 + 0.001);
     picked = d.id;
-    s.point = { id: d.id, at: d.t0, label: d.label };
+    const removed = pack?.removed.find(r => r.id === d.id);
+    if (removed) showMoment(removed.src0, d.label);
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -420,7 +542,12 @@
     await tick();
     const active = document.activeElement;
     if (active && active !== document.body && !active.closest('.dl')) return;
-    document.querySelector<HTMLElement>(`.dl li[data-id="${CSS.escape(id)}"] .body`)?.focus({ preventScroll: true });
+    const row = document.querySelector<HTMLElement>(`.dl li[data-id="${CSS.escape(id)}"] .body`);
+    const group = row?.closest('details');
+    if (!row || !group || picked !== id) return;
+    group.open = true;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
   }
   // A or R on the selected row: once it has an answer the selection moves to the next open row, keeping your place.
   function voteKey(a: 'approve' | 'reject') {
@@ -455,10 +582,7 @@
     const d = selected ?? curD?.id;
     return d ? markFromDecision(d, c) : null;
   }
-  const selected = $derived.by(() => {
-    const d = picked ? list.find((x) => x.id === picked) : undefined;
-    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
-  });
+  const selected = $derived(curD?.id ?? null);
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;
   $effect(() => {
@@ -466,62 +590,60 @@
     if (video && !playing && skimT === null && Math.abs(video.currentTime - (x + off)) > 0.05 && performance.now() - lastSet > 30) video.currentTime = x + off;
   });
   function ontime() {
-    if (!video || skimT !== null) return;
+    if (!video || skimT !== null || resume > 0) return;
     lastSet = performance.now();
     t = Math.max(0, video.currentTime - off);
   }
   function onvote(d: Decision, a: 'approve' | 'reject') {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
-    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
-  }
-  async function save() {
-    if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
-    saving = true;
-    if (await s.saveFeedback()) app.toast('ok', 'Feedback saved');
-    saving = false;
+    preview = null;
+    if (picked !== d.id) pick(d);
+    const part = beats.get(d.id);
+    if (part && !part.keep && feedback.votes[d.id]?.action === 'reject') {
+      sketch.edit('Brought back “' + sketch.names[part.id] + '”', { ['beats/' + part.id + '/keep']: { keep: true } });
+      return;
+    }
+    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }), d.id);
   }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
-  const rejectCount = $derived(openRejects(s.fb, list));
+  const rejectCount = $derived(s.rejections.length);
   // sent to the run already: the button does not ask for them again
   let sent = $state('');
   const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
   const waits = $derived(s.live.waiting.some((w) => w.kind === 'review' && w.state === 'waiting') && sent === now);
   const rejects = $derived(rejectCount > 0);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
-  const pending = $derived(s.changes.filter(applies).length + rejectCount);
-  const applyTitle = $derived(
-    !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
-      : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
-      : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
-  );
+  const pending = $derived(s.proposed);
   // Before Apply: what it makes again and about how long, asked for once the hand rests (#850). Only what can be read
   // changes here; without an answer (a run is going, an older server) the line is not there.
-  let remakes = $state<EditEffect | null>(null);
+  const blocked = $derived(!s.fbAvailable || saving || !pending || waits || !!s.profileMissing || s.starting || s.conflict || (!!s.active && (!app.caps.live_edit || !!s.applying)));
   let asking: Promise<unknown> = Promise.resolve();
   $effect(() => {
     void s.changes;
     void s.fb;
     void s.edits.view;
-    if (!app.caps.edits || !pending || activeId || saving) return void (remakes = null); // otherwise the line stays until the new answer
+    if (!app.caps.edits || !pending || activeId || saving) return void (s.preview = ''); // otherwise the line stays until the new answer
     let dead = false;
     const timer = setTimeout(() => {
-      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
+      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) { s.preview = r.effect?.say ?? ''; s.previewSeconds = r.effect?.seconds ?? null; } }, () => undefined);
     }, 600);
     return () => { dead = true; clearTimeout(timer); };
   });
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
-    if (!app.caps.feedback || !pending) return;
-    saving = true;
+    if (blocked) return;
+    s.applyingNow = true;
     try {
       await asking; // it reads the same files
       s.sent = s.changes;
+      s.sentVotes = s.fb.votes;
       const as = now; // what is changed from here on is not sent
-      if (s.fb.dirty && !(await s.saveFeedback())) return;
+      if (!(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
+      // A new render includes earlier changes in History as well as this feedback.
+      const earlier = s.waitingCount;
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
@@ -536,23 +658,27 @@
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      if (r) await s.written(r);
+      if (r) await s.written(r, earlier);
       if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
+        s.starting = true;
+        s.ready = null;
         await autonomy.ready(app.client);
         // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
+        s.active = await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
+        void shell.refresh();
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
       void s.edits.refresh();
     } catch (e) {
-      app.error(e, 'Could not apply the feedback');
+      if (s.starting && s.applying) s.renderError = plainError(e).text;
+      else app.error(e, 'Could not apply the feedback');
     } finally {
-      saving = false;
+      s.starting = s.applyingNow = false;
     }
   }
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
@@ -568,7 +694,7 @@
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
-      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { words: saidOf(prev).words }, prev.t ?? piece.out0) })); // dragged back: no change
+      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { ...saidOf(prev), in: undefined, out: undefined }, prev.t ?? piece.out0) })); // dragged back: no change
       return app.toast('info', prev?.fb?.edges ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
@@ -900,67 +1026,121 @@
 </script>
 
 {#snippet actions()}
-  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
-    <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <span class="save-state" role="status">{s.saveState}</span>
   {:else}
-    <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
+    <span class="dim">View only. This server cannot save changes.</span>
   {/if}
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  {#if transcript && pack}
+    <Transcript {s} {pack} {parts} onseek={seek} />
+  {:else}
+    <DecisionItem {s} {canAnswer} {feedback} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} {preview} onpreview={plan || (recording && app.caps.source_media) ? tryChange : undefined}>
+      {#if curD && beats.has(curD.id) && !s.profileMissing}
+        {@const part = beats.get(curD.id)!}
+        <details>
+          <summary>Footage, words and order</summary>
+          <BeatPanel b={sketch} id={part.id} head={false} onmove={movePart} onstep={trimPart}
+            onremove={() => onvote(curD!, 'reject')} onback={() => onvote(curD!, 'reject')}
+            onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take: s.take, profile: s.profile, section: 'footage' }) : undefined}
+            onfind={app.caps.footage ? id => (finding = id) : undefined} />
+        </details>
+      {/if}
+    </DecisionItem>
+  {/if}
 {/snippet}
 
-{#snippet tools()}
-  <div class="seg tools" role="group" aria-label="Tools">
-    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
-    <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
-  </div>
-  <div class="sp"></div>
+{#snippet decisionList()}
+  <DecisionList {canAnswer} applied={s.applied} next={s.nextVideo} {list} current={cur} fb={feedback} {parts} agent={joined} {checks} picture={pictureOf} onseek={inspect} onfocusrow={d => { if (picked !== d.id) pick(d); }} {onvote}
+    {s} onanswered={nextCheck} partsOpen={app.route.section === 'parts'} onuse={useChange} {preview} onpreview={plan || (recording && app.caps.source_media) ? tryChange : undefined}>
+    {#snippet extra()}
+      {#each findings as f}
+        {@const still = pictureAt(f.time)}
+        <article class="finding">
+          <button class="btn ghost" onclick={() => seek(f.time)}>{#if still}<img alt="" src={still} />{/if}{fmtTime(f.time,true)}</button>
+          <p>{f.reason} {f.decision?.text ?? ''}</p>
+          <button class="btn" onclick={() => respond(f,false)}>Keep</button>
+          <button class="btn" onclick={() => respond(f,true)}>{f.decision ? 'Use that instead' : 'Add note'}</button>
+        </article>
+      {/each}
+      {#each s.questions as q (q.id)}
+        {@const still = pictureAt(q.at ?? t)}
+        <article class="finding" data-check={q.id}>
+          <div class="prompt">{#if still}<img alt="" src={still} />{/if}{q.ask}</div>
+          <div class="answers">
+            {#each q.choices as choice}
+              <button class="btn" onclick={() => q.answer(choice)}>{choice}</button>
+            {/each}
+          </div>
+        </article>
+      {/each}
+      {#if questions > s.questions.length}<button class="btn ghost" onclick={onanswer}>Answer in conversation ({questions - s.questions.length})</button>
+      {:else if !questions && !checks.length && !findings.length}<p class="finding">Nothing left to check.</p>{/if}
+    {/snippet}
+  </DecisionList>
+{/snippet}
+
+{#snippet zoomTools()}
   <div class="zoom" role="group" aria-label="Picture zoom">
     <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
     <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
     <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
   </div>
+{/snippet}
+
+{#snippet tools(controls: Snippet)}
+  <div class="history-tools">
+    <button class="btn sm icon ghost" data-command="review.undo" aria-label="Undo" title="Undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}><Icon name="undo" /></button>
+    <button class="btn sm icon ghost" data-command="review.redo" aria-label="Redo" title="Redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}><Icon name="redo" /></button>
+  </div>
+  {#if canAnswer}
+  <div class="seg tools" role="group" aria-label="Tools">
+    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
+  </div>
+  {/if}
+  <div class="sp"></div>
+  {#if canAnswer}{@render controls()}{/if}
+  {#if shell.phone}
+    {@render zoomTools()}
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="view-menu" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}
+      onkeydown={(e) => { if (e.key === 'Escape') { e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus(); } }}>
+      <summary class="btn sm ghost">View</summary>
+      <div class="panel">
+        {@render zoomTools()}
+        <button class="btn sm ghost" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
+      </div>
+    </details>
+  {/if}
   {#if source === 'ba'}
     <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
   {/if}
   <div class="seg" role="tablist" aria-label="Picture">
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
-    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
-    <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
+    {#if app.caps.draft}<button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={draftOk ? 'The draft render' : 'No draft yet'} onclick={() => show('draft', true)}>Draft</button>{/if}
+    <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Video</button>
     <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
 {/snippet}
 
 <div class="review">
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
-  {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
       <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
+  {:else if s.feedbackFailed}
+    <div class="fill"><EmptyState icon="warn" title="Could not read your choices"><button class="btn" onclick={() => s.loadFeedback()}>Try again</button></EmptyState></div>
+  {:else if !pack || !app.capsLoaded || (app.caps.feedback && s.fbAvailable === null)}
+    <Loading onretry={() => { reload++; void s.loadFeedback(); }} />
   {:else}
     <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
-    {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
-      <details class="findings">
-        <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
-        {#each pack.findings.filter(f => !dismissed.includes(f)) as f}
-          <p><button class="btn sm" onclick={() => seek(f.time)}>{fmtTime(f.time,true)}</button>
-            {f.reason} {f.decision?.text ?? ''}
-            <button class="btn sm" onclick={() => respond(f,true)}>{f.decision ? 'Propose correction' : 'Add note'}</button>
-            <button class="btn sm ghost" onclick={() => respond(f,false)}>Dismiss</button>
-          </p>
-        {/each}
-      </details>
-    {/if}
-    <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
-
+    <div class="top" hidden={versions}>
       <div class="viewer">
         <div class="stagewrap">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -971,7 +1151,7 @@
             <div class="content" style="transform: translate({view.x * 100}%, {view.y * 100}%) scale({view.z})">
               <!-- svelte-ignore a11y_media_has_caption -->
               {#if source === 'live' && plan && planNow}
-              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
+              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => { picked = null; playing = true; }} onpause={() => (playing = false)} onclick={videoClick} />
               {:else}
               <video
                 bind:this={element}
@@ -981,7 +1161,7 @@
                 preload="auto"
                 playsinline
                 ontimeupdate={ontime}
-                onplay={() => (playing = true)}
+                onplay={() => { picked = null; playing = true; }}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
                 onloadedmetadata={opened}
@@ -1042,7 +1222,9 @@
                 <!-- #456: the master shows a rejected item until the re-render lands: its box says it is rejected -->
                 <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
                   <span>{b.label}{#if gone}{' · rejected'}{/if}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
-                  {#if arrange && b.ar}
+                  {#if !arrange && !marking}
+                    <button class="select-box" aria-label="Select {b.label}" onclick={() => pickById(b.id)}></button>
+                  {:else if arrange && b.ar}
                     <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
                     {#if b.ar.kind === 'camera'}
                       <!-- the grip sits at the camera's inner corner, outside its box, so it never covers the move target -->
@@ -1051,6 +1233,10 @@
                   {/if}
                 </div>
               {/each}
+              {#if preview && !plan && recording && curD}
+                {@const still = pictureOf(curD)}
+                {#if still}<img class="preview" src={still} alt={preview.label} style:transform={'scale(' + (preview.fb?.params?.scale ?? 1) + ')'} />{/if}
+              {/if}
               {#if moment && recording && !arrange && !marking}
                 <SourcePicture src={app.client.source(s.take, recording.file)} still={app.client.poster(s.take, recording.file, moment.take)} at={moment.take} label={moment.label} />
               {/if}
@@ -1063,28 +1249,62 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'video'}</span>{/if}
           </div>
         </div>
 
-        <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
-          {#if shell.phone}
-            <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
-            <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
-          {:else}{@render tools()}{/if}
-        </Transport>
+        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek}>
+          {#snippet transport(controls)}
+            <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
+              {#if shell.phone}
+                <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
+                <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools(controls)}</div>
+              {:else}{@render tools(controls)}{/if}
+            </Transport>
+          {/snippet}
+        </ShapePanel>
 
         {#if source === 'live' && (missing.length || later)}
           <p class="standins" role="status" data-testid="stand-ins">{[later, ...missing].filter(Boolean).join(' ')}</p>
         {/if}
-        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
 
-  {#if pack || !packError}<Timeline
+  {#if pack && s.dataLoaded}
+    {#if versions && s.status?.versions}
+      <div class="versions">
+        <VersionHistory expanded take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />
+      </div>
+    {/if}
+    <div class="strip" class:expanded={timeline}>
+      <div class="strip-tools">
+        <button class="btn sm ghost" aria-expanded={timeline} onclick={() => {
+          timeline = !timeline;
+          if (!timeline) editCuts = srcView = skimming = false;
+        }}><Icon name={timeline ? 'down' : 'up'} size={12} />{timeline ? 'Parts' : 'Timeline'}</button>
+        {#if canAnswer && pack.cuts.some(c => c.words?.length && !c.cold_open)}
+          <button class="btn sm ghost" onclick={() => selection(true)}>Transcript</button>
+        {/if}
+        {#if app.caps.versions && s.status?.versions?.length && !s.active && !s.profileMissing}
+          <button class="btn sm ghost" aria-pressed={versions} onclick={() => { video?.pause(); versions = !versions; }}>{versions ? 'Back to video' : 'Compare versions'}</button>
+        {/if}
+      </div>
+      {#if !timeline}
+        <div class="parts" role="group" aria-label="Parts">
+          {#each parts as d (d.id)}
+            {@const image = pictureOf(d)}
+            <button data-part={d.id} aria-pressed={picked === d.id || (!picked && t >= d.t0 && t < d.t1)} aria-label="{d.label}, {d.text}" title={d.text} onclick={() => inspect(d)}>
+              {#if image}<img src={image} alt="" loading="lazy" />{/if}
+              <span>{d.label.replace(/^Part /, '')} · {fmtTime(d.t0)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#if timeline}<Timeline
     {duration}
-    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
+    bind:time={() => t, (value) => { picked = null; t = value; }}
     bind:span
     peaks={s.peaks}
     words={s.words}
@@ -1109,27 +1329,53 @@
     onlayer={canEdit ? onlayer : undefined}
     onmarker={(id) => {
       const d = list.find((x) => x.id === id);
-      if (d) pick(d);
+      if (d) inspect(d);
     }}
   />{/if}
+  {/if}
 </div>
 
+{#if finding && sketch.beats.has(finding)}<FindFootage b={sketch} id={finding} onclose={() => (finding = null)} />{/if}
+
 <style>
-  .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
+  .finding { padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
+  .finding img { width: 32%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
+  .prompt, .answers { display: flex; align-items: center; gap: var(--s-4); }
+  .answers { margin-top: var(--s-3); flex-wrap: wrap; gap: var(--s-2); }
+  .answers .btn { flex: auto; }
+  .versions { flex: 1; overflow: auto; padding: var(--s-5); }
+  .strip, .parts, .strip-tools { display: flex; min-width: 0; gap: var(--s-2); }
+  .strip { align-items: center; padding: var(--s-3); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+  .strip-tools { flex-direction: column; }
+  .expanded .strip-tools { flex-direction: row; }
+  .parts { overflow-x: auto; }
+  .parts button { flex: 0 0 112px; aspect-ratio: 16 / 9; position: relative; background: var(--c-media-bg); border: 0; border-radius: var(--r-sm); padding: 0; overflow: hidden; }
+  .parts img { width: 100%; height: 100%; object-fit: cover; }
+  .parts span { position: absolute; bottom: 0; left: 0; padding: var(--s-1) var(--s-2); background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); }
+  .parts button[aria-pressed=true], .parts button:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+  .preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .select-box { position: absolute; inset: 0; background: transparent; border: 0; pointer-events: auto; }
+  .top[hidden] { display: none; }
+  @media (max-width: 600px) {
+    .strip { flex-direction: column-reverse; align-items: stretch; gap: 0; padding: 0; }
+    .strip-tools { flex-direction: row; overflow-x: auto; }
+    .strip-tools button { min-height: 40px; }
+    .parts button { flex-basis: 76px; }
+    .stagewrap { padding: 0; }
+  }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
-  .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .save-state { width: 80px; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .fill { flex: 1; display: grid; place-items: center; }
-  .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
-  .top > :global(.dl) { border-right: 1px solid var(--c-line); }
-  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-bg); }
+  .top { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-media-bg); container-type: inline-size; }
+  .viewer > :global(.ctrl) { border-top: 0; }
   .viewer > :global(.shape) { background: var(--c-surface); }
   /* the picture is the largest 16:9 box the pane has room for */
   .stagewrap { flex: 1 1 0; min-height: 0; display: grid; place-items: center; padding: var(--s-4); container-type: size; }
-  .stage { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: var(--c-surface); touch-action: none; }
+  .stage { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: var(--c-media-bg); touch-action: none; }
   .stage :global(.ba) { margin: 0; height: 100%; }
   .stage :global(.ba .stack) { height: 100%; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; outline: none; }
@@ -1184,34 +1430,23 @@
   /* the transport's own controls (the bar itself is the Transport component) */
   .zoom { display: flex; align-items: center; gap: var(--s-1); }
   .zlabel { min-width: 52px; }
-  .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
-  @media (max-width: 1399px) {
-    .top { grid-template-columns: 320px minmax(0, 1fr); }
-    /* the toolbar is short of room: "Save" says enough (its full name stays for assistive technology) */
-    .save .rest { display: none; }
+  .history-tools { display: flex; }
+  .view-menu { position: relative; }
+  .view-menu .panel { position: absolute; z-index: 3; right: 0; bottom: calc(100% + var(--s-2)); display: grid; gap: var(--s-3); padding: var(--s-4); box-shadow: var(--e-pop); }
+  .view-menu [aria-pressed='true'] { background: var(--c-hover); }
+  @container (max-width: 940px) {
+    .viewer :global(.ctrl) { column-gap: var(--s-2); }
+    .viewer :global(.ctrl .kbd) { display: none; }
+    .seg button { padding-inline: var(--s-3); }
   }
+  @container (max-width: 820px) { .viewer :global(.tc span) { display: none; } }
   @media (pointer: coarse) {
     .zoom { gap: var(--s-4); }
     .zoomer .btn { min-width: 44px; min-height: 44px; }
   }
-  @media (max-width: 1099px) {
-    /* one column: the picture, its transport and the bar, then the decisions, then the timelines */
-    .review { flex: none; }
-    .top { display: flex; flex-direction: column; }
-    .top > :global(.dl) { order: 1; max-height: 480px; border-top: 1px solid var(--c-line); border-right: 0; }
-    .viewer { overflow: visible; }
-    .stagewrap { flex: none; container-type: normal; }
-    .stage { width: 100%; }
-  }
-  @media (min-width: 860px) and (max-width: 1099px) {
-    /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
-    .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
-    .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
-  }
   @media (max-width: 600px) {
     .sp { display: none; }
-    .skim { display: none; }
     .open-tools { margin-left: auto; }
     .toolbox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); flex: 1 0 100%; padding: 0 var(--s-2) var(--s-2); }
     .toolbox[hidden] { display: none; }

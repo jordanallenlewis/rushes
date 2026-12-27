@@ -49,7 +49,7 @@ rushes publish my-take --profile talking-head
 ```
 
 Rushes sends the video, then asks YouTube which privacy it has. If the answer is not what you asked for, the command
-stops and names the video. Otherwise it sends `thumbnail_1.jpg`, then `captions.srt`, then adds the video to
+stops and names the video. Otherwise it sends the thumbnail named in `meta.json` and `captions.srt` when available, then adds the video to
 `publish.playlist` if you set one. At the end it prints the video id and both privacy values.
 
 Check the captions and the playlist in YouTube Studio. YouTube asks for a wider permission for these two than the one

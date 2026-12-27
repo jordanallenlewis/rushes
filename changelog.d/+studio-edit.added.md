@@ -1,0 +1,1 @@
+Studio brings the storyboard, live preview and review together on **Edit**. Check suggestions beside the picture, cut a transcript selection or correct matching captions together, even during a build. **Export** saves the video under its title and remembers the thumbnail and upload text.

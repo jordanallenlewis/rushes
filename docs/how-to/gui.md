@@ -38,7 +38,7 @@ access until you rotate it, so treat the printed URL as a credential.
 Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
 up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
-it, or press **New project** (or `N`).
+it, or press **New project** (`Ctrl+N`, or `Command+N` on a Mac).
 
 Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
 the first free number. The same page shows your choices.
@@ -68,17 +68,32 @@ To use the studio without a terminal, install the [desktop app](../desktop.md): 
 
 ## Follow the edit
 
-**Run** shows a frame from the recording while the first preview is being made. The line above the video
+From an empty start, press **Choose a video**, pick the recording and press **Make storyboard**.
+You can type a new title where the Storyboard shows it. **Build video** includes that change.
+If you keep editing during the build, Rushes leaves you in Edit. Otherwise Export opens with
+the finished video. Press **Save video** to download it.
+
+On **Edit**, start with **To check**. Choose **Keep** or **Use that instead** beside a picture.
+Select a part below the video to change it. **Timeline** expands the same parts into tracks.
+Choose **Transcript** and select words to cut them together. Open **Captions** to edit the text
+or repeat a correction at matching words. **History** lets you undo changes.
+
+**Edit** shows a frame from the recording while the first preview is being made. The line above the video
 names the current step and gives an estimate when one is available. **Pause** stops the edit. To pause just
 the preview, press Space. Scrub the timeline under the video and press L to follow the newest frame again.
 
-Open a phase to see its steps and times, or press G to toggle details. Only work needed for this edit counts
+Choose **Details** and open a phase to see its steps and times. Only work needed for this edit counts
 toward progress. For example, a highlights edit can choose moments without transcribing speech. If the editor
 later finds no face to retouch, the step drops out of the count and the explanation appears in the details.
 A partial re-run counts only the work in that run.
 
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
-request a different edit. When the run finishes, play the finished video in place or go to **Review**.
+request a different edit. You can keep editing during a build. **Update video** includes pending changes in the next render.
+
+On **Export**, **Save video** downloads the finished video under its title. Choose a Short, captions or texts to
+save them separately. Choose **Use this** on a thumbnail, **Edit words** to change its headline or **Another moment**
+to pick a frame. Update the video to render a new thumbnail. **For other programs** holds the technical files.
+**Upload in YouTube Studio** opens YouTube for a separate upload.
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
@@ -164,8 +179,8 @@ the browser on the other machine can scrub without copying the take.
 
 ## Use it on a phone or tablet
 
-Open the same private LAN URL. On **Run**, open **Agent** to talk about the edit below the timeline.
-On **Review**, the video and the first decision are on screen together. **Picture tools** opens arranging, cropping, notes
+Open the same private LAN URL. On **Edit**, the picture stays above a sheet
+with the selection and the conversation. **Picture tools** opens arranging, cropping, notes
 on the picture, comparing and zoom; its label says so while one of them is on. The timeline accepts finger scrubbing,
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
 are at least 44 px.
@@ -176,10 +191,10 @@ the browser always reads current private data from `rushes serve`.
 
 ## Play and change the edit before it is made
 
-As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
+As soon as the cut is decided, **Edit** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
 extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
-of these appears as soon as it is made. **Master** plays the finished video.
+of these appears as soon as it is made. **Video** plays the finished video.
 
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
@@ -189,13 +204,13 @@ The rows under the picture hold the cuts, camera, type, scenes, pictures and sou
 - **Edit cuts** moves the start and end of a piece.
 - The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
 
-A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
+A change shows at once. **Update video** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
 
 ## Arrange the picture by hand
 
-In the review view, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
+In **Edit**, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
 or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bigger steps). Every grip is at least 44 px.
 
 | What | How | What it changes |
@@ -206,19 +221,19 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | A punch-in or push-in | seek into it, then drag the crop to move it, pinch (or the wheel, or `+` / `-`) to zoom | the move's framing: centre and scale |
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
-A change shows at once on the picture and joins the proposed edits. **Apply** (with the number of changes) saves your
+A change shows at once on the picture and joins the proposed edits. **Update video** saves your
 feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
 earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
-Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
+build did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
 approvals, or every change was refused or had changed since you reviewed it), nothing re-runs and the studio says so. The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
 
 ## Lengthen or shorten a piece of the cut
 
-In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one
+In **Edit**, **Edit cuts** shows a grip at the start and end of every kept part on the timeline. Drag one
 outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go.
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
-say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
+say what the drag does in plain words, for example *Part 3 starts 2.50 s earlier: brings back "The first thing you
 need to know is that."* The timeline opens at the cut while you pull: what comes back appears there in mint, with its own
 waveform and its length, and the later pieces move over. What you cut off is hatched inside its own piece. Both stay
 until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
@@ -226,14 +241,14 @@ and the studio says so. A sentence split over two pieces counts by its part insi
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
-**Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+**Update video** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
 
 ## Choose the pictures over a part
 
-On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+On **Edit**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
 Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
 short for that, the second one starts earlier.
@@ -250,12 +265,12 @@ When you add or change pictures in your style after the storyboard was made, a l
 in it yet. Go to the part where each belongs and choose **Show it** or **Leave it out**. If the clip is already there,
 **Show it** updates that clip. A new file in the footage folder is offered too, on the part that says its
 name, or on any part you choose. Nothing changes until you decide, and an approved
-storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
+storyboard stays as it is until you approve the change. If you render without them, Edit names the pictures of your
 style that were left out.
 
 ## Show the page you talk about
 
-When you name a website, a document or a post, show the real thing. On **Storyboard**, choose the part and **Show a page**.
+When you name a website, a document or a post, show the real thing. On **Edit**, choose the part and **Show a page**.
 
 1. Paste the address. Rushes opens the page once, without signing in, and shows its picture. Choose **Dark** or **Light**.
 2. Click the line you talk about: it is marked, and the part around it is what the video goes to. Drag the frame, or use
@@ -301,18 +316,18 @@ frames beside what Live shows. This also works for a part of a storyboard you ha
 
 With a track of your own, or a generated one, select **Music** in the list. The pane on the right shows the track and the
 part of it that plays. Drag the handle to start it elsewhere, or switch on **End with the track's own ending**: its last hit
-then falls just before the last sentence. Press **Apply** to hear it.
+then falls just before the last sentence. Press **Update video** to hear it.
 
 ## Correct a caption
 
 Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
 caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
-and the VTT show the new words after **Apply**.
+and the VTT show the new words after **Update video**.
 
 ## Undo anything, in any order
 
 **History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest
-first, with who made it: you or the agent. It holds what was applied from Review, from a message or by hand in
+first, with who made it: you or the agent. It holds what was applied from Edit, from a message or by hand in
 `edits.json`, and every answer and edit of the storyboard. The storyboard page shows its own part of the list beside the
 board. An edit of the storyboard reaches the video once the storyboard is approved as it is then; the list says so.
 
@@ -334,7 +349,7 @@ take the steps. `--dry-run` only says what would happen. [What each edit makes a
 
 ## Type a direction
 
-In Review, open [Agent](agent-panel.md) and select a decision. The **About** chip gives “this” a target.
+In Edit, select a decision and use the [conversation](agent-panel.md). The **About** chip gives “this” a target.
 Remove the chip to clear the reference. Rushes understands directions such as these.
 
 - "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
@@ -353,7 +368,7 @@ For the separate feedback workflow see [Give feedback on a draft](feedback.md#ty
 ## Notices and updates
 
 Short messages and cards show up at the top right, and at most three at once. Where a page has its main controls there, as
-**Keep** and **Reject** in Review, they stand in the free part below or beside them. A confirmation leaves by itself; a card with a
+**Keep** and **Remove** in Edit, they stand in the free part below or beside them. A confirmation leaves by itself; a card with a
 question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
 `Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
 close the page, with what you can still do about them. What is going on right now is in **Tasks**.

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, resetFeedback } from './util';
+import { savedFeedback, applyButton, resetFeedback } from './util';
 
 const LIMIT = process.env.CI ? 800 : 200; // ms from the key to the picture; a shared runner without a graphics card stalls
 const read = (p: string) => JSON.parse(readFileSync(join(process.cwd(), 'mock/fixtures/root/sample-take/_rushes/talking-head/work', p), 'utf8'));
@@ -157,7 +157,7 @@ test('the finished video and the live edit open at the same moment', async ({ pa
   await mark(page, pack.captions[4].id).click();
   const time = page.getByTestId('timecode');
   const at = (await time.innerText()).split(' ')[0];
-  await page.getByRole('tab', { name: 'Master' }).click();
+  await page.getByRole('tab', { name: 'Video' }).click();
   await page.getByRole('tab', { name: 'Live' }).click();
   await expect(time).toHaveText(new RegExp(`^${at.replace('.', '\\.')}`));
 });
@@ -199,9 +199,7 @@ test('a word is taken out with the mouse, by dragging and with the keys; undo, r
   await wordOf(page, 'recording').click({ modifiers: ['Shift'] });
   await expect(applyButton(page)).toHaveText('Apply 1 change'); // one piece, one change
   await expect(page.getByText('runs into the word beside it, so you may hear the cut')).toBeVisible();
-  const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  const doc = (await saved).request().postDataJSON() as { decisions: { id: string; words: { out: string[] } }[] };
+  const doc = await savedFeedback(page) as { decisions: { id: string; words: { out: string[] } }[] };
   expect(doc.decisions).toHaveLength(1);
   expect(doc.decisions[0]).toMatchObject({ id: cut.id, action: 'change' });
   expect(doc.decisions[0].words.out).toHaveLength(4);
@@ -251,7 +249,7 @@ test.describe('on a phone', () => {
   test('a tap takes a word out, and the words and the caption are big enough to hit', async ({ page }) => {
     await live(page);
     await open(page);
-    await page.getByRole('button', { name: 'Piece 1 0:00 Welcome' }).tap();
+    await page.getByRole('button', { name: 'Part 1 0:00 Welcome' }).tap();
     await expect(words(page).first()).toBeVisible();
     const first = words(page).first();
     const box = (await first.boundingBox())!;
@@ -265,9 +263,7 @@ test.describe('on a phone', () => {
     await field.tap();
     await field.fill('Welcome to this tiny sample take.');
     await field.blur(); // a tap beside it keeps the text too
-    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
-    await page.getByRole('button', { name: /^Save/ }).first().tap();
-    expect(((await saved).request().postDataJSON() as { decisions: unknown[] }).decisions).toContainEqual(expect.objectContaining({ id: pack.captions[0].id, action: 'change', text: 'Welcome to this tiny sample take.' }));
+    expect((await savedFeedback(page) as { decisions: unknown[] }).decisions).toContainEqual(expect.objectContaining({ id: pack.captions[0].id, action: 'change', text: 'Welcome to this tiny sample take.' }));
     await page.reload();
     await page.getByRole('button', { name: 'Caption 0:00 Welcome' }).tap();
     await expect(field).toHaveValue('Welcome to this tiny sample take.');

@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, ownServer, submitChange, resetFeedback, seekOverview } from './util';
+import { savedFeedback, applyButton, detailX, direct, ownServer, submitChange, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
 });
 
-test('keep, reject, undo and note at the playhead, then save', async ({ page }) => {
+test('keep, reject, undo and note at the playhead, then autosave', async ({ page }) => {
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   const first = list.locator('li.dec').first();
   await first.getByRole('button', { name: /^Keep/ }).click();
@@ -16,7 +16,12 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   const second = list.locator('li.dec').nth(1);
   await second.getByRole('button', { name: /^Reject/ }).click();
   await expect(list).toContainText('1 rejected');
-  // undo lives in the toolbar's "more" menu (and on Ctrl+Z and U)
+  const transport = page.locator('.viewer .ctrl');
+  await transport.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(list).toContainText('0 rejected');
+  await transport.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(list).toContainText('1 rejected');
+  // The project menu still offers the same action.
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /^Undo/ }).click();
   await expect(list).toContainText('0 rejected');
@@ -25,28 +30,20 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   await page.getByLabel('Note at the playhead').fill('Trim the breath here');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Trim the breath here')).toBeVisible();
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  await expect(page.locator('.save-state')).toHaveText('Saved');
 });
 
 // #457: undoing the only pending change leaves nothing to save.
-test('undoing the only pending change clears the unsaved mark on Save feedback', async ({ page }) => {
-  const save = page.getByRole('button', { name: /^Save feedback/ });
-  await expect(save).toHaveAccessibleName('Save feedback');
-  await expect(save).toBeDisabled();
+test('undoing the only pending change clears Apply without a manual save', async ({ page }) => {
+  await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveCount(0);
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   await list.locator('li.dec').nth(1).getByRole('button', { name: /^Reject/ }).click();
   await expect(list).toContainText('1 rejected');
-  await expect(save).toHaveAccessibleName('Save feedback (unsaved)');
-  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
-  await page.getByRole('menuitem', { name: /^Undo/ }).click();
+  await page.keyboard.press('Control+z');
   await expect(list).toContainText('0 rejected');
-  await expect(save).toHaveAccessibleName('Save feedback');
-  await expect(save).toBeDisabled();
-  await expect(save.locator('i.dirty')).toHaveCount(0);
+  await expect(page.locator('[data-command="review.apply"]')).toBeDisabled();
 });
 
-// #456: the master keeps showing a rejected item until the re-render lands, so its box on the picture says so.
 test('a rejected graphic is marked on the picture until the re-render, and undo clears the mark', async ({ page }) => {
   const LT = 'graphic:lower-third:4a7c19e2b0';
   const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
@@ -82,9 +79,7 @@ test('a circle drawn on the lower third becomes the note mark, saved, and shown 
   await expect(layer.locator('ellipse.draft')).toHaveCount(1);
   await page.getByLabel('Note at the playhead').fill('hold this two seconds longer');
   await page.keyboard.press('Enter');
-  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'hold this two seconds longer')!;
+  const note = ((await savedFeedback(page)) as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'hold this two seconds longer')!;
   expect(note.mark).toMatchObject({ shape: 'circle', version: 'master' });
   expect((note.mark!.decisions as string[])[0]).toBe(LT); // the one it circles first, then the rest on screen
   expect(note.mark!.x0 as number).toBeCloseTo(0.06, 1);
@@ -107,9 +102,7 @@ test('with the keyboard, a marked note points at the decision picked in the list
   await page.keyboard.press('Enter');
   await page.getByLabel('Note at the playhead').fill('remove this graphic');
   await page.keyboard.press('Enter');
-  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
-  await page.keyboard.press('Control+s');
-  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'remove this graphic')!;
+  const note = ((await savedFeedback(page)) as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'remove this graphic')!;
   expect(note.mark).toMatchObject({ shape: 'box', x0: 0.04, y0: 0.74, x1: 0.4, y1: 0.88 });
   expect((note.mark!.decisions as string[])[0]).toBe(LT);
   await resetFeedback(page);
@@ -121,18 +114,9 @@ test('clicking a decision seeks the player and marks it current', async ({ page 
   await expect(item).toHaveAttribute('aria-current', 'true');
 });
 
-test('sign off the cut', async ({ page }) => {
-  // the toolbar says how far the sign-off is; its popover has a row per group, with a note and a Sign button
-  const button = page.getByRole('button', { name: /^Signed \d\/3/ });
-  await button.click();
-  const cut = page.getByRole('dialog', { name: 'Sign-off' }).locator('[data-group="cut"]');
-  await cut.getByLabel('Note for Cut').fill('Reads well');
-  await cut.getByRole('button', { name: /^Sign( again)?$/ }).click();
-  await expect(cut).toHaveAttribute('data-state', 'signed');
-  await expect(button).toContainText(/Signed [1-3]\/3/);
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Sign-off' })).toBeHidden();
-  await expect(button).toBeFocused();
+test('a completed edit does not ask for sign-off', async ({ page }) => {
+  await expect(page.locator('.status-strip')).toContainText('Ready');
+  await expect(page.getByRole('button', { name: /^Signed |Sign off the/ })).toHaveCount(0);
 });
 
 test('before / after at the playhead', async ({ page }) => {
@@ -143,10 +127,10 @@ test('before / after at the playhead', async ({ page }) => {
 });
 
 test('Review lets the person clear the selected reference while keeping the question', async ({ page }) => {
-  const item = page.locator('li.dec').filter({ hasText: 'Piece 2' });
+  const item = page.locator('li.dec').filter({ hasText: 'Part 2' });
   await item.locator('button.body').click();
   await direct(page);
-  const reference = page.getByRole('button', { name: /Remove reference to Piece 2, [0-9]+:[0-9]+/ });
+  const reference = page.getByRole('button', { name: /Remove reference to Part 2, [0-9]+:[0-9]+/ });
   await expect(reference).toBeVisible();
   await reference.click();
   await expect(reference).toHaveCount(0);
@@ -175,7 +159,7 @@ test('before / after offers a stage without pictures as off, with the reason and
 });
 
 test('a Review direction uses the picked decision in a normal change', async ({ page }) => {
-  const piece = page.locator('li.dec').filter({ hasText: 'Piece 2' });
+  const piece = page.locator('li.dec').filter({ hasText: 'Part 2' });
   await piece.locator('button.body').click();
   const box = await direct(page);
   await box.fill('Remove this.');
@@ -190,14 +174,17 @@ test('a Review direction uses the picked decision in a normal change', async ({ 
 test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
   const box = await direct(page);
   await box.fill('Make it feel more cinematic');
-  await submitChange(page, () => box.press('Enter'));
-  await expect(page.getByTestId('thread-message').last()).toContainText("I can't change that yet.");
+  await box.press('Enter');
+  await expect(page.getByTestId('understood')).toContainText('Keep it as a note?');
+  await page.getByRole('button', { name: 'Keep as note' }).click();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Make it feel more cinematic');
+  await expect(page.locator('.save-state')).toHaveText('Saved');
 });
 
 // Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.
 test('rejecting a piece and restoring a removed sentence, then Apply, re-runs from the cut', async ({ page }) => {
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
-  await list.locator('li.dec').filter({ hasText: 'Piece 2' }).getByRole('button', { name: /^Reject/ }).click();
+  await list.locator('li.dec').filter({ hasText: 'Part 2' }).getByRole('button', { name: /^Reject/ }).click();
   await list.locator('li.dec').filter({ hasText: 'Removed' }).first().getByRole('button', { name: /^Reject/ }).click();
   const apply = applyButton(page);
   await expect(apply).toHaveText(/^Apply \d+ changes$/); // these two, and what earlier tests of this file left pending
@@ -226,14 +213,13 @@ async function dragStart(page: Page, piece: number, toOut: number) {
 
 test('dragging a cut edge outwards proposes bringing the removed sentence back, as a decision change', async ({ page }) => {
   await dragStart(page, 3, 5.1);
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings back “The first thing you need to kn/);
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Part 3 starts \d\.\d\d s earlier: brings back “The first thing you need to kn/);
+  await expect(page.locator('.save-state')).toHaveText('Saved');
   const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
   const d = fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa');
   expect(d.action).toBe('change');
   expect(d.edges.src0).toBeLessThan(10.25);
-  expect(fb.notes.some((n: { text: string }) => n.text.includes('Piece 3'))).toBe(false); // not a note: a decision
+  expect(fb.notes.some((n: { text: string }) => n.text.includes('Part 3'))).toBe(false); // not a note: a decision
 });
 
 // At a join the end of one piece and the start of the next share a time: both handles must still be reachable.
@@ -259,9 +245,9 @@ test('in Edit cuts a click on a cut handle seeks and proposes nothing', async ({
   const head = page.getByRole('slider', { name: 'Playhead' });
   const ruler = (await page.locator('.detail .ruler').boundingBox())!;
   const shape = page.getByRole('region', { name: 'Shape the video' });
-  const save = page.getByRole('button', { name: /^Save feedback/ });
+  const save = page.locator('.save-state');
   // the file's earlier tests leave saved feedback behind: what matters is that the clicks add nothing to it
-  const [proposed, saveName] = [await shape.textContent(), await save.getAttribute('aria-label')];
+  const [proposed, saveName] = [await shape.textContent(), await save.textContent()];
   for (const [name, wobble] of [['Drag the end of piece 2', 0], ['Drag the start of piece 3', 4]] as const) {
     await page.mouse.click(ruler.x + 2, ruler.y + ruler.height / 2); // the playhead to the start of the detail
     const was = await head.getAttribute('aria-valuetext');
@@ -274,7 +260,7 @@ test('in Edit cuts a click on a cut handle seeks and proposes nothing', async ({
   }
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
   expect(await shape.textContent()).toBe(proposed);
-  expect(await save.getAttribute('aria-label')).toBe(saveName); // not turned "(unsaved)"
+  expect(await save.textContent()).toBe(saveName);
 });
 
 // #459: the overview in source time shows what the cut took out of the take, open, with why; back in edit time the
@@ -305,7 +291,7 @@ test('the overview in source time shows the removed spans with their reason, and
 test('an edge dragged out into a wait brings the wait back', async ({ page }) => {
   // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them, only the wait
   await dragStart(page, 5, 16.4);
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 5 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Part 5 starts \d\.\d\d s earlier: brings in \d\.\d s/);
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
@@ -318,7 +304,7 @@ test('a cut drag that would change nothing is refused with the reason', async ({
   // a little later than where piece 5 starts: past the middle of no sentence
   await dragStart(page, 5, 17.3);
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Piece 5');
+  await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Part 5');
 });
 
 // The mock is shared by the file's tests and refuses Apply while a run holds the take (like serve): end it first.
@@ -331,13 +317,13 @@ const cancelRuns = (page: Page) =>
 // on a server of its own: what Apply wrote stays, and the same reject and drag would then change nothing
 ownServer('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
   await cancelRuns(page);
-  // a reject of its own: once applied it still shows as a vote, so there is something to Apply again
+  // A reject stays visible as a vote, but the same vote is never pending twice.
   const rejected = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Caption' }).first();
   await rejected.getByRole('button', { name: /^Reject/ }).click();
   await expect(rejected).toHaveAttribute('data-state', 'rejected');
   await dragStart(page, 3, 5.1);
   const shape = page.getByRole('region', { name: 'Shape the video' });
-  await expect(shape).toContainText('Piece 3 starts');
+  await expect(shape).toContainText('Part 3 starts');
   const runs: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
@@ -345,14 +331,12 @@ ownServer('after Apply the drag leaves the pending list and the file, and a seco
   await expect(applyButton(page)).toHaveAttribute('title', /run the project again from the cut/);
   await applyButton(page).click();
   await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from the cut' })).toBeVisible();
-  await expect(shape).not.toContainText('Piece 3 starts');
+  await expect(shape).not.toContainText('Part 3 starts');
   const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
   expect(runs).toHaveLength(1);
-  await cancelRuns(page);
-  await expect(rejected).toHaveAttribute('data-state', 'rejected');
-  await applyButton(page).click();
-  await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
+  await expect(rejected).toContainText('In the video', { timeout: 35_000 });
+  await expect(page.locator('[data-command="review.apply"]')).toBeDisabled();
   expect(runs).toHaveLength(1);
 });
 
@@ -391,17 +375,17 @@ test('pieces without words are listed with their reason, and can be rejected and
   });
   await resetFeedback(page);
   await page.reload();
-  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Piece 3' });
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Part 3' });
   await expect(row).toContainText('Chosen for its movement: 84 of 100');
   await row.getByRole('button', { name: /^Reject/ }).click();
   await expect(row).toHaveAttribute('data-state', 'rejected');
   await page.keyboard.press('Control+z');
   await dragStart(page, 3, 6.6);
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Part 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
 });
 
 // A dragged edge stays where it was dragged, in gold, the colour of what a person did, until it is applied, dropped or undone.
-test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
+test('a dragged cut can be undone and stays in the timeline after redo and reload', async ({ page }) => {
   await resetFeedback(page);
   await page.reload();
   const gold = 'rgb(227, 179, 65)';
@@ -410,16 +394,16 @@ test('a dragged cut stays in the timeline until it is undone, also after a reloa
   await dragStart(page, 3, 5.1);
   await expect(band).toBeVisible();
   await expect(handle).toHaveCSS('background-color', gold);
-  expect((await band.boundingBox())!.width).toBeGreaterThan(50); // still open, not back at the join
-  await page.reload();
-  await seekOverview(page, 5.1);
-  await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
-  await expect(band).toHaveCSS('border-left-color', gold);
-  await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveAccessibleName('Save feedback (unsaved)');
+  expect((await band.boundingBox())!.width).toBeGreaterThan(50);
   await page.keyboard.press('Control+z');
   await expect(band).toHaveCount(0);
-  await page.getByRole('button', { name: 'Edit cuts' }).click();
-  await expect(handle).not.toHaveCSS('background-color', gold);
+  await page.keyboard.press('Control+Shift+z');
+  await savedFeedback(page);
+  await page.reload();
+  await seekOverview(page, 5.1);
+  await expect(band).toBeVisible();
+  await expect(band).toHaveCSS('border-left-color', gold);
+  await expect(applyButton(page)).toBeEnabled();
 });
 
 // #849: what the finished video did with the storyboard that was approved, each difference with its reason
@@ -502,7 +486,7 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await page.mouse.move(h.x + h.width / 2 + px, y, { steps: 8 });
     expect(Math.abs((await handle.boundingBox())!.x - h.x - px)).toBeLessThan(1); // under the hand
   }
-  const mark = (page: Page, n: number) => page.locator('.marks [data-mark^="cut:"]').filter({ hasText: `Piece ${n}` });
+  const mark = (page: Page, n: number) => page.locator('.marks [data-mark^="cut:"]').filter({ hasText: `Part ${n}` });
   test.beforeEach(async ({ page }) => {
     await resetFeedback(page);
     await page.reload();
@@ -557,9 +541,7 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     const perPx = (t1 - t0) / (await box(page, wave)).width;
     const { src0, id } = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/review-pack?profile=talking-head')).json()).data.cuts.sort((a: { out0: number }, b: { out0: number }) => a.out0 - b.out0)[4]);
     const save = async () => {
-      const post = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback$/.test(new URL(r.url()).pathname));
-      await page.getByRole('button', { name: /^Save feedback/ }).click();
-      return (await post).postDataJSON().decisions.find((d: { id: string }) => d.id === id).edges;
+      return (await savedFeedback(page)).decisions.find((d: { id: string }) => d.id === id).edges;
     };
     await pull(page, 'Drag the start of piece 5', -40);
     await page.mouse.up();
@@ -593,10 +575,25 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await page.mouse.up();
     await expect(page.locator(`${wave} [data-changed]`)).toHaveCount(2);
     const shape = page.getByRole('region', { name: 'Shape the video' });
-    await shape.locator('.proposed li').filter({ hasText: 'Piece 3' }).getByRole('button').click();
+    await shape.locator('.proposed li').filter({ hasText: 'Part 3' }).getByRole('button').click();
     await expect(page.locator(`${wave} [data-changed]`)).toHaveCount(1);
     await expect(page.locator(`${wave} [data-changed="4-in"]`)).toBeVisible();
     await page.getByRole('slider', { name: 'Playhead' }).press('ArrowRight'); // the keys still move the playhead in the video's own time
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
   });
+});
+
+test('J previews an earlier picture while R and Undo act on the highlighted row', async ({ page }) => {
+  const rows = page.locator('li.dec');
+  await rows.first().locator('.body').click();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+  const row = rows.nth(3);
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('j');
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('r');
+  await expect(row).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await expect(row).toHaveAttribute('data-state', 'open');
 });

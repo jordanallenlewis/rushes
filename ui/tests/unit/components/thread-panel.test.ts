@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThreadPanel from '../../../src/components/ThreadPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
+import { readWaiting } from '../../../src/lib/conversation';
 import type { ThreadMessage } from '../../../src/lib/types';
 
 const at = '2026-12-21T00:00:00Z';
@@ -11,7 +12,7 @@ const saved: ThreadMessage[] = [
 ];
 
 describe('ThreadPanel', () => {
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
   it('shows the saved thread, sends a message and asks for the run it started', async () => {
     vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: saved });
@@ -53,6 +54,22 @@ describe('ThreadPanel', () => {
       rerun_from: null, next: null, run: null,
     });
 
+    it('shows messages already queued on the server without submitting them twice', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [], waiting: [
+        { id: 'w1', state: 'waiting', say: 'Shorten the intro' }, { id: 'w2', state: 'done', say: 'Make the music quieter' },
+      ] });
+      const say = vi.spyOn(app.client, 'say');
+      const props = { take: 't', profile: 'p', active: true };
+      const first = render(ThreadPanel, props);
+      expect(await screen.findByText('Shorten the intro')).toBeVisible();
+      expect(screen.queryByText('Make the music quieter')).toBeNull();
+      first.unmount();
+      render(ThreadPanel, props);
+      await screen.findByText('The run picks this up');
+      expect(screen.getAllByText('Shorten the intro')).toHaveLength(1);
+      expect(say).not.toHaveBeenCalled();
+    });
+
     it('survive a reload in their order, and go out when the run has ended', async () => {
       vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
       const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => said(body.text) as never);
@@ -69,7 +86,7 @@ describe('ThreadPanel', () => {
       expect(say).not.toHaveBeenCalled();
       await rerender({ active: false });
       await vi.waitFor(() => expect(say.mock.calls.map(c => c[1].text)).toEqual(['No music', 'Bigger captions']));
-      await vi.waitFor(() => expect(sessionStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
+      await vi.waitFor(() => expect(readWaiting('t', 'p').queue).toEqual([]));
     });
 
     it('stay with their own project and profile, and a cancelled one does not come back', async () => {
@@ -108,5 +125,43 @@ describe('ThreadPanel', () => {
       expect(screen.getAllByText('No music')).toHaveLength(1);
       expect(say).toHaveBeenCalledOnce();
     });
+  });
+});
+
+describe('the conversation after building', () => {
+  const caps = app.caps;
+  afterEach(() => { cleanup(); app.caps = caps; vi.restoreAllMocks(); localStorage.clear(); });
+  const id = 'cut:0123456789', rev = '12345678';
+  async function edit() {
+    const { Session } = await import('../../../src/lib/session.svelte');
+    const s = new Session('t', 'p');
+    s.point = { at: 0, part: 'beat:0123456789', id };
+    vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+    app.caps = { ...app.caps, thread: true };
+    return s;
+  }
+
+  it.each(['Remove the last sentence', 'Make the captions bigger', 'No music'])('sends %s with a rendered selection', async text => {
+    const s = await edit();
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+    const send = vi.spyOn(app.client, 'say').mockResolvedValue({ message: saved[0], reply: saved[1] } as never);
+    render(ThreadPanel, { s, take: 't', profile: 'p' });
+    await screen.findByText(/Say what to change/);
+    await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value: text } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(send).toHaveBeenCalledExactlyOnceWith('t', expect.objectContaining({ id, text }));
+  });
+
+  it('keeps both sentence choices on a single piece and can undo just the second', async () => {
+    const s = await edit();
+    const picks = ['That is the whole idea.', 'Thanks for watching.'].map((text, sid) => ({ text, sid, id, rev }));
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [{ ...saved[1], picks }] });
+    s.review = { list: [{ id, rev }], pick: vi.fn() } as never;
+    render(ThreadPanel, { s, take: 't', profile: 'p' });
+    for (const pick of picks) await fireEvent.click(await screen.findByRole('button', { name: pick.text }));
+    expect(s.feedbackFile().decisions).toMatchObject([{ id, rev, sids: [0, 1] }]);
+    expect(screen.getByRole('button', { name: picks[0].text })).toBeDisabled();
+    s.undo();
+    expect(s.feedbackFile().decisions).toMatchObject([{ id, rev, sid: 0 }]);
   });
 });

@@ -21,6 +21,7 @@
   import SaveProfile from '../components/SaveProfile.svelte';
   import Select from '../components/Select.svelte';
   import StylePanel from '../components/StylePanel.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   type Kind = 'builtin' | 'own' | 'draft';
@@ -101,14 +102,32 @@
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
   const taken = () => [...(rows ?? []).map((r) => r.name), ...Object.values(store.edits).map((d) => profileSlug(String(d.answers.name ?? '')))];
+  // The two-stop sound slider has no neutral middle. Use the same profile values as Duplicate.
+  const explanation = $derived(current?.kind === 'builtin' && canSet && questions?.length
+    ? app.client.profileExplain(current.id).then(rows => ({ rows }), error => ({ error })) : null);
+  let room = $state<boolean | null>(null);
+  $effect(() => {
+    let live = true;
+    room = null;
+    if (open) void explanation?.then(result => {
+      if (!live || !('rows' in result)) return;
+      const value = result.rows.find(r => r.key === 'sound.ambience')?.value;
+      if (typeof value === 'string') room = value !== 'none';
+    });
+    return () => { live = false; };
+  });
   async function duplicate() {
     if (!current || current.kind !== 'builtin' || !questions?.length) return;
     const source = current;
     try {
-      const values = canSet ? await app.client.profileExplain(source.id) : undefined;
+      const result = await explanation;
+      if (result && 'error' in result) throw result.error;
+      const values = result?.rows;
       if (current.id !== source.id) return;
       const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
       select(id);
+      shell.setInspector(true, 'profiles');
+      requestAnimationFrame(() => list?.querySelector<HTMLElement>(`[data-profile="${id}"] .pick`)?.focus({ preventScroll: true }));
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
     } catch (e) { app.error(e, 'Could not copy the profile'); }
   }
@@ -119,6 +138,7 @@
     for (let n = 2; taken().includes(profileSlug(name)); n++) name = `${String(start.name || 'My Channel')} ${n}`;
     const id = store.add({ answers: { ...start, name }, set: {} });
     select(id);
+    shell.setInspector(true, 'profiles');
     tab = 'questions';
     said = 'A new profile. Answer the questions, then save it.';
   }
@@ -134,10 +154,16 @@
   }
   function discard() {
     if (current?.kind !== 'draft') return;
-    const back = String(store.fresh[current.id]?.answers.base_profile ?? '');
+    const original = store.fresh[current.id];
+    const draft = store.edits[current.id];
     store.drop(current.id);
-    select(back);
-    said = 'The copy was discarded. Nothing was saved.';
+    select(String(original.answers.base_profile ?? ''));
+    app.toast('ok', 'Copy discarded', undefined, { label: 'Undo', run: () => {
+      const id = store.add(original);
+      store.edit(id, draft);
+      select(id);
+      shell.setInspector(true, 'profiles');
+    } });
   }
   async function saved(name: string, draft: ProfileDraft) {
     if (!current) return;
@@ -293,9 +319,9 @@
       {/if}
     </div>
     {#each MACROS as m (m.id)}
-      {@const at = work ? stopOf(m, work) : null}
+      {@const at = work ? stopOf(m, work) : m.id === 'sound' && room !== null ? Number(room) : null}
       {@const locked = !work || (m.through === 'set' && !canSet)}
-      {@const word = !work ? (current?.kind === 'builtin' ? 'As built in' : 'As saved') : wordOf(m, work)}
+      {@const word = work ? wordOf(m, work) : at !== null ? m.stops[at].word : current?.kind === 'builtin' ? 'As built in' : 'As saved'}
       {@const mid = Math.floor((m.stops.length - 1) / 2)}
       {@const says = work ? saysOf(m, work) : ''}
       <section class="macro" data-macro={m.id} class:unset={at === null}>
@@ -333,7 +359,7 @@
 <Toolbar crumbs={current ? [{ label: 'Profiles' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Profiles' }]}>
   {#snippet trailing()}
     {#if app.caps.look}<button class="btn wide-only" data-command="profiles.look" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
-    {#if questions?.length}<button class="btn" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} />Build from questions</button>{/if}
+    {#if questions?.length}<button class="btn build" aria-label="Build from questions" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} /><span>Build from questions</span></button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('profiles')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
@@ -341,6 +367,17 @@
   {#if app.caps.hub}<a class="find" href="#/styles"><Icon name="search" size={14} />Find more styles</a>
     {#if fromSite}<button class="find" onclick={checkStyles} disabled={hub.checking}><Icon name="rerun" size={14} />{hub.checking ? 'Checking…' : 'Check for updates'}</button>{/if}{/if}
 {/snippet}
+{#if current}
+  <PageHead title={current.label} facts={current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : (!shell.phone && current.about) || (current.kind === 'own' ? 'Your profile' : 'Built-in profile')}>
+    {#snippet action()}
+      {#if work}
+        <button class="btn" class:primary={!saving} data-command="profiles.save" title="Save as… ({saveKeys})" onclick={() => (saving = true)}>Save as…</button>
+      {:else if current.kind === 'builtin' && questions?.length}
+        <button class="btn primary" data-command="profiles.duplicate" onclick={duplicate}><Icon name="copy" size={14} />Duplicate to edit</button>
+      {/if}
+    {/snippet}
+  </PageHead>
+{/if}
 <div class="profiles">
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
@@ -366,10 +403,6 @@
     </nav>
     <main class="pane" data-kind={current.kind}>
       <header class="head">
-        <div class="what">
-          <h1>{current.label}</h1>
-          <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your profile' : '')}</p>
-        </div>
         {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--profile {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
         {#if tabs.length > 1}
           <div class="seg" role="tablist" aria-label="What the pane shows">
@@ -447,9 +480,6 @@
         {#if work}
           {#if current.kind === 'draft'}<button class="btn ghost" onclick={discard}>Discard</button>{/if}
           <button class="btn" data-command="profiles.revert" disabled={!dirty} onclick={revert}>Revert</button>
-          <button class="btn" class:primary={!saving} data-command="profiles.save" title="Save as… ({saveKeys})" onclick={() => (saving = true)}>Save as…</button>
-        {:else if current.kind === 'builtin' && questions?.length}
-          <button class="btn primary" data-command="profiles.duplicate" onclick={duplicate}><Icon name="copy" size={14} />Duplicate to edit</button>
         {/if}
       </footer>
     </main>
@@ -470,7 +500,7 @@
   @media (max-width: 719px) { .wide-only { display: none; } } /* the picker has it there: the toolbar is full */
   .profiles { flex: 1; min-height: 0; display: flex; }
   .picker { display: none; }
-  .cli { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .cli { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
   .cli code { color: var(--c-text); }
   .plist { flex: none; width: 240px; overflow: auto; padding: var(--s-4) var(--s-4) var(--s-6); border-right: 1px solid var(--c-line); }
   .plist h2 { display: flex; align-items: center; height: var(--h-sm); padding: 0 var(--s-4); }
@@ -489,12 +519,8 @@
   .none { padding: var(--s-2) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .head:empty { display: none; }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--c-line); }
-  .what { flex: 1; min-width: 0; }
-  h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: nowrap; }
-  .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
-  .what { container-type: inline-size; }
-  @container (max-width: 16em) { h1, .about { overflow-wrap: anywhere; white-space: normal; } }
   .stage { position: relative; flex: 1; min-height: 0; overflow: auto; }
   .line { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 0; background: var(--c-line); }
   .line i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-fast) linear; }
@@ -524,20 +550,8 @@
   .mhead label { flex: 1; min-width: 0; font-weight: 550; }
   .word { flex: none; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .reset { flex: none; }
-  input[type='range'] { appearance: none; display: block; width: 100%; height: var(--h-xs); margin: 0; background: none; }
-  input[type='range']::-webkit-slider-runnable-track { height: 2px; background: var(--c-line-strong); }
-  input[type='range']::-moz-range-track { height: 2px; background: var(--c-line-strong); }
-  input[type='range']::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--c-text); }
-  input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--c-text); }
-  /* nobody moved it: the base profile decides, and the knob is hollow */
-  .unset input[type='range']::-webkit-slider-thumb { background: var(--c-surface); box-shadow: inset 0 0 0 2px var(--c-muted); }
-  .unset input[type='range']::-moz-range-thumb { background: var(--c-surface); box-shadow: inset 0 0 0 2px var(--c-muted); }
-  input[type='range']:disabled { opacity: 0.45; }
-  /* the focus ring is on the knob: a ring around the whole track would cover the words under it */
-  input[type='range']:focus-visible { outline: none; }
-  input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
-  input[type='range']:focus-visible::-moz-range-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
-  .ends { display: flex; justify-content: space-between; color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); }
+  .unset { --knob: var(--c-surface); --knob-edge: inset 0 0 0 2px var(--c-muted); }
+  .ends { display: flex; justify-content: space-between; color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .keys { display: grid; gap: var(--s-1); margin-top: var(--s-4); }
   .keys.bare { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
   .k { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-xs); min-width: 0; }
@@ -571,8 +585,8 @@
     .picker:has(.find) { grid-template-columns: minmax(0, 1fr) auto; }
     .picker label, .picker .none, .picker button.find { grid-column: 1 / -1; }
     .picker .find { position: static; margin-top: 0; padding: 0; background: none; }
-    .what { flex-basis: 100%; }
-    .about { overflow: visible; white-space: normal; }
+    .build span { display: none; }
+    .build { width: var(--h-touch); padding: 0; }
     .cli { white-space: normal; overflow-wrap: anywhere; }
     .pane { flex-basis: 100%; } /* under the list, not in no width beside it */
     .head { flex-wrap: wrap; }
@@ -583,8 +597,6 @@
   @media (pointer: coarse) {
     .pick { min-height: var(--h-touch); }
     .find { height: var(--h-touch); }
-    input[type='range'] { height: var(--h-touch); }
-    input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -11px; }
     .k .input { height: var(--h-touch); }
   }
 </style>

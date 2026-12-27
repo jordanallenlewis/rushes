@@ -32,7 +32,7 @@ Not available through the API, so they stay manual: end screens, cards, and Test
 | Title, description, chapters, thumbnails | You asked for something else in the edits that is only about them, such as another title or other words on the thumbnail, and no run has made it yet. |
 | Captions | The video shows earlier captions. If the render recorded that it left captions out of the picture, you can update the separate subtitles for the same cut and words without making the video again. |
 | Title, description, chapters | `out/meta.json` is damaged. |
-| All of them | Their step failed, was stopped or still runs, also when that left no file at all. To go without a thumbnail, delete `out/thumbnail_1.jpg` and switch the step off for publish: `--set 'stages.skip=["thumbnails"]'`. |
+| All of them | Their step failed, was stopped or still runs, also when that left no file at all. To go without a thumbnail, delete the thumbnail named in `out/meta.json` and switch the step off for publish: `--set 'stages.skip=["thumbnails"]'`. |
 
 Older projects sometimes recorded a thumbnail change together with a blur or layout change. If Rushes cannot tell which changed from the saved edits, it asks you to update the thumbnails before publishing.
 
@@ -65,7 +65,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, `out/master.json` and `out/thumbnails.json` (what was generated in the files), and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: the description uses up to 4,900 characters of the edited words and the title up to 90 characters from the first sentence. No thumbnail or caption file is sent.
+- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, `out/master.json` and `out/thumbnails.json` (what was generated in the files), and optionally the thumbnail named in `out/meta.json` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: the description uses up to 4,900 characters of the edited words and the title up to 90 characters from the first sentence. No thumbnail or caption file is sent.
 - Rushes checks the cut saved with the Short against `work/edl.json` and checks its title and description against the words left from `work/words.json`. If the cut changed, the words differ or the files needed to check them are missing, make the Short again before uploading.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
 - Exit codes: 0 on success, 1 (`gate_failed`) when the master failed its gates or was not checked after its latest render, 2 when there is no finished run, the Shorts list is missing or unreadable, the number is out of range or the words cannot be verified, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.

@@ -82,7 +82,7 @@ class Suggestions {
   }
   private show(s: Suggestion): void {
     notices.post({
-      key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
+      key: 'model', weight: 'card', topic: 'models', quiet: true, title: s.title, text: s.text, fix: s.detail,
       main: { label: 'Download', run: () => void this.download(s) },
       later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids, now())) },
     });
@@ -112,7 +112,14 @@ export const suggestions = new Suggestions();
 
 /** Start everything; call it inside a component, it uses effects. */
 export function watchHappenings(): void {
-  $effect(() => updates.start());
+  // The desktop bridge navigates to send its greeting. Let the window finish loading first.
+  $effect(() => {
+    if (document.readyState === 'complete') return updates.start();
+    let stop: (() => void) | undefined;
+    const start = () => { stop = updates.start(); };
+    window.addEventListener('load', start, { once: true });
+    return () => { window.removeEventListener('load', start); stop?.(); };
+  });
   $effect(() => updates.tell());
   $effect(() => { runsChanged(shell.runs); });
   $effect(() => {

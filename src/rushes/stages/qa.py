@@ -4954,7 +4954,7 @@ def storyboard_family(r: QARun) -> None:
     lead = round(master_offset_s(r.edl, r.master_json) * r.fps)
     film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
     res = check.match(
-        approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
+        approved, docs, said, film, board_files(r.ctx), duration=r.duration, skipped=set(r.ctx.p("stages.skip") or []),
         own_music=Path(str(r.ctx.p("audio.music") or "")).name, inks=_caption_inks(r),
     )  # fmt: skip
     r.gates["storyboard_match"] = not res["faults"]
@@ -5431,7 +5431,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics", "cut_spans"),
-    version=18,
+    version=19,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

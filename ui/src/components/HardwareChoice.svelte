@@ -89,9 +89,6 @@
   .warn :global(svg) { flex: none; margin-top: 2px; }
   .more { margin-top: var(--s-4); padding-top: var(--s-2); border-top: 1px solid var(--c-line); }
   .more summary { display: inline-flex; align-items: center; min-height: var(--h-sm); color: var(--c-muted); font-size: var(--fs-sm); list-style: none; }
-  .more summary::-webkit-details-marker { display: none; }
-  .more summary::after { content: '▾'; margin-left: var(--s-2); }
-  .more[open] summary::after { content: '▴'; }
   .more summary:hover { color: var(--c-text); }
   .opt { margin-right: auto; }
   .add { margin-top: var(--s-2); margin-right: 0; }

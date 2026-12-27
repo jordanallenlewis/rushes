@@ -275,3 +275,147 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     feedback.propose(provider, {"captions": captions}, {"structure_only": True, "notes": [note]})
     ordered = [c["id"] for c in reversed(captions)]
     assert requests == [ordered, ordered[: feedback.NEAR_LEAST]]
+
+
+@pytest.mark.parametrize(("target", "expected"), [("first", 0), ("the last sentence", -1), ("the second part", 1), ("part 2", 1)])
+def test_named_sentence_wins_over_selection_and_clock(ctx, target, expected):
+    from rushes.review_pack import build
+
+    cuts = build(ctx.outdir, take=ctx.take)["cuts"]
+    other = cuts[0] if expected else cuts[-1]
+    said = conversation.turn(ctx, "change", "Remove " + target, other["out0"], other["id"], None)
+    assert said["reply"]["status"] == "applied", said
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == cuts[expected]["sids"]
+    conversation.turn(ctx, "undo", "Undo", None, None, said["reply"]["id"])
+    assert not read_artifact(ctx.take / "edits.json", "edits").get("cut")
+
+
+def test_ambiguous_sentence_offers_choices_without_writing_feedback(ctx):
+    said = conversation.turn(ctx, "change", "Remove the sentence", 0.2, None, None)
+    assert said["reply"]["status"] == "unchanged"
+    picks = said["reply"]["picks"]
+    assert len(picks) >= 2 and all(p["text"] and p["rev"] for p in picks)
+    assert not (ctx.take / "edits.json").exists() and not (ctx.take / "feedback.json").exists()
+
+
+def test_a_retry_returns_one_saved_pair_and_does_not_start_another_run(ctx):
+    def deliver():
+        return conversation.turn(ctx, "change", "Bigger captions", None, None, None, request_id="once")
+
+    sent = deliver()
+    assert "Captions 15% bigger, whole video" in sent["reply"]["text"]
+    assert sent["next"]
+    retry = deliver()
+    assert retry["reply"] == sent["reply"] and retry["next"] is None
+    assert len(conversation.history(ctx.take)["messages"]) == 2
+
+
+def test_why_reads_a_selected_reason_while_a_change_is_in_progress(ctx, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from rushes import directions, review_pack
+
+    row = review_pack.build(ctx.outdir, take=ctx.take)["removed"][0]
+    monkeypatch.setattr(conversation, "Provider", lambda cfg: pytest.fail("asked a service"))
+    parse = directions.parse_to_run
+    started, release = Event(), Event()
+
+    def pause(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return parse(*args, **kwargs)
+
+    monkeypatch.setattr(directions, "parse_to_run", pause)
+    with ThreadPoolExecutor(2) as work:
+        change = work.submit(conversation.turn, ctx, "change", "No music", None, None, None)
+        try:
+            assert started.wait(5)
+            ask = work.submit(conversation.turn, ctx, "ask", "Why?", 0.0, row["id"], None)
+            assert review_pack.WHY_REMOVED["retake"] in ask.result(timeout=5)["reply"]["text"]
+        finally:
+            release.set()
+        assert change.result()["reply"]["status"] == "applied"
+    assert [m["id"] for m in conversation.history(ctx.take)["messages"]] == ["m1", "m2", "m3", "m4"]
+
+
+@pytest.mark.parametrize("target", ["part 2", "the second part", "part #2"])
+def test_remove_part_follows_the_approved_groups_across_cuts(tmp_path, target):
+    from .test_storyboard_bind import cut_of, script
+
+    _, at = script()
+    ctx, _, _ = cut_of(tmp_path, [{"span": (at[0][0], at[1][1])}, {"span": (at[2][0], at[3][1])}, {"line": 4}])
+    said = conversation.turn(ctx, "change", "Remove " + target, 0, None, None)
+    assert said["reply"]["status"] == "applied", said
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == [2, 3]
+
+
+def test_remove_part_never_takes_the_rest_of_a_shared_sentence(tmp_path):
+    from .test_storyboard_bind import cut_of, script
+
+    spec, at = script()
+    ctx, _, _ = cut_of(tmp_path, [{"span": (at[0][0], spec[0][2])}, {"span": (spec[1][1], at[0][1])}, {"line": 1}])
+    said = conversation.turn(ctx, "change", "Remove part 2", None, None, None)
+    assert said["reply"]["status"] == "unchanged" and said["reply"]["text"]
+    assert not (ctx.take / "edits.json").exists()
+
+
+@pytest.mark.parametrize("piece", [0, 1, 2, 3])
+@pytest.mark.parametrize("target", ["this part", "that part", "the part here", "this sentence", "that line"])
+def test_a_selected_piece_identifies_its_part_or_just_its_sentence(tmp_path, piece, target):
+    from rushes.review_pack import build
+
+    from .test_storyboard_bind import cut_of, script
+
+    _, at = script()
+    ctx, _, _ = cut_of(tmp_path, [{"span": (at[0][0], at[1][1])}, {"span": (at[2][0], at[3][1])}, {"line": 4}])
+    pack = build(ctx.outdir, take=ctx.take)
+    selected = pack["cuts"][piece]
+    said = conversation.turn(ctx, "change", "Remove " + target, pack["runtime"], selected["id"], None)
+    assert said["reply"]["status"] == "applied"
+    expected = pack["storyboard_parts"][piece // 2]["sids"] if "part" in target else selected["sids"]
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == expected
+
+
+@pytest.mark.parametrize(
+    "target", ["the last sentence", '"Thanks for watching."', "the sentence that says “Thanks for watching.”"]
+)
+def test_typed_removal_keeps_a_saved_sentence_choice_on_the_same_piece(sample_run, target):
+    from rushes import feedback
+
+    ctx = Ctx(sample_run.take, sample_run.out, load("talking-head"))
+    choices = conversation.turn(ctx, "change", "Remove the sentence.", None, None, None)["reply"]["picks"]
+    first, last = choices[-2:]
+    assert first["id"] == last["id"]
+    button = {k: first[k] for k in ("id", "rev", "sid")} | {"action": "change", "note": "Remove the first line"}
+    feedback.save(ctx.take, ctx.outdir, {"decisions": [button], "profile": {"captions.position": 0.7}}, ctx.profile)
+    reply = conversation.turn(ctx, "change", "Remove " + target, 0, None, None)["reply"]
+    edits = read_artifact(ctx.take / "edits.json", "edits")
+    assert edits["cut"] == [first["sid"], last["sid"]]
+    assert "captions.position" not in edits.get("profile", {})
+    assert feedback.read_doc(ctx.take)["decisions"][0]["sids"] == edits["cut"]
+    conversation.turn(ctx, "undo", "Undo", None, None, reply["id"])
+    assert feedback.read_doc(ctx.take)["decisions"] == [button]
+
+
+def test_a_sentence_change_does_not_replace_one_from_an_older_cut(ctx):
+    from rushes import feedback, review_pack
+
+    piece = review_pack.build(ctx.outdir, take=ctx.take)["cuts"][0]
+    old = {"id": piece["id"], "rev": "deadbeef", "action": "change", "sid": piece["sids"][0]}
+    feedback.save(ctx.take, ctx.outdir, {"decisions": [old]}, ctx.profile)
+    reply = conversation.turn(ctx, "change", "Remove the first sentence", None, None, None)["reply"]
+    assert reply["status"] == "unchanged" and "nothing changed" in reply["text"]
+    assert feedback.read_doc(ctx.take)["decisions"] == [old]
+    assert not (ctx.take / "edits.json").exists()
+
+
+def test_a_typed_removal_does_not_repeat_an_undone_one(sample_run):
+    from rushes import edit_history, review_pack
+
+    ctx = Ctx(sample_run.take, sample_run.out, load("talking-head"))
+    last = review_pack.build(ctx.outdir, take=ctx.take)["cuts"][-1]["sids"][-1]
+    conversation.turn(ctx, "change", 'Remove "That is the whole idea."', None, None, None)
+    assert edit_history.act(ctx.take, "undo", by="person")["changed"]
+    conversation.turn(ctx, "change", "Remove the last sentence", None, None, None)
+    assert read_artifact(ctx.take / "edits.json", "edits")["cut"] == [last]

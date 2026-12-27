@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import events from '../../mock/fixtures/agent-events.json';
 import { agentReduce, emptyAgent, type Decided } from '../../src/lib/agentModel';
-import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds } from '../../src/lib/reviewFilters';
+import { filterDecisions, isUnsure, joinAgent, nextOpen, partsOfCuts, rowState, worthIds } from '../../src/lib/reviewFilters';
 import { emptyFeedback, vote, type Decision } from '../../src/lib/reviewModel';
 import { defaultSpan, flags, windowAt } from '../../src/lib/timelineFlags';
 import type { EdlPiece } from '../../src/lib/types';
@@ -127,4 +127,23 @@ it('counts the recorded zoom decisions only when Review includes those moves', (
     expect(filterDecisions(rows, 'worth', joined, worthIds(joined))).toEqual(rows === moves ? moves : []);
     expect(filterDecisions(rows, 'unsure', joined)).toEqual(rows === moves ? [moves[1]] : []);
   }
+});
+
+it('links only unambiguous source intervals to the corresponding part after a move', () => {
+  const cuts = ['main', 'b.mov', 'main', 'unknown'].map((rush, i) => ({
+    id: 'cut:' + i, rush, src0: 2, src1: 4, cold_open: i === 2,
+  })) as Parameters<typeof partsOfCuts>[0];
+  const parts = ['B', 'A', 'C'].map(id => ({ id })) as Parameters<typeof partsOfCuts>[1];
+  const beats = new Map(parts.map(p => [p.id, { at: { file: p.id === 'A' ? 'a.mov' : 'b.mov', t0: 1, t1: 4 } }])) as Parameters<typeof partsOfCuts>[2];
+  expect([...partsOfCuts(cuts, parts, beats, 'a.mov')]).toEqual([['cut:0', parts[1]]]);
+});
+
+it('uses the approved words to identify split parts and never guesses across a join', () => {
+  const cuts = [[1], [1], [2, 3], [1, 2]].map((sids, i) =>
+    ({ id: 'cut:' + i, src0: 2, src1: 3, rush: 'main', sids })) as Parameters<typeof partsOfCuts>[0];
+  const parts = ['A', 'B'].map(id => ({ id })) as Parameters<typeof partsOfCuts>[1];
+  const beats = new Map([['A', { at: { file: 'a.mov', t0: 0, t1: 4 } }]]) as Parameters<typeof partsOfCuts>[2];
+  const approved = [{ id: 'A', sids: [2, 3] }, { id: 'B', sids: [1] }];
+  expect([...partsOfCuts(cuts, parts, beats, 'a.mov', approved)].map(([k, p]) => [k, p.id]))
+    .toEqual([['cut:0', 'B'], ['cut:1', 'B'], ['cut:2', 'A']]);
 });

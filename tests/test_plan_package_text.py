@@ -498,3 +498,62 @@ def test_plan_checks_chapter_gaps_on_the_compressed_output_timeline(tmp_path, mo
     p = read_artifact(ctx.w("plan.json"), "plan")
     assert any("at least 10 s apart" in error for error in checked)
     assert p["source"] == "llm" and p["chapters"] == one["chapters"]
+
+
+def test_description_quotes_only_complete_sentences_in_the_cut():
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in "First line. Missing middle word. Another line! An unfinished".split()]
+    src = [0, 1, 2, 4, 5, 6, 7, 8]
+    assert description_lead(words, src, "Missing word.") == "First line. Another line!"
+    assert description_lead(words, src, "Another line!") == "Another line!"
+    assert description_lead(words, [5, 6, 0, 1]) == "Another line! First line."
+    assert description_lead([{"w": "x" * 301 + "."}], [0]) == ""
+
+
+@pytest.mark.parametrize(
+    "short", "Dr. Mr. Mrs. Ms. Prof. Rev. Capt. Sgt. Lt. Col. Gen. Hon. Sr. Jr. St. J. A.B. U.S. e.g. i.e.".split()
+)
+def test_description_does_not_end_at_an_abbreviation(short):
+    from rushes.stages.package import description_lead
+
+    first = f"I met {short} Lee last winter."
+    words = [{"w": w} for w in (first + " We walked home.").split()]
+    assert description_lead(words, list(range(len(words)))) == first + " We walked home."
+    for missing in range(6):
+        src = [i for i in range(len(words)) if i != missing]
+        assert description_lead(words, src, f"I met {short}") == "We walked home."
+
+
+def test_a_short_answer_can_stand_alone_beside_a_number():
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in "No. I took bus No. 4 home.".split()]
+    assert description_lead(words, [0, 1, 2, 3, 4, 6]) == "No."
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        *(
+            f"I met Dr. Lee on {month} 12 last year."
+            for month in "Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Sept. Oct. Nov. Dec.".split()
+        ),
+        "We counted approx. 12 birds.",
+        "The sign said est. 1920 in gold letters.",
+        "I read ch. 12 last night.",
+        "Turn to p. 12 for the map.",
+        "We checked pp. 12 to 14.",
+        "We checked sec. 12 of the code.",
+        "The rule is in art. 12 of the charter.",
+        "I worked in dept. 12 last year.",
+    ],
+)
+def test_description_keeps_a_number_with_its_abbreviation(first):
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in (first + " We walked home.").split()]
+    assert description_lead(words, list(range(len(words)))) == first + " We walked home."
+    for missing in range(len(first.split())):
+        src = [i for i in range(len(words)) if i != missing]
+        assert description_lead(words, src, first.rsplit(".", 2)[0] + ".") == "We walked home."

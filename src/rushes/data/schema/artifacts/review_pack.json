@@ -21,6 +21,19 @@
     "warnings"
   ],
   "properties": {
+    "storyboard_parts": {
+      "description": "Approved parts in storyboard order, including parts that no longer play.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sids"],
+        "properties": {
+          "id": {"type": "string"},
+          "sids": {"type": "array", "items": {"type": "integer"}}
+        },
+        "additionalProperties": false
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

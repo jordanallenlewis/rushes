@@ -223,12 +223,19 @@ def noted_reasons(warnings: list[str]) -> dict[int, str]:
     return out
 
 
-def board_reasons(work: Path, sentences: list[dict]) -> dict[int, str] | None:
+def board_reasons(work: Path, sentences: list[dict], parts: list[dict] | None = None) -> dict[int, str] | None:
     """Sentence id -> why an approved storyboard's cut (``work/pins/cut.json``) does not play it: ``storyboard`` when it is
     on no part, else what the cut said about its words. None without an approved storyboard."""
     if not (work / "pins/cut.json").exists():
         return None
-    asks = {a["key"]: set(a["words"]) for a in read_artifact(work / "pins/cut.json", "pins")["asks"] if a.get("words")}
+    pins = read_artifact(work / "pins/cut.json", "pins")["asks"]
+    asks = {a["key"]: set(a["words"]) for a in pins if a.get("words")}
+    if parts is not None:
+        by_word = {i: s["id"] for s in sentences for i in range(s["w0"], s["w1"] + 1)}
+        for a in pins:
+            if "words" in a:
+                sids = sorted({by_word[i] for i in a["words"] if i in by_word})
+                parts.append({"id": a["id"], "sids": sids})
     done = work / "followed/cut.json"
     said = {r["key"]: r["why"] for r in read_artifact(done, "followed")["rows"]} if done.exists() else {}
     known = (("damaged", "damaged"), ("no clean cut", "no_clean_cut"), ("no sound", "no_voice"), ("private", "scan"))
@@ -330,6 +337,9 @@ def pack(
             return ["storyboard"] if board.get(sid) == "storyboard" else []
         return sorted(set(flags.get(sid, [])) & CUT_FLAGS)
 
+    questions = {
+        int(m[1]): m[2] for warning in edl.get("warnings", []) if (m := re.fullmatch(r"review sentence (\d+): (.+\?)", warning))
+    }
     cuts = []
     sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     gone = set(edl.get("trimmed_words") or [])
@@ -358,6 +368,8 @@ def pack(
         )
         if not sids and (reason := picture_reason(raw, edl.get("engine"))):
             e["reason"] = reason
+        if (sid := next((s for s in sids if s in questions), None)) is not None:
+            e["reason"] = questions[sid]
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
             # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
@@ -1033,7 +1045,8 @@ def build(
         if (work / f"{name}.json").exists():
             into.update(int(x) for x in read_artifact(work / f"{name}.json", name).get(field) or [])
             inputs.append(f"work/{name}.json")
-    board = board_reasons(work, sentences or [])
+    parts: list[dict] = []
+    board = board_reasons(work, sentences or [], parts)
     if board is not None:
         inputs += [f"work/{n}/cut.json" for n in ("pins", "followed") if (work / n / "cut.json").exists()]
     edits_cut: set[int] = set()
@@ -1140,6 +1153,8 @@ def build(
         layout=(lay or {}).get("appearances") or None,
         joins=split_joins(edl, brs, lay) or None,
     )
+    if board is not None:
+        p["storyboard_parts"] = parts
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
             p["findings"] = draft_findings(findings, p["captions"])

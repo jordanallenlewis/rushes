@@ -31,6 +31,7 @@ export interface Capabilities {
   versions?: boolean;
   /** GET/POST /api/takes/{take}/edits and GET .../edits/compare: undo anything, named versions (#850). */
   edits?: boolean;
+  export_edits?: boolean;
   /** GET/POST /api/takes/{take}/shorts: choose the Shorts by their first and last sentence (#1074). */
   shorts?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
@@ -777,6 +778,7 @@ export interface ReviewPack {
   source_duration: number;
   counts: Record<string, number>;
   cuts: CutEntry[];
+  storyboard_parts?: { id: string; sids: number[] }[];
   removed: RemovedEntry[];
   chapters: ChapterEntry[];
   captions: CaptionEntry[];
@@ -822,6 +824,8 @@ export interface SignoffStatus {
 /** What a `change` decision may carry: captions take text, chapters title, graphics params / hold / place,
  * overlays params (the owner's profile values, safe keys only). */
 export interface ChangeFields {
+  sid?: number;
+  sids?: number[];
   text?: string;
   title?: string;
   params?: Record<string, unknown>;
@@ -854,6 +858,8 @@ export interface DirectionAnswer {
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
+  request_id?: string;
+  picks?: { id: string; rev: string; sid: number; text: string }[];
   undoable?: boolean;
   id: string;
   from: 'you' | 'rushes';
@@ -869,7 +875,7 @@ export interface ThreadMessage {
   decisions?: string[];
   rerun_from?: string | null;
 }
-export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
+export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string; say?: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
   message: ThreadMessage;
@@ -882,14 +888,16 @@ export interface ThreadSaid {
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
 /** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
-export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
+export interface EditEffect { count?: number; stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
 export interface EditChange {
   op: string; say: string; by: 'person' | 'agent' | 'model' | 'profile' | 'file'; at: string;
   state: 'on' | 'undone' | 'waiting'; why: string[]; sections: string[];
 }
 /** A named state of the edit; `after`: how many changes came before it. */
 export interface EditVersion { op: string; name: string; at: string; by: EditChange['by']; after: number }
+export interface ExportFields { title?: string; description?: string; thumbnail?: number; text?: string; frame?: number }
 export interface EditsView {
+  export?: ExportFields;
   changes: EditChange[]; versions: EditVersion[];
   /** What the next undo and redo act on. */
   undo: string | null; redo: string | null; total: number;
@@ -898,7 +906,7 @@ export interface EditsView {
   /** What the next run makes (null: the video shows every change, or there is none yet). */
   waiting: EditEffect | null;
 }
-export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStep { frame?: number; field?: keyof ExportFields; value?: number | string; action: 'export' | 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
 export interface EditStepDone {
   changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
   /** Later changes that have to go with it: nothing was changed. */

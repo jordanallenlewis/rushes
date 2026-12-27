@@ -28,15 +28,15 @@ describe('StatusStrip', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
     delete app.caps.pause;
   });
-  it('counts the current step and omits an unknown estimate', () => {
+  it('explains an unknown estimate without counting steps', () => {
     const run = emptyRun();
     run.run = 'r1';
     run.order = ['ingest', 'render'];
     run.started = Date.now() / 1000 - 75;
     run.stages = { ingest: { ...stage('ingest', 0), status: 'done' }, render: { ...stage('render', 1), status: 'running', started: run.started } } as never;
-    const { container } = render(StatusStrip, { summary: { ...base, eta: { text: 'Estimating...', finish: null } }, run, lastSecs: {}, ...callbacks });
-    expect(screen.getByText('Step 2 of 2')).toBeVisible();
-    expect(container.querySelector('.eta')).toBeNull();
+    const { container } = render(StatusStrip, { summary: { ...base, eta: { text: 'First run: time shows after a few steps', finish: null } }, run, lastSecs: {}, ...callbacks });
+    expect(screen.queryByText(/Step 2/)).toBeNull();
+    expect(container).toHaveTextContent(/time shows after a few steps/);
     expect(container.querySelector('h1')).toHaveTextContent('Rendering the video');
   });
   it('offers one next action when finished', async () => {
