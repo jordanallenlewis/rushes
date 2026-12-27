@@ -187,7 +187,7 @@ def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waki
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
     assert [round(x, 2) for x in looks if x > 0.05] == [0.5], "one long wait, then only brief looks"
-    assert len(looks) == 5
+    assert len(looks) == 7, "two brief ones a question: is it there, and how much text does it take"
     waking.delay = 0.0
     cfg |= {"detect_timeout": 10, "timeout": 30}  # it is there now; a slow computer may take its time to say so
     assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"

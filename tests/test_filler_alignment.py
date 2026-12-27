@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from rushes import align, models
+from rushes import align, deps, models
 from rushes.models import CORE_CMD
 
 from .conftest import heard_voice
@@ -81,10 +81,10 @@ def test_language_note_offers_a_real_option():
 def test_readiness_parses_the_registry_once(monkeypatch, ort):
     """Review: readiness parsed registry.yaml twice per call (about 200 ms); the parse is cached per file version."""
     ort(True)
-    models._LOAD_CACHE.clear()
+    deps._PARSED.clear()
     calls = []
-    real = models.yaml.safe_load
-    monkeypatch.setattr(models.yaml, "safe_load", lambda t: calls.append(1) or real(t))
+    real = deps.yaml.load
+    monkeypatch.setattr(deps.yaml, "load", lambda t, Loader: calls.append(1) or real(t, Loader=Loader))  # noqa: N803
     for _ in range(5):
         align.readiness()
     assert len(calls) == 1

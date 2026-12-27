@@ -49,6 +49,8 @@ export interface Capabilities {
   doctor?: boolean;
   example?: boolean;
   source_media?: boolean;
+  /** The start page: projects named by the server, choices kept with them, the speech model. */
+  start?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
   projects?: boolean;
   /** GET /api/ai and POST /api/ai/test: the AI services screen. */
@@ -71,6 +73,8 @@ export interface Capabilities {
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
   profile_preview?: boolean;
+  /** "Use the look of a video": PUT /api/look/video/{name}, POST /api/look/picture and /save; style-match?look=1 (#1049). */
+  look?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
   /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
@@ -81,6 +85,8 @@ export interface Capabilities {
   storyboard_approval?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
+  /** Find free footage for a part of the storyboard (#1100). */
+  footage?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
@@ -172,17 +178,24 @@ export interface SharingPair { id: string; name: string; added: number | null; u
 export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
-export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string;
+export interface Part { id: string; name: string;
+  /** What it is good for, in words ("Separates you from the background"). */
+  does?: string; licence: string; size: number | null; download: boolean; fix?: string;
   /** Something can be done about it on the computer that misses it. */
   finish?: boolean; }
-export interface Preparation { state: string; message?: string; done: number; total: number; }
+/** `state`: waiting (for the owner), downloading, paused (a full disk: `need` bytes more; it goes on by itself), done, failed
+ * or declined. */
+export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; ids?: string[]; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  /** Whether it is ready to help, and with what, in one or two sentences. */
+  summary?: { state: 'ready' | 'partly' | 'not' | 'none'; text: string };
   /** Parts added here that can be taken away again. */
   added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];
 }
 export interface Sharing {
+  /** The owner allowed every paired device to add missing parts; kept for the next start. */
   automatic?: boolean;
   preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
@@ -200,12 +213,13 @@ export interface Sharing {
 }
 /** POST /api/sharing/copies/clear: `said` is what was freed and what was kept because it is in use, in words. */
 export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
-/** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
- * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
- * `permission`: Rushes' Windows rule exists. */
+/** What this device's firewall does with others. `ask`: Continue sends the displayed id as allow.
+ * `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
+ * `permission`: Rushes' Windows rule exists. `kept_out`: paired devices that tried and got no answer from this one. `undo`: the
+ * command that takes back a permission given in a terminal. */
 export interface SharingFirewall {
-  state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
-  reached: boolean; permission: boolean;
+  id: string; state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
+  reached: boolean; permission: boolean; kept_out?: string[]; undo?: string;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 /** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */
@@ -224,7 +238,13 @@ export interface SetupCheck {
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 /** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
-export interface ProfileRow { name: string; description: string; level?: string }
+export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
+/** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
+export interface SpeechModel {
+  state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
+  name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
+  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string; one?: boolean; transcript_problem?: string;
+}
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
@@ -236,8 +256,8 @@ export interface ProfilePreview {
   id: string; state: 'rendering' | 'done' | 'failed'; progress: number; piece: string; seconds: number | null;
   picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
-export interface NewTake { take: string; path: string; created: boolean; }
-export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
+export interface NewTake { take: string; path: string; created: boolean; name?: string; }
+export interface TakeFile { name: string; mark?: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
@@ -251,7 +271,9 @@ export interface TakeRun {
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
   name?: string;
   /** manual | title | take; take means no title yet (shown as untitled). Absent from older serves. */
-  name_source?: 'manual' | 'title' | 'take';
+  name_source?: 'manual' | 'title' | 'file' | 'take';
+  /** The finished video's length in seconds. */
+  length?: number | null;
   /** The finished video's title (out/meta.json), when the package stage wrote it. */
   title?: string | null;
   /** A storyboard was made (#849). */
@@ -298,6 +320,13 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
+  /** What the project is called before it has a run: typed by the person (`manual`) or its recording's name (`file`). */
+  name?: string;
+  name_source?: 'manual' | 'file';
+  /** When it was last worked on, before it has a run. */
+  updated?: number | null;
+  /** The profile whose storyboard is being made now. */
+  making?: string;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';
@@ -384,10 +413,20 @@ export interface ProfileMissing {
   fix: string;
 }
 
+/** Why, as part of a sentence, the command that puts it right, and the same as a run of the studio (absent when a
+ *  setting or the storyboard is in the way). */
+export interface PublishAnswer { why: string; fix: string; run?: { only?: string[]; force?: boolean } }
 export interface Status {
   unneeded?: Record<string, string>;
   cut_mode?: string | null;
   qa_inputs_changed?: boolean;
+  /** The title, the description, the chapters, the captions or the thumbnails are not those of the finished video, so
+   *  publish refuses (#1117). */
+  publish_outdated?: PublishAnswer;
+  /** The Shorts are not of the finished video, so publish refuses to send one (#1115). */
+  shorts_outdated?: PublishAnswer;
+  /** Changes of the edits that no run has made yet: publish says it and sends the video without them. */
+  publish_waits?: PublishAnswer;
   profile_missing?: ProfileMissing;
   schema: string;
   take: string;
@@ -1000,7 +1039,15 @@ export interface StyleTarget {
   metric: string; what: string; value: number; tolerance: number; weight: number;
   measured: number | null; error: number | null; score: number | null; direction: 'lower' | 'higher' | null; keys: string[];
 }
-export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string }
+export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string; /** The profile was made from the look of a video. */ has_look?: boolean; look?: LookMatch }
+/** One thing read from a video. ask: it could not be read well; guess is what it looks like, pick stays null until answered. */
+export interface LookRow {
+  id: string; part: string; title: string; says: string; sure: number; ask: boolean; at: number[]; seen: string;
+  guess: string; pick: string | null; choices: { id: string; label: string }[]; custom?: 'colour' | 'accent'; colour?: string;
+}
+export interface LookRead { id: string; rows: LookRow[]; cannot: { part: string | null; what: string; instead: string }[]; not_read: string[]; summary: string }
+export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[] }
+export interface LookMatch { score: number | null; parts: { part: string; title: string; score: number | null; on_purpose: boolean; why?: string }[]; kept: { part: string | null; what: string; why: string; /** Asked and not answered: nobody knows whether it differs. */ unknown?: boolean }[]; /** Why there is no score. */ why?: string }
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
 export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }
 /** sure: the phrase says exactly this; false for what the AI suggested. */
@@ -1041,6 +1088,7 @@ export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
 export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
 export type StylePace = 'tight' | 'natural' | 'loose';
 export type StyleSort = 'best' | 'new' | 'name';
+export type StyleScreen = 'wide' | 'upright' | 'square';
 export type StyleFacts = Record<string, string | number | boolean>;
 /** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
 export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
@@ -1049,23 +1097,35 @@ export interface HubAccount { handle: string; may_write: boolean; /** What keeps
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
  * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
  * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */
-export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null; look?: StyleLook | null }
+/** A quick look at a style: the start of a project, drafted in it. `step`: the one it is at; `part`: 0 to 1. `seconds`: how much of the recording. */
+export interface StyleLook { id: string; style: string; take: string; state: 'running' | 'done' | 'failed' | 'stopped'; step: string; part: number; seconds: number; started: number; error: { message: string; fix: string } | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
   facts: StyleFacts; poster: boolean; clip: boolean;
+  /** What it is drawn from while it has no sample: a few settings as they really are. */ drawn?: StyleFacts;
 }
+/** A row of the first page: what the people who run the site picked, or a kind of video. `more`: there are others of that kind. */
+export interface StyleShelf { id: 'featured' | StyleKind; styles: StyleCard[]; more: boolean }
 /** `copy_of`: the date of the copy on this computer when the site could not be asked.
  * `list_old`: the date of the signed list when no newer one came for days. */
-export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
+export interface StyleList { styles: StyleCard[]; shelves?: StyleShelf[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
 export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
-export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; rated_at: string }
+export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; /** What kind of video it was used for, '' when the person did not say. */ kind?: StyleKind | ''; rated_at: string }
 export interface SharedStyle extends StyleCard {
   good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
-  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string; list_old?: string | null;
+  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>;
+  /** What was measured on the sample, by its name. */ measured?: Record<string, number>;
+  /** Your own use of it, known on this computer only: finished videos, whether you tried it, and the version you used last (0 for none): a rating of yours is about that one. */ used?: { videos: number; tried: boolean; version?: number };
+  /** What the site takes now. */ takes?: { writing: boolean; rating_kind: boolean; videos: boolean };
+  copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
-export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; works_best_with: string[]; not_carried: string[] }
+export interface StyleSetting { key: string; label: string; about?: string; value: unknown; usual: unknown }
+/** Made from the style's own files. `settings`: all it does differently from the built-in style it starts from; `facts` and
+ * `drawn`: the settings of a card as they really are; `gone`: what this Rushes does not know. */
+export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; settings?: StyleSetting[]; facts?: StyleFacts; drawn?: StyleFacts; gone?: string[]; works_best_with: string[]; not_carried: string[] }
 export interface StyleComment { id: string; handle: string | null; author: boolean; text: string | null; at: string | null }
 export interface StyleThread extends StyleComment { replies: StyleComment[] }
 export interface StyleUpdate { profile: string; style: string; from: number; to: number | null; current: boolean; changes?: StyleChange[]; yours?: Record<string, unknown>; done: boolean; blocked: string | null }

@@ -95,6 +95,37 @@ def test_a_held_stretch_is_one_frame(sample_run, monkeypatch):
     assert sum(h for p in got["pieces"] for *_, h in p["runs"]) == 1
 
 
+def test_a_flash_in_the_camera_file_stands_still_in_the_corner(sample_run):
+    work = sample_run.out / "work"
+    docs = {n: json.loads((work / f"{n}.json").read_text(encoding="utf-8")) for n in ("edl", "ingest", "picture")}
+    docs["edl"]["pieces"][1]["cam_hold"] = [[3, 9]]
+    docs["ingest"]["cam"], docs["ingest"]["offsets"] = docs["ingest"]["main"], {"cam": 0.5}
+    docs["picture"]["pip"] = {"corner": "bottom-right", "size": 0.25, "margin": 0.03, "offset": 0.5}
+    for n, doc in docs.items():
+        (work / f"{n}.json").write_text(json.dumps(doc), encoding="utf-8")
+    pieces = Plans().build(ctx_of(sample_run))["pieces"]
+    first = round((docs["edl"]["pieces"][1]["src0"] + 0.5) * docs["edl"]["out_fps"])
+    n = pieces[1]["frames"]
+    assert pieces[1]["cam_runs"] == [[0, first, 3, False], [3, first + 2, 6, True], [9, first + 9, n - 9, False]]
+    assert "cam_runs" not in pieces[0] and [r[3] for r in pieces[1]["runs"]] == [False]
+
+
+def test_the_player_keeps_polling_for_the_camera_alone(sample_run):
+    ctx, plans = ctx_of(sample_run), Plans()
+    built(ctx, plans)  # all the copies of the main recording are there
+    for name, change in (
+        ("ingest.json", {"cam": str(ctx.o("master.mp4"))}),
+        ("picture.json", {"pip": {"corner": "bottom-right", "size": 0.25, "margin": 0.03, "offset": 0.0}}),
+    ):
+        path = ctx.w(name)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(doc | change), encoding="utf-8")
+    first = plans.build(ctx)
+    assert all(first["sources"]["main"]["files"]) and not any(first["sources"]["cam"]["files"])
+    assert first["making"] == len(first["sources"]["cam"]["files"]) > 0
+    assert all(built(ctx, plans)["sources"]["cam"]["files"])
+
+
 def test_an_old_layer_is_not_shown_on_a_new_cut(sample_run):
     ctx = ctx_of(sample_run)
     before = built(ctx)
@@ -311,6 +342,28 @@ def test_only_the_first_copy_hurries(tmp_path, monkeypatch):
     assert made == [(4, 8, True), (0, 4, False)]
 
 
+def test_a_copy_that_was_stopped_ends_no_other(tmp_path, monkeypatch):
+    """ffmpeg told to end says 255: the copies after it are still made, and that one is tried again, not for ever."""
+    codes, row = [255, 255], {"dir": str(tmp_path), "path": "x", "width": 64, "height": 36, "fps": 30.0}
+    ended = lambda *_a: subprocess.CompletedProcess([], codes.pop() if codes else 255, b"", b"")  # noqa: E731
+    monkeypatch.setattr(live_plan.read, "in_the_background", ended)
+    copies, other = live_plan.Copies(), threading.Event()
+    one = (tmp_path / "light/000.json", lambda: live_plan.read.light_copy(row, (0, 0.0, 30.0), 1))
+    copies.want("a", [one, (tmp_path / "001.json", other.set)])
+    assert other.wait(10)
+    deadline = time.monotonic() + 10
+    while not copies.failed(one[0]) and time.monotonic() < deadline:
+        copies.want("a", [one])
+        time.sleep(0.02)
+    assert copies.failed(one[0]) and not codes
+
+
+def test_a_clip_that_was_stopped_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_plan.read, "in_the_background", lambda *_a: subprocess.CompletedProcess([], 255, b"", b""))
+    with pytest.raises(live_plan.read.Stopped):
+        live_plan.make_clip(tmp_path / "a.mov", {"file": tmp_path / "k/light/000.mp4", "alpha": False, "side": 640})
+
+
 def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     from rushes import overlays
 
@@ -331,3 +384,33 @@ def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     doc = built(ctx)
     assert "scenes" not in [s["id"] for s in doc["stand_ins"]]
     assert [(x["out0"], x["out1"], x["ready"]) for x in doc["layers"] if x["owner"] == "scenes"] == [(0.5, 1.5, True)]
+
+
+def test_a_copy_that_arrives_during_the_plan_gets_another_poll(sample_run, monkeypatch):
+    from rushes import overlays
+
+    ctx, plans = ctx_of(sample_run, **{"scenes.enabled": True}), Plans()
+    built(ctx, plans)  # only the new layer will be missing
+    ctx.stage = "scenes"
+    clip = ctx.take / "take.mp4"
+    overlays.register(ctx, "scene-01", "drawn-scene", 0.5, 1.5, (0, 0, 1, 1), clip, 20, layer="base")
+    folder = ctx.take / "_rushes" / live_plan.read.LOOK_DIR / live_plan.clip_key(clip)
+    dst = live_plan.clip_copy(clip, folder, live_plan.CLIP_SIDE)["file"]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    pending = dst.with_suffix(".part")
+    pending.write_bytes(clip.read_bytes())
+    is_file = Path.is_file
+
+    def arrives(path):
+        there = is_file(path)
+        if path == dst and not there:
+            pending.replace(dst)  # the worker finishes just after the plan checks this layer
+        return there
+
+    monkeypatch.setattr(Path, "is_file", arrives)
+    first = plans.build(ctx)
+    assert [x["ready"] for x in first["layers"] if x["owner"] == "scenes"] == [False]
+    assert first["making"] == 1
+    second = plans.build(ctx)
+    assert [x["ready"] for x in second["layers"] if x["owner"] == "scenes"] == [True]
+    assert second["making"] == 0 and second["rev"] != first["rev"]

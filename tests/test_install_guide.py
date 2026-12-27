@@ -118,7 +118,7 @@ def test_every_command_on_the_page_exists(page, capsys):
     found = _commands((ROOT / "docs" / page).read_text(encoding="utf-8"))
     assert found, page
     for command in found:
-        if command == "review":  # the name of the command, in a sentence
+        if command in ("review", "draft", "style audio"):  # the name of the command, in a sentence
             continue
         try:
             build_parser().parse_args(shlex.split(command))

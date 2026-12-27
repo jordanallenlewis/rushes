@@ -120,11 +120,13 @@ def test_explicit_unlicensed_track_is_used_and_recorded_unlicensed(ctx_factory, 
     lib = tmp_path / "lib"
     lib.mkdir()
     sf.write(str(lib / "mine.wav"), np.random.default_rng(1).standard_normal((SR * 4, 2)).astype(np.float32) * 0.05, SR)
+    (lib / "mine.wav.json").write_text('{"generated": true, "capability": "music"}')
     ctx = _ctx(ctx_factory, x, words, **{"sound.library": str(lib), "sound.music": "mine", "sound.ambience": "none"})
     assert run_stage(ctx, load_stages()["audio"])
     snd = read_artifact(ctx.w("audio.json"), "audio")["sound"]
     mine = [a for a in snd["assets"] if a["id"] == "mine"]
     assert mine and not mine[0]["licensed"] and mine[0]["problem"] == "no licence file"
+    assert mine[0]["made"] == "music"  # its record says it was generated (#1063)
 
 
 def test_music_swap_reruns_audio_only_among_the_early_stages(ctx_factory, take):
@@ -390,6 +392,29 @@ def test_qa_refuses_an_unlicensed_track_with_a_fix(ctx_factory, take, tmp_path):
     r3 = _qa_run(off)
     sound_licence_gates(r3)
     assert "sound_licence" not in r3.gates
+
+
+@pytest.mark.parametrize("family,large", [("off", 0), ("soft", 0), ("soft", 1)])
+def test_rejecting_a_sound_leaves_its_frame_empty(ctx_factory, family, large):
+    from rushes import feedback, review_pack
+
+    ctx = _sfx_ctx(ctx_factory, events_at=(5.0, 5.0, 15.0), **{"sound.sfx_family": family, "sound.sfx_max_per_min": 2})
+    graphics = read_artifact(ctx.w("graphics.json"), "graphics")
+    graphics["cues"][large]["box"].update(w=0.9, h=0.9)
+    write_artifact(ctx.w("graphics.json"), "graphics", graphics)
+    stage = load_stages()["sfx"]
+    assert run_stage(ctx, stage)
+    first, second = read_artifact(ctx.w("sfx.json"), "sfx")["events"]
+    assert first["id"].endswith("-2") == bool(large)
+    pack = review_pack.build(ctx.outdir)
+    assert [e["id"] for e in pack["sound"]] == [first["id"], second["id"]]
+    doc = {"schema": "rushes.feedback/1", "decisions": [{"id": first["id"], "action": "reject"}]}
+    result = feedback.apply(pack, doc, {"schema": "rushes.edits/2"})
+    ctx.profile.values.update(result["edits"]["profile"])
+    assert run_stage(ctx, stage)
+    after = read_artifact(ctx.w("sfx.json"), "sfx")
+    assert [e["id"] for e in after["events"]] == [second["id"]]
+    assert len({e["id"] for e in after["skipped"]}) == 2
 
 
 def test_review_pack_lists_sound_decisions_with_the_stage_ids(ctx_factory, take):

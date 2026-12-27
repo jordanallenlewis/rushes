@@ -70,7 +70,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[plan]`, `[llm]`, `[graphics]`, `cards.enabled` and `retakes.enabled`.
+`[plan]`, `[llm]`, `[graphics]`, `cards.enabled`, `retakes.enabled`, `lint.proper` and `scan.secrets`, `scan.pii` and `scan.words` (what is hidden from a hosted model).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -83,7 +83,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/sentences.json`, `work/flags.json` (flagged sentences are left out of the chapter choice).
+- Input: `work/sentences.json`, `work/flags.json` (flagged sentences are left out of the chapter choice), `edits.json`.
 - `work/plan.json`: `{chapters: [{id, title}], source, topic, topic_source, topic_why, text_tier, keywords}`. `source` is `edits.json`, `rules`, `llm` or `disabled`. `topic_source` is `rules`, `local`, `hosted` or `none`. `text_tier` is `{tier, why, attempts}`: which tier produced the chapters, why, and one record per model tier asked (`tier`, `why`, `ok`, `error`, never a key).
 - `work/plan_llm.json`: the validated model answer and its `tier`, when one was used.
 - `work/salience.json` (`rushes.salience/1`): `{source, why, dropped, sentences: [{id, score, reason, cues, source}]}`,

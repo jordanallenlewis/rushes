@@ -100,7 +100,7 @@ def srt(path, cues):
     def ts(t):
         return f"00:00:{int(t):02d},{round(t % 1 * 1000):03d}"
 
-    path.write_text("\n".join(f"{k}\n{ts(a)} --> {ts(b)}\n{text}\n" for k, (a, b, text) in enumerate(cues, 1)))
+    path.write_text("\n".join(f"{k}\n{ts(a)} --> {ts(b)}\n{text}\n" for k, (a, b, text) in enumerate(cues, 1)), encoding="utf-8")
 
 
 def twenty_clips(folder):
@@ -141,7 +141,7 @@ def test_twenty_clips_are_logged_and_searched_offline(tmp_path, capsys, monkeypa
     assert c3["first_line"] == "So the first thing" and c3["last_line"] == "So the first thing we do is plug in."
     assert [m.get("maybe") for m in c7["misheard"]] == ["pipeline"]
     assert all(c["picture"]["flags"] == [] for c in clips.values())
-    page = (folder / "_rushes" / "log" / "log.md").read_text()
+    page = (folder / "_rushes" / "log" / "log.md").read_text(encoding="utf-8")
     assert "## clip3.mp4" in page and 'Repeated attempt at 0:00.1: "So the first thing"' in page
     assert "Probably misheard at 0:01.6: 'pipelime' (heard once; 'pipeline' is heard 18 times)" in page
 

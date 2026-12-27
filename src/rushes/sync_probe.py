@@ -25,10 +25,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -98,9 +100,8 @@ def _audio(path: Path, start: float, dur: float) -> np.ndarray:
     return np.frombuffer(raw, np.float32)
 
 
-def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
-    """Per-frame MediaPipe face-landmarker ``jawOpen`` blendshape (0 closed .. 1 open); NaN where no face."""
-    import mediapipe as mp  # noqa: PLC0415
+def _landmarker(model: Path) -> Any:
+    """MediaPipe's face landmarker, to be closed after use. An ``OSError`` where a system library it needs is missing."""
     from mediapipe.tasks.python import vision  # noqa: PLC0415
     from mediapipe.tasks.python.core.base_options import BaseOptions  # noqa: PLC0415
 
@@ -110,8 +111,15 @@ def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
         output_face_blendshapes=True,
         num_faces=1,
     )
+    return vision.FaceLandmarker.create_from_options(opts)
+
+
+def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
+    """Per-frame MediaPipe face-landmarker ``jawOpen`` blendshape (0 closed .. 1 open); NaN where no face."""
+    import mediapipe as mp  # noqa: PLC0415
+
     out: list[float] = []
-    with vision.FaceLandmarker.create_from_options(opts) as lm:
+    with _landmarker(model) as lm:
         for i, rgb in enumerate(frames):
             out.append(np.nan)
             res = lm.detect_for_video(
@@ -123,6 +131,56 @@ def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
                         out[i] = float(b.score)
                         break
     return np.array(out, float)
+
+
+SYSTEM_LIBRARIES = {
+    "libGLESv2.so.2": "libgles2 libegl1",
+    "libEGL.so.1": "libgles2 libegl1",
+    "libGL.so.1": "libgl1",
+}  # it needs both
+
+
+def no_mouth() -> str | None:
+    """What this computer lacks to look at a mouth, and what to do about it; None when it can. The landmarker is really
+    started once: with its model there, a system library can still be missing."""
+    if not mediapipe_available():
+        return "the face engine is not installed (extra `face`)"
+    model, why = _default_landmarker()
+    if model is None:
+        return str(why)
+    return _starts(model)
+
+
+_STARTED: set[Path] = set()  # a landmarker that started once does so again
+
+
+def _starts(model: Path) -> str | None:
+    if model in _STARTED:
+        return None
+    try:
+        _landmarker(model).close()
+    except (ImportError, OSError, RuntimeError, ValueError) as e:
+        lacks = re.search(r"[\w.+-]+\.so[\d.]*", str(e))
+        if not lacks or isinstance(e, RuntimeError | ValueError):
+            return f"the face engine does not start: {e}"
+        package = SYSTEM_LIBRARIES.get(lacks[0])
+        fix = f" (on Debian and Ubuntu: `apt install {package}`)" if package else ""
+        return f"the face engine needs the system library {lacks[0]}, which is missing{fix}"
+    _STARTED.add(model)
+    return None
+
+
+def mouth_open(rush: Path, start: float, seconds: float) -> float | None:
+    """The widest the speaker's mouth opens in ``rush`` from ``start`` for ``seconds`` (``jawOpen``, 0 closed to 1 open), or
+    None where that cannot be told: no landmarker, no face in a frame."""
+    model, _why = _default_landmarker()
+    if model is None or not mediapipe_available() or not Path(rush).is_file():
+        return None
+    try:
+        got = _jaw_open(_frames(Path(rush), max(0.0, start), max(seconds, 1 / FPS) + 0.5 / FPS), model)
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    return float(got.max()) if len(got) and np.isfinite(got).all() else None
 
 
 def _mouth_motion(frames: Iterable[np.ndarray]) -> np.ndarray:

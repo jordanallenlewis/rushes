@@ -31,11 +31,12 @@ def reach(c: Cutout) -> float:
 
 
 def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float = 30.0, floor: float = 918.0) -> list[str]:
-    """What is wrong with a scene; ``floor``: the captions' strip begins there, ``text_px``: the smallest capital allowed."""
+    """What is wrong with a scene; ``floor``, on the stage: the captions' strip begins there, ``text_px``: the smallest capital allowed."""
     found: list[str] = []
     t = np.arange(0, 2 * scene.frames) / 2
     cam = np.array([scene.camera(f) for f in t]).T
-    still = np.abs(np.gradient(cam[0])) < 0.6
+    win = scene.window
+    still = (np.abs(np.gradient(cam[0])) < 0.6) & (np.abs(np.gradient(cam[1])) < 0.001)
     shown = []
     for w in scene.words:
         box = box_of(w, cam)
@@ -45,7 +46,7 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
             found.append(f"{w.text!r} is smaller than {text_px:.0f} px")
         l, u, r, d = box
         rest = there & still & (t > w.f + 6)
-        if (rest & ((l < EDGE) | (r > 1920 - EDGE) | (u < EDGE * 0.6))).any():
+        if (rest & ((l < win.x + EDGE) | (r > win.x + win.w - EDGE) | (u < win.y + EDGE * 0.6))).any():
             found.append(f"{w.text!r} runs out of the frame")
         if (rest & (d > floor)).any():
             found.append(f"{w.text!r} runs into the captions")
@@ -57,21 +58,21 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
     for th in scene.things:
         poses = [th.pose(f) for f in t]
         p = round_[th.art]
-        item = isinstance(th.pose, Item)
+        mid = 0.40 if isinstance(th.pose, Item) else 0.5 if th.kind == "wheel" else 0.0  # it turns round its middle
         for w, (l, u, r, d), there in shown:
             for k in np.flatnonzero(there):
                 if (q := poses[k]) is None:
                     continue
-                x, y, z = seen(q.x, q.y, cam[0][k], cam[1][k])
+                x, y, z = seen(q.x, q.y, cam[:, k])
                 reach = 1.1 * q.h * z * max(1.0, float(np.abs(p[:, 0]).max()) * 2)
                 if x + reach < l[k] or x - reach > r[k] or y < u[k] - reach or y - 1.6 * reach > d[k]:
                     continue
-                e = (p + (0, 0.5 if item else 0)) * (q.sx, q.sy) * q.h * z
+                e = (p + (0, 0.5 if mid else 0)) * (q.sx, q.sy) * q.h * z
                 c, s = np.cos(np.radians(q.turn)), np.sin(np.radians(q.turn))
                 px = x + e[:, 0] * c - e[:, 1] * s
-                py = y + e[:, 0] * s + e[:, 1] * c - (0.40 * q.h * z if item else 0)
+                py = y + e[:, 0] * s + e[:, 1] * c - mid * q.h * z
                 if q.under is not None:
-                    py = np.where(py > seen(0, q.under, 0, cam[1][k])[1], 1e6, py)
+                    py = np.where(py > seen(0, q.under, cam[:, k])[1], 1e6, py)
                 if ((px > l[k]) & (px < r[k]) & (py > u[k]) & (py < d[k])).any():
                     found.append(f"{th.art.split('#')[0].split(':')[0]} passes {w.text!r} on frame {int(t[k])}")
                     break
@@ -82,7 +83,7 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
         )
         if x["do"] != "count" and not any(f - 16 <= v <= f + LATE for v in starts):
             found.append(f"nothing changes within {LATE} frames of word {x['word'] + 1} ({x['do']})")
-    pairs = [(w, v) for w, v in zip(scene.words, scene.words[1:]) if w.role == "number" and v.role == "label"]
+    pairs = [(w, v) for w, v in zip(scene.words, scene.words[1:]) if w.role == "number" and v.unit]
     found += [f"{v.text!r} comes {v.f - w.f:.0f} frames after its number" for w, v in pairs if v.f - w.f > UNIT + 2]
     return list(dict.fromkeys(found))[:8]
 

@@ -10,6 +10,7 @@ import threading
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -200,7 +201,7 @@ def test_a_models_folder_that_cannot_be_written_is_a_failed_download(raised, ser
 
 def test_a_disk_without_locks_still_gets_its_model(server, store, monkeypatch):
     @contextlib.contextmanager
-    def none(path):
+    def none(path, waiting):
         raise OSError(errno.ENOLCK, "No locks available")
         yield
 
@@ -237,7 +238,7 @@ def test_the_lock_is_where_the_file_is(server, store, monkeypatch, tmp_path):
     """Two people, or two containers, with one folder for the models and a cache of their own."""
     seen = []
     real = models.file_lock
-    monkeypatch.setattr(models, "file_lock", lambda p: (seen.append(p), real(p))[1])
+    monkeypatch.setattr(models, "file_lock", lambda p, waiting: (seen.append(p), real(p, waiting))[1])
     models.fetch("toy", registry=_reg(server))
     assert seen[0].parent.parent == store
 
@@ -470,6 +471,28 @@ def test_model_path_requires_the_verified_stamp(server):
     assert e.value.kind == "missing_tool"
     models.fetch("toy", registry=reg)  # re-verifies and restamps
     assert models.model_path("toy", registry=reg) == p
+
+
+@pytest.mark.parametrize("name", ["w.bin.part", "w.bin"])
+def test_a_whole_file_is_checked_before_downloading_again(store, monkeypatch, name):
+    reg = _reg("https://example.com")
+    path = store / "toy" / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(BLOB)
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: pytest.fail("already downloaded"))
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert models.model_path("toy", registry=reg) == store / "toy" / "w.bin"
+    assert not list(store.rglob("*.part"))
+
+
+def test_a_complete_partial_file_still_has_to_match_the_pin(store, monkeypatch):
+    path = store / "toy" / "w.bin.part"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x" * len(BLOB))
+    monkeypatch.setattr(models.urllib.request, "build_opener", Mock(side_effect=OSError("offline")))
+    with pytest.raises(RushesError):
+        models.fetch("toy", registry=_reg("https://example.com"))
+    assert not list(store.rglob("*.sha256")) and not list(store.rglob("*.bin"))
 
 
 def test_unavailable_entry_and_vanished_upstream(server):

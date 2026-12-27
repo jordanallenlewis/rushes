@@ -9,6 +9,7 @@ both, then the test take through the QA gates, and opens a PR.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import subprocess
@@ -40,14 +41,30 @@ def registry_path(*, pkg_dir: Path | None = None) -> Path:
     )
 
 
+_PARSED: dict[tuple[str, int, int], dict] = {}
+
+
+def _registry(path: Path | None) -> dict:
+    """The parsed registry, kept for this version of the file (path, size, mtime): the parse takes about 100 ms, and one
+    question to the tools asks for it many times. Not for changing: ``load`` and ``load_models`` hand out copies."""
+    p = path or registry_path()
+    st = p.stat()
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    known = _PARSED.get(key)
+    if known is None:
+        known = yaml.load(p.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # noqa: S506 - both are safe
+        _PARSED.clear()
+        _PARSED[key] = known
+    return known
+
+
 def load(path: Path | None = None) -> list[dict]:
-    d = yaml.safe_load((path or registry_path()).read_text(encoding="utf-8"))
-    return d["components"]
+    return copy.deepcopy(_registry(path)["components"])
 
 
 def load_models(path: Path | None = None) -> list[dict]:
     """The registry's ``models:`` list (hashed weight files, see rushes.models)."""
-    return list(yaml.safe_load((path or registry_path()).read_text(encoding="utf-8")).get("models") or [])
+    return copy.deepcopy(_registry(path).get("models") or [])
 
 
 def vkey(v: str) -> tuple:

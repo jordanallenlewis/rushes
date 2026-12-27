@@ -188,7 +188,13 @@ def ways(story: Story, plan: Plan, spare: float) -> dict[int, dict]:
     allowed = min(spare, SKIP_SHARE * sum(by_n[n]["s"] for n in kept))
     for n in kept:
         part = _line(by_n, n)
-        if n == natural or not part or any(k not in kept for k in part) or not stands(by_n, n):
+        if (
+            n == natural
+            or not part
+            or any(k not in kept for k in part)
+            or not stands(by_n, n)
+            or not board.opens([by_n[k] for k in part])
+        ):
             continue
         if by_n.get(n - 1, {"text": ""})["text"].endswith("?") and n - 1 in kept:
             continue  # the answer never comes before its question
@@ -288,7 +294,7 @@ def heard_first(story: Story, way: dict, plan: Plan, seconds: float = FIRST_S) -
         left -= by_n[n]["s"]
         if left <= 0:
             break
-    text = board._opening(board.spell(" ".join(said), plan.spelling))[0]
+    text = board._opening(board.spell(" ".join(said), plan.spelling), board.no_starts([by_n[n] for n in row]))[0]
     return text[:1].upper() + text[1:]
 
 
@@ -370,6 +376,8 @@ def find(story: Story) -> dict | None:
     from .propose import _obj, _text, unsupported  # noqa: PLC0415
 
     ids = [u["n"] for u in story.units if not u["flag"]]
+    if not ids:
+        return None  # nothing in it can be used: there is nothing to promise
     n = {"type": "integer", "minimum": ids[0], "maximum": ids[-1]}
     schema = _obj(
         finds={"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(part=n, what=_text(170))},
@@ -456,8 +464,9 @@ def _settled(story: Story, plan: Plan, code: dict[str, dict], best: str, start: 
 
 def first_words(story: Story, plan: Plan) -> str:
     groups = board.group(story.by_n, plan)
-    text = " ".join(story.by_n[n]["text"] for n in groups[0]) if groups else ""
-    return board._opening(board.spell(text, plan.spelling))[0] if text else ""
+    us = [story.by_n[n] for n in groups[0]] if groups else []
+    text = " ".join(u["text"] for u in us)
+    return board._opening(board.spell(text, plan.spelling), board.no_starts(us))[0] if text else ""
 
 
 def name(story: Story, plan: Plan, promise: dict) -> None:

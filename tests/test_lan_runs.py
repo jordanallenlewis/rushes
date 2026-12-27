@@ -167,6 +167,24 @@ def test_a_paired_worker_on_another_rushes_version_gets_no_pieces(monkeypatch):
     assert rm.all_remote_backends(engine, named) == ("remote:cuda",)
 
 
+def test_hardware_and_the_run_agree_when_only_the_engine_differs(monkeypatch):
+    builtin_ports()
+    engine = PORTS["encode"].engines()["encode/ffmpeg"]
+    health = _ours(_health(engine, models=[]))
+    health["engines"][engine.manifest.id]["version"] = "different"
+    monkeypatch.setattr(rm.Client, "health", lambda self: health)
+    cfg = rm.RemoteConfig(PAIRED, pin="a" * 64, worker_id="one")
+    row = workers.row(cfg)
+    assert row["state"] == "update" and "older" in row["why"]
+    client = rm.Client(cfg)
+    assert not rm.all_remote_backends(engine, client)
+    assert "older" in rm.why_not_offered(engine, client)[1]
+    for version, side in (("0.1.0", "the other device"), ("99.0", "this computer")):
+        health["version"] = version
+        assert workers.row(cfg)["update"] == side
+        assert f"update {side}" in rm.why_not_offered(engine, client)[1]
+
+
 class _Silent(BaseHTTPRequestHandler):
     """A worker that went to sleep in the middle of a run: the stream starts, then nothing; a cancel never answers."""
 

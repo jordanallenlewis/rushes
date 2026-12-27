@@ -1,0 +1,1 @@
+When you turn on `review.signoff` in a style after an agent program started a project with it, the agent asks you instead of signing again and again. What an agent asks to look at itself (`hands_on`) no longer makes your own runs wait, and a style that locks `review.signoff` no longer gets a step that fails.

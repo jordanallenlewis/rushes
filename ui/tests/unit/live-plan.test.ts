@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, soundOf, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
@@ -63,6 +63,31 @@ describe('the speaker beside the large words', () => {
     expect(moved(5)).toBe('translate(10%, 0%) scale(1)');
     expect(liveBoard(plan, urls).shots[2].draw!.transform!(5)).toBe('');
     expect(changed(framed, pack, [], no('cut:a')).framing).toEqual([{ ...row, f0: 0, f1: 120, scene0: 0, scene1: 120 }]);
+  });
+});
+
+describe('the camera in the corner', () => {
+  const pip = { corner: 'bottom-right', size: 0.25, margin: 0.03, offset: 0, aspect: 16 / 9 };
+  const cams = (p: LivePlan) => liveBoard(p, urls).inserts!.filter((i) => i.picture.kind === 'video' && i.picture.source === 'cam');
+  it('keeps the held camera frame when either edge moves', () => {
+    const flash: LivePlan = { ...plan, pip: { ...pip, offset: 0.1 }, pieces: [{ ...piece(0, 0), cam_runs: [[0, 3, 10, false], [10, 12, 3, true], [13, 16, 47, false]] }] };
+    const plain = { ...pack, cuts: [{ ...pack.cuts[0], sentences: [] }] };
+    for (let head = 0; head < 20; head++) {
+      const edges = { src0: head / 30, src1: 1.8 };
+      const now = changed(flash, plain, [change('cut:a', { edges })], {});
+      const frames = cams(now).flatMap((i) => Array.from({ length: Math.round(i.dur * 30) }, (_, k) =>
+        Math.round((i.picture as { from: number }).from * 30) + (i.draw!.held ? 0 : k)));
+      expect(frames).toEqual(Array.from({ length: 54 - head }, (_, k) => {
+        const f = head + k;
+        return f >= 10 && f < 13 ? 12 : f + 3;
+      }));
+    }
+  });
+  it('stands still over a flash of damage in its file', () => {
+    const flash = { ...plan, pip, pieces: [{ ...piece(0, 0), cam_runs: [[0, 0, 10, false], [10, 9, 3, true], [13, 13, 47, false]] as [number, number, number, boolean][] }, plan.pieces[1]] };
+    expect(cams(flash).map((i) => [Math.round(i.at * 30), Math.round(i.dur * 30), Math.round((i.picture as { from: number }).from * 30), !!i.draw!.held])).toEqual([
+      [0, 10, 0, false], [10, 3, 9, true], [13, 47, 13, false], [60, 60, 300, false],
+    ]);
   });
 });
 
@@ -208,5 +233,16 @@ describe('a change a run has not picked up yet', () => {
     expect(['cut:a', 'caption:1', 'graphic:l3', 'move:1', 'music:bed'].map(stepOf)).toEqual(['cut', 'captions', 'graphics', 'moves', 'audio']);
     expect(notApplied({ conflicts: [{ message: 'It changed.' }], for_agent: { unmapped: [{ reason: 'No such card.' }] } } as never)).toBe('It changed.; No such card.');
     expect(notApplied({ conflicts: [], for_agent: null } as never)).toBeNull();
+  });
+});
+
+describe('sound beside the picture', () => {
+  it('plays the recorded voice where it is heard, before the mix is there', () => {
+    const own = { ...plan, sound: { ...plan.sound, mix: null } };
+    expect(soundOf(own, urls).map((s) => [s.at, s.dur, s.from])).toEqual([[0, 2, 0], [2, 2, 10], [4, 2, 20]]);
+    const [a, b, c] = own.pieces;
+    const split = { ...own, pieces: [{ ...a, sound1: 6 }, { ...b, sound0: 6, sound1: -3 }, { ...c, sound0: -3 }] };
+    const got = soundOf(split, urls).map((s) => [s.at, s.dur, s.from].map((x) => +x.toFixed(3)));
+    expect(got).toEqual([[0, 2.2, 0], [2.2, 1.7, 10.2], [3.9, 2.1, 19.9]]);
   });
 });

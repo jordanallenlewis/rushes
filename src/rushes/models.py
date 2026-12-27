@@ -2,8 +2,8 @@
 
 Rushes never hosts weights. ``components/registry.yaml`` (the ``models:`` list) points at the upstream release file of
 each model with a sha256 pin and a size. ``fetch`` is the only code that touches the network: it streams to a ``.part``
-file next to the target, checks size and sha256, and renames into place, so a wrong download stores nothing. A download that
-breaks keeps its ``.part`` and goes on from there the next time.
+file next to the target, checks size and sha256, and renames into place, so a wrong download stores nothing. One that breaks
+off keeps its ``.part``, and the next try goes on from there.
 ``model_path`` is offline: it returns the verified location or raises ``missing_tool`` with the fetch command.
 A plugin-tier model (non-permissive licence) needs ``accept_licence``. If upstream removes a file the entry is
 ``unavailable`` and engines report it (DESIGN section 19).
@@ -20,7 +20,6 @@ progress events.
 from __future__ import annotations
 
 import contextlib
-import copy
 import errno
 import hashlib
 import os
@@ -34,8 +33,6 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-import yaml
-
 from . import firstaid, util
 from .cache import atomic_write, file_lock
 from .contract import RushesError
@@ -48,7 +45,8 @@ CHUNK = 1 << 20
 TIMEOUT_S = 60
 SPARE_BYTES = 50 * 10**6  # left free on the disk beside a download, or as much again as a smaller one takes
 CORE_CMD = "rushes models fetch --core"
-# progress(model id, file name, bytes so far, file size): called per chunk while a file downloads
+# progress(model id, file name, bytes so far, file size): called per chunk while a file downloads, and with an empty name
+# while another program fetches the same model
 Progress = Callable[[str, str, int, int], None]
 
 
@@ -58,21 +56,11 @@ def models_dir() -> Path:
     return Path(env) if env else user_cache_dir() / "models"
 
 
-_LOAD_CACHE: dict[tuple[str, int, int], list[dict]] = {}
-
-
 def load(path: Path | None = None) -> list[dict]:
-    """The registry's ``models:`` list. The parse (about 100 ms: the file holds every component too) is cached per
-    file version (path, size, mtime); each call returns its own copy."""
-    from .deps import registry_path  # noqa: PLC0415
+    """The registry's ``models:`` list. Each call returns its own copy (the parse is kept: ``deps.load_models``)."""
+    from .deps import load_models  # noqa: PLC0415
 
-    p = path or registry_path()
-    st = p.stat()
-    key = (str(p), st.st_size, st.st_mtime_ns)
-    if key not in _LOAD_CACHE:
-        _LOAD_CACHE.clear()
-        _LOAD_CACHE[key] = list(yaml.safe_load(p.read_text(encoding="utf-8")).get("models") or [])
-    return copy.deepcopy(_LOAD_CACHE[key])
+    return load_models(path)
 
 
 def _entry(id: str, registry: list[dict] | None) -> dict:
@@ -142,6 +130,61 @@ def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
     return files[0] if len(files) == 1 else files[0].parent
 
 
+def _part(dest: Path) -> Path:
+    """What has arrived of a download so far. It stays when the connection breaks, and the next try goes on from there."""
+    return dest.with_name(dest.name + ".part")
+
+
+def _beside(part: Path) -> Path:
+    """A second start of the same file, while it is shorter than the first."""
+    return part.with_name(part.name + ".new")
+
+
+def _arrived(dest: Path) -> int:
+    try:
+        return _part(dest).stat().st_size
+    except OSError:
+        return 0
+
+
+def remaining(id: str, *, registry: list[dict] | None = None) -> int:
+    """Bytes of a model that still have to arrive: without its finished files and what is kept of a broken download."""
+    m = _entry(id, registry)
+    left = 0
+    for p, f in zip(_files(m), m["files"], strict=True):
+        if not _intact(p, f, deep=False):
+            left += max(0, f["size"] - _arrived(p))
+    return left
+
+
+def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
+    """Delete what is kept of a model's broken download. Never waits: while another download of it goes on, it is that one's."""
+
+    class Going(Exception):
+        pass
+
+    def going() -> None:
+        raise Going
+
+    with contextlib.suppress(Going), _one_at_a_time(id, going):
+        for p in _files(_entry(id, registry)):
+            for part in (_part(p), _beside(_part(p))):
+                with contextlib.suppress(OSError):
+                    part.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def _one_at_a_time(id: str, waiting: Callable[[], None] = lambda: None) -> Iterator[None]:
+    """Two downloads of one model would write into the same ``.part``: the second waits (and can be stopped: ``waiting``
+    may raise), then finds the file. The lock is beside the file, for two containers that share only the models. Where none
+    can be had (a folder nobody may write to, a network disk without locks) it goes on without one: `_download` says what is
+    wrong, when something is, and a file of the wrong size is never used."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(OSError):
+            held.enter_context(file_lock(models_dir() / id / ".lock", waiting))
+        yield
+
+
 def _check_url(url: str) -> None:
     u = urllib.parse.urlparse(url)
     loopback = u.hostname in {"127.0.0.1", "localhost", "::1"}
@@ -169,23 +212,6 @@ def _room(need: int, what: str, root: Path) -> None:
             f"There is not enough free space for {what}: it needs {need / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
             fix=f"free some space{other}, then run the same command again",
         ) from OSError(errno.ENOSPC, "not enough free space")  # the studio goes by the number
-
-
-def _part(dest: Path) -> Path:
-    """What has arrived of a download so far. It stays when the connection breaks, and the next try goes on from there."""
-    return dest.with_name(dest.name + ".part")
-
-
-def _beside(part: Path) -> Path:
-    """A second start of the same file, while it is shorter than the first."""
-    return part.with_name(part.name + ".new")
-
-
-def _arrived(dest: Path) -> int:
-    try:
-        return _part(dest).stat().st_size
-    except OSError:
-        return 0
 
 
 @contextlib.contextmanager
@@ -221,6 +247,9 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
     part, have = _part(dest), _arrived(dest)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_file() and dest.stat().st_size == f["size"] and _sha256(dest) == f["sha256"]:
+            _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")  # a full disk had no room for the stamp
+            return
         if have > f["size"]:
             part.unlink()
             have = 0
@@ -230,17 +259,18 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:
-                if "text/html" in str(r.headers.get("content-type", "")):  # the network's own page, as in a hotel
+                said = getattr(r, "headers", None) or {}
+                if "text/html" in str(said.get("content-type", "")):  # the network's own page, as in a hotel
                     raise RushesError(
                         "stage_failed",
                         f"{mid}: a web page came instead of the file, probably the login page of this network.",
                         fix="open a browser, sign in to the network, then run the same command again",
                     )
                 if have and not (
-                    r.status == 206 and (r.headers.get("content-range") or f"bytes {have}-").startswith(f"bytes {have}-")
+                    r.status == 206 and (said.get("content-range") or f"bytes {have}-").startswith(f"bytes {have}-")
                 ):
                     have = 0  # a server that cannot go on in the middle sends the whole file
-                length = r.headers.get("content-length")
+                length = said.get("content-length")
                 if length and length.isdigit() and have + int(length) != f["size"]:
                     more = have + int(length) > f["size"]
                     raise _changed_upstream(f, mid, f"{'more than ' if more else ''}{f['size'] if more else have + int(length)}")
@@ -324,16 +354,6 @@ def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) ->
     _download(f, dest, mid, progress, resume=False)
 
 
-@contextlib.contextmanager
-def _one_at_a_time(lock: Path) -> Iterator[None]:
-    """A second command waits for the first one's file. Where no lock can be had (a folder nobody may write to, a network
-    disk without locks) it goes on without one: `_download` says what is wrong, when something is."""
-    with contextlib.ExitStack() as held:
-        with contextlib.suppress(OSError):
-            held.enter_context(file_lock(lock))
-        yield
-
-
 def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None = None, progress: Progress | None = None) -> Path:
     """Download and verify a model (the only network use); returns :func:`model_path`. Safe to repeat."""
     m = _entry(id, registry)
@@ -349,7 +369,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     pairs = list(zip(_files(m), m["files"], strict=True))
     if not all(_intact(p, f, deep=True) for p, f in pairs):
-        with _one_at_a_time(pairs[0][0].parent / ".lock"):
+        with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
             for p, f in pairs:
                 if not _intact(p, f, deep=True):
                     download(f, p, id, progress)
@@ -373,13 +393,8 @@ def fetch_core(*, registry: list[dict] | None = None, progress: Progress | None 
     """Fetch every missing core-set model (verified, as `fetch`); ``[{id, path}]`` of what was fetched."""
     reg = load() if registry is None else registry
     todo = missing_core(reg)
-    left = [
-        max(0, f["size"] - _arrived(p))
-        for i in todo
-        for p, f in zip(_files(_entry(i, reg)), _entry(i, reg)["files"], strict=True)
-    ]
     if todo:
-        _room(sum(left), "the models", models_dir())
+        _room(sum(remaining(i, registry=reg) for i in todo), "the models", models_dir())
     return [{"id": i, "path": str(fetch(i, registry=reg, progress=progress))} for i in todo]
 
 
@@ -415,6 +430,8 @@ def degraded(ctx: Ctx, ids: list[str], what: str, *, fix: str | None = None) -> 
                 last = [-1.0]
 
                 def tell(m: str, name: str, done: int, total: int, _last: list[float] = last) -> None:
+                    if not name:  # another program fetches this one now
+                        return
                     frac = done / total if total else 1.0
                     if frac - _last[0] >= 0.05 or done >= total:
                         _last[0] = frac

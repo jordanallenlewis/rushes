@@ -43,12 +43,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .firstaid import disk_full, explain, full_disk_error, no_captions, why
 from .profiles import Profile
+from .skill_guides import one_look
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
@@ -453,6 +454,10 @@ class Ctx:
     # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
     # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
+    # ``room_gb()``: the memory the run's other stages leave this one, set by the runner for a running stage
+    room_gb: Callable[[], float] | None = field(default=None, repr=False)
+    # ``claim_gb(gb)``: a running stage says what it takes now, when that is more than its placement claimed
+    claim_gb: Callable[[float], None] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
     own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
@@ -522,6 +527,28 @@ class Ctx:
         host = compute.thread_count(self.p("hardware.threads", 0), reserve=self.p("hardware.reserve_cores", 1))
         return min(host, int(compute.share(default=host)))
 
+    def memory_room_gb(self) -> float:
+        """The memory this stage may take now, in GB: ``hardware.max_memory_gb`` less what the run gave to the stages
+        beside it (they come and go, so a stage that starts work bit by bit asks again)."""
+        if self.room_gb is not None:
+            return self.room_gb()
+        hardware = importlib.import_module(".hardware", __package__)  # like the threads: no part of a stage's result
+        return hardware.max_memory_gb(self.p("hardware.max_memory_gb", 0))
+
+    @contextmanager
+    def stage_worker(self, children: Any = None) -> Iterator[None]:
+        """Inside a thread this stage started: what it does counts as the stage's (events, file access), and the programs
+        it starts belong to ``children`` (`rushes.procs.Group`)."""
+        before, was = running_stage(), procs.current()
+        _RUNNING.stage = self.stage
+        if children is not None:
+            children.bind()
+        try:
+            with self.events.stage_thread(self.stage):
+                yield
+        finally:
+            _RUNNING.stage, procs._local.children = before, was
+
     def remote_utilization(self, worker: str, sample: dict) -> None:
         recorder = self._shared.get("utilization_recorder")
         if recorder is not None:
@@ -548,6 +575,10 @@ class Ctx:
         c = copy.copy(self)
         c.stage = name
         return c
+
+    @property
+    def shorts_enabled(self) -> bool:
+        return self.p("shorts.enabled", True) is not False and self.p("shorts.count", 1) > 0
 
     def edits(self) -> dict:
         """Human/agent overrides in the take folder (edits.json, ``rushes.edits/2``: cut, keep, chapters, redact, overlays,
@@ -608,8 +639,12 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
     """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
-    are Shorts that somebody chose."""
-    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
+    are scenes that somebody wrote by hand. Shorts can also be switched off by setting their count to zero."""
+    if st.name == "shorts":
+        return ctx.shorts_enabled
+    if ctx.p(f"{st.name}.enabled", True) is not False:
+        return True
+    return st.name == "scenes" and any("scene" in r for r in ctx.edits().get("scenes") or [])
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
@@ -686,6 +721,7 @@ def _retried(ctx: Ctx, record: dict) -> bool:
     return ctx.retry_model and bool(record.get("without_model"))
 
 
+@one_look()
 def _standing(
     ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], of: Callable[[str], bool] | None = None
 ) -> set[str]:
@@ -809,28 +845,47 @@ def own_values(ctx: Ctx, edits: dict) -> dict:
 
 
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
-    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
+    """What the take's edits.json asks of ``st``, as four digests of 16 digits, one after the other. *Said*: the sections it reads, and
     this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
-    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Then both again for what is the step's
+    own: the settings under its name, and whatever no other step up to the render reads. Recorded with a finished
     stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
     without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
-    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
     had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
     had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
     values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
-    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    video = [REGISTRY[n] for n in STAGE_NAMES[: STAGE_NAMES.index("render") + 1] if n in REGISTRY and n != st.name]
+    shared, reads = {e.rstrip("?") for s in video for e in s.edits or ()}, {r for s in video for r in s.reads}
+    mine = lambda k: k.startswith(st.name + ".") or not any(k == r or k.startswith(r + ".") for r in reads)  # noqa: E731
+    alone = lambda x: {k: v for k, v in x.items() if mine(k)}  # noqa: E731
+    edits, sections = Path(ctx.take) / "edits.json", tuple(st.edits or ())
+    whole, rest = (edits_fp(edits, s, coming) for s in (sections, tuple(e for e in sections if e.rstrip("?") not in shared)))
+    said = (
+        json.dumps(x, sort_keys=True, default=str)
+        for x in ([whole, own], [whole, values], [rest, alone(own)], [rest, alone(values)])
+    )
     return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
-def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+def style_values(ctx: Ctx, section: str) -> dict[str, Any]:
+    """The settings of ``section`` as the style has them: without those of this video (``still_asks`` compares them) and
+    without those given for one run with ``--set``, which a later command does not know."""
+    own = ("--set", "edits.json")
+    values = {k: v for k, v in ctx.profile.values.items() if k.startswith(section + ".")}
+    return {k: v for k, v in values.items() if ctx.profile.source.get(k) not in own}
+
+
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
     """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
-    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
-    if not (then := str(record.get("edits") or "")):
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too). ``alone``:
+    something of the step's own (False as well where an older Rushes did not record it)."""
+    then, at = str(record.get("edits") or ""), 32 if alone else 0
+    if len(then) <= at:
         return False
     now = edits_asked(ctx, st, coming)
-    return then[:16] != now[:16] and then[16:] != now[16:]
+    return then[at : at + 16] != now[at : at + 16] and then[at + 16 : at + 32] != now[at + 16 : at + 32]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1094,9 +1149,17 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
-            if name in REGISTRY:
-                s["edits"] = edits_asked(ctx, REGISTRY[name])
+        before = s.get("key")
         s.update(status=status, at=now(), **info)
+        if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
+            s["edits"] = edits_asked(ctx, REGISTRY[name])
+            if name == "shorts":
+                s["style"] = style_values(ctx, name)
+        importlib.import_module(".agent_rights", __package__).note_settings(
+            st, name, status, s.get("key"), before, ctx.profile.values
+        )
+        if name == "render" and status == "done":
+            s["made_for"] = _made_for(ctx, st["stages"])
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1110,9 +1173,31 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
     with STATE_LOCK:
         state, asked = load_state(ctx), edits_asked(ctx, st)
         record = state["stages"].get(st.name) or {}
-        if record.get("status") == "done" and record.get("edits") != asked:
-            record["edits"] = asked
+        if record.get("status") != "done":
+            return
+        new = {"edits": asked} | ({"made_for": _made_for(ctx, state["stages"])} if st.name == "render" else {})
+        new |= {"style": style_values(ctx, st.name)} if st.name == "shorts" else {}
+        if any(record.get(k) != v for k, v in new.items()):
+            record.update(new)
             write_artifact(state_path(ctx), "state", state)
+
+
+def _made_for(ctx: Ctx, records: dict) -> dict[str, str]:
+    """What the video that is made now answers: step -> the edits it was asked for, and ``storyboard/<step>`` -> what the
+    storyboard asked.
+    Their own records move on with a run that ends before the next video; ``publish`` asks what the video has."""
+    steps = STAGE_NAMES[: STAGE_NAMES.index("render") + 1]
+    edits = {n: str(r["edits"]) for n in steps if (r := finished_record(records.get(n))).get("edits")}
+    try:
+        asks = importlib.import_module("rushes.storyboard.approve").asked(ctx)
+    except (OSError, ValueError, LookupError, RushesError):  # a note for later, never a reason to fail a run
+        asks = {}
+    return edits | {f"storyboard/{n}": asked_rev(rows) for n, rows in asks.items()}
+
+
+def asked_rev(rows: Any) -> str:
+    """The version of what the storyboard asks of one step."""
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def add_note(ctx: Ctx, note: str) -> None:
@@ -1123,6 +1208,7 @@ def add_note(ctx: Ctx, note: str) -> None:
         write_artifact(state_path(ctx), "state", cur)
 
 
+@one_look()
 def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None) -> bool:
     prev_running = running_stage()
     _RUNNING.stage = st.name
@@ -1149,7 +1235,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
-        cache, note = "skip", f"profile: {st.name}.enabled = false"
+        key = "shorts.count = 0" if st.name == "shorts" and ctx.p("shorts.count") == 0 else f"{st.name}.enabled = false"
+        cache, note = "skip", f"profile: {key}"
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -1201,6 +1288,8 @@ def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
+    if short := ctx._shared.pop("space_notice", None):
+        ctx.events.notice("warning", short, fix="rushes cache gc <take>", stage=st.name)
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
@@ -1241,16 +1330,21 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.share and not force and _from_store(ctx, st, key):
         return True
+    if not _signoff_gate(ctx, st):
+        return False
     kept = importlib.import_module(".kept", __package__)
     if not force and kept.bring_one(ctx, st, key):
         _stage_done(ctx, st, "hit", note="brought back")
         return True
-    if st.name == "render" and not _signoff_gate(ctx):
-        return False
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
     ctx._shared.setdefault("ran", set()).add(st.name)
+    if st.name in ("render", "thumbnails"):  # what is said about the files it replaces holds no longer
+        from . import generated_media  # noqa: PLC0415
+
+        with as_runner(), _still_made_by(ctx, "out/meta.json"):  # the runner's own file work, not the step's
+            generated_media.reopen(ctx)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()
@@ -1272,6 +1366,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     )
     heartbeat.start()
     run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.step_begins(ctx.outdir, st.name)
     try:
         _stop_without_caption_filter(ctx, st.name)
         st.fn(ctx)
@@ -1322,6 +1418,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
+        workfiles.step_done(ctx.outdir, st.name)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
             from . import stage_store  # noqa: PLC0415
@@ -1396,6 +1493,8 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     """Earlier results in place of steps that would make them again (``rushes.kept``). What the storyboard asks of a step
     is part of its key, so it is settled first, as soon as the light steps stand."""
     kept, gate = importlib.import_module(".kept", __package__), ctx._shared.get("storyboard")
+    signoff = importlib.import_module(".signoff", __package__)
+    wait = frozenset(n for n in signoff.VIDEOS if signoff.enforced(ctx, n))  # an earlier video is a video to sign, too
     if gate is not None:
         light = [n for n in names if n in importlib.import_module("rushes.storyboard.approve").LIGHT]
         kept.bring_back(ctx, stages, light, deps)
@@ -1404,7 +1503,7 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
             return  # each step looks for its own once it may start (``_run_stage``)
         for n in heavy:
             _unhold(ctx, n)
-    kept.bring_back(ctx, stages, names, deps)
+    kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
@@ -1422,13 +1521,13 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     return True
 
 
-def _signoff_gate(ctx: Ctx) -> bool:
-    """The render is about to run: with ``review.signoff`` on it needs cut, look and package signed for the current
+def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
+    """The render is about to run or to bring back an earlier video (in an agent session also the vertical cuts): with ``review.signoff`` on it needs cut, look and package signed for the current
     stage keys (``rushes.signoff``), unless ``--no-signoff`` (noted, with what the gate would have said). A refusal
     marks the render ``held`` and keeps its recorded key: the master on disk is still the one that key made."""
     from . import signoff  # noqa: PLC0415
 
-    if not signoff.enforced(ctx):
+    if st.name not in signoff.VIDEOS or not stage_enabled(ctx, st) or not signoff.enforced(ctx, st.name):
         return True
     if ctx.no_signoff:
         bad = signoff.holding(ctx)
@@ -1440,12 +1539,12 @@ def _signoff_gate(ctx: Ctx) -> bool:
         add_note(ctx, f"{now()} render: started with --no-signoff; {said}")
         log(f"render: --no-signoff; {said}")
         return True
-    err = signoff.gate(ctx)
+    err = signoff.gate(ctx, stage=st.name)
     if err is None:
         return True
-    mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
-    log(f"render: held: {err.message}")
-    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx)[0]["group"])
+    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix)
+    log(f"{st.name}: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name)[0]["group"])
     return False
 
 
@@ -1477,18 +1576,24 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
+            steps = {"edges": "cut", "audio": "audio", "overlays": "graphics", "type": "spokentype"}  # in the order they run
+            restart = next(step for what, step in steps.items() if heal.get(what))
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
-            if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
+            had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+            if not (heal.get("overlays") or heal.get("type")) and not _repair_changes_the_edit(ctx, heal, restart):
                 log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
                 ctx.failed = "qa"
                 return False
-            if heal.get("edges") or heal.get("overlays"):
-                jsave(ctx.w("qa-heal.json"), heal)
-            log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
+            if heal.get("edges") or heal.get("overlays") or heal.get("type"):
+                kept = [x for x in had.get("type") or [] if x not in (heal.get("type") or [])]  # an earlier refusal still holds
+                before = had if heal.get("type") else {}
+                refused = {"type": kept + heal.get("type", [])} if kept or heal.get("type") else {}
+                jsave(ctx.w("qa-heal.json"), {**before, **heal, **refused})
+            parts = ", ".join("large words" if k == "type" else k for k in sorted(heal))
+            log(f"qa: repairing {parts} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
-                f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
+                f"QA repaired {parts} automatically and is re-checking once",
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
@@ -1550,7 +1655,7 @@ def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
     already made with (``work/qa-heal.json``) move nothing either."""
     out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
     had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
-    bounds = {k: out[k] for k in ("edges", "overlays") if k in out}
+    bounds = {k: out[k] for k in ("edges", "overlays", "type") if k in out}
     if bounds and all(had.get(k) == v for k, v in bounds.items()):
         out = {k: v for k, v in out.items() if k not in bounds}
     return out
@@ -1774,10 +1879,13 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
 
 
 def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[dict, tuple[str, ...]]]) -> None:
-    """Verify/fetch every registry model a possible local fallback needs, before stage threads start."""
+    """Verify/fetch every registry model a possible local fallback needs, before stage threads start. Where this
+    computer has the model for its best device, one that only the next device would need (the smaller model of the CPU
+    behind a graphics card) does not stop the run: it is named, and the step stops there should the first one fail."""
     from . import models  # noqa: PLC0415
 
     checked: set[str] = set()
+    first = next((c["backend"] for c, _ in candidates if not c["backend"].startswith("remote:")), None)
     for candidate, ids in candidates:
         if candidate["backend"].startswith("remote:"):
             continue
@@ -1790,27 +1898,41 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 continue
             except RushesError:
                 pass
-            fix = f"rushes models fetch {model}"
-            if not ctx.p("models.auto_fetch_core", False):
-                err = StageFailed(
-                    f"{stage_name} preflight: model {model} is not downloaded",
-                    kind="missing_tool",
-                    fix=fix,
-                )
-                err.stage = stage_name
-                raise err
-            try:
-                models.fetch(model)
-                candidate["fetched"] = True
-                log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
-            except RushesError as e:
-                err = StageFailed(
-                    f"{stage_name} preflight: could not fetch model {model}: {e.message}",
-                    kind=e.envelope_kind,
-                    fix=e.fix or fix,
-                )
-                err.stage = stage_name
-                raise err from e
+            fix, kind, cause = f"rushes models fetch {model}", "missing_tool", None
+            why = f"model {model} is not downloaded"
+            if ctx.p("models.auto_fetch_core", False):
+                try:
+                    models.fetch(model)
+                    candidate["fetched"] = True
+                    log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
+                    continue
+                except RushesError as e:
+                    why, kind, fix, cause = f"could not fetch model {model}: {e.message}", e.envelope_kind, e.fix or fix, e
+            if candidate["backend"] != first:
+                candidate.update(available=False, reason=why, fix=fix)
+                log(f"{stage_name} preflight: no fallback to {candidate['backend']}, {why} ({fix})")
+                continue
+            err = StageFailed(f"{stage_name} preflight: {why}", kind=kind, fix=fix)
+            err.stage = stage_name
+            raise err from cause
+
+
+def _with_better_model(sctx: Ctx, name: str, bound: Any) -> Any:
+    """With ``models.auto_fetch_core`` the best model that fits is fetched, also when a smaller one is there to go on
+    with. A fetch that fails (no network) costs the run nothing: it goes on with that one, and its notice."""
+    better = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "better_model"), None)
+    if better is None or not sctx.p("models.auto_fetch_core", False):
+        return bound
+    from . import models  # noqa: PLC0415
+
+    try:
+        for model in better["models"]:
+            models.fetch(model)
+            log(f"{name} preflight: fetched {model} (models.auto_fetch_core)")
+    except RushesError as e:
+        log(f"{name} preflight: {e.message}; going on with the {better['to']} model")
+        return bound
+    return sctx.engines.select(bound.manifest.family)
 
 
 def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
@@ -1886,7 +2008,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         if st.engine not in HEAVY_ENGINE_FAMILIES or not engine_in_use(ctx, st):
             continue
         sctx = ctx.for_stage(name)
-        bound = sctx.engines.select(st.engine)
+        bound = _with_better_model(sctx, name, sctx.engines.select(st.engine))
         bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
@@ -2098,6 +2220,8 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.before_run(ctx)  # what stopped and older runs left; the caller holds the folder's lock
     ctx.failed = None
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
@@ -2108,6 +2232,7 @@ def _run(
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
+    ctx._shared.pop("space_notice", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -2121,10 +2246,11 @@ def _run(
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
         # earlier result is still kept (an undone edit, #850)
-        if not force:
-            _bring_back(ctx, stages, names, deps)
-        done = set() if force else _standing(ctx, stages, names, deps)
-        _caption_filter(ctx, stages, names, deps, force)
+        with one_look():
+            if not force:
+                _bring_back(ctx, stages, names, deps)
+            done = set() if force else _standing(ctx, stages, names, deps)
+            _caption_filter(ctx, stages, names, deps, force)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
@@ -2162,6 +2288,9 @@ def _run(
         if isinstance(e, Refused):
             raise
         return False
+    if short := workfiles.lack_of_space(ctx, [n for n in names if n not in done]):
+        log(f"WARNING: {short}")
+        ctx._shared["space_notice"] = short  # told on the event stream too, by the first step (a notice needs one)
     sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
@@ -2196,9 +2325,10 @@ def _run(
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
     slots = cpu_slots(ctx)
+    budget_gb = max_memory_gb(ctx.p("hardware.max_memory_gb", 0))
     rules = {
         "slots": lambda lane: slots if lane_kind(lane) == "cpu" else 1,
-        "budget_gb": max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+        "budget_gb": budget_gb,
     }
     # only of steps that may start: a run that waits for the storyboard promises no time or device for the others
     plan = runplan.begin(ctx, stages, now_names, deps, done, plans, inventory, sched.set_plan, serial=mode == "serial", **rules)
@@ -2229,6 +2359,8 @@ def _run(
                 _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
+        sctx.claim_gb = lambda gb: ex.claim(n, max(gb, pl.mem_gb))
+        sctx.room_gb = lambda: budget_gb - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -2238,6 +2370,8 @@ def _run(
         finally:
             sctx.on_backend = None
             sctx.park = None
+            sctx.room_gb = None
+            sctx.claim_gb = None
 
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(
@@ -2260,7 +2394,10 @@ def _run(
         out = ex.run()
         ctx.failed = ctx.events.really_failed(out.failed)
         ok = out.ok
-        from . import job_report  # noqa: PLC0415
+        from . import generated_media, job_report  # noqa: PLC0415
+
+        with _still_made_by(ctx, "out/meta.json"):  # the video and the thumbnails came after it: now all is known
+            generated_media.finish(ctx)
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
         check = "qa" in names or (jobs and ctx.o("qa.json").exists())

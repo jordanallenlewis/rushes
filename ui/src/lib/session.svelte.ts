@@ -247,6 +247,12 @@ export class Session {
     this.ws?.close();
   }
 
+  /** The status alone, once it was read: an edit changes what it says of the finished video. */
+  async refreshStatus(): Promise<void> {
+    if (!this.status) return; // `refresh` reads the first one
+    try { this.status = await app.client.status(this.take, this.profile); } catch { /* keep the last status */ }
+  }
+
   async refreshRun(): Promise<void> {
     try {
       const runs = await app.client.runs();

@@ -68,6 +68,20 @@ def test_a_fast_hand_dropped_for_a_few_frames_is_found_on_exactly_those_frames(f
     assert [d["frame"] for d in found] == list(frames) and unmeasured == 0
 
 
+def test_a_large_doubted_patch_does_not_hide_a_lost_hand():
+    pictures, mattes = _shot()
+    lost = _drop_hand(mattes)
+    patch = np.s_[105:160, 96:144]
+    for i, alpha in enumerate(lost):
+        alpha[patch] = 0.39 if i in LOST else 0.65
+    repairs = {}
+    dropout.scan(lost, lambda a, b: pictures[a:b], repairs)
+    assert sorted(repairs) == list(LOST)
+    for i in LOST:
+        assert not repairs[i][patch].any()
+        assert repairs[i][:, 200:].max() == 1
+
+
 def test_the_same_motion_with_a_correct_matte_is_clean_and_decodes_nothing():
     pictures, mattes = _shot()
     assert _scan(mattes, pictures) == ([], 0, [])

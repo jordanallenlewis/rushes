@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import schema from '../../../src/rushes/data/schema/artifacts/edit_log.json';
 import examples from '../../../tests/data/edit-log-examples.json';
-import { addUp, leanedOn, plain, reasons, type Operation } from '../../src/lib/editLog';
+import { ENTRY, addUp, leanedOn, plain, reasons, type Operation } from '../../src/lib/editLog';
 
 const operations = examples.operations as Record<string, Operation>;
 it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: string[]; expected: unknown; keys?: string[] }[])('$name', ({ start, ops, expected, keys }) => {
@@ -52,10 +53,21 @@ describe('leanedOn', () => {
     expect(leanedOn(rows, [], 'b')).toBe(false);
     expect(leanedOn(rows, [], 'd')).toBe(false);
   });
+  it('is false where the two only meet in what Rushes writes with an edit', () => {
+    expect(leanedOn([row('a', ['beats/x/seen', 'beats/x/fit']), row('b', ['beats/x/end', 'beats/x/fit'])], [], 'a')).toBe(false);
+  });
 });
 
 it('names the large words of a part, and refuses an empty change to them', () => {
   expect(plain('beats/a/type@11415', { a: 'Records' })).toBe('the large type in \u201cRecords\u201d');
   const bad = { ...operations.words, set: [{ entry: 'beats/a/type@1', to: { type: {} } }] };
   expect(() => addUp({}, [bad])).toThrow();
+});
+
+it('knows the same entries as the server: one it does not know makes the page show no edit at all', () => {
+  expect(ENTRY.source.replaceAll('\\/', '/')).toBe(schema.$defs.entry.pattern);
+  const row = { file: 'a.mp4', t: 1, until: 2, scene: { data: {} } };
+  const key = 'scenes/{"file":"a.mp4","t":1.0}';
+  const op = { schema: 'rushes.edit_log/1', op: 'a', by: 'person', at: '2026-01-01T00:00:00Z', set: [{ entry: key, to: row }] };
+  expect(addUp({}, [op as never]).entries).toEqual({ [key]: row });
 });

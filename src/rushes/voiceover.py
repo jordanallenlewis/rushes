@@ -33,6 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from .made_facts import KINDS, look, mark, safely, sha256_of
 from .media import write_sound
 from .util import run
 
@@ -170,10 +171,13 @@ def build(
 
     Raises ValueError for a bad script and RuntimeError (with every provider notice) when a line cannot be spoken."""
     from . import generate  # noqa: PLC0415
+    from .footage import owed  # noqa: PLC0415
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .source_tags import DROP  # noqa: PLC0415
 
     sections = parse_script(script)
+    shown = owed.of_file(recording)
+    owed.refuse_unknown(shown)
     info = probe(recording)
     vs = video_stream(info)
     if vs is None:
@@ -217,10 +221,12 @@ def build(
     write_sound(out / "narration.wav", np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
     (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
 
+    under = safely(lambda: look(recording, filmed=True))  # its own sound is not used
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
-    cmd += [*DROP, "-metadata:s:a:0", "title=voice", str(out / TAKE_VIDEO)]
+    cmd += [*DROP, "-metadata:s:a:0", "title=voice", *mark(under, "voice")]
+    cmd += [str(out / TAKE_VIDEO)]
     done = run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode:
         raise RuntimeError(f"could not write {TAKE_VIDEO}: {done.stderr.strip()[-400:]}")
@@ -237,6 +243,18 @@ def build(
         "sections": [{"cue_s": s.cue_s, "text": s.text, "shift_s": sh} for s, sh in zip(sections, plan["shift_s"], strict=True)],
         "lines": records,
         "holds": plan["holds"],
+        # what the recording under the voice was itself, where it was generated
+        "under": [k for k in KINDS if k in under.found.values()] + (["unknown"] if under.unsure else []),
+        # to know both again under another name: the upload details name a generated voice (rushes.generated_media)
+        "files": {
+            n: {"bytes": (out / n).stat().st_size, "sha256": sha256_of(out / n)}
+            for n in (TAKE_VIDEO, "narration.wav")
+            if (out / n).is_file()
+        },
     }
+    note = (out / TAKE_VIDEO).with_suffix(".json")
+    note.unlink(missing_ok=True)  # of a take made here before
+    if shown:  # whose pictures it shows goes along with them (rushes.footage.owed reads it here)
+        note.write_text(json.dumps({"sources_shown": shown}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc

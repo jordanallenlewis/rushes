@@ -123,6 +123,26 @@ def test_accent_moves_only_in_delivery():
     assert accent_offset(voice, voice, voice + fx, sr, 1) is None
 
 
+def test_a_louder_sound_next_to_an_accent_is_not_taken_for_it():
+    """Lively edits have sounds 0.6 s apart: each is looked for where it is, not the loudest around it."""
+    sr = 48_000
+    t = np.arange(4 * sr) / sr
+    base = (0.1 * np.sin(2 * np.pi * 150 * t)).astype(np.float32)
+    fx = np.zeros_like(base)
+    for at, loud in ((1.0, 0.01), (1.6, 0.05), (2.2, 0.02)):  # the same sound three times, the middle one louder
+        i = round(at * sr)
+        n = round(0.05 * sr)
+        fx[i : i + n] += (loud * np.sin(2 * np.pi * 900 * t[:n]) * np.exp(-t[:n] / 0.01)).astype(np.float32)
+    for at in (1.0, 1.6, 2.2):
+        span = (at, at + 0.05)
+        assert accent_offset(base + fx, base, base + fx, sr, at, span) == pytest.approx(3, abs=6)
+        late = np.concatenate([np.zeros(round(0.2 * sr), np.float32), fx])[: len(fx)]
+        assert accent_offset(base + late, base, base + fx, sr, at, span) == pytest.approx(203, abs=6)
+        gone = fx.copy()
+        gone[round((at - 0.05) * sr) : round((at + 0.1) * sr)] = 0
+        assert accent_offset(base + gone, base, base + fx, sr, at, span) is None
+
+
 def test_fading_music_and_natural_inflection_do_not_fail_dialogue():
     t = np.arange(2 * SR) / SR
     voice = 0.2 * np.sin(2 * np.pi * 300 * t) * (1 - t / 2)

@@ -24,15 +24,18 @@ from ..source_tags import DROP
 from ..util import log
 from .read import LOOK_DIR
 
-RECIPE = 1
-SIZE = (1280, 720)
+RECIPE = 3
+SIZE = (1280, 720)  # the other way round for an upright video
 FPS_MOST = 30.5
 
 
 def _look(profile: Any) -> Any:
-    from ..scenes.tableau import LOOKS  # noqa: PLC0415
+    from ..scenes.make import style_of  # noqa: PLC0415
+    from ..scenes.tableau import look_of  # noqa: PLC0415
 
-    return LOOKS.get(str(profile.get("scenes.style") or "icons")) if profile is not None else None
+    if profile is None:
+        return None
+    return look_of(style_of(profile.section("scenes"), str(profile.get("brand_values.accent_color") or "")))
 
 
 class Pictures:
@@ -51,7 +54,7 @@ class Pictures:
             return
         try:
             with bound(self.ctx):  # what may leave this computer is checked against this take
-                P.make(self.ctx, P.folder(self.ctx.take), tableau.wanted(doc, part, size), look, P.said_for(part))
+                P.make(self.ctx, P.folder(self.ctx.take), tableau.wanted(doc, part, size, look), look, P.said_for(part))
         except Exception as e:  # noqa: BLE001 - the scene is drawn with icons
             self.why.append(str(e))
             log(f"storyboard: a scene stays drawn with icons ({e})")
@@ -92,7 +95,16 @@ class _Shelf:
         self.films, self.take, self.look = films, take, look
 
     def of(
-        self, doc: dict, part: Sequence[Y.Word], size: tuple[int, int], *, t1: float, last: float, fps: float, floor: float | None
+        self,
+        doc: dict,
+        part: Sequence[Y.Word],
+        size: tuple[int, int],
+        *,
+        t1: float,
+        last: float,
+        fps: float,
+        floor: float | None,
+        text_px: float = 30.0,
     ) -> dict | None:
         """``{key, at, dur}`` of the film for a scene whose words begin at 0; None while there is none."""
         if self.look is None:
@@ -104,7 +116,7 @@ class _Shelf:
             fps /= 2
         root = P.folder(self.take)
         try:
-            needs = tableau.wanted(doc, part, size)
+            needs = tableau.wanted(doc, part, size, self.look)
         except tableau.NoPictures:
             return None
         if (got := P.kept(root, needs, self.look)) is None:
@@ -113,14 +125,16 @@ class _Shelf:
         what = [
             RECIPE,
             P.RECIPE,
-            self.look.name,
+            [self.look.name, self.look.mark],
             doc,
             said,
             round(t1, 3),
             round(last, 3),
             round(fps, 3),
             floor,
-            [p.sha256 for p in got],
+            *([text_px] if text_px != 30.0 else []),
+            [p.sha256 or p.provider for p in got],
+            size[1] > size[0],
         ]
         key = hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + f"-r{RECIPE}"
         folder = self.take / "_rushes" / LOOK_DIR / key / "light"
@@ -130,22 +144,24 @@ class _Shelf:
                 return {"key": key, "at": float(note["from"]), "dur": float(note["to"]) - float(note["from"])}
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor)
+        tall = size[1] > size[0]
+        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor, text_px, tall)
         return None
 
 
 def paint(
     folder: Path, doc: dict, part: list[Y.Word], t1: float, last: float, fps: float, look: Any, root: Path, needs: list, got: list,
-    floor: float | None,
+    floor: float | None, text_px: float = 30.0, tall: bool = False,
 ) -> None:  # fmt: skip
     """The film as a light copy (``light/000.mp4`` with its note beside it), small and quick to jump about in."""
     from ..scenes import tableau  # noqa: PLC0415
 
-    made = tableau.make(doc, part, t1, last, fps, look, SIZE, root, needs, got, floor)
+    size = SIZE[::-1] if tall else SIZE
+    made = tableau.make(doc, part, t1, last, fps, look, size, root, needs, got, floor, text_px)
     rate = fps_rational(fps)
     folder.mkdir(parents=True, exist_ok=True)
     with atomic_write(folder / "000.mp4") as tmp:
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{SIZE[0]}x{SIZE[1]}"]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
         cmd += [
             "-framerate",
             f"{rate.numerator}/{rate.denominator}",

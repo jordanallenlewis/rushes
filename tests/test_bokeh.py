@@ -1204,6 +1204,233 @@ def test_grain_clip_is_measured_against_the_source():
     assert clipped.tolist() == [[False, True, False]]
 
 
+@pytest.mark.parametrize(
+    ("out", "source", "blurred", "counts"),
+    [
+        (0.0, 0.02, 0.03, False),  # black on black
+        (0.03, 0.06, 0.05, False),  # dark clothes, a few codes darker
+        (1.0, 1.0, 0.995, False),  # white on white
+        (0.0, 0.02, 0.4, True),  # a black rim against a lit wall
+        (0.0, 0.4, 0.02, True),  # the subject's lit edge gone black
+        (0.0, 0.08, 0.08, True),  # black beside something only a little brighter
+        (1.0, 0.96, 0.96, True),  # the same number of codes shows in white
+        (0.4, 0.4, 0.4, True),  # not near an end of the range: no noise gets there
+    ],
+)
+def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(out, source, blurred, counts):
+    """#991: the clamp changed the pixel by ``out`` against what belongs there."""
+    from rushes.picture.bokeh import band_range_luma
+
+    shape = (64, 96)
+    a = np.full(shape, 0.5, np.float32)
+    clipped = np.zeros(shape, bool)
+    clipped[20:24, 30:40] = True
+    maps = [np.full(shape, v, np.float32) for v in (out, source, blurred)]
+    maps[2][:, ::12], maps[2][:, 6::12] = 0.0, 1.0  # black and white nearby: the local range excuses any rim
+    maps[2][20:24, 30:40] = blurred
+    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, grain=clipped)[0] == (40 if counts else 0)
+    # what the composite itself pushed out of range, a colour too, counts whatever the luma shows
+    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0] == 40
+
+
+def _on_the_card(monkeypatch) -> None:  # noqa: ANN001
+    """The graphics card's code, on PyTorch's processor device."""
+    torch = pytest.importorskip("torch")
+    from rushes.stages import bokeh as stage_module
+
+    monkeypatch.setattr(stage_module, "_planned_device", lambda _ctx: torch.device("cpu"))
+
+
+@pytest.mark.parametrize(("subject", "background"), [(131, 131), (180, 90), (60, 60)])
+def test_a_black_rim_with_black_nearby_counts(subject, background):
+    """A black line in the picture lets the local range allow black; the rim it hides behind still shows."""
+    from rushes.picture.bokeh import band_range_luma
+    from rushes.picture.yuv import layout
+    from rushes.stages.bokeh import _grain_luma
+
+    lay = layout("yuv420p")
+    assert lay is not None
+    x = np.mgrid[:270, :480][1]
+    a = np.clip((240 - x) / 6 + 0.5, 0, 1).astype(np.float32)
+    source = np.where(x < 240, subject, background).astype(np.uint8)
+    source[:, 230:233] = 16
+    out = source.copy()
+    out[(a > 0.1) & (a < 0.9)] = 16
+    grain = np.random.default_rng(0).normal(0, 2, a.shape).astype(np.float32) * (1 - a)
+    luma, clipped = _grain_luma(out, grain, "tv", lay, return_clipped=True, source=source)
+    share = lambda y: (y.astype(np.float32) - 16) / 219  # noqa: E731
+    blurred = np.full(a.shape, (background - 16) / 219, np.float32)
+    bad, total, _ = band_range_luma(share(luma), a, blurred, share(source), quantum=1 / 219, grain=clipped)
+    assert bad / total > 0.1
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("card", [False, True])
+def test_grain_on_black_beside_a_bright_pixel_is_judged_before_downsampling(ctx_factory, tmp_path, monkeypatch, card):
+    from rushes.stages import bokeh as stage_module
+
+    if card:
+        _on_the_card(monkeypatch)
+    monkeypatch.setattr(stage_module, "WORK_WIDTH", W // 2)
+    a = np.zeros((H, W), np.float32)
+    a[:, 80:84] = [0.03, 0.37, 0.75, 0.96]
+    a[:, 84:] = 1
+
+    def frame(i):
+        y = np.rint(16 + 84 * a)
+        y[:, 50:54] = 14
+        return np.vstack([y, np.full((H // 2, W), 128)]).astype(np.uint8)
+
+    monkeypatch.setattr(stage_module, "grain_sigma_luma", lambda *_: 2.0)
+    ctx = _dark_edge_ctx(ctx_factory, tmp_path, n=6, frame=frame)
+    write_alpha(ctx.w("matte") / "0000.mkv", [a] * 6, (W, H), FPS)
+    assert run_stage(ctx, load_stages()["bokeh"], force=True)
+    rec = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]
+    assert rec["grain_sigma"] > 0
+    assert rec["band_clipped"] == 0 and rec["band_bad_share"] == 0
+
+
+def _dark_edge_frame(i: int) -> np.ndarray:
+    """yuv420p planes in one array: a black chair behind a person in dark clothes, camera noise, some of it under 16."""
+    rng = np.random.default_rng(500 + i)
+    y = np.full((H, W), 90.0)
+    y[:, 30:] = 17.5  # the chair
+    y[:, 104:] = 19.0  # the clothes
+    y += rng.normal(0, 1.6, (H, W))
+    uv = np.full((H // 2, W), 128.0)
+    return np.concatenate([np.clip(np.rint(y), 1, 254), uv]).astype(np.uint8)
+
+
+def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24, frame=_dark_edge_frame, **values):  # noqa: ANN001
+    src = tmp_path / "dark.mkv"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}", "-r", "30", "-i", "-"]
+    cmd += ["-c:v", "ffv1", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+    frames = b"".join(frame(i).tobytes() for i in range(n))
+    subprocess.run([*cmd, str(src)], input=frames, check=True, capture_output=True)
+    ctx, _ = _ctx(ctx_factory, src, n / FPS, [(0.0, n / FPS)], **values)
+    a = np.zeros((H, W), np.float32)
+    a[:, 98:104] = np.linspace(0.1, 0.9, 6)
+    a[:, 104:] = 1.0
+    write_alpha(ctx.w("matte") / "0000.mkv", [a] * n, (W, H), FPS)
+    return ctx
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("card", [False, True])
+def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path, monkeypatch, card):
+    """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible."""
+    from rushes.stages.bokeh import bokeh_gates
+
+    luma = np.stack([_dark_edge_frame(i)[:H, 98:] for i in range(24)])
+    assert (luma < 16).mean() > 0.01
+    if card:
+        _on_the_card(monkeypatch)
+    ctx = _dark_edge_ctx(ctx_factory, tmp_path)
+    assert run_stage(ctx, load_stages()["bokeh"], force=True)
+    doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+    assert doc["pieces"]["0000"]["grain_sigma"] > 0.5
+    assert doc["pieces"]["0000"]["frames_on"] == ("torch:cpu" if card else "cpu")
+    assert bokeh_gates(doc)[0]["bokeh_band_range"], doc["pieces"]["0000"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("way", ["frames at once", "one by one", "card"])
+def test_every_way_to_blur_asks_whether_clamped_grain_shows(ctx_factory, tmp_path, monkeypatch, way):
+    """The grain that the clamp held back reaches the measure on each path: seen, it counts; unseen, it does not."""
+    from rushes.picture import bokeh as picture
+    from rushes.stages.bokeh import bokeh_gates
+
+    real, shows = picture.clamp_unseen, False
+
+    def unseen(out, belongs):  # noqa: ANN001, ANN202
+        return real(out, belongs) & (not shows)
+
+    monkeypatch.setattr(picture, "clamp_unseen", unseen)
+    if way == "card":
+        _on_the_card(monkeypatch)
+        from rushes.picture import plate_torch
+
+        monkeypatch.setattr(plate_torch, "clamp_unseen", unseen)
+    ctx = _dark_edge_ctx(ctx_factory, tmp_path, **({"bokeh.face_sharpen": 0.3} if way == "one by one" else {}))
+    for shows in (False, True):
+        monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"kept-{shows}"))
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+        assert bokeh_gates(doc)[0]["bokeh_band_range"] is not shows, doc["pieces"]["0000"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("card", [False, True])
+@pytest.mark.parametrize("rim", ["dark", "bright"])
+def test_a_rim_that_can_be_seen_still_fails_the_gate(ctx_factory, tmp_path, monkeypatch, rim, card):
+    """The same recording with a composite that leaves a bright line at the dark edge, or a black one at a lit edge."""
+    from rushes.stages import bokeh as stage_module
+
+    real = stage_module.composite_yuv
+
+    def broken(base, alpha, *args, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        planes, clipped, used = real(base, alpha, *args, **kw)
+        y = planes[0].copy()
+        line = (alpha > 0.3) & (alpha < 0.5)
+        y[line] = 16 if rim == "dark" else 70
+        return (y, *planes[1:]), clipped, used
+
+    monkeypatch.setattr(stage_module, "composite_yuv", broken)
+    if card:
+        _on_the_card(monkeypatch)
+        from rushes.picture.bokeh_torch import TorchPiece
+
+        right = TorchPiece._composite
+
+        def wrong(self, src, a, new, old, seed):  # noqa: ANN001, ANN202
+            out, qa = right(self, src, a, new, old, seed)
+            out[0][(a > 0.3) & (a < 0.5)] = 16 if rim == "dark" else 70
+            return out, (((self._area(out[0], self.work) - 16) / 219).clamp(0, 1), *qa[1:])
+
+        monkeypatch.setattr(TorchPiece, "_composite", wrong)
+    if rim == "dark":
+        main = _clip(tmp_path / "lit.mkv", 24)
+        ctx, _ = _ctx(ctx_factory, main, 24 / FPS, [(0.0, 24 / FPS)])
+    else:
+        ctx = _dark_edge_ctx(ctx_factory, tmp_path)
+    assert run_stage(ctx, load_stages()["bokeh"], force=True)
+    assert not stage_module.bokeh_gates(read_artifact(ctx.w("bokeh.json"), "bokeh"))[0]["bokeh_band_range"]
+    assert stage_module.BAND_BAD_MAX == 1e-4  # the limit is not the way out
+
+
+@ffmpeg_only
+def test_a_kept_piece_that_failed_the_old_measure_is_measured_again(ctx_factory, tmp_path, monkeypatch):
+    """A project made before #991 keeps its blurred pieces and their numbers. One that failed is asked again; one that
+    passed is kept."""
+    from rushes.range_cache import RangeCache
+    from rushes.stages import bokeh as stage_module
+
+    made = []
+    real_piece, real_put = stage_module._bokeh_piece, RangeCache.put
+    monkeypatch.setattr(stage_module, "_bokeh_piece", lambda *a, **k: made.append(1) or real_piece(*a, **k))
+    share, rule = [3e-4], [{}]
+
+    def old_put(self, key, src, meta=None):  # noqa: ANN001, ANN202
+        meta = {k: v for k, v in (meta or {}).items() if k != "band_rule"} | {"band_bad_share": share[0]} | rule[0]
+        return real_put(self, key, src, meta)
+
+    # rule 2 told the grain apart on the processor only
+    for old, by, runs in ((3e-4, {}, 2), (0.0, {}, 1), (3e-4, {"band_rule": 2}, 2)):
+        share[0], rule[0] = old, by
+        made.clear()
+        folder = tmp_path / f"{runs}-{len(by)}"
+        folder.mkdir()
+        monkeypatch.setenv("RUSHES_CACHE", str(folder / "cache"))
+        ctx = _dark_edge_ctx(ctx_factory, folder)
+        monkeypatch.setattr(RangeCache, "put", old_put)
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        monkeypatch.setattr(RangeCache, "put", real_put)
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        assert len(made) == runs
+        assert read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]["band_bad_share"] == 0.0
+
+
 def _band_scene(source_luma: float):
     """Synthetic soft band, all in normalised luma: a mid-grey subject (alpha 1) on the right, a uniform grey
     background (0.3, plate and blur alike) on the left and a 4 px band at alpha 0.1 between them whose source pixels

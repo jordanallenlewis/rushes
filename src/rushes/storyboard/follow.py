@@ -12,16 +12,43 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
-from ..broll import FLASH_S, VETO_TOL
+from ..broll import FLASH_S, VETO_TOL, insert_cfg
 from ..decision_id import decision_key, ms
 
 HARD = ("none", "cut", "end", "")
 EDGE_S = 0.35  # a picture this close to an edge of its part starts or ends with it: no flash of what is under it
 HOLD_SLACK_S = 0.5
 MIN_S = 0.5  # a picture shown for less is a flash
+
+
+def window(start: float | Callable[[float], float | None], hold: float, gap: float, length: float) -> tuple[float | None, float]:
+    """Clip bounds after filling a short gap. A fixed start stays. A start chosen by the words depends on the whole
+    time shown. If the words say nothing, leave the start undecided."""
+    shown = min(length, hold + (gap if 0 < gap < FLASH_S - 1e-6 else 0.0))
+    first = start if isinstance(start, (int, float)) else start(shown)
+    return first, min(length, (first or 0.0) + shown)
+
+
+def close(shown: list[dict], length: dict[str, float], gaps: list[tuple[float, float]] | None = None) -> list[dict]:
+    """Set the output and clip bounds in seconds. A section break keeps its gap. Where the file runs out, the next
+    picture starts early for the rest."""
+    for i, a in enumerate(shown):
+        b = shown[i + 1] if i + 1 < len(shown) else None
+        gap = b["at"] - a["end"] if b else 0.0
+        if b and any(a["end"] <= x and y <= b["at"] for x, y in gaps or ()):
+            gap = 0.0
+        seconds = math.inf if a["still"] else length.get(a["file"], a["from"] + a["end"] - a["at"])
+        a["from"], a["to"] = window(a["from"], a["end"] - a["at"], gap, seconds)
+        if b and 1e-6 < gap < FLASH_S - 1e-6:
+            b["at"] = a["end"] = max(a["end"], min(b["at"], a["at"] + a["to"] - a["from"]))
+            if not b["still"]:
+                room = length.get(b["file"], math.inf) - (b["end"] - b["at"])
+                b["from"] = max(0.0, min(b["from"], room))
+    return shown
 
 
 class Clock:
@@ -70,11 +97,12 @@ class Clock:
 
 def pictures(
     asks: list[dict], clock: Clock, frames: dict[str, int], vetoes: list[dict], gaps: list[tuple[int, int]], *, layout: str,
-    floor_s: float,
+    floor_s: float, settings: Callable[[dict], dict | None] = lambda s: None,
 ) -> tuple[list[dict], dict[str, tuple[str, str]]]:  # fmt: skip
     """The spans of the approved pictures as ``rushes.broll.plan`` makes them, and per ask what is not as approved
     (key -> (state, reason)). ``frames``: file -> its length in output frames (a still: any). ``vetoes``: what was
-    changed in Review (edits.json ``broll``), which comes before the storyboard."""
+    changed in Review (edits.json ``broll``), which comes before the storyboard. ``settings``: what the profile says about a
+    clip (``broll.insert_for``); what was decided on the storyboard itself comes before it."""
     fps, spans, odd = clock.fps, [], {}
     stills = {s["file"] for ask in asks for s in ask["shows"] if s["still"]}
 
@@ -110,6 +138,8 @@ def pictures(
                 say(ask, "not_possible", f"{s['file']} is not in the project folder")
                 continue
             clip_f0 = 0 if s["still"] else round(float(s["from"]) * fps)
+            if not s["still"] and 0 < (over := clip_f0 + f1 - f0 - n) <= min(clip_f0, round(HOLD_SLACK_S * fps)):
+                clip_f0 -= over  # it was chosen to end with its file: it still does where the part plays a moment longer
             room = f1 - f0 if s["still"] else n - clip_f0
             if room < f1 - f0 - 1:
                 if room < round(MIN_S * fps):
@@ -128,13 +158,18 @@ def pictures(
                 continue
             key = [s["file"], ms(anchor)]
             why = "the approved storyboard shows it here"
+            raw = settings(s)
+            own = insert_cfg(raw) if raw is not None else None
+            least = max(floor_s, own["min_s"]) if own else floor_s
             spans.append(
                 {"id": decision_key("broll", key), "key": key, "insert": s["file"], "phrase": "", "src": round(anchor, 6),
                  "word_out": round(f0 / fps, 6), "f0": f0, "f1": f1, "out0": round(f0 / fps, 6), "out1": round(f1 / fps, 6),
-                 "layout": layout, "playback": "restart", "overrun": "hold", "kind": "footage", "transition_s": None,
-                 "ease": "linear", "length": why, "min_on_screen_s": round(min(floor_s, (f1 - f0) / fps), 3), "clip_f0": clip_f0,
+                 "layout": s.get("layout") or (raw or {}).get("layout") or layout, "playback": "restart", "overrun": "hold",
+                 "kind": own["kind"] if own else "footage", "transition_s": own["transition_s"] if own else None,
+                 "ease": own["ease"] if own else "linear", "length": why,
+                 "min_on_screen_s": round(min(least, (f1 - f0) / fps), 3), "clip_f0": clip_f0,
                  "clip_f1": n, "window": {"mode": "at_s", "reason": why, "clip_f0": clip_f0, "speed": 1.0, "clip_f1": n},
-                 "reason": why, "ask": ask["key"], "part": ask["id"],
+                 "reason": why, "ask": ask["key"], "part": ask["id"], "nth": k,
                  "joins": {"in": ask["in"] if k == 0 else None, "out": ask["out"] if k == len(shown) - 1 else None}}
             )  # fmt: skip
             if f0 == 0:  # the video opens or ends on it
@@ -142,14 +177,25 @@ def pictures(
             if f1 >= int(clock.pieces[-1]["f1"]):
                 spans[-1]["joins"]["out"] = "cut"
     spans.sort(key=lambda s: s["f0"])
+    rows = [
+        {
+            "file": s["insert"],
+            "still": s["insert"] in stills,
+            "from": s["clip_f0"] / fps,
+            "at": s["f0"] / fps,
+            "end": s["f1"] / fps,
+        }
+        for s in spans
+    ]
+    close(rows, {name: n / fps for name, n in frames.items()}, [(x / fps, y / fps) for x, y in gaps])
+    for s, row in zip(spans, rows):
+        s["f0"], s["f1"] = round(row["at"] * fps), round(row["end"] * fps)
+        s["out0"] = s["word_out"] = round(row["at"], 6)
+        s["out1"] = round(row["end"], 6)
+        if not row["still"]:
+            s["clip_f0"] = s["window"]["clip_f0"] = round(row["from"] * fps)
+            s["clip_f1"] = s["window"]["clip_f1"] = round(row["to"] * fps)
     for a, b in zip(spans, spans[1:]):
-        gap = b["f0"] - a["f1"]
-        if 0 < gap < round(FLASH_S * fps) and not any(a["f1"] <= x and y <= b["f0"] for x, y in gaps):
-            # the first runs on as far as its clip goes; the next one starts early for the rest: nothing freezes
-            left = gap if a["insert"] in stills else max(0, a["clip_f1"] - a["clip_f0"] - (a["f1"] - a["f0"]))
-            b["f0"] -= max(0, gap - left)
-            a["f1"] = b["f0"]
-            a["out1"] = b["out0"] = b["word_out"] = round(b["f0"] / fps, 6)
         if a["f1"] == b["f0"]:  # picture to picture is a cut: a fade would show the speaker between them
             a["join_out"], b["join_in"] = b["id"], a["id"]
             style = a["joins"]["out"] or b["joins"]["in"]

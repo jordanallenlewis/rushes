@@ -13,9 +13,9 @@ Rushes is CLI- and JSON-first: an agent that can run shell commands can already 
 ## The tools are the CLI
 
 The server handles `rushes_guide`, `rushes_progress` and `rushes_job` directly. It also serves the same content at `rushes://guide/edit`,
-`rushes://guide/storyboard`, `rushes://guide/feedback` and `rushes://guide/export`. Each connection tracks successful reads separately.
-Results of the other tools repeat the skills, the person's rules and the project's decisions in a second text, because the
-agent program may have shortened what it read before (`rushes.agent.standing`).
+`rushes://guide/storyboard`, `rushes://guide/feedback`, `rushes://guide/export` and `rushes://guide/recipes`. Each connection tracks successful reads separately.
+Results of the tools that edit repeat the skills, and those of every tool for a take the person's rules and the project's
+decisions, in a second text, because the agent program may have shortened what it read before (`rushes.agent.standing`).
 Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
 to the resource URI. A storyboard change, a run, feedback or an export requires every part of its task in this connection.
 
@@ -27,7 +27,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_contract` | `rushes contract --json` |
 | `rushes_doctor` | `rushes doctor --json` |
 | `rushes_stages` | `rushes stages --json` |
-| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--profile/--hardware/--set/--out] --json` |
+| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--tier full\|draft] [--height N] [--profile P] [--hardware H] [--set K=V] [--out DIR] --json` (`hands_on` adds `--set=review.storyboard=ask --set=review.signoff=true`) |
 | `rushes_run_stage` | `rushes run <take> --only <stage> ... --json` |
 | `rushes_status` | `rushes status <take> ... --json` |
 | `rushes_profile_show` | `rushes profile show <name> ... --json` (without the `description` of a profile that is not built in: it is free text, possibly a stranger's) |
@@ -38,17 +38,28 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
 | `rushes_export` | `rushes run <take> --only render ... --json` |
 | `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
-| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view\|make\|edit --do\|approve --seen\|withdraw <take> ... --json` |
+| `rushes_storyboard`, `_make`, `_edit`, `_page`, `_approve` | `rushes storyboard view <take> --json`, `rushes storyboard make <take> [--ask] [--sketch] --json` (`--ask` unless `hands_on` is false), `rushes storyboard edit <take> --do JSON --json`, `rushes storyboard page <take> ... --json`, `rushes storyboard approve <take> --seen VERSION --json` or `rushes storyboard withdraw <take> --json` |
+| `rushes_footage` | `rushes footage words\|find\|preview\|use\|list <take> ... --json` (asks public libraries on the internet; only the search words are sent) |
 | `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
 | `rushes_look`, `rushes_style_match` | `rushes look <take> ... --json`, `rushes style-match <take> ... --json` |
+| `rushes_style_from_video` | `rushes profile suggest <video> --look [--as ...] --json` |
 | `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes profile list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
+| `rushes_style_get` | `rushes profile get <person/name> [name] --yes --json`, refused without `rushes mcp --shared-styles` |
 | `rushes_devices` | `rushes worker list --json` (without the addresses) |
 
 `rushes mcp --list --json` prints the table with each tool's input schema, without starting a server.
 See [connect a client](../how-to/mcp.md). A test compares the tools with the actions of the studio: a new action needs a
-tool, or a written reason why an agent has none (`COVERS` in `rushes/agent/studio_tools.py`).
+tool, or a written reason why an agent has none (`COVERS` in `rushes/agent/studio_tools.py`). So does a new field in the
+request of an action (`FIELDS`), and a new kind of change on the storyboard page (`BOARD`).
+
+Two things are added to the envelope of the command. `next` says what to do now, as calls
+([what an answer holds](../how-to/mcp.md#what-an-answer-holds)); it is worked out from the call, its answer and what `rushes project
+show` says (`rushes.agent.next_step`), and allows nothing. It never uses or repeats an argument that was refused, and
+offers no file or folder whose name reads as private or holds one of the `scan.words` of the style. And what Rushes itself says in it (the error, the warnings) names
+tools where the command line names commands (`rushes.agent.tool_words`), because an agent program with only this server has
+no terminal. A test reads every fix in the code for that.
 
 A run can go on in the background. It is the same command in the same kind of child process, followed through its
 [event stream](../reference/events.md). Progress holds names of steps, states and numbers, never a message of a step.
@@ -60,11 +71,18 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 `rushes mcp --sign-off` what an agent may sign:
 
 - `own` (default): the storyboard and the sign-offs of projects an agent session started. A project is yours when you
-  worked on it before, when its style asks for the sign-offs, or from the moment you turn on Hands-on in it.
+  worked on it before, as soon as its style asks for the storyboard or the sign-offs, or from the moment you start a run in it with Hands-on (or `rushes storyboard make --ask`).
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 
-Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool. The rule is in `rushes/agent_rights.py`.
+Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (a run with Hands-on, or
+`--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
+([how](../how-to/sign-off.md#turn-it-on)). One rule (`rushes/agent_rights.py`) answers three questions: who may sign, which
+signatures count and are shown, and which finished video an agent may put in place. So an agent that is no longer allowed to
+sign is refused at once, and what it signed before no longer counts, except what it signed with your leave (`all`; in a session with `none` that does not count either). A finished video counts as signed only for the steps it
+was made from: where you asked for the sign-offs, an agent goes back to no version, restores no project with a finished video and brings back no kept
+video that you did not sign, makes none with other settings, and names no folder inside a project as its run folder. What an agent asks for itself
+(`hands_on`) holds its own runs, never yours.
 
 ## What the agent's model sees
 
@@ -80,14 +98,20 @@ after the command ended and before the agent gets it (`rushes.agent.gate`), with
 | no transcript yet | `run`, `run_stage`, `status`, `project`, `signoff` and error messages, when their text and a transcript file you put in the take are clean and the project is not restricted; nothing else |
 | the check fails, or transcribe stopped half way | nothing |
 
+That another run holds the project (`locked`) is said in every state. While a run still hears the words, or after it was
+stopped there, the refusal says so and how to go on.
+
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
-the text found. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
+the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
-command in a terminal to see them. `scan.words` entries are blanked in every result.
+command in a terminal to see them. `scan.words` entries are blanked in every result, also in the message about an entry
+that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a project whose folder name holds one is left
+out of the list of projects.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
-that too. If it cannot read it (`rushes[ocr]` is not installed), there is no transcript, or the project is restricted, the
-result names the files and the reason, and holds no picture.
+that too. If it cannot read it (`rushes[ocr]` is not installed), or finds private text in one of them, the result names
+the files and the reason, and holds no picture. Without a transcript, or when the project is restricted, the whole result is
+withheld, as in the table above.
 
 **What this does not cover.** Rushes checks what its tools return, not what the agent program reads by itself:
 
@@ -96,6 +120,7 @@ result names the files and the reason, and holds no picture.
 - Claude Code started by `rushes agent` has no built-in tools, but your own user-level hooks still run. If you add
   `rushes mcp` to an interactive session, that session has its usual file and shell tools.
 - An agent that runs `rushes ... --json` in a shell gets no check at all.
+- `scan.words` belong to a style. An agent that works on recordings you never used with that style does not know them. Neither does one after the project with that style is gone from the trash.
 - The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
   folder names, and your profile settings (except `scan.words`).
 
@@ -107,22 +132,25 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
 - **`set` is an allowlist** (`SAFE_SET_KEYS` in `rushes/setkeys.py`, the one list shared with `edits.json` and
   `rushes serve`): creative and quality keys only, such as cut
   timing, captions, retakes, chapters, picture layout, audio levels and the voice chain, matte, skin and bokeh, camera
-  overlay, graphics options, render size, shorts, thumbnail count and text, and the title and tags. Values must be
+  overlay, graphics options, render size, shorts, thumbnail count, the title and tags, the device of a heavy step
+  (`hardware.where.*`), and the audio track and the video delay of a recording. Values must be
   finite (no `nan` or `inf`). Never `llm.*`
-  (an endpoint plus `api_key_env` would send a credential anywhere), `hardware.*`, `publish.*`, `plugins.*`,
-  `cache.*`, `ingest.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`), or any key whose value is a
+  (an endpoint plus `api_key_env` would send a credential anywhere), the rest of `hardware.*` and `ingest.*`, `publish.*`, `plugins.*`,
+  `cache.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`), or any key whose value is a
   path, URL, glob, template name, raw ffmpeg argument or environment variable name. A test checks every allowed key
   against the schema. Anything else belongs in a profile the user writes.
 - **Paths are confined** to the session folder (`rushes mcp --root`, which the adapters set to the take or session
-  folder). `take` and `out` are resolved, symlinks included, and refused when they land outside it (`..`, absolute
-  paths elsewhere, a symlink out).
-- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
+  folder). `take`, `out`, `dest`, the recordings to add and the video to read a look from are resolved, symlinks
+  included, and refused when they land outside it (`..`, absolute paths elsewhere, a symlink out). An `out` inside a run
+  folder (`<take>/_rushes/<style>`, or any folder with a `state.json`) is refused too, and so is a `take` inside `_rushes` or
+  a run folder: versions, drafts and the trash lie there.
+- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, spaces, `.`, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets
   `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own
   `~/.config/rushes/profiles`, never in `./profiles`, a take folder or `RUSHES_PROFILE_PATH`. It also sets
   `RUSHES_AGENT_GUARD=1`: any profile layer that is not built in (your config profiles, their `extends` chain, a
-  hardware preset) may not set `llm.*`, `hardware.remote*` (except `hardware.remote = "off"`, which keeps work on
-  this machine) or any `*_env` key during an agent session; such a profile fails with `profile_invalid`. The
+  hardware preset) may not set `llm.*`, `cards.*`, `generate.*`, `hardware.remote` (except `"off"`, which keeps work on
+  this machine), `hardware.remote_families` or any `*_env` key during an agent session; such a profile fails with `profile_invalid`. The
   same keys in `settings.toml` (your choices from `rushes setup`) are left out of the session instead; `llm.provider =
   "none"` is kept, because it only sends less. A relative
   `extends` in such a profile resolves against that profile's own folder, never the working folder, and must stay
@@ -137,8 +165,8 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
 - **Media stays in the take.** During an agent session the ingest stage refuses a media file in the take folder whose
   resolved path is outside it (a symlink out), with `usage` and a fix.
 - **Processes are bounded.** Each tool child runs in its own process group with a timeout
-  (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). On timeout, on a cancelled call or when the server exits or
-  gets SIGTERM, the group gets SIGTERM, then SIGKILL once the leader has exited or after a 4 s grace, whichever comes
+  (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). The next call waits until a cancelled one is over. On timeout, on a cancelled call or when the server exits or
+  gets SIGTERM, the child gets SIGTERM and ends its own programs; its group gets SIGKILL once the leader has exited or after a 4 s grace, whichever comes
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
   adapter's 10 s grace. If `rushes mcp` itself is SIGKILLed, on Linux each tool child has armed `PR_SET_PDEATHSIG`

@@ -25,6 +25,7 @@ from typing import Any
 
 from .cache import read_text_shared
 from .folders import move_folder, remove_folder
+from .util import jsave
 
 FILE = "history.json"
 
@@ -73,8 +74,9 @@ def outputs(run: Path) -> list[dict]:
         cards.append({"kind": "main", "label": "Main cut", "path": "out/master.mp4", "duration_s": dur, "width": w, "height": h})
     shorts = _jload(out / "shorts.json") or {}
     for i, s in enumerate(shorts.get("items") or [] if isinstance(shorts, dict) else []):
-        f = out / str(s.get("file") or "")
-        if not s.get("file") or not f.is_file() or f.parent != out:
+        # the step writes the whole path; in a kept version, or a project that was moved, the file lies beside this list
+        f = out / Path(str(s.get("file") or "")).name
+        if f.parent != out or not f.is_file():
             continue
         size = (s.get("crop") or {}).get("size") or [None, None]
         w, h = (size + [None, None])[:2] if isinstance(size, list) else (None, None)
@@ -184,6 +186,7 @@ def load(run: Path) -> dict:
 def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict | None:
     """Append the turn the last run made, when its outputs differ from the last turn's, and keep it as a version
     (``keep``) when the take folder is given. Returns the turn, else None."""
+    from . import agent_rights  # noqa: PLC0415
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
@@ -207,6 +210,8 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     n = (last["n"] + 1) if last else 1
     turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
     turn |= {"outputs": cards, "log_n": len(applied)}
+    turn["keys"] = agent_rights.video_steps(run, take) or {}  # what a sign-off of this video covers
+    turn["cut_keys"] = agent_rights.video_steps(run, take, "vertical") or {}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
@@ -219,8 +224,10 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
 def public(turn: dict) -> dict:
     """A turn as shown outside the record (run result, ``rushes status``, compare): each output's ``stamp``
     ([size, mtime_ns]) is the record's own change check, not a result, and its long digit runs read as personal data
-    to the agent gate, which would withhold the whole result."""
-    return turn | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]}
+    to the agent gate, which would withhold the whole result. ``keys`` say which sign-offs cover it (``rushes version``)."""
+    return {k: v for k, v in turn.items() if k not in ("keys", "cut_keys")} | {
+        "outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]
+    }
 
 
 def _same(a: list[dict], b: list[dict]) -> bool:
@@ -228,15 +235,85 @@ def _same(a: list[dict], b: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ versions (#43)
-VERSIONS = "versions"  # <run>/versions/<n>/: out/ (its files, not its folders) and the take's edits.json then
+# <run>/versions/<n>/: out/ (its files, not its folders), the take's edits.json then, `STEPS`, and state.json: what they were
+# made from
+VERSIONS = "versions"
+STEPS = "steps.json"  # how the steps that make out/ had ended
 
 
 def _out_files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink()) if folder.is_dir() else []
+    left = (".revert",)  # copies of going back to a version that was stopped
+    files = [p for p in folder.iterdir() if p.is_file() and not p.is_symlink()] if folder.is_dir() else []
+    return sorted(p for p in files if p.suffix not in left)
+
+
+def _state(run: Path) -> dict:
+    """``state.json`` of the run; {} where there is none, or one of an older Rushes, whose steps are all made again."""
+    from .pipeline import STATE_SCHEMA  # noqa: PLC0415 - and 2, as `pipeline.load_state` reads it
+
+    doc = _jload(Path(run) / "state.json")
+    fits = isinstance(doc, dict) and doc.get("schema") in (STATE_SCHEMA, 2) and isinstance(doc.get("stages"), dict)
+    if not fits:
+        return {}
+    return doc | {"stages": {n: r for n, r in doc["stages"].items() if isinstance(r, dict)}}
+
+
+def _finishing(state: dict) -> dict[str, dict]:
+    """The records of the steps whose result lies in ``out/`` alone: render, qa, package, thumbnails and shorts."""
+    from .pipeline import load_stages  # noqa: PLC0415
+
+    mine = [n for n, st in load_stages().items() if st.outputs and all(o.startswith("out/") for o in st.outputs)]
+    return {n: state["stages"][n] for n in mine if n in state.get("stages", {})}
+
+
+def _leave(run: Path, back: dict[str, Path]) -> dict[str, dict]:
+    """The files ``back`` (by name) are about to take the place of those in ``out/``: from now on no step whose files change
+    counts as finished, or as what its key says. The records until now."""
+    from .pipeline import _file_id  # noqa: PLC0415
+
+    if not (state := _state(run)):
+        return {}
+    ends, files = _finishing(state), state.get("files") or {}
+    for name, record in state["stages"].items():
+        mine = {
+            rel[4:]: f["id"] for rel, f in files.items() if f["stage"] == name and rel.startswith("out/") and rel.count("/") == 1
+        }
+        stays = all(f in back and _file_id(back[f]) == known == _file_id(run / "out" / f) for f, known in mine.items())
+        if name in ends and not (mine and stays and record.get("status") == "done"):
+            state["stages"][name] = {"status": "running", "at": record.get("at"), "key": None}
+        elif not stays:
+            state["stages"][name] = {**record, "key": None}
+    jsave(run / "state.json", state)
+    return ends
+
+
+def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
+    """The outputs of ``version`` are in ``out/``: its steps ended as they did then, and stand for no key, so the next run
+    makes them again (or finds them by their key). ``before``: `_leave`, for a version that did not note how they ended."""
+
+    if not (state := _state(run)):
+        return
+    then = _jload(version / STEPS)
+    for name in then if isinstance(then, dict) else before:
+        if name in before and state["stages"][name].get("status") != "running":
+            continue  # its files are the same in both
+        if not isinstance(then, dict):
+            state["stages"][name] = {**before[name], "key": None}
+            if before[name].get("status") == "running":  # going back was stopped before, or the build was
+                state["stages"][name] |= {"status": "failed", "error": "interrupted", "kind": "interrupted"}
+        elif then[name] in ("done", "skipped"):
+            state["stages"][name] = {"status": then[name], "at": at, "key": None, "note": "went back to an earlier version"}
+        else:
+            why = {"error": "this version was kept before the step was finished", "kind": "interrupted"}
+            state["stages"][name] = {"status": "failed", "at": at, "key": None, **why}
+    for name in before:
+        if isinstance(then, dict) and name not in then and state["stages"][name].get("status") == "running":
+            del state["stages"][name]  # that version had no such step
+    jsave(run / "state.json", state)
 
 
 def keep(run: Path, take: Path, n: int) -> str:
-    """Copy ``out/`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
+    """Copy ``out/``, ``state.json`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
     Copies, never links: a stage may write an output in place, which would change a linked version too."""
 
     dest = Path(run) / VERSIONS / str(n)
@@ -250,6 +327,10 @@ def keep(run: Path, take: Path, n: int) -> str:
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
+    if (Path(run) / "state.json").is_file():  # publish asks it when this version is back (publish.in_step)
+        shutil.copy2(Path(run) / "state.json", tmp / "state.json")
+    if steps := _finishing(_state(run)):
+        jsave(tmp / STEPS, {name: record.get("status") for name, record in steps.items()})
     move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
@@ -321,12 +402,13 @@ def compare(run: Path, a: int, b: int) -> dict:
     return {"a": side(ta), "b": side(tb), "edits_changed": changed}
 
 
-def revert(run: Path, take: Path, n: int) -> dict:
+def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
-    re-keys the stages the restored edits touch and makes the same outputs again."""
+    re-keys the stages the restored edits touch and makes the same outputs again. ``prof``: the style (default: the one
+    the folder is named after). An agent session goes back only to a version the person signed, where they asked to."""
 
-    from . import edit_history, edit_log, origin  # noqa: PLC0415
+    from . import agent_rights, edit_history, edit_log, origin  # noqa: PLC0415
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
@@ -335,6 +417,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
     edit_log.settle(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
+        agent_rights.check_video(run, take, prof or run.name, agent_rights.version_steps(target), f"go back to version {n}")
         record(run, take, prune=False)  # protect the target until the restore commits
         turns = list(load(run)["turns"])
         last = turns[-1]
@@ -348,14 +431,28 @@ def revert(run: Path, take: Path, n: int) -> dict:
             shutil.copy2(ep, before)
         out = run / "out"
         out.mkdir(exist_ok=True)
-        keep_names = {f.name for f in _out_files(src / "out")}
-        for f in _out_files(out):
+        # all copies first, then the videos, then what says what they show: a stop never leaves one beside the lists of another
+        # version. A list goes before the texts of what it names, and comes after them.
+        lists = {".json": 0, ".txt": 2}
+        order = {".txt": 1, ".json": 2}
+        back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: order.get(f.suffix, 0))}
+        for tmp in out.glob(".*.revert"):  # of a time it was stopped
+            tmp.unlink()
+        try:
+            for tmp, f in back.items():
+                shutil.copy2(f, tmp)
+        except BaseException:
+            for tmp in back:
+                tmp.unlink(missing_ok=True)
+            raise
+        ended = _leave(run, {f.name: f for f in back.values()})
+        keep_names = {f.name for f in back.values() if f.suffix not in lists} | {tmp.name for tmp in back}
+        for f in sorted(_out_files(out), key=lambda f: lists.get(f.suffix, 1)):
             if f.name not in keep_names:
                 f.unlink()  # kept in the newer version's folder
-        for f in _out_files(src / "out"):
-            tmp = out / f".{f.name}.revert"
-            shutil.copy2(f, tmp)
+        for tmp, f in back.items():
             tmp.replace(out / f.name)
+        _arrive(run, src, ended, now())
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}
         edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())
@@ -363,6 +460,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
             ep.unlink(missing_ok=True)
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
+        turn |= {k: target.get(k) or {} for k in ("keys", "cut_keys")}
         turn["summary"] = (
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )

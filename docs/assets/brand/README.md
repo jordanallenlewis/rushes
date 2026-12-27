@@ -1,8 +1,8 @@
 # Rushes brand assets
 
 The Rushes mark is the `r` of the wordmark: the same letter with the same lean, only scaled. The Rushes Cloud mark is
-that `r` cut out of a cloud, so the hosted service can be told apart from the open-source project. The wordmark is custom
-lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
+that `r` cut out of a cloud, so the hosted service can be told apart from Rushes OSS, the free, open source version. The
+wordmark is custom lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
 `uv run python scripts/build_brand.py` to redraw every mark, icon and lockup from it; `tests/test_brand.py` fails when
 one no longer matches.
 
@@ -27,9 +27,9 @@ one no longer matches.
 
 ## Usage rules
 
-- **Which mark.** The plain `r` stands for the open-source project: the code, the command line, the studio, the docs
-  and anything you run on your own computer. The cloud mark stands only for Rushes Cloud, the hosted service. Do not
-  use the cloud mark for the project, and do not use the plain `r` for the hosted service.
+- **Which mark.** The plain `r` stands for Rushes and for Rushes OSS, the open source project: the code, the command
+  line, the studio, the docs and anything you run on your own computer. The cloud mark stands only for Rushes Cloud, the
+  hosted service. Do not use the cloud mark for the project, and do not use the plain `r` for the hosted service.
 - **Optical centre.** The `r` carries its weight up and to the left, so centred by its box it looks high and to the
   left in a tile. Where it sits alone in a tile, circle or square (app icons, favicons, the avatar, the apple-touch
   icon), centre the point 60 % of the way from the middle of its box to its centre of weight. On the 512 mark the box

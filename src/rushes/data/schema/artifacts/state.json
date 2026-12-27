@@ -43,6 +43,10 @@
           "edits": {
             "type": "string",
             "description": "Digests of what edits.json asked of the stage when it finished, or when its result was last reused: a change that is not in it yet comes before a sign-off."
+          },
+          "made_for": {
+            "type": "object",
+            "description": "Of the render only, what the finished video answers: step -> its digests of edits.json, and `storyboard/<step>` -> the version of what the storyboard asked, when it was made, or last reused. `rushes publish` says which changes the video does not have by it."
           }
         },
         "additionalProperties": true

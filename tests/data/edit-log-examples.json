@@ -1,6 +1,8 @@
 {
   "operations": {
     "words": {"schema": "rushes.edit_log/1", "op": "words", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a/type@11415", "to": {"type": {"size": 0.91}}}], "needs": []},
+    "add": {"schema": "rushes.edit_log/1", "op": "add", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a/camera", "to": {"camera": "still"}}, {"entry": "beats/a/fit", "to": {"fit": {"map.mp4": {"seconds": 9.0, "fit": {"window": "end"}}}}}], "needs": []},
+    "shorten": {"schema": "rushes.edit_log/1", "op": "shorten", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a/end", "to": {"t1": 3.5}}, {"entry": "beats/a/fit", "to": {"fit": {"map.mp4": {"seconds": 9.0, "fit": {"window": "end"}}}}}], "needs": []},
     "show": {"schema": "rushes.edit_log/1", "op": "show", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a", "to": {"keep": true}}], "needs": []},
     "hide": {"schema": "rushes.edit_log/1", "op": "hide", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a", "to": {"keep": false}}], "needs": []},
     "title": {"schema": "rushes.edit_log/1", "op": "title", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "captions/b", "to": {"text": "Start"}}], "needs": []},
@@ -55,6 +57,7 @@
     {"name": "a name changes nothing", "ops": ["show", "named", "hide"], "start": {}, "expected": {"entries": {"beats/a": {"keep": false}}, "undone": [], "waiting": {}, "changed": {"show": {"beats/a": "hide"}}, "order": []}},
     {"name": "a name taken away", "ops": ["show", "named", "unnamed"], "start": {}, "expected": {"entries": {"beats/a": {"keep": true}}, "undone": ["named"], "waiting": {}, "changed": {}, "order": []}},
     {"name": "the order of a list", "ops": ["swap"], "start": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "keys": ["shorts/9", "shorts/2", "shorts/5"], "expected": {"entries": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "undone": [], "waiting": {}, "changed": {}, "order": []}},
-    {"name": "a change to the large words of a part", "ops": ["words"], "start": {}, "expected": {"entries": {"beats/a/type@11415": {"type": {"size": 0.91}}}, "undone": [], "waiting": {}, "changed": {}, "order": []}}
+    {"name": "a change to the large words of a part", "ops": ["words"], "start": {}, "expected": {"entries": {"beats/a/type@11415": {"type": {"size": 0.91}}}, "undone": [], "waiting": {}, "changed": {}, "order": []}},
+    {"name": "what Rushes writes with two edits is no meeting of them", "ops": ["add", "shorten"], "start": {}, "expected": {"entries": {"beats/a/camera": {"camera": "still"}, "beats/a/end": {"t1": 3.5}, "beats/a/fit": {"fit": {"map.mp4": {"seconds": 9.0, "fit": {"window": "end"}}}}}, "undone": [], "waiting": {}, "changed": {}, "order": []}}
   ]
 }

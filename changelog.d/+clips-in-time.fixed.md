@@ -1,0 +1,1 @@
+A clip with a running date follows the words, including “the map shows us how warm the oceans are today”. The storyboard counts short gaps between pictures when matching a clip to a year and shows the first and last frames that play. A start you choose stays in place. Accepting a longer clip updates the one already there.

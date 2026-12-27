@@ -30,15 +30,16 @@ from pathlib import Path
 from .cache import RunLock
 from .contract import RushesError
 from .folders import SHORT_WAIT_S, FolderInUse, move_folder
+from .profiles import checked_name, name_problem
 
 PROJECT_FILE = "project.json"
+PRIVATE_FILE = ".private"  # <take>/_rushes/.private: the take is private, whatever becomes of its projects
 PROJECT_SCHEMA = "rushes.project/1"
 TRASH_DIR = ".trash"
 TRASH_FILE = ".trashed.json"
 TRASH_DAYS = 7
 NAME_MAX = 120
-_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # a run folder's name: a profile name (no dots)
-_TRASH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}~\d{8}T\d{6}(-\d+)?")
+_TRASHED = re.compile(r"\d{8}T\d{6}(-\d+)?", re.ASCII)  # what follows the profile and "~" in a trash id
 _GOING = ".deleting-"  # a permanent delete in progress (not a trash id: never listed or restored)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -48,7 +49,7 @@ def _read_json(p: Path) -> dict:
         if p.is_symlink() or not p.is_file():
             return {}
         d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return d if isinstance(d, dict) else {}
 
@@ -69,12 +70,19 @@ def manual_name(outdir: Path) -> str | None:
 
 
 def display_name(take: str, outdir: Path) -> dict:
-    """``{name, source, title, untitled}``: source is ``manual``, ``title`` (the video's title) or ``take``."""
+    """``{name, source, title, untitled}``: source is ``manual`` (typed by a person, also before the first run), ``title``
+    (the video's title), ``file`` (the recording's name) or ``take`` (the folder's)."""
     title, manual = video_title(outdir), manual_name(outdir)
     if manual:
         return {"name": manual, "source": "manual", "title": title, "untitled": False}
+    begun = _read_json(Path(outdir).parent / "start.json")  # ``rushes.serve.start``: the name from before the first run
+    first = _clean(begun.get("name"))
+    if first and begun.get("named") == "person":
+        return {"name": first, "source": "manual", "title": title, "untitled": False}
     if title:
         return {"name": title, "source": "title", "title": title, "untitled": False}
+    if first:
+        return {"name": first, "source": "file", "title": None, "untitled": False}
     return {"name": take, "source": "take", "title": None, "untitled": True}
 
 
@@ -90,15 +98,15 @@ def check_name(name: object) -> str:
     return clean
 
 
-def _profile_ok(profile: object) -> str:
-    if not isinstance(profile, str) or not _PROFILE.fullmatch(profile):
-        raise RushesError("usage", f"{profile!r} is not a profile name", fix="pass the profile of the run, e.g. -p talking-head")
-    return profile
+def _trash_id(name: object) -> bool:
+    """``<profile>~YYYYmmddTHHMMSS``, with ``-2`` for the second one of a second. No profile name holds a ``~``."""
+    profile, _, when = name.partition("~") if isinstance(name, str) else ("", "", "")
+    return name_problem(profile) is None and _TRASHED.fullmatch(when) is not None
 
 
 def run_folder(take: Path, profile: str) -> Path:
     """``<take>/_rushes/<profile>``: a real folder (a link is refused, so nothing outside the take is ever touched)."""
-    od = Path(take) / "_rushes" / _profile_ok(profile)
+    od = Path(take) / "_rushes" / checked_name(profile)
     try:
         st = os.lstat(od)
     except FileNotFoundError:
@@ -110,6 +118,15 @@ def run_folder(take: Path, profile: str) -> Path:
     return od
 
 
+def _forget_first_name(take: Path) -> None:
+    """A name typed before the first run counts as typed until it is taken back, like the one of ``rename``."""
+    from .util import jsave  # noqa: PLC0415
+
+    p = take / "_rushes" / "start.json"
+    if (begun := _read_json(p)).get("named") == "person":
+        jsave(p, {**begun, "named": "file"})
+
+
 def rename(take: Path, profile: str, name: str | None) -> dict:
     """Give the project a name (``None``: drop the manual name, so the video's title shows again)."""
     od = run_folder(take, profile)
@@ -119,13 +136,143 @@ def rename(take: Path, profile: str, name: str | None) -> dict:
     doc = _read_json(p)
     if name is None:
         doc.pop("name", None)
+        _forget_first_name(Path(take))
     else:
         doc["name"] = check_name(name)
-    doc["schema"] = PROJECT_SCHEMA
+    save(od, doc)
+    return {"take": Path(take).name, "profile": profile, **display_name(Path(take).name, od)}
+
+
+# ------------------------------------------------------------------------------------------------------ private projects
+def _closed(p: Path) -> str:
+    """Why this project file stands for a private project; "" when it does not. A file that is there and cannot be read
+    may have said so: then it does."""
+    try:
+        if not stat.S_ISREG(os.lstat(p).st_mode):
+            return "unreadable"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except (OSError, ValueError, RecursionError):
+        return "unreadable"
+    if not isinstance(doc, dict):
+        return "unreadable"
+    return "marked" if doc.get("private", False) is not False else ""
+
+
+def _project_files(take: Path) -> Iterator[Path]:
+    """The project file of every project of a take, those in the trash too. Raises OSError where that cannot be seen."""
+    for root in (take / "_rushes", take / "_rushes" / TRASH_DIR):
+        if not os.path.lexists(root):
+            return
+        with os.scandir(root) as it:
+            yield from [Path(e.path) / PROJECT_FILE for e in it if e.is_dir() or e.is_symlink()]
+
+
+def _take_closed(take: Path) -> str:
+    try:
+        if not os.path.lexists(take / "_rushes"):
+            return ""
+        if os.path.lexists(take / "_rushes" / PRIVATE_FILE):
+            return "marked"
+        return next(filter(None, map(_closed, _project_files(take))), "")
+    except OSError:
+        return "unreadable"
+
+
+def _on_the_way(link: Path) -> set[Path]:
+    """Every link that is passed from a link to its file, and where each leads: the way may go over a private take."""
+    out: set[Path] = set()
+    todo, at = list(link.parts[1:]), Path(link.anchor)
+    left = 200  # links; a system follows fewer
+    while todo:
+        part = todo.pop(0)
+        if part == "..":
+            at = at.parent
+            continue
+        at /= part
+        if at.is_symlink():
+            if (left := left - 1) < 0:
+                raise OSError("links that go round in a circle")
+            out |= {at, at.parent}
+            to = Path(os.path.join(at.parent, os.readlink(at)))
+            todo, at = [*to.parts[1:], *todo], Path(to.anchor)
+    return out | {at, at.parent}
+
+
+def private_why(outdir: Path, take: Path | None = None) -> str:
+    """Why Rushes asks no library on the internet here (``rushes.footage``): ``marked``, ``unreadable`` (a project file
+    that is damaged may have said so), or "" when it may ask.
+
+    The mark is about the recordings, so it holds for the whole take: for every style, for a run folder elsewhere
+    (``outdir``), for a folder inside the take, and for a folder whose recordings are links into the take."""
+    try:
+        places = {Path(p) for p in (outdir, take) if p is not None}
+        if take is not None and Path(take).is_dir():
+            with os.scandir(take) as it:
+                for e in it:
+                    if e.is_symlink():
+                        places |= _on_the_way(Path(os.path.abspath(e.path)))
+        places |= {p.resolve() for p in places} | {Path(os.path.abspath(p)) for p in places}
+    except (OSError, RuntimeError):  # RuntimeError: links that go round in a circle
+        return "unreadable"
+    if why := _closed(Path(outdir) / PROJECT_FILE):
+        return why
+    return next(filter(None, map(_take_closed, {f for p in places for f in (p, *p.parents)})), "")
+
+
+def is_private(outdir: Path, take: Path | None = None) -> bool:
+    """Whether Rushes may ask nobody on the internet for this project (`private_why`)."""
+    return bool(private_why(outdir, take))
+
+
+def save(outdir: Path, doc: dict) -> None:
+    """Write a project's file. A private mark that is there, or may be in a damaged file, stays; the damaged file is kept
+    beside it."""
     from .util import jsave  # noqa: PLC0415
 
-    jsave(p, doc)
-    return {"take": Path(take).name, "profile": profile, **display_name(Path(take).name, od)}
+    p = Path(outdir) / PROJECT_FILE
+    if p.is_symlink():
+        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+    why = _closed(p)
+    if why == "unreadable":
+        _set_aside(p)
+    jsave(p, {**doc, **({"private": True} if why else {}), "schema": PROJECT_SCHEMA})
+
+
+def _set_aside(p: Path) -> None:
+    n = next(k for k in range(1, 10_000) if not os.path.lexists(p.with_name(f"{p.name}.damaged-{k}")))
+    os.replace(p, p.with_name(f"{p.name}.damaged-{n}"))
+
+
+def set_private(take: Path, profile: str | None, private: bool) -> dict:
+    """Mark a take's projects private, or take the mark off. It is about the recordings, so it holds for every project of
+    the take, also one made later; ``profile`` is the one it was asked for. Only a person takes it off."""
+    from . import origin  # noqa: PLC0415
+    from .util import jsave  # noqa: PLC0415
+
+    if not private and origin.guarded():
+        raise RushesError("usage", "Only the person takes the private mark off a project.", fix="ask them")
+    take = Path(take)
+    if profile is not None:
+        checked_name(profile)
+    mark = take / "_rushes" / PRIVATE_FILE
+    if private:
+        mark.parent.mkdir(exist_ok=True)
+        jsave(mark, {"private": True})
+        if profile is not None and os.path.lexists(take / "_rushes" / profile):
+            od = run_folder(take, profile)
+            save(od, {**_read_json(od / PROJECT_FILE), "private": True})
+    else:
+        for p in [p for p in _project_files(take) if _closed(p)]:
+            if p.is_symlink():
+                raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+            doc = {k: v for k, v in _read_json(p).items() if k != "private"}
+            if _closed(p) == "unreadable":
+                _set_aside(p)
+            jsave(p, {**doc, "schema": PROJECT_SCHEMA})
+        mark.unlink(missing_ok=True)
+    return {"take": take.name, "profile": profile, "private": private}
 
 
 def disk_bytes(folder: Path) -> int:
@@ -165,7 +312,7 @@ def list_projects(take: Path, sizes: bool = True) -> list[dict]:
     return [
         _project_row(Path(take), p, sizes)
         for p in sorted(rr.iterdir())
-        if _PROFILE.fullmatch(p.name) and not p.is_symlink() and p.is_dir()
+        if name_problem(p.name) is None and not p.is_symlink() and p.is_dir()
     ]
 
 
@@ -321,7 +468,7 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
     t = time.time() if now is None else now
     out = []
     for d in sorted(trash.iterdir()):
-        if not _TRASH_ID.fullmatch(d.name) or d.is_symlink() or not d.is_dir():
+        if not _trash_id(d.name) or d.is_symlink() or not d.is_dir():
             continue
         m = _read_json(d / TRASH_FILE)
         at = m.get("trashed_at")
@@ -349,12 +496,12 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
 def restore(take: Path, trash_id: str) -> dict:
     """Move a trashed project back to ``<take>/_rushes/<profile>``; refused when a run folder of that name exists."""
     take = Path(take)
-    if not isinstance(trash_id, str) or not _TRASH_ID.fullmatch(trash_id):
+    if not _trash_id(trash_id):
         raise RushesError("usage", f"{trash_id!r} is not a trash id", fix="list them with `rushes project trash <take>`")
     entry = next((e for e in trash_list(take) if e["trash_id"] == trash_id), None)
     if entry is None:
         raise RushesError("usage", f"nothing called {trash_id} in the trash of {take.name}", fix="it may have been emptied")
-    profile = _profile_ok(entry["profile"])
+    profile = checked_name(entry["profile"])
     dst = take / "_rushes" / profile
     if os.path.lexists(dst):
         raise RushesError(

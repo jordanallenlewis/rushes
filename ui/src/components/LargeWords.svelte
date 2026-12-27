@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { changeBlock, linesOf, toggleBreak, typeEntries, type TypeBlock, type TypeEdit } from '../lib/boardType';
+  import { upTo } from '../lib/storyboard';
 
   let { b, id }: { b: BoardSession; id: string } = $props();
   const style = $derived(b.answer?.type);
@@ -13,13 +14,13 @@
   const near = (x: number, y: number) => Math.abs(x - y) <= 0.15;
   /** What is set now: the change on its way before the block it leads to. */
   const own = (g: TypeBlock): TypeEdit => typeEntries(b.entries, id).find(([, t]) => near(t, g.t))?.[2] ?? {};
-  const short = (text: string) => (text.length > 40 ? `${text.slice(0, 40).replace(/\s+\S*$/, '')}…` : text);
+  const short = (text: string) => (text.length > 40 ? `${upTo(text, 40).replace(/\s+\S*$/, '')}…` : text);
   function change(g: TypeBlock, say: string, to: TypeEdit): void {
     b.edit(`${say} “${short(g.text)}”`, changeBlock(b.entries, id, g, to));
   }
   function write(g: TypeBlock, text: string): void {
     const said = text.replace(/\s+/g, ' ').trim();
-    if (said && said !== g.text) change(g, 'Rewrote', { text: said.slice(0, 160) });
+    if (said && said !== g.text) change(g, 'Rewrote', { text: upTo(said, 160) });
   }
   function resize(g: TypeBlock, by: number): void {
     change(g, by > 1 ? 'Made larger:' : 'Made smaller:', { size: Math.round(Math.min(2, Math.max(0.4, (own(g).size ?? 1) * by)) * 100) / 100, place: g.place });

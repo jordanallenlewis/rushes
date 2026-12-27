@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from rushes.shorts_reframe import crop_path, crop_size, face_frames, sendcmd_lines
@@ -275,6 +275,9 @@ def test_text_cards_sharing_an_insert_take_different_corners_or_are_left_out():
     ),
     avoid=st.none() | st.tuples(st.integers(0, 1500), st.integers(60, 600)).map(lambda a: (a[0], a[0] + a[1])),
 )
+@example(  # two texts that ask for the same place over a full-frame camera (#643): one place holds one text
+    ovs=[((0.0, 0.0, 1.0, 1.0), "camera", 0.0, 1.0)] * 2 + [((0.0, 0.0, 0.25, 0.5), "text", 0.0, 1.0)] * 2, avoid=None
+)
 def test_laid_out_overlays_pass_the_layout_gates_and_the_text_floor(ovs, avoid):
     src = []
     for i, (b, k, t, d) in enumerate(ovs):
@@ -448,6 +451,7 @@ def _take_ctx(tmp_path: Path, fit: str = "reframe"):
     from rushes.artifacts import write_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
+    from rushes.stages.captions import output_words
     from rushes.stages.cut import timeline
 
     take = tmp_path / "take"
@@ -485,15 +489,13 @@ def _take_ctx(tmp_path: Path, fit: str = "reframe"):
     write_artifact(ctx.w("picture.json"), "picture", plan)
     write_artifact(ctx.w("sentences.json"), "sentences", [{"id": i, "t0": a, "t1": b, "text": t} for i, a, b, t in SENTS])
 
-    def out(t: float) -> float:
-        return t - 0.5 if t < 6.0 else t - 6.5 + 5.5
-
-    words = []
+    source = []
     for _i, a, b, text in SENTS:
         ws = text.split()
         d = (b - a) / len(ws)
-        words += [[round(out(a + k * d), 3), round(out(a + (k + 1) * d) - 0.02, 3), w] for k, w in enumerate(ws)]
-    write_artifact(ctx.w("words_out.json"), "words_out", words)
+        source += [{"t0": round(a + k * d, 3), "t1": round(a + (k + 1) * d - 0.02, 3), "w": w} for k, w in enumerate(ws)]
+    write_artifact(ctx.w("words.json"), "words", source)
+    write_artifact(ctx.w("words_out.json"), "words_out", output_words(source, pieces))
     faces = [{"t": k / 5, "box": [_face_x(k / 5) / MW, 200 / MH, FACE / MW, FACE / MH], "score": 0.9} for k in range(60)]
     for s in faces:
         s |= {"yaw": 0.0, "pitch": 0.0, "frontal": True, "n": 1}
@@ -617,9 +619,6 @@ def _add_after_hook_sting(ctx, tmp_path: Path) -> tuple[float, float]:
         }
     )
     write_artifact(ctx.w("edl.json"), "edl", edl)
-    words = read_artifact(ctx.w("words_out.json"), "words_out")
-    words = [[a + 1.5, b + 1.5, w] if a >= 5.5 else [a, b, w] for a, b, w in words]
-    write_artifact(ctx.w("words_out.json"), "words_out", words)
     sr = 48000
     t = np.arange(12 * sr) / sr
     mix = (0.03 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
@@ -905,6 +904,18 @@ def test_reframe_reads_the_mezzanine_and_falls_back_when_it_is_gone(tmp_path):
     assert "missing" in b["mezzanine_fallback"] and "skin" in b["mezzanine_fallback"]
     corner = _frames(Path(b["file"]), SW, SH)[60, 100:140, 40:80].reshape(-1, 3).mean(0)
     assert np.abs(corner - BG).max() < 12, corner
+
+
+@ffmpeg_only
+def test_a_held_last_picture_is_a_warning_event(tmp_path, monkeypatch):
+    """What `rushes.render.compose` has to say about a recording reaches the run's events from a Short too."""
+    from rushes.stages import shorts
+
+    ctx, seen, real = _take_ctx(tmp_path), [], shorts.compose_window
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: seen.append((kind, message)))
+    monkeypatch.setattr(shorts, "compose_window", lambda w, S, *a, **k: (S.warn("held"), real(w, S, *a, **k)))
+    _run_shorts(ctx)
+    assert ("warning", "held") in seen
 
 
 @ffmpeg_only

@@ -38,16 +38,6 @@ test('messages that wait in line survive a reload and go out once the run has en
   await expect(queued).toHaveCount(0);
 });
 
-test('every step number of a new project can be read', async ({ page }) => {
-  await page.goto('#/new');
-  const dots = page.locator('.stepper .dot');
-  await expect(dots).toHaveCount(4);
-  for (const dot of await dots.all()) {
-    const { ink, ground } = await dot.evaluate((el) => ({ ink: getComputedStyle(el).color, ground: getComputedStyle(el).backgroundColor }));
-    expect(ink).not.toBe(ground);
-  }
-});
-
 test('a project that is not there says so in plain words and offers one way back', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('#/take/no-such-take/talking-head/run');
@@ -96,6 +86,8 @@ test('closing a dialog that the More menu opened puts the focus back on More', a
   for (const item of [/Rename project/, /Delete project/, /Run again|Run from the start/]) {
     await more.focus();
     await page.keyboard.press('Enter');
+    // the open menu puts the focus on its first item in the next frame: an Enter before that would press that item
+    await expect(page.getByRole('menuitem').first()).toBeFocused();
     await page.getByRole('menuitem', { name: item }).press('Enter');
     const dialog = page.locator('[role="dialog"], [role="alertdialog"], dialog[open]').filter({ visible: true });
     await expect(dialog).toHaveCount(1);

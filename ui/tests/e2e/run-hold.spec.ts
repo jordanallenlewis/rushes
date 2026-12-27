@@ -52,9 +52,10 @@ test('after the last sign-off the page says that the build starts', async ({ pag
 
   // the build was started but has not said anything yet: the page still has the end of the one before it
   await page.unroute(/\/api\/takes\/sample-take\/run/);
-  await page.route(/\/api\/takes\/sample-take\/run/, (route) => route.fulfill({ status: 202, json: { rushes_json: 1, command: 'run', ok: true, error: null, warnings: [], data: { run_id: 'late' } } }));
-  await page.route(/\/api\/runs(\?|$)/, (route) => route.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, error: null, warnings: [], data: [{ run_id: 'late', take: 'sample-take', profile: 'talking-head', state: 'running', started: Date.now() / 1000 + 3600, argv: [], exit: null }] } }));
-  const known = page.waitForResponse(/\/api\/runs(\?|$)/);
+  let pressed = false; // before that the list must not have it: the page asks for the list by itself, and would take the button away
+  await page.route(/\/api\/takes\/sample-take\/run/, (route) => { pressed = true; return route.fulfill({ status: 202, json: { rushes_json: 1, command: 'run', ok: true, error: null, warnings: [], data: { run_id: 'late' } } }); });
+  await page.route(/\/api\/runs(\?|$)/, (route) => !pressed ? route.fallback() : route.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, error: null, warnings: [], data: [{ run_id: 'late', take: 'sample-take', profile: 'talking-head', state: 'running', started: Date.now() / 1000 + 3600, argv: [], exit: null }] } }));
+  const known = page.waitForResponse(async (r) => /\/api\/runs(\?|$)/.test(r.url()) && (await r.text()).includes('late'));
   await page.locator('.status-strip').getByRole('button', { name: 'Build' }).click();
   await known;
   await page.waitForTimeout(1500); // the request itself is long over

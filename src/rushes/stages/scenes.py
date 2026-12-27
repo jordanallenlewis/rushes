@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
+from ..cache import discard
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..ffpipe import Pipe
@@ -39,6 +40,7 @@ from ..llm import local_endpoint
 from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, stage
 from ..scenes import make as M
+from ..scenes import numbers
 from ..scenes import say as Y
 from ..timeline import output_fps
 from ..util import log, put_in_place
@@ -52,6 +54,7 @@ DIR = "scenes"
 Z = 40  # over the camera card and the chapter label: the scene has the whole frame
 BY_HAND = "by hand"
 ICONS = "icons"  # of scenes.style; every other one is a material of `rushes.scenes.tableau`
+NUMBERS = "numbers"  # a picture of a table (`rushes.scenes.numbers`)
 FRAME_S = 2.0  # a scene may take this long a frame, and START_S more
 START_S = 60.0
 _PRIOR_OVERLAY_OWNERS = frozenset({"broll", "cards", "camoverlay", "graphics", "chapterstrip"})
@@ -76,6 +79,23 @@ def spoken(ctx: Ctx) -> tuple[list[Y.Word], list[float]]:
     return [w for w, _ in rows], [t for _, t in rows]
 
 
+def in_take_time(ctx: Ctx, rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The rows on the clock of the take: one that names its recording is written on that one's. And those that name one
+    this video is not made of."""
+    from ..storyboard.bind import places  # noqa: PLC0415
+
+    out, left = [], []
+    if not any("file" in r for r in rows):
+        return rows, left
+    add = places(read_artifact(ctx.w("ingest.json"), "ingest"))
+    for r in rows:
+        if "file" in r and r["file"] not in add:
+            left.append({"t": r["t"], "text": "", "why": f"{r['file']} is not one of the recordings this video is cut from"})
+        else:
+            out.append(numbers.clock(r, add[r["file"]]) if "file" in r else r)
+    return out, left
+
+
 def busy(ctx: Ctx) -> list[tuple[float, float]]:
     """Where a card, a graphic or a clip over the voice already has the picture."""
     return [(float(o["out0"]), float(o["out1"])) for o in overlays.load(ctx, owners=_FILLING) if o.get("kind") != "credit"]
@@ -86,7 +106,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
         return edits
     there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
-    return edits + [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
+    for row in ctx.edits().get("scenes") or []:
+        if numbers.is_one(row.get("scene")):
+            there.append(ctx.take / numbers.T.FOLDER / str(row["scene"]["data"]["file"]))
+    return edits + [p for p in there if p.is_file()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
@@ -106,6 +129,7 @@ def _record(
 
 @stage(
     "scenes",
+    version=2,  # 2: pictures of numbers and made charts share one look, and a number below zero is never drawn above it
     edits=("scenes",),
     reads=["scenes", "llm", "generate", "brand_values", "render.width", "render.height", "qa.min_text_px", *BAND_KEYS],
     inputs=_inputs,
@@ -130,46 +154,62 @@ def scenes(ctx: Ctx) -> None:
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else None)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     words, took = spoken(ctx)
-    style = M.style_of(ctx.p("scenes") or {}, str(ctx.p("brand_values.accent_color") or ""))
+    style = M.style_of(ctx.profile.section("scenes"), str(ctx.p("brand_values.accent_color") or ""))
     cfg = {**ctx.profile.section("llm"), "job": "ideas"} if on and ctx.p("scenes.llm") else None
-    plans, skipped = M.plans(words, took, rows, busy(ctx), on, int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0)))
+    rows, skipped = in_take_time(ctx, rows)
+    most, apart = int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0))
+    plans, left = M.plans(words, took, rows, busy(ctx), on, most, apart, ctx.take)
+    skipped += [{k: v for k, v in r.items() if k != "entry"} for r in left]
     total = float(edl["runtime"])
     band = reserved(ctx)
     from ..scenes import draw  # noqa: PLC0415
 
     look = None
-    if (chosen := str(ctx.p("scenes.style", ICONS))) != ICONS:
-        from ..scenes.tableau import LOOKS  # noqa: PLC0415
+    if style.made:
+        from ..scenes.tableau import look_of  # noqa: PLC0415
 
-        look = LOOKS[chosen]
+        look = look_of(style)
     taken = sorted([t for t, _ in busy(ctx)] + [s.t0 for s in plans])
-    icons_why = ""
     done: list[dict] = []
     for n, s in enumerate(plans):
         part = words[s.i0 : s.i1 + 1]
         about = {"t": round(took[s.i0], 3), "text": " ".join(w.text for w in part)[:200]}
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         try:
-            made = M.make(s, words, fps, total, style, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg)
+            made = M.make(
+                s, words, fps, total, style, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg, ctx.take
+            )
             ctx.w(DIR).mkdir(parents=True, exist_ok=True)
             f0, f1, facts, text_px, more = made.f0, made.f1, made.score["facts"], made.text_px, {"style": ICONS}
-            if look is not None:
+            if "data" in made.doc:
+                table = numbers.read(ctx.take, made.doc["data"])
+                more = {"style": NUMBERS, "table": {"file": f"{numbers.T.FOLDER}/{table.name}", "sha256": table.sha256}}
+            elif look is not None:
                 try:
                     last = min([total, *(t for t in taken if t > s.t0 + 0.1)])
                     film, more = _film(ctx, made.doc, s, part, last, fps, look, size, band.y if band else None)
                     _draw(ctx, (film.film.frame, film.f1 - film.f0), clip, size, fps, (n, len(plans)), most=3)
                     f0, f1, facts, text_px = film.f0, film.f1, film.facts, film.text_px
                 except Exception as e:  # noqa: BLE001 - the whole scene with icons, never a mix
-                    icons_why = str(e)[:400] or type(e).__name__
-                    more = {"style": ICONS, "style_why": icons_why}
-                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {icons_why[:300]}")
-            if more["style"] == ICONS:
+                    more = {"style": ICONS, "style_why": str(e)[:400] or type(e).__name__}
+                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {more['style_why'][:300]}")
+            if more["style"] in (ICONS, NUMBERS):
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
+                if icons_why := more.get("style_why"):  # said once the icons are there
+                    from ..scenes.tableau.pictures import SOURCED  # noqa: PLC0415
+
+                    ctx.events.notice(
+                        "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}", video_t=round(f0 / fps, 3),
+                        fix='Nothing to do: its source is on the picture. scenes.style = "icons" draws every scene so.' if icons_why == SOURCED
+                        else 'Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
+                    )  # fmt: skip
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)
             skipped.append(about | {"why": str(e)[:400] or type(e).__name__})
             log(f"WARNING: scenes: left out the scene at {s.t0:.1f} s: {str(e)[:200] or type(e).__name__}")
-            ctx.events.notice("warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.")
+            ctx.events.notice(
+                "warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.", video_t=round(s.t0, 3)
+            )
             continue
         id_ = f"scene-{n:02d}"
         overlays.register(
@@ -186,11 +226,6 @@ def scenes(ctx: Ctx) -> None:
             }
         )  # fmt: skip
         ctx.events.decided(f"scene at {s.t0:.1f} s", s.why, chosen=id_)
-    if icons_why:
-        ctx.events.notice(
-            "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}",
-            fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
-        )  # fmt: skip
     reason = None if done else "no stretch of the words names enough to draw" if not skipped else "no scene could be drawn"
     _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=style.palette)
     log(f"scenes: {len(done)} drawn, {len(skipped)} left out")
@@ -204,10 +239,10 @@ def _film(
     from ..scenes import tableau  # noqa: PLC0415
     from ..scenes.tableau import pictures as P  # noqa: PLC0415
 
-    root, needs = P.folder(ctx.take), tableau.wanted(doc, part, size)
+    root, needs = P.folder(ctx.take), tableau.wanted(doc, part, size, look)
     got = P.make(ctx, root, needs, look, P.said_for(part))
     film = tableau.make(doc, part, s.t1, last, fps, look, size, root, needs, got, floor, float(ctx.p("qa.min_text_px", 30.0)))
-    rows = [{**asdict(p), "generated": True, "file": f"_rushes/{P.FOLDER}/{p.file}"} for p in got]
+    rows = [{**asdict(p), "generated": not p.drawn, "file": "" if p.drawn else f"_rushes/{P.FOLDER}/{p.file}"} for p in got]
     return film, {"style": look.name, "pictures": rows}
 
 
@@ -242,11 +277,11 @@ def _draw(
                 proc.stdin.write(waiting.popleft().result().tobytes())  # type: ignore[union-attr]
     except BaseException:
         proc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     code, err = proc.finish()
     if code != 0 or count_frames(tmp) != n:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise RuntimeError(f"its clip could not be written: {err[-300:]}")
     put_in_place(tmp, clip)
 

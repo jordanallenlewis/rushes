@@ -26,6 +26,8 @@ class Style:
     tracking: float = -0.02
     push: float = 0.08  # how far the camera goes in over the scene
     wrap: int = 20
+    made: str = ""  # the material of made scenes (`rushes.scenes.tableau.LOOKS`), when the style has one
+    own: str = ""  # the accent somebody chose, "" for the one that comes with the look
 
 
 def _mix(a: str, b: str, k: float) -> str:

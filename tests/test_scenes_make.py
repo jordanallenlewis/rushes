@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from rushes.scenes import check, draw, make, plan, play
+from rushes.scenes import check, doc, draw, make, plan, play
 from rushes.stages.qa import flat_frame_indices
 from tests.scene_words import TEXTS, made, timed
 
@@ -49,8 +49,8 @@ def test_a_scene_never_opens_or_ends_on_an_empty_stage(text, size):
     words = timed(text)
     scene = plan.choose(words, enough=0.0)[0]
     m = make.make(scene, words, 30.0, words[-1].t1 + 2, make.style_of({}), size)
-    first = scene.doc["steps"][0]
-    assert m.f0 == round(words[scene.i0 + first["word"]].t0 * 30)  # it opens on the word of its first picture
+    first = doc.opens(scene.doc, words[scene.i0 : scene.i1 + 1])
+    assert m.f0 == round(words[scene.i0 + first].t0 * 30)  # it opens on the word of its first picture
     painter = draw.Painter(m.score, size[0] // 6, size[1] // 6)
     n = m.score["frames"]
     frames = np.stack([painter.frame(f) for f in (*range(5), *range(n - 5, n))])

@@ -48,9 +48,11 @@ track is empty and `face_reason` in `analysis.json` says why and how to fix it. 
 |---|---|---|
 | `analyze.fps` | `5` | Samples per second. |
 | `analyze.width` | `960` | Proxy width in pixels (never upscaled); activity uses half of it. YuNet's model has a fixed 640x640 input, so YuNet sees the proxy letterboxed to 640 whatever this is. |
+| `analyze.workers` | `0` | Most rushes decoded at once. `0`: as many as the CPU and memory allow (see GPU and hardware). |
 | `face.engine` | `auto` | `face/yunet`, `face/mediapipe` or `auto`. |
 
-It also reads `[face] params`, `plugins.allow` and `hardware.accel` (engine choice).
+It also reads `[face] params`, `plugins.allow`, `models.auto_fetch_core`, and the engine choice and memory keys of
+`[hardware]`.
 
 ## Inputs and outputs
 
@@ -58,20 +60,18 @@ It also reads `[face] params`, `plugins.allow` and `hardware.accel` (engine choi
 - `work/analysis.json` (`rushes.analysis/1`): per rush role, `faces` (one entry per sample: take time `t`, `box`
   `[x, y, w, h]` normalised or null, `score`, `yaw`, `pitch`, `frontal`), `face_stats` (`found`, `present`,
   `median_box`, `jitter`), `frontal` (`share`, `of_faces`), `activity` (per second), `scenes` (`t`, source `frame`),
-  `damaged` (`t0`, `t1`, source `frame`, `frames`, `fps`, `kinds`),
+  `light` (light samples, for the exposure match), `damaged` (`t0`, `t1`, source `frame`, `frames`, `fps`, `kinds`),
   `face_engine` and `face_reason`. Times are take time: rush time minus the rush's sync offset.
 
 ## GPU and hardware
 
-The proxy decode uses the GPU when `hardware.accel` allows it (`auto`, the default): CUDA (`scale_cuda`) on an NVIDIA
-card, VAAPI (`scale_vaapi`) where there is a render node (AMD, Intel). Only the sampled frames are scaled, on the GPU, so
-the CPU never touches a full-size frame. A decoder that fails falls back to the next one and finally to a threaded CPU
-decode; a rotated rush always decodes on the CPU. `state.json` `stages.analyze.decode` records the decoder each rush
-used. The samples are the same whatever the decoder (the fps filter on the same timestamps), so the stage key does not
-depend on it. The face engines run on the CPU.
+CPU only. The proxy decode always uses FFmpeg's software decoder, whatever `hardware.accel` says: hardware decoders
+round differently, and faces and cuts are found close to a threshold. `state.json` `stages.analyze.decode` records
+`cpu` for each rush. The face engines run on the CPU too.
 
-With 8 GB of RAM or more, the main and camera rushes decode side by side; the face engine runs on one rush at a time
-(the other rush decodes meanwhile). The proxy (MJPEG, about 50-100 kB a sample at 960 px) needs roughly 1-2 GB per
+The main and camera rushes decode side by side when the stage has at least 8 CPU threads and 4 GB of its memory budget
+(one decode for every 4 threads and 2 GB); after both, the face engine runs on one rush at a time.
+The proxy (MJPEG, about 50-100 kB a sample at 960 px) needs roughly 1-2 GB per
 hour of rush in the run folder while the stage runs and is deleted after it.
 
 Progress: the stage reports samples done for each rush and step (`main: decode 1200/2787`, `cam: face 400/2787`)

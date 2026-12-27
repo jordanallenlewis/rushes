@@ -23,6 +23,38 @@ if TYPE_CHECKING:
 
 DIR, DONE = "pins", "followed"
 STATES = ("followed", "adjusted", "not_possible")
+FILE = "storyboard.json"  # the approved storyboard, in the run folder
+
+
+def run_folder(ctx: Ctx) -> Path:
+    """The run folder; for the draft, which works in a folder of its own inside it, the run it is a draft of."""
+    out = Path(ctx.outdir)
+    return out.parent.parent if (out.name, out.parent.name) == ("draft", "work") else out
+
+
+def approved_by_somebody(ctx: Ctx) -> bool:
+    """Somebody looked at the approved storyboard: it was not only the profile."""
+    p = run_folder(ctx) / FILE
+    return p.is_file() and read_artifact(p, "storyboard_approved").get("by") not in (None, "profile")
+
+
+def places(ingest: dict) -> dict[str, float]:
+    """Recording name -> what to add to its own time to get take time, for every recording the take is made of."""
+    offsets = ingest.get("offsets") or {}
+    out = {Path(ingest[r]).name: -float(offsets.get(r) or 0.0) for r in ("audio_file", "cam", "main") if ingest.get(r)}
+    if ingest.get("clips"):
+        out |= {c["file"]: float(c["t0"]) + out[Path(ingest["main"]).name] for c in ingest["clips"]}
+    return out
+
+
+def shown_without_words(ctx: Ctx, add: dict[str, float]) -> list[tuple[float, float]]:
+    """The stretches without words that somebody saw in the storyboard they approved, on the take's clock: a loud moment, or
+    speech nobody understood. Those that are not in it were left out knowingly. ``add``: recording -> its place in the take
+    (``places``)."""
+    if not approved_by_somebody(ctx):
+        return []
+    rows = read_artifact(run_folder(ctx) / FILE, "storyboard_approved").get("without_words") or {}
+    return [(a + add[name], b + add[name]) for name, spans in rows.items() if name in add for a, b in spans]
 
 
 def path(work: Path, step: str) -> Path:

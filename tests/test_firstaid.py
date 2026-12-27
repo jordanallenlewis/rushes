@@ -83,11 +83,11 @@ def test_a_failed_download_names_the_host_and_the_cause(error, says, step, monke
 
 def test_a_failed_download_names_the_proxy_without_its_password(monkeypatch):
     refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
-    for by in ("http://jane:secret@proxy.example.org:3128", "proxy.example.org:3128"):
+    for by in ("http://jane:secret@example.org:3128", "example.org:3128"):
         monkeypatch.setattr(urllib.request, "getproxies", lambda by=by: {"https": by})
         monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
         plain = firstaid.explain(refused, NET)
-        assert plain.message.endswith("could not be reached through the proxy proxy.example.org:3128: Connection refused.")
+        assert plain.message.endswith("could not be reached through the proxy example.org:3128: Connection refused.")
         assert "HTTPS_PROXY" in plain.fix and "secret" not in str(plain.as_dict())
 
 
@@ -706,9 +706,9 @@ def test_the_parts_that_are_there_are_known_by_their_packages(there, parts, monk
     assert firstaid._parts() == parts
 
 
-def test_a_reader_that_goes_away_is_no_fault():
+def test_a_reader_that_goes_away_is_no_fault(tmp_path):
     code = "import sys; from rushes.cli import main; sys.exit(main(['stages']))"
-    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, "-c", code], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     p.stdout.close()
     err = p.stderr.read()
     p.wait(60)

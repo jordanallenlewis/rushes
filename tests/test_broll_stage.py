@@ -330,6 +330,20 @@ def test_no_card_over_text_the_broll_shows_in_both_corners(tmp_path, monkeypatch
 
 
 @ffmpeg_only
+def test_no_card_over_the_marked_line_of_a_page(tmp_path, monkeypatch):
+    """#1102: the speaker never stands on the line of a page the viewer is asked to read."""
+    from rushes.artifacts import read_artifact
+    from rushes.stages import camoverlay as CO
+
+    real = CO.load_spans
+    page = {"page": {"line": [0.02, 0.6, 0.96, 0.3]}}
+    monkeypatch.setattr(CO, "load_spans", lambda ctx: [{**b, "picture": {**(b.get("picture") or {}), **page}} for b in real(ctx)])
+    monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({}, "none"))
+    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    assert read_artifact(out / "work" / "camoverlay.json", "camoverlay")["overlays"] == []
+
+
+@ffmpeg_only
 def test_layout_screen_draws_no_card(tmp_path):
     from rushes.artifacts import read_artifact
 

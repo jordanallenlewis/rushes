@@ -4,10 +4,9 @@ Goal: a card style of your own. In this page you copy the built-in `lower-third/
 size and one parameter, make the template lint pass, and point a profile at it.
 
 Cards (lower thirds, link cards, stat cards and the rest) are small HTML folders. The graphics stage renders them
-frame by frame ([stages/graphics.md](../stages/graphics.md)). A brand's own template folder is not wired up yet: the
-brand file has no `templates_dir` key in this release (see "Templates" in
-[stages/graphics.md](../stages/graphics.md#templates)). So a new style is a built-in one: it lives under
-`src/rushes/data/templates/` in a checkout of Rushes ([CONTRIBUTING.md](../../CONTRIBUTING.md) sets one up).
+frame by frame ([stages/graphics.md](../stages/graphics.md)). Your own styles live in a folder that your brand file names
+with `templates_dir`. To add a style to Rushes itself, use `src/rushes/data/templates/` in a checkout instead
+([CONTRIBUTING.md](../../CONTRIBUTING.md) sets one up). This page uses a checkout, because the lint runs from there.
 
 ## 1. Copy a built-in template
 
@@ -23,6 +22,15 @@ cp -r src/rushes/data/templates/lower-third/clean src/rushes/data/templates/lowe
 src/rushes/data/templates/lower-third/mine/
   index.html    the card: HTML and CSS, at the box's pixel size
   params.json   its parameters, box, placement, hold, colours and motion
+```
+
+To keep the style out of the checkout, put the same `lower-third/mine` folder in a folder of your own and name that one in
+the brand file. Rushes looks there first, then at the built-in templates:
+
+```toml
+# brand.toml (the profile says brand = "brand.toml")
+[brand]
+templates_dir = "templates"     # holds lower-third/mine/; relative to this file
 ```
 
 When it renders, the engine adds three files next to `index.html`: `fonts.css` (the brand font or the bundled Inter,

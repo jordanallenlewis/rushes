@@ -87,6 +87,13 @@ def test_the_measurements_are_the_reference_ones():
     want = bokeh.band_range_luma(out, a, blurred, y, quantum=1 / 219, clipped=clipped)
     got = pt.band_range_luma(up(out), up(a), up(blurred), up(y), 1 / 219, up(clipped))
     assert tuple(got.tolist()) == want and want[0] > want[2] > 0  # both kinds are in the scene
+    # grain in black on black and white on white is left out, beside anything else it counts
+    rng = np.random.default_rng(8)
+    ends = rng.choice([0.0, 0.02, 0.05, 0.08, 0.1, 0.5, 0.9, 0.96, 0.99, 1.0], (3, 40, 50)).astype(np.float32)
+    soft, noisy = np.full((40, 50), 0.4, np.float32), rng.random((40, 50)) > 0.3
+    want = bokeh.band_range_luma(ends[0], soft, ends[1], ends[2], grain=noisy, clipped=noisy & (ends[0] == 0.5))
+    got = pt.band_range_luma(*(up(x) for x in (ends[0], soft, ends[1], ends[2])), 0.0, up(noisy & (ends[0] == 0.5)), up(noisy))
+    assert tuple(got.tolist()) == want and 0 < want[2] < np.count_nonzero(noisy)
     for g, luma in zip(pt.halo_deviations(up(a), up(out), up(y)), (out, y)):
         w = halo.halo_deviations(a, luma)
         assert g is not None and w is not None and g.shape == w.shape and np.abs(g - w).max() < 1e-3

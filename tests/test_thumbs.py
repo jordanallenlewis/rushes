@@ -351,6 +351,7 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     provider = next(plate for plate in cards[0]["plates"] if plate["id"] == "provider")
     assert provider["prompt"] == "orbital control room"
     assert "provider.png" in json.loads(Path(cards[0]["brief"]).read_text())["plate"]["file"]
+    assert cards[0]["generated"] is True  # its background was made (#1063)
 
 
 def _picked(t: float, **values) -> dict:  # noqa: ANN003
@@ -601,6 +602,7 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
     assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
+    assert all(card["generated"] for card in cards)
     assert "distinct real frames" in requests[0]  # the concept step reads the whole video
     scene, pair = cards[0], cards[1]
     assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
@@ -624,6 +626,7 @@ def test_no_concept_keeps_the_frame_and_plate_recipe_and_says_so(ctx_factory, tm
     cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, [])
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"] == {"used": False, "reason": "no concept: no model tier answered"}
+    assert not any(card["generated"] for card in cards)  # real frames on a drawn background
     assert prompts == [] and all(card["layout"] in ("subject", "plain") for card in cards)
 
 

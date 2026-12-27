@@ -54,7 +54,7 @@ Best Python audio graph and VST3 host, but GPL: never import from the core.
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `1.46.7`  **Update source:** `pypi:ffmpeg-normalize`
+- **Pinned:** `1.47.3`  **Update source:** `pypi:ffmpeg-normalize`
 - **Repo:** https://github.com/slhck/ffmpeg-normalize  **Home:** https://github.com/slhck/ffmpeg-normalize
 - **Install:** `pip install ffmpeg-normalize`
 - **Used by:** audio  **Formats:** all  **Hardware:** cpu
@@ -90,7 +90,7 @@ Ducking = VAD mask -> smoothed gain envelope (attack ~50 ms, release 300-500 ms,
 
 - **Tier:** plugin (flags: weights-separate)
 - **Licence:** MIT (code); model weights vary (check per model)
-- **Pinned:** `v0.49.1`  **Update source:** `pypi:audio-separator`
+- **Pinned:** `0.49.2`  **Update source:** `pypi:audio-separator`
 - **Repo:** https://github.com/nomadkaraoke/python-audio-separator  **Home:** https://github.com/nomadkaraoke/python-audio-separator
 - **Install:** `pip install "audio-separator[cpu]"`
 - **Used by:** audio  **Formats:** gameplay, podcast, vlog  **Hardware:** cpu, cuda, rocm, apple

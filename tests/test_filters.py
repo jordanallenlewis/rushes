@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rushes import filters, readiness, util
+from rushes import filters, models, readiness, util
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 FAKE = f"torch_{filters.ID}_fake"  # the fake wheel's module: nothing of a real PyTorch is touched
@@ -305,3 +305,30 @@ def test_the_list_is_the_one_of_the_lock_file():
     for wheels in doc["systems"].values():
         assert wheels[0]["name"] == "torch"
         assert all(w["url"].startswith("https://") and w["size"] > 0 and w["unpacked"] > 0 for w in wheels)
+
+
+def test_a_pause_for_another_part_does_not_fetch_them_twice(app, monkeypatch):
+    """Hardware asks for the filters and the face models in one request. With the filters added, little space is left."""
+    import errno
+
+    parts, room, tries = readiness.Preparation(), [10**9], []
+    monkeypatch.setattr(readiness, "PAUSE_S", (0.02,))
+    monkeypatch.setattr(filters, "room", lambda: room[0])
+    face = "mediapipe-face-landmarker"
+    both = [{"id": i, "download": True, "size": 5, "name": i, "licence": "MIT"} for i in (filters.ID, face)]
+    monkeypatch.setattr(readiness, "inventory", lambda local: {"parts": both})
+
+    def fetch(mid, progress):
+        tries.append(mid)
+        room[0] = 0  # far less than the filters would need once more
+        if len(tries) == 1:
+            raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(models, "fetch", fetch)
+    parts.request([filters.ID, face])
+    for _ in range(500):
+        if parts.job["state"] in ("done", "failed"):
+            break
+        time.sleep(0.01)
+    assert parts.job["state"] == "done" and tries == [face, face] and filters.ready() is not None
+    assert len(app.asked) == 2, "each file once"

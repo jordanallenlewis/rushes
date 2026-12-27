@@ -777,19 +777,22 @@ def test_the_command_ends_the_same_with_a_bad_server(tmp_path, serve, how):
         take / "take.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2", "-shortest"
     )
     cmd = [sys.executable, "-m", "rushes", "run", str(take), "--hardware", "cpu", "--to", "ingest", "--json"]
-    times: dict[str, list[float]] = {"off": [], "on": []}
-    for _ in range(3):  # a wait is there every time; a busy computer is not
-        for name, extra in (("off", {"DO_NOT_TRACK": "1"}), ("on", {})):
-            t0 = time.monotonic()
-            r = subprocess.run([*cmd, "--force"], capture_output=True, env={**os.environ, **extra}, timeout=120)
-            times[name].append(time.monotonic() - t0)
-            assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stderr.decode()[-800:]
-        if min(times["on"]) < min(times["off"]) + telemetry.WAIT_S + 2:
-            break
-    else:
-        pytest.fail(f"a run waits for the server: {times}")
+
+    def timed(**extra) -> float:
+        t0 = time.monotonic()
+        r = subprocess.run([*cmd, "--force"], capture_output=True, env={**os.environ, **extra}, timeout=120)
+        took = time.monotonic() - t0
+        assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stderr.decode()[-800:]
+        return took
+
+    off, on = timed(DO_NOT_TRACK="1"), timed()
     if how != "refuses":
-        assert len(server.wait(len(times["on"]))) == len(times["on"])
+        assert len(server.wait()) == 1
+    for _ in range(2):  # a busy computer can be slow once; a command that waits for the server is slow every time
+        if on < off + telemetry.WAIT_S + 2:
+            break
+        off, on = max(off, timed(DO_NOT_TRACK="1")), min(on, timed())
+    assert on < off + telemetry.WAIT_S + 2
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

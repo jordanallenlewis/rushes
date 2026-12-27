@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -100,11 +100,16 @@ class Stage:
         self, doc: dict, say: Say, frames: int, fps: float, style: Style, size: tuple[int, int], area: Box | None = None
     ):
         self.doc, self.say, self.frames, self.fps, self.style = doc, say, frames, fps, style
+        self.palette = dict(style.palette)
         self.tall = size[1] > size[0]
         self.w = 1080.0 if self.tall else 1920.0
         self.h = round(self.w * size[1] / size[0], 3)
         mx, my = (0.075 * self.w, 0.07 * self.h) if self.tall else (0.06 * self.w, 0.08 * self.h)
         self.area: Box = area or (mx, my, self.w - mx, self.h - my)
+        self.source_line = 0.030 * self.w if self.tall else 0.018 * self.w, self.area[3]
+        if doc.get("sources"):  # it has a line of its own at the foot, above the captions
+            self.area = (*self.area[:3], self.area[3] - 2.2 * self.source_line[0])
+        self.beside_head = (self.area[1], 0.0)
         self.nodes: list[dict] = []
         self.shapes: dict[str, Any] = {}
         self.pics: list[Pic] = []
@@ -542,6 +547,8 @@ class Stage:
     # ------------------------------------------------------------------------------------------------ steps
     def score(self) -> dict:
         self.plan = [{"f": float(self.say.on[step["word"]]), "do": step["do"]} for step in self.doc["steps"]]
+        if any("subject" in o for o in self.doc["objects"].values()):
+            self.head()
         for step in self.doc["steps"]:
             f = float(self.say.on[step["word"]])
             before = len(self.nodes)
@@ -550,10 +557,10 @@ class Stage:
                 {"word": step["word"], "f": int(f), "do": step["do"], "of": step["of"], "made": len(self.nodes) - before}
             )
         if self.doc.get("sources"):
-            size = 0.030 * self.w if self.tall else 0.018 * self.w
-            f = float(min(x["f"] for x in self.facts))
+            size, low = self.source_line
+            f = float(min(0, *(x["f"] for x in self.facts)) - self.fr(WRITE_S))  # from the first frame on, as beside a table
             id_, _ = self.line(["Source:", *", ".join(self.doc["sources"]).split()], f)
-            self.go(next(n for n in self.nodes if n["id"] == id_), f, 0, self.area[0], self.h - 0.035 * self.h, size)
+            self.go(next(n for n in self.nodes if n["id"] == id_), f, 0, self.area[0], low - 0.24 * size, size)
             self.write(next(n for n in self.nodes if n["id"] == id_), f, self.fr(WRITE_S), 9)
         # a slow push all the way: nothing stands quite still. A map fills the frame from the start
         z0, z1 = (1.0, 1.0 + 0.6 * self.style.push) if any(o["kind"] == "map" for o in self.doc["objects"].values()) else (
@@ -561,7 +568,7 @@ class Stage:
         for n in self.nodes:
             n.pop("_new", None)
         return {
-            "w": self.w, "h": self.h, "fps": self.fps, "frames": self.frames, "palette": self.style.palette,
+            "w": self.w, "h": self.h, "fps": self.fps, "frames": self.frames, "palette": self.palette,
             "camera": {"x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "z": [[0, round(z0, 4), "lin"], [self.frames, round(z1, 4), "lin"]]},
             "shapes": self.shapes, "nodes": self.nodes, "facts": self.facts, "area": list(self.area), "map": self.map,
         }  # fmt: skip
@@ -1258,8 +1265,47 @@ class Stage:
         ).round(2)
 
     # ------------------------------------------------------------------------------------------------ the chart
+    def head(self) -> None:
+        """What the values of the chart are of, over it from the first, and the line its bars will stand on."""
+        about = next(o for o in self.doc["objects"].values() if "subject" in o)
+        x0, y0, x1, y1 = self.area
+        subject = about["subject"]["words"]
+        lines = [
+            (
+                [subject[0][:1].upper() + subject[0][1:], *subject[1:]],
+                about["subject"]["word"],
+                (1.8 if self.tall else 1.3) * self.style.label,
+            )
+        ]
+        if "of" in about:
+            lines.append((["%", *about["of"]["words"]], about["of"]["word"], 0.8 * self.style.label))
+        f0, y, right = float(self.say.on[lines[0][1]]), y0, x1 if self.tall else x0
+        for words, word, size in lines:
+            f = float(self.say.on[word])
+            id_, wide = self.line(words, f)
+            n = next(n for n in self.nodes if n["id"] == id_)
+            size = min(size, (x1 - x0) / wide)
+            y += size
+            self.go(n, f, 0, (x0 + x1 - wide * size) / 2 if self.tall else x0, y, size)
+            self.write(n, f, self.fr(WRITE_S), wide)
+            right = max(right, x0 + wide * size + 40)
+            y += 0.45 * size
+        self.area, self.beside_head = (x0, y, x1, y1), (y0, right)
+        low = y1 - 1.7 * 0.86 * self.style.label
+        if self.doc["steps"][0]["do"] == "bar":
+            self.add(
+                {
+                    "id": self.new("base"), "kind": "line", "points": [x0, low, x1, low], "width": self.style.line * 1.2, "colour": "ink",
+                    "a": [[0, 0.0, "lin"]], "b": [[f0, 0.0, "lin"], [f0 + self.fr(0.5), 1.0, "out"]], "on": [int(f0), self.frames],
+                }
+            )  # fmt: skip
+
     def do_bar(self, step: dict, f: float) -> None:
-        """One more value: its bar rises, the last picture on top of the newest one."""
+        """One more value: its bar rises, the last picture on top of the newest one. The bar has the shape and the colour it has
+        in a picture of numbers."""
+        from .numbers.base import colours, column_shape  # noqa: PLC0415 - that module draws with this one
+
+        self.palette["mark"] = colours(replace(self.style, made=""))["mark"]
         found = [q for q in self.pics if q.id == step["of"]]
         rows = [s for s in self.doc["steps"] if s["of"] == step["of"] and s["do"] == "bar"]
         if not found:
@@ -1283,25 +1329,18 @@ class Stage:
         figures = min(self.style.number * 0.46, 0.9 * each / max(self._wide(s) for s in rows))
         low, rider = y1 - 1.7 * small, ex["rider"]
         ride = 0.17 * self.h if rider is not None else 0.0
-        room = low - y0 - 1.15 * figures - ride - 24
-        top = low - max(10.0, room * step["size"] / max(s["size"] for s in rows))
+        free, until = self.beside_head  # beside the words over the chart there is room up to here
+        tops = [free if x0 + q * each > until else y0 for q in range(len(rows))]
+        scale = min((low - t - 1.15 * figures - ride - 24) / max(s["size"], 1e-9) for t, s in zip(tops, rows))
+        top = low - max(10.0, scale * step["size"])
         d = self.fr(0.6)
-        w, edge = wide / 2, self.style.line
-        flat = [x - w, low, x + w, low, x + w, low, x - w, low]
-        full = [x - w, low, x + w, low, x + w, top, x - w, top]
+        flat, full = column_shape(x, wide, low, top)  # the bar of a picture of numbers, in its colour
         self.add(
             {
-                "id": self.new("bar"), "kind": "turn", "pairs": [[flat, full]], "u": [[f, 0.0, "lin"], [f + d, 1.0, "out"]], "width": edge,
-                "x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "s": [[0, 1.0, "lin"]], "fill": "accent", "line": "ink", "on": [int(f), self.frames],
+                "id": self.new("bar"), "kind": "turn", "pairs": [[flat, full]], "u": [[f, 0.0, "lin"], [f + d, 1.0, "out"]], "width": 0,
+                "x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "s": [[0, 1.0, "lin"]], "fill": "mark", "line": "ink", "on": [int(f), self.frames],
             }
         )  # fmt: skip
-        if k == 0:
-            self.add(
-                {
-                    "id": self.new("base"), "kind": "line", "points": [x0, low, x1, low], "width": self.style.line * 0.8, "colour": "ink",
-                    "a": [[0, 0.0, "lin"]], "b": [[f, 0.0, "lin"], [f + self.fr(0.5), 1.0, "out"]], "on": [int(f), self.frames],
-                }
-            )  # fmt: skip
         holder = Pic(p.id + str(k), "chart")
         n = self.make_number(holder, step["value"], step["format"], f)
         n |= {"s": [[f, figures, "lin"]], "x": [[f, round(x - n["_wide"] * figures / 2, 2), "lin"]]}

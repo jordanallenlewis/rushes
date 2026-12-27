@@ -1,7 +1,7 @@
 // What the studio already knows and says by itself: updates, edits that ended, devices that came or went, little space,
 // and one model at a time that would help. The rules are in happenings.ts, suggest.ts and updateModel.ts.
 import { app } from './app.svelte';
-import { devicesSince, endedSince, runNotice, type Seen } from './happenings';
+import { devicesSince, endedSince, ownerNotices, runNotice, type Seen } from './happenings';
 import { bytes, ofBytes } from './noticeModel';
 import { notices } from './notices.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
@@ -41,6 +41,21 @@ async function lookAtDevices(): Promise<void> {
   for (const name of d.went) notices.post({ key: `device:${name}`, topic: 'devices', text: `${name} does not answer.`, fix: 'Edits go on here. It is used again when it is back.' });
 }
 
+// ---- questions to this device's owner, and a paired device that is kept out
+let asked = new Set<string>();
+let shared = true;
+let looks = 0;
+async function lookAtSharing(): Promise<void> {
+  if (!app.caps.sharing || !app.caps.readiness || (!shared && ++looks % 6)) return; // off: once a minute is enough
+  let s;
+  try { s = await app.client.sharing(); } catch { return; }
+  shared = s.on;
+  const now = ownerNotices(s, () => app.go({ view: 'hardware' }));
+  for (const n of now) if (!asked.has(n.key)) notices.post({ ...n, quiet: app.route.view === 'hardware' && !document.hidden });
+  for (const key of asked) if (!now.some((n) => n.key === key)) notices.withdraw(key); // answered, over, or it gets through
+  asked = new Set(now.map((n) => n.key));
+}
+
 // ---- space, when a project is opened, at most once a day
 async function lookAtRoom(take: string): Promise<void> {
   if (now() - readJsonPref<number>(ROOM, 0) < 24 * 3600) return;
@@ -74,12 +89,12 @@ class Suggestions {
   }
   private async download(s: Suggestion): Promise<void> {
     this.busy = true;
-    const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: 'Downloading', text: s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
+    const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: j?.state === 'paused' ? 'The download waits' : 'Downloading', text: j?.state === 'paused' && j.message ? j.message : s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
     going();
     try {
       let job = (await app.client.readiness('local', s.ids)).job;
       let missed = 0;
-      while (job && (job.state === 'downloading' || job.state === 'waiting')) {
+      while (job && ['downloading', 'waiting', 'paused'].includes(job.state)) {
         going(job);
         await new Promise((r) => setTimeout(r, 1000));
         // one answer that does not come is not a failed download
@@ -104,6 +119,11 @@ export function watchHappenings(): void {
     if (!app.caps.workers) return;
     void lookAtDevices();
     return whileVisible(() => { if (Object.keys(seen).length) void lookAtDevices(); }, 60_000);
+  });
+  $effect(() => {
+    if (!app.caps.sharing || !app.caps.readiness) return;
+    void lookAtSharing();
+    return whileVisible(() => void lookAtSharing(), 10_000);
   });
   $effect(() => { if (app.route.take && app.route.view !== 'new') void lookAtRoom(app.route.take); });
 }

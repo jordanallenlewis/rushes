@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { drawn } from './util';
 
 // The notices: the cards, the bell, the one-press update with a stand-in for the desktop app, the settings, and the one
 // model that is suggested. The mock's own switches are POST /mock/updates, /mock/readiness and /mock/room.
@@ -160,6 +161,7 @@ test('the version is easy to find: the foot, the rail, a phone, the palette, and
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Rushes: 0.4.0b2\nSystem: Example OS 1, x86_64');
   for (const words of ['Version', 'About Rushes']) {
     await page.goto('#/');
+    await drawn(page);
     await page.keyboard.press('Control+k');
     await page.keyboard.type(words);
     await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Updates');
@@ -460,4 +462,26 @@ test('the presence question goes to the paired devices only', async ({ page }) =
   await expect.poll(() => asked.length).toBeGreaterThan(0);
   await page.waitForTimeout(500);
   expect(asked.every((q) => q.includes('only=paired'))).toBe(true);
+});
+
+test('a question of a paired device reaches the owner on another page, on a phone too, and goes when it is answered', async ({ page }) => {
+  const post = (path: string, data: unknown) => page.request.post(path, { data, headers: { authorization: 'Bearer e2e' } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await post('/api/sharing', { on: true });
+  try {
+    await post('/api/sharing/code', {}); // the mock's other device pairs at once and asks for a part
+    await page.goto('#/settings');
+    const c = card(page, 'Example laptop asks for missing parts');
+    await expect(c).toBeVisible();
+    await expect(c).toContainText('224 MB');
+    await c.getByRole('button', { name: 'Open Hardware' }).click();
+    await expect(page).toHaveURL(/#\/hardware$/);
+    await page.getByTestId('sharing').getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(page.getByTestId('sharing').getByLabel('Adding parts')).toBeVisible();
+    await page.reload();
+    await page.waitForTimeout(800);
+    await expect(c).toHaveCount(0);
+    await page.getByTestId('sharing').getByRole('button', { name: 'Stop', exact: true }).click(); // the owner may end it
+    await expect(page.getByTestId('sharing').getByLabel('Adding parts')).toHaveCount(0);
+  } finally { await post('/api/sharing', { on: false }); }
 });

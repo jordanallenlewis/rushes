@@ -24,17 +24,21 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
 from .. import join_style as J
-from .. import overlays
+from .. import made_facts as G
+from .. import overlays, pages
+from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
+from ..footage import owed, sources
 from ..hardware import mezzanine_encoder
 from ..media import (
     cfr_filter,
@@ -103,6 +107,8 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
+    if VL.split(ctx.p):
+        paths.append(ctx.w("voice.wav"))  # where the voice really starts
     try:
         ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
@@ -113,19 +119,27 @@ def _inputs(ctx: Ctx) -> list[Path]:
         recs = {}
     files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
     sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
-    files += [p for p in board_files(ctx).values() if p is not None]
+    shown = [p for p in board_files(ctx).values() if p is not None]
+    files += shown + [f for p in shown if (f := p.with_name(p.name + ".json")).is_file() and pages.shot_of(p) is not None]
+    sidecars += [n for f in files for n in owed.notes_of(f)]  # where a found picture is from (rushes.footage)
     return paths + files + sidecars + broll_edits(ctx)
 
 
 def board_files(ctx: Ctx) -> dict[str, Path | None]:
-    """The files the approved storyboard shows, from the take's own folder or the profile's shared one; None: not there."""
+    """The files the approved storyboard shows, from the take's own folder, its found footage
+    (``rushes.footage``) or the profile's shared folder; None: not there."""
     from .ingest import library_videos  # noqa: PLC0415
 
     names = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", [])}
     if not names:
         return {}
-    shared = {p.name: p for p in library_videos(ctx)}
-    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) for n in sorted(names)}
+    shared = {p.name: p for p in [*library_videos(ctx), *sources.files(ctx.take)]}
+    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) or pages.file_of(ctx.take, n) for n in sorted(names)}
+
+
+def _made(path: Path | str, ctx: Ctx) -> str:
+    """Whether an insert's file was generated, for work/broll.json (`rushes.made_facts`)."""
+    return G.word(G.safely(lambda: G.look(path, ctx.take)))
 
 
 def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
@@ -135,12 +149,15 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
+        made = _made(path, ctx)  # of the picture itself: the clip of a still has no record
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
+            shot = pages.shot_of(path)  # a page is drawn from its own file, which is larger than the video: this only measures it
+            size = "1280:-2" if shot else "trunc(iw/2)*2:trunc(ih/2)*2"
             r = ff.ffmpeg(
                 ["ffmpeg", "-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", f"{fps_rational(fps)}", "-t", "1", "-i", str(path)]
-                + ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
+                + ["-vf", f"scale={size}", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
             )  # fmt: skip
             if r.returncode != 0:
                 log(f"broll: the picture {name} does not open: {r.stderr[-300:]}")
@@ -149,8 +166,8 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path)} | (
-            {} if name in stills else {"fps": fps_of(video_stream(pr) or {})}
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": made} | (
+            ({"page": shot} if shot else {}) if name in stills else {"fps": fps_of(video_stream(pr) or {})}
         )
     return out
 
@@ -349,6 +366,32 @@ def render_clip(
         )
     put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
+
+
+def page_clip(picture: Path, sp: dict, fps: float, size: tuple[int, int], colour, dst: Path) -> None:  # noqa: ANN001
+    """The clip of a page (``rushes.pages.frames``), drawn at the video's size from a picture that is larger."""
+    n = int(sp["f1"]) - int(sp["f0"])
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    tmp, errors = dst.with_name(dst.stem + ".part" + dst.suffix), dst.with_suffix(".log")
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    cmd += ["-r", str(fps_rational(fps)), "-i", "-", "-vf", f"scale=out_color_matrix={colour.matrix}:out_range=tv,{colour.tag()}"]
+    cmd += [*enc.cargs, *colour.args(), "-pix_fmt", "yuv420p", "-frames:v", str(n), str(tmp)]
+    with open(errors, "wb") as err, subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err) as proc:  # noqa: S603
+        try:
+            for frame in pages.frames(picture, sp["picture"], n, size):
+                proc.stdin.write(frame)  # type: ignore[union-attr]
+            proc.stdin.close()  # type: ignore[union-attr]
+        except BrokenPipeError:
+            pass  # ffmpeg stopped: its own words say why
+        except BaseException:
+            proc.kill()
+            raise
+    said = errors.read_text(encoding="utf-8", errors="replace")[-1500:]
+    errors.unlink(missing_ok=True)
+    if proc.returncode or count_frames(tmp) != n:
+        tmp.unlink(missing_ok=True)
+        raise StageFailed(f"broll: the page {sp['insert']} could not be drawn:\n{said}", detail="Show the page again.")
+    put_in_place(tmp, dst)
 
 
 def aroll_frame(path: str, t: float, fit: str, size: tuple[int, int]):  # noqa: ANN201
@@ -554,8 +597,8 @@ def matched_seams(
     "broll",
     pins=["broll"],
     edits=("broll",),
-    version=5,
-    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
+    version=6,
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *VL.READS, *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -589,7 +632,12 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
     if board:
         found = _board_found(ctx, fps)
-        inserts = {n: {"kind": "footage", "min_read_s": 0.0, "repeat": True} for n in found}
+        mine = lambda s: B.insert_for(
+            ctx.p("broll.inserts") if ctx.p("broll.enabled", True) else {}, s["file"], s.get("word", ""), s.get("insert", "")
+        )  # noqa: E731
+        shown = {s["file"]: s for a in reversed(wanted) for s in reversed(a["shows"])}  # of one file its first showing
+        # what the profile says about its own clip stays; where, how long and which part is the storyboard's
+        inserts = {n: {"kind": "footage", **(mine(shown[n]) or {}), "min_read_s": 0.0, "repeat": True} for n in found}
     else:
         found = insert_files(ctx, ing)
     usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
@@ -617,13 +665,18 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
         )
     odd: dict[str, tuple[str, str]] = {}
+    own_look: dict[str, dict] = {}  # span -> what the profile says about this picture of the storyboard
     if board:
         p = B.Plan()
         gaps = [(a.f1, b.f0) for a, b in zip(pieces, pieces[1:]) if b.f0 > a.f1]
         p.spans, odd = follow.pictures(
             wanted, follow.Clock(edl["pieces"], words, fps), clip_frames, vetoes or [], gaps,
             layout=B.INSERT_DEFAULTS["layout"], floor_s=float(cfg["min_on_screen_s"] or B.DEFAULTS["min_on_screen_s"]),
+            settings=mine,
         )  # fmt: skip
+        asked = {a["key"]: a["shows"] for a in wanted}
+        for sp in p.spans:  # two pictures of one file can come from two inserts
+            own_look[sp["id"]] = mine(asked[sp["ask"]][sp.pop("nth")]) or {}
         p.considered = [
             B._record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)
             for x in p.spans
@@ -646,8 +699,11 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             x_in,
             details=dense,
             clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
-            voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+            voice_lead=VL.overlay_lead(ctx.p, fps),
             xfade_out=x_out,
+            split=VL.split(ctx.p),
+            late=VL.late_voice(ctx.w("voice.wav")) if VL.split(ctx.p) else VL.written,
+            straight=set(ctx.p("cut.straight_joins") or ()),
         )
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
@@ -676,25 +732,35 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     focus_cfg = {k: ctx.p(f"broll.{k}") for k in ("focus_fill", "focus_max_scale", "focus_speed")}
     band = reserved(ctx, "broll")
     band_box = band.box if band is not None else None
+    looks = {sp["id"]: own_look.get(sp["id"], usable[sp["insert"]]) for sp in p.spans}
+    # insert -> where the picture moves in; with a storyboard span -> that
     tracks = {}
-    for k in sorted(usable):
+    for t, k, focus in (
+        [(sp["id"], sp["insert"], looks[sp["id"]].get("focus")) for sp in p.spans]
+        if board
+        else [(k, k, usable[k].get("focus")) for k in sorted(usable)]
+    ):
         try:
-            tracks[k] = F.track(usable[k].get("focus"), found[k]["file"])
+            tracks[t] = F.track(focus, found[k]["file"])
         except ValueError as e:
             raise StageFailed(
                 f"broll insert {k!r}: {e}",
                 fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json",
                 detail="Check the area selected to stay in view in the extra clip.",
             ) from None
-        if tracks[k][1]:
-            log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
+        if tracks[t][1]:
+            log(f"broll: insert {k!r} focus track from {tracks[t][1]} ({len(tracks[t][0])} box(es))")
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     fills: dict[tuple, dict] = {}
+    placed = {sp["insert"] for sp in p.spans}  # a file the person put in may be a generated one too
+    made = {k: v.get("made") or _made(v["file"], ctx) for k, v in found.items() if k in placed and not v.get("generated")}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
             sp["generated"] = found[sp["insert"]]["generated"]
+        else:
+            sp["made"] = made[sp["insert"]]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
@@ -703,12 +769,18 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         if not pic["still"] and not even_rates(own, fps):  # qa says it plainly
             sp["uneven_fps"] = round(own, 3)
         box = pic["box"]
+        shot = found[sp["insert"]].get("page")
+        if shot:  # a page moves to the part somebody chose (rushes.pages)
+            pic |= {"fit": None, "box": None, "push": None} | pages.plan(
+                shot, int(sp["f1"]) - int(sp["f0"]), fps, (W, H), band_box
+            )
+            box = None
         sw, sh = src_size
         if box:
             sw, sh = int(sw * box[2] / 2) * 2, int(sh * box[3] / 2) * 2
         ratio = (sw * H) / (sh * W)
         # a draft rounds its size to even pixels: that difference (under FILL_TOLERANCE) is no gap to fill
-        if abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
+        if not shot and abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
             if not pic["fit"]:
                 pic["fit"] = "cover" if look["fit"] == "cover" or (look["fit"] == "auto" and fit == "crop") else "blur"
             if pic["fit"] == "blur":
@@ -721,7 +793,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
                     fills[key] = B.side_fill(samples, axis, cropped=bool(box))
                     fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
                 pic["fill"] = fills[key]
-        entries = tracks[sp["insert"]][0]
+        entries, source = tracks[sp["id"] if board else sp["insert"]]
         if entries:
             how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
             content = F.content_box(src_size, pic.get("box"), how, (W, H))
@@ -729,24 +801,27 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
                 entries, sp, clip_frames[sp["insert"]], fps, content, band_box, focus_cfg, src_size, pic.get("box"), how, (W, H)
             )
             if foc is not None:
-                pic["focus"] = foc | {"source": tracks[sp["insert"]][1]}
+                pic["focus"] = foc | {"source": source}
                 if foc["moves"]:
                     pic["push"] = None  # the focus moves the picture: no still push-in on top
                 for row in foc["left_out"]:
                     log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
-        mode = str(usable[sp["insert"]].get("screen") or screen_default)
-        if mode != "flat":
+        mode = str(looks[sp["id"]].get("screen") or screen_default)
+        if mode != "flat" and not shot:
             pic["screen"] = {
                 "mode": mode,
                 "max_tilt_deg": max_tilt,
                 "frames": F.entry_frames(mode, fps, int(sp["f1"]) - int(sp["f0"])),
             }
         dst = out_dir / f"span-{n:04d}.mkv"
-        render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
+        if shot:
+            page_clip(ctx.take / pages.FOLDER / sp["insert"], sp, fps, (W, H), colour, dst)
+        else:
+            render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         own, styles = sp.get("transition_s"), follow.styles(sp, house)
         want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))
-        if sp.get("joins"):  # approved: it has a length whatever the profile joins with
+        if sp.get("joins") and own is None:  # approved: it has a length whatever the profile joins with
             want_in, want_out = want_in or JOIN_S, want_out or JOIN_S
         fade_in = 0.0 if styles["in"] in ("none", "cut") else min(want_in, dur / 3)
         fade_out = 0.0 if styles["out"] in ("none", "cut") else min(want_out, dur / 3)
@@ -838,6 +913,10 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         "spans": p.spans,
         "dropped": p.dropped,
     }
+    files = board_files(ctx) if board else {k: Path(v["file"]) for k, v in found.items() if not v.get("generated")}
+    shown = {s["insert"]: files.get(s["insert"]) for s in p.spans}
+    # where the pictures of others are from, also the ones inside a reel: the credit and the final check read it
+    doc |= owed.noted(shown, frozenset({ctx.outdir.resolve()}))
     _write_plan(ctx, doc, p.suggestions)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
     for w in p.warnings:

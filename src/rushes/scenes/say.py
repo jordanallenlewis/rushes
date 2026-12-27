@@ -4,6 +4,7 @@ Everything found points at the words it was found in, so a scene can show nothin
 
 Invariants:
 - A number is read as it was said, or not at all. Test: tests/test_scenes_say.py::test_numbers_as_said
+- A number below zero is known as one. Test: tests/test_scenes_say.py::test_a_number_below_zero_is_said_to_be_one
 - A range or a denied number is not a number. Test: tests/test_scenes_say.py::test_what_is_not_a_number
 """
 
@@ -29,6 +30,15 @@ _CENTS = {"cents", "cent"}
 _MONEY = {"dollar": "$", "dollars": "$", "bucks": "$", "euro": "€", "euros": "€", "pounds": "£"}
 _MORE = {"over", "than"}  # "more than", "over"
 _LESS = {"about", "around", "nearly", "almost", "roughly", "approximately", "some"}
+_MINUS = {"minus", "negative"}
+_DASH = "\\-\u2010-\u2013\u2212\ufe63\uff0d"  # everything that is written for a minus
+_HEDGE = _LESS | set(
+    "exactly just more less than something like a full only over under at least most close to maybe perhaps even as much".split()
+)
+_BEFORE_POINT = _LESS | set(
+    "was is were are be of to at by just only hit reached minus negative from under over than exactly up down then still mere another".split()
+)
+_MEASURE = set("degree degrees celsius fahrenheit centigrade kelvin percent c f points".split())
 _NOT = {"not", "no", "never", "isn't", "wasn't", "aren't", "without", "don't", "didn't", "doesn't"}
 _PARTS = {"third": 3, "thirds": 3, "quarter": 4, "quarters": 4, "fifth": 5, "fifths": 5, "tenth": 10, "tenths": 10}
 _THE = {"the", "those", "these", "our", "my", "all"}
@@ -81,6 +91,7 @@ class Amount:
     label: tuple[int, int] | None = None
     icon: str = ""
     noun: int = -1
+    below: bool = False  # said to be below zero: a drawing of ``value`` would say something else, so there is none
 
 
 @dataclass(frozen=True)
@@ -278,6 +289,8 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
     """The number that starts at word ``i``: (last word, value shown, size, before, after, decimals)."""
     n = len(words)
     b = bare(words[i].text)
+    if re.match(r"[^\w$\u00a3\u20ac.]*[$\u00a3\u20ac]?[^\w.]?\.\d", words[i].text):  # .5% is a half; ...17% is not
+        b = re.sub(r"^([$\u00a3\u20ac]?)\.?", r"\g<1>0.", b)
     before, after, decimals = "", "", 0
     if m := _DIGITS.match(b):
         value = float(m[2].replace(",", "") + (m[3] or ""))
@@ -378,7 +391,7 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
         noun = b in UNITS or t is not None or (single(b) != b)
         if t is not None and t.j < n:
             k = t.j  # "swimming pools"
-        if b == "a" or b == "per":
+        if b in ("a", "per") or b.endswith("'s"):  # "the town's power"
             noun = False
         if noun and many and single(b) == b and b not in (*UNITS, *_IRREGULAR) and k + 1 < n and not ends(words[k].text):
             nxt = bare(words[k + 1].text)
@@ -407,6 +420,51 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
     ):
         k += 2
     return first, k
+
+
+_IS = frozenset(  # between what a value is said of and the value
+    "is was are were made makes make has have had got gets reached reaches hit hits stood stands rose rises fell falls grew grows "
+    "dropped drops climbed climbs jumped jumps went goes came comes cost costs earned earns sold sells produced produces used uses "
+    "covered covers took takes accounted accounts supplied supplies delivered delivers brought brings generated generates".split()
+)
+
+
+def subject(words: Sequence[Word], a: Amount) -> tuple[int, int] | None:
+    """The words that say what ``a`` is a value of: "solar" in "solar made four percent of it". What is counted, when
+    nobody does it: "in 2010 there were four whales". None when the sentence does not say."""
+    start = next((k + 1 for k in range(a.i0 - 1, -1, -1) if stops(words[k].text)), 0)
+    parts, k = [], start  # what stands between the commas
+    for i in range(start, a.i0):
+        if ends(words[i].text) or i == a.i0 - 1:
+            parts.append((k, i))
+            k = i + 1
+    for lo, hi in reversed(parts):
+        verb = next((i for i in range(lo, hi + 1) if bare(words[i].text) in _IS), None)
+        if verb is None and hi == a.i0 - 1:
+            continue  # nothing there says what it did
+        i, j = lo, (hi if verb is None else verb - 1)
+        for q in range(lo, j + 1):  # "in 2010 solar was ..."
+            if y := _year(words, q):
+                i = y.i1 + 1
+        while i <= j and (is_function(bare(words[i].text)) or bare(words[i].text) in _LEAD):
+            i += 1
+        while j >= i and is_function(bare(words[j].text)):
+            j -= 1
+        if i <= j <= i + 3 and not {bare(w.text) for w in words[i : j + 1]} & _DOERS:
+            return i, j
+    return a.label if a.label and "%" not in a.format["after"] and not set(bare(words[a.label[1]].text).split()) & UNITS else None
+
+
+def fate(words: Sequence[Word], j: int) -> tuple[int, int] | None:
+    """What is said of the things that word ``j`` names, when that ends the phrase: "were already broken"."""
+    if j + 1 >= len(words) or ends(words[j].text) or bare(words[j + 1].text) not in ("is", "are", "was", "were"):
+        return None
+    last = next((k for k in range(j + 2, min(len(words), j + 6)) if ends(words[k].text) or k == len(words) - 1), None)
+    if last is None or any(
+        re.search(r"\d", w.text) or bare(w.text) in _ONES.keys() | _TENS.keys() for w in words[j + 1 : last + 1]
+    ):
+        return None
+    return j + 1, last
 
 
 def _tail(words: Sequence[Word], j: int) -> tuple[int, str, str]:
@@ -528,12 +586,52 @@ def _one(t: Thing | None) -> Thing | None:
     return Thing(t.i, t.j, "person") if t and t.icon == "users-three" else t
 
 
+def _below(words: Sequence[Word], i: int, k: int) -> bool:
+    """Whether the number on words ``i..k`` is said to be below zero: minus five, minus something like five, -5%, five degrees
+    below zero. A dash in a sentence, a negative trend and "17 percent negative reviews" say nothing about the number."""
+    if re.match(rf"[(\"'\u201c]*(?:[{_DASH}]\s*[$\u00a3\u20ac]?|[$\u00a3\u20ac][{_DASH}])\.?\d", words[i].text):
+        return True
+    q = i - 1
+    if q >= 0 and words[q].text in ("-", "\u2212") and bare(words[i].text)[:1].isdigit():
+        return True
+    while q >= 0 and not ends(words[q].text) and bare(words[q].text) in _HEDGE:
+        q -= 1
+    if q >= 0 and not ends(words[q].text) and bare(words[q].text) in _MINUS:
+        return True
+    q = k
+    while q + 1 < len(words) and not ends(words[q].text) and bare(words[q + 1].text) in _MEASURE:
+        q += 1
+    if ends(words[q].text) or q + 1 >= len(words):
+        return False
+    after, then = bare(words[q + 1].text), bare(words[q + 2].text) if q + 2 < len(words) else ""
+    if after == "negative":
+        return ends(words[q + 1].text) or not then or is_function(then)
+    return after in ("below", "under") and then in ("zero", "freezing", "nought")
+
+
+def _of_a_point(words: Sequence[Word], i: int) -> bool:
+    """ "point five", "two point seven five": the figure at ``i`` is a part of one, and not five."""
+    p = i - 1
+    while p >= 0 and _ONES.get(bare(words[p].text), 10) < 10 and not ends(words[p].text):  # the digits before it
+        p -= 1
+    if p < 0 or bare(words[p].text) != "point" or ends(words[p].text):
+        return False
+    if p == 0:
+        return True
+    before = bare(words[p - 1].text)
+    if before == "some" or (before == "one" and p > 1 and bare(words[p - 2].text) in ("at", "to", "from", "up")):
+        return False  # at one point five people left
+    return before in _BEFORE_POINT or _figure(words, p - 1) is not None
+
+
 def amount(words: Sequence[Word], i: int) -> Amount | None:
     """The number said from word ``i`` on, with what it counts."""
     got = _figure(words, i)
-    if got is None:
+    if got is None or _of_a_point(words, i):
         return None
     j, value, size, before, after, decimals = got
+    if j + 2 < len(words) and _of_a_point(words, j + 2) and _figure(words, j + 2):
+        return None  # "two point five" is not two
     before_word = bare(words[i - 1].text) if i and not ends(words[i - 1].text) else ""
     lead = [bare(w.text) for w in words[max(0, i - 3) : i]]
     if set(lead) & {*_NOT, "between"} or lead[-1:] == ["or"] or (lead[-1:] == ["to"] and i > 1 and _figure(words, i - 2)):
@@ -563,7 +661,7 @@ def amount(words: Sequence[Word], i: int) -> Amount | None:
             if t := _one(thing(words, q)):
                 icon, noun = t.icon, q
                 break
-    return Amount(i, k, value, size, fmt, label, icon, noun)
+    return Amount(i, k, value, size, fmt, label, icon, noun, _below(words, i, k))
 
 
 def found(words: Sequence[Word]) -> list[Any]:

@@ -6,6 +6,9 @@ comes out of the last. `choose` tries every stretch of whole sentences and keeps
 Invariants:
 - Words that name nothing to draw get no scene. Test: tests/test_scenes_plan.py::test_plain_talk_gets_no_scene
 - What the rules make always passes the check. Test: tests/test_scenes_plan.py::test_a_planned_scene_is_sound
+- A chart has no value below zero, and leaves none out. Test: tests/test_scenes_plan.py::test_a_value_below_zero_is_no_column
+- A chart is drawn at an ordinary pace of speech, not only when it is hurried.
+  Test: tests/test_scenes_plan.py::test_a_chart_is_found_at_an_ordinary_pace
 """
 
 from __future__ import annotations
@@ -15,12 +18,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import say as Y
-from .doc import MANY, ROW
+from .doc import MANY, ROW, opens
 
 BETWEEN_S = 0.26  # two changes are at least this far apart
 ROOM_S = 0.7  # and this far when a picture has to leave for the next one
 MIN_S, MAX_S = 3.9, 24.0
 QUIET_S = 4.5  # a longer time without a change is dull
+PACE_S, BAR_PACE_S = 1.9, 4.2  # a change this often keeps a scene alive; every value of a chart has a sentence of its own
 HOLD_S = 0.9  # the last picture stays at least this long after its last change
 ENOUGH = 3.2  # what a scene must be worth
 INTO = {"into", "become", "becomes", "became", "turns", "turn", "turned"}
@@ -36,6 +40,7 @@ class Scene:
     worth: float = 0.0
     why: str = ""
     notes: list[str] = field(default_factory=list)
+    entry: str = ""  # of the row it was written in, for whoever asked for it
 
 
 class _Chain:
@@ -108,6 +113,8 @@ class _Chain:
         self.bring(x.icon, x.i, Y.phrase(self.words, x))
 
     def amount(self, x: Y.Amount) -> None:
+        if x.below:
+            return  # the scene has no way to show it, and would show another number
         number, label = [x.i0, x.i1], list(x.label) if x.label else None
         if x.icon and x.size >= 2 and x.size == int(x.size):
             id_ = self.bring(x.icon, x.i0, None, alone=x.size >= MANY)
@@ -191,7 +198,13 @@ def _map(words: Sequence[Y.Word], seen: list, places: list[Y.Place]) -> tuple[di
         if isinstance(x, Y.Place) and x.name not in done and c.free(x.i):
             c.step(x.i, "map" if not done else "place", "map", 1.3, place=[x.i, x.j])
             done.add(x.name)
-        elif isinstance(x, Y.Amount) and len(done) >= 2 and (at := c.later(x.i0)) is not None and (x.label or x.format["after"]):
+        elif (
+            isinstance(x, Y.Amount)
+            and not x.below
+            and len(done) >= 2
+            and (at := c.later(x.i0)) is not None
+            and (x.label or x.format["after"])
+        ):
             done_ = [c.t(s["word"]) for s in c.steps if s["do"] == "number"]
             if not done_ or (len(done_) < 2 and c.t(at) - done_[-1] > 1.6):
                 c.step(at, "number", "map", 1.1, number=[x.i0, x.i1], label=list(x.label) if x.label else None)
@@ -202,6 +215,8 @@ def _map(words: Sequence[Y.Word], seen: list, places: list[Y.Place]) -> tuple[di
 
 def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]] | None:
     rows: list[tuple[Y.Year, Y.Amount]] = []
+    if any(isinstance(x, Y.Amount) and x.below for x in seen) or _hidden(words, seen):
+        return None  # its columns stand on zero, and a chart without that value would hide it
     year = None
     for x in seen:
         if isinstance(x, Y.Year):
@@ -215,9 +230,23 @@ def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]
         return None
     if len({Y.single(Y.bare(words[a.noun if a.noun >= 0 else a.label[0]].text)) for _, a in rows if a.label}) > 1:
         return None  # five men and then eight ships
+    if Y.subject(words, rows[0][1]) is None:
+        return None  # values of what?
     if len({y.value for y, _ in rows}) != len(rows) or len(rows) > 6 or max(a.size for _, a in rows) <= 0:
         return None
     return rows
+
+
+def _hidden(words: Sequence[Y.Word], seen: list) -> bool:
+    """Whether a value was said that no column can show: "$-17", "minus one in ten", "point five"."""
+    read = {i for x in seen if isinstance(x, Y.Amount) for i in range(x.i0, x.i1 + 1)}
+    if any(Y._of_a_point(words, i) and Y._figure(words, i) for i in range(len(words))):
+        return True
+    return any(
+        Y._below(words, i, i)
+        for i, w in enumerate(words)
+        if i not in read and (Y._share(words, i) or any(c.isdigit() for c in w.text))
+    )
 
 
 def unit(a: Y.Amount) -> str:
@@ -244,19 +273,20 @@ def _finish(got: tuple[dict, float, str], words: Sequence[Y.Word], i0: int, end:
     steps = doc["steps"]
     if not steps:
         return None
-    ts = [words[s["word"]].t0 for s in steps]
+    ts = [words[k].t0 for k in (opens(doc, words), *(s["word"] for s in steps))]
     t0, t1 = ts[0], end  # it opens on the word of its first picture, never on an empty stage
     longest = max([b - a for a, b in zip(ts, ts[1:])] or [0.0])
     if not MIN_S <= t1 - t0 <= MAX_S or longest > QUIET_S + 1.5:
         return None
-    worth -= 0.5 * max(0.0, longest - 3.0) + 0.35 * max(0.0, t1 - ts[-1] - 3.5)
-    worth -= 0.12 * max(0.0, (t1 - t0) - 1.9 * len(steps))
+    chart = steps[-1]["do"] == "bar"
+    worth -= 0.5 * max(0.0, longest - (QUIET_S if chart else 3.0)) + 0.35 * max(0.0, t1 - ts[-1] - 3.5)
+    worth -= 0.12 * max(0.0, (t1 - t0) - (BAR_PACE_S if chart else PACE_S) * len(steps))
     return Scene(t0, t1, i0, i0 + len(words) - 1, doc, round(worth, 2), why)
 
 
 def scene_of(doc: dict, words: Sequence[Y.Word], i0: int, i1: int, why: str) -> Scene:
     """A document written by someone else, on words ``i0..i1``."""
-    first, last = (words[i0 + doc["steps"][k]["word"]].t0 for k in (0, -1))
+    first, last = (words[i0 + k].t0 for k in (opens(doc, words[i0 : i1 + 1]), doc["steps"][-1]["word"]))
     return Scene(first, max(words[i1].t1 + 0.1, last + HOLD_S), i0, i1, doc, 0.0, why)
 
 

@@ -86,6 +86,17 @@
             "type": "integer",
             "minimum": 0
           },
+          "generated": {
+            "description": "What the finished file shows and plays that was generated, noted when it was made (rushes.made_facts). Missing in a file from before Rushes noted it.",
+            "type": "object",
+            "required": ["found", "unsure", "bytes"],
+            "properties": {
+              "found": {"type": "array", "items": {"enum": ["picture", "clip", "voice"]}},
+              "unsure": {"type": "array", "items": {"type": "string"}, "description": "Why it cannot be said that nothing was."},
+              "bytes": {"type": "integer", "minimum": 0, "description": "The file's size then: another size is another file."}
+            },
+            "additionalProperties": false
+          },
           "audio": {
             "type": "object",
             "required": [

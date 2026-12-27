@@ -1,0 +1,1 @@
+Page previews and videos show the whole area you chose, even as the picture moves closer. Reframing keeps the other pictures in place. Logos work from a profile at the shortest hold and stay clear of credits. Both logos and credits stay clear of platform controls.

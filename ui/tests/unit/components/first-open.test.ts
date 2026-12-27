@@ -8,12 +8,18 @@ const never = () => new Promise<never>(() => {});
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it('opens the setup on the first start while the project list is still on its way', async () => {
-  vi.spyOn(app.client, 'takes').mockImplementation(never);
-  vi.spyOn(app.client, 'setup').mockResolvedValue({ done: false, first: true });
-  const go = vi.spyOn(app, 'go').mockImplementation(() => undefined);
-  render(Takes);
-  await vi.waitFor(() => expect(go).toHaveBeenCalledWith({ view: 'setup', take: null }));
+it('opens nothing by itself on the first start: the page is the place for a video', async () => {
+  const before = { ...app.caps };
+  Object.assign(app.caps, { new_take: true, upload: true });
+  try {
+    vi.spyOn(app.client, 'takes').mockResolvedValue([]);
+    vi.spyOn(app.client, 'setup').mockResolvedValue({ done: false, first: true });
+    const go = vi.spyOn(app, 'go').mockImplementation(() => undefined);
+    render(Takes);
+    expect(await screen.findByRole('heading', { name: 'Drop a video here' })).toBeVisible();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(go).not.toHaveBeenCalled();
+  } finally { Object.assign(app.caps, before); }
 });
 
 it('leaves a computer with projects alone', async () => {

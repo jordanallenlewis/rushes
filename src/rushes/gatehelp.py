@@ -74,8 +74,10 @@ GATE_HELP: dict[str, GateHelp] = {
     "word_endings": GateHelp(
         "A cut may have clipped the end of a word.",
         "cut.post_roll",
-        "A word loses more than 15 dB at a join.",
-        "Check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
+        "A word loses more than 15 dB at a join, or the recording cuts to another picture while the word still sounds and "
+        "the edit stops there.",
+        "Re-run from the cut stage, which lets such a word sound on under the next picture (qa.json words_cut_off). For the "
+        "others check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
     ),
     "accent_sync": GateHelp(
         "A sound effect is missing or out of time with the picture.",
@@ -536,8 +538,8 @@ GATE_HELP: dict[str, GateHelp] = {
         None,
         "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
         "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
-        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
-        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text, or moves them to "
+        "the top); if no place is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
         rerun_from="captions",
     ),
     "card_broll_text": GateHelp(
@@ -553,9 +555,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A caption is hard to read against the picture behind it.",
         "captions.scrim",
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
-        "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
+        "the caption band) with too little contrast to read, or its highlighted word lies on a picture of nearly the same "
+        "colour. info.caption_legibility lists the cues and what was measured (word_colour: the highlight).",
         'Set captions.scrim = "auto" (or "always") so a soft dark box goes behind those cues, raise '
-        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage.",
+        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage, which also leaves a "
+        "highlight out where the picture has its colour.",
         rerun_from="captions",
     ),
     "sound_licence": GateHelp(
@@ -704,8 +708,9 @@ GATE_HELP: dict[str, GateHelp] = {
         "Two different poses blend together at a cut.",
         "moves.flow",
         "A dissolve (a soft cut or a morph cut) mixes two different poses: the subject's face box differs across the cut "
-        "by more than the match threshold (8 px at 1080p), so two faces or sets of hands show for a few frames; qa.json "
-        "info.moves.mixed_pose_dissolves lists the cuts.",
+        "by more than the match threshold (8 px at 1080p), or the hands, arms or body are in another place in the frames "
+        "it mixes, so two faces or sets of hands show for a few frames; qa.json info.moves.mixed_pose_dissolves lists the "
+        "cuts and info.moves.blended_hands the ones where the hands or the body moved, measured in the recording.",
         "Re-run from the moves stage: it only dissolves a cut where the pose matches. A reviewer dissolve kept on such a "
         "cut makes it: remove it. Setting moves.min_cut_step = 0 stops the morph cuts, and moves.flow = false the "
         "framing steps that get softened.",
@@ -769,11 +774,21 @@ GATE_HELP: dict[str, GateHelp] = {
         "late or is cut short, or they are too far apart; qa.json info.voice_lead lists the measured frames.",
         "Set cut.voice_lead_frames to 4 to 8 (negative to let the voice finish after the change), or 0 to turn it off.",
     ),
+    "join_sync": GateHelp(
+        "The sound and the picture change at the wrong moment at a cut.",
+        "cut.split_edits",
+        "At a join of two pieces the sound changes more than one frame away from where the edit plans it: on the picture's "
+        "cut, or as many frames before or after it as the join is split; qa.json info.join_sync.wrong lists the joins with "
+        "the planned and the measured frames.",
+        'Re-run from the audio stage. If it happens again, set cut.split_edits = "off" and report it.',
+        rerun_from="audio",
+    ),
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",
         None,
         "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card), or over "
-        "damaged source frames, with no picture hold over it, so the master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "damaged source frames (of the main file, or of the camera file where it is shown), with no picture hold over it, so the "
+        "master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
         "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
         "edits.json, or cover the span with B-roll (broll.fit).",
         rerun_from="cut",
@@ -899,6 +914,14 @@ GATE_HELP: dict[str, GateHelp] = {
         '"top"; re-run from graphics.',
         rerun_from="graphics",
     ),
+    "picture_sources": GateHelp(
+        "Nobody knows where a found picture is from.",
+        None,
+        "A picture from the project's found folder is in the video, and the source file beside it is missing, damaged or belongs "
+        "to another file; qa.json info.picture_sources.lost names it. Without a source nobody can say what its terms are.",
+        "Find the picture again on its part of the storyboard (rushes footage use), or show another one; footage of your own belongs in the project folder or in broll.library.",
+        rerun_from="broll",
+    ),
     "phrase_cards": GateHelp(
         "A spoken-phrase card breaks the phrase-card rules.",
         "graphics.phrase_cards",
@@ -940,7 +963,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "sfx_speech_band": GateHelp(
         "A sound effect may make a nearby word hard to hear.",
         "sound.sfx",
-        "During a word, the change in speech-band audio came within 12 dB of the original mix.",
+        "During a word, the sound changed by too much in the range where speech is clearest.",
         'Remove the nearby sound in Studio or set sound.sfx = "off" and run the sfx stage again.',
         rerun_from="sfx",
     ),
@@ -948,7 +971,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "The sound effects do not follow their own rules.",
         "sound.sfx_family",
         "The sounds of a family were measured on the finished mix and at least one rule is broken (same sound for the same "
-        "kind of moment, loudness by weight, on its frame, quiet around the main message, under the voice, mono); "
+        "kind of moment, loudness by weight, on its frame, quiet around the main message, 12 dB under every word, off the "
+        "beginning of stressed words, mono); "
         "qa.json info.sfx_family lists the broken rules with the numbers of every sound.",
         'Run the sfx stage again. If it stays, set sound.sfx_family = "off" or remove the sound in Studio.',
         rerun_from="sfx",
@@ -1073,7 +1097,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "Words shown large cannot be read, or cover a face or a hand.",
         "graphics.type",
         "A spoken word set as large type has under 4.5:1 contrast on a frame, touches a face, a hand or an arm, or is too small on a phone; "
-        "info.large_type names the word and the frame.",
+        "info.large_type names the word and the frame. A run repairs it once by itself: the sentence goes to the captions.",
         "Leave that sentence to the captions (edits.json type, off = true), move it (place), or set graphics.type.dark higher.",
         rerun_from="spokentype",
     ),

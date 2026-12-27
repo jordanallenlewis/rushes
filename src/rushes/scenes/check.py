@@ -63,6 +63,8 @@ def _box(score: dict, op: dict) -> Rect | None:
         half = 0.5 * op["width"]  # a level line has a height too
         return None if len(p) < 2 else (*(p.min(0) - half).tolist(), *(p.max(0) + half).tolist())  # type: ignore[return-value]
     x, y, s = op["x"], op["y"], op["s"]
+    if kind == "globe":
+        return x - s, y - s, x + s, y + s
     if kind == "turn":
         p = np.concatenate([r for r, _ in play.rings(op["pairs"], op["u"])]) * s + (x, y)
         return (*p.min(0).tolist(), *p.max(0).tolist())  # type: ignore[return-value]
@@ -140,7 +142,7 @@ def problems(score: dict, doc: dict, on: list[int], text_px: float = 30.0) -> li
         found.append(f"the text's contrast is {c:.1f}, less than {CONTRAST}")
     found += [f"a ship is over land on frame {f}" for f in aground(score)[:1]]
     found += [f"the stage is empty on frame {f}" for f in empty(score)]
-    found += _frames(score, text_px)
+    found += frames(score, text_px)
     return list(dict.fromkeys(found))[:8]
 
 
@@ -170,7 +172,8 @@ def smallest(score: dict) -> float:
     return min((n["s"][-1][1] for n in score["nodes"] if _is_text(n) and "Source:" not in n.get("_text", "")), default=99.0)
 
 
-def _frames(score: dict, text_px: float) -> list[str]:
+def frames(score: dict, text_px: float) -> list[str]:
+    """The rules on every frame that hold for any score: text, speed, and nothing suddenly there or gone."""
     found: list[str] = []
     w, h = score["w"], score["h"]
     edge = (MARGIN * w, MARGIN * h, w * (1 - MARGIN), h * (1 - MARGIN))
@@ -217,7 +220,8 @@ def _frames(score: dict, text_px: float) -> list[str]:
             for m, op, b in rows[f - 1]:
                 if m["kind"] == "line" and _runs_through(op["points"], a):
                     found.append(f"a line ({m['id']}) runs through {n.get('_text') or 'the number'!r} on frame {f - 1}")
-                if m["kind"] in ("many", "turn") and m.get("shape") != "dot" and _hits(a, b) > 0.04:
+                loose = m.get("shape") == "dot" or m.get("_loose")  # dots here and there: a box round all of them says nothing
+                if m["kind"] in ("many", "turn") and not loose and _hits(a, b) > 0.04:
                     found.append(f"a picture ({m['id']}) stands on {n.get('_text') or 'the number'!r} on frame {f - 1}")
     # what is suddenly there or gone
     seen = [{n["id"]: r for n, _, r in row} for row in rows]

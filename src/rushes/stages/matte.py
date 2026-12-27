@@ -37,7 +37,12 @@ For cut-out overlays, ``camoverlay.keep_foreground = "auto"`` samples scoped alp
 the take, caches one stationary attached-foreground mask per rush, unions it into those alphas and clamps its marked
 pixels over time. This keeps desk microphones and arms opaque without widening the matte stage's scoped ranges.
 
+A held stretch of the edit (``rushes.holds``: another shot under kept speech) takes the cut-out of the still the picture
+shows there. The range the engine is asked for leaves the other shot at a piece's start or end out; a real engine still
+reads it as the half second of lead it throws away.
+
 Invariants:
+- A frame that shows a held picture has that picture's cut-out. Test: tests/test_held_frames.py::test_a_piece_that_starts_inside_a_card_gets_the_persons_cut_out_and_blur
 - Publish overlapping remote piece checks in EDL order. Test: tests/test_matte.py::test_remote_checks_overlap_in_order
 - A remote piece holds frame memory only while it is prepared or finished here. Test: tests/test_matte.py::test_a_piece_at_the_worker_lends_its_memory_to_the_next_one
 - The earliest waiting piece takes newly freed memory first. Test: tests/test_matte.py::test_freed_memory_goes_to_the_earliest_waiter_even_when_empty
@@ -57,13 +62,15 @@ import math
 import os
 import shutil
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from .. import holds
 from .. import join_style as J
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
@@ -102,6 +109,7 @@ AUTO_LOW_ACTIVITY = 0.012  # analyze mean-luma motion per second: at or below th
 AUTO_HIGH_ACTIVITY = 0.08  # at or above this is high motion
 AUTO_LOW_FACE_SPEED = 0.015  # normalized frame diagonals per second
 AUTO_HIGH_FACE_SPEED = 0.08
+FACE_STEP_S = 0.2  # between two samples of the analyze face track
 CHECK_EVERY = 5  # the refinement's blockiness is measured on every 5th frame (its area loss on every frame)
 REFINE_ALGO = "matte-refine/2"  # bump when picture.refine changes its pixels (range cache key of refined pieces)
 FOREGROUND_ALGO = "matte-static-foreground/4"  # /4: recover thick objects merged into the body
@@ -389,6 +397,51 @@ def _detached_fragment_mask(
     return binary_dilation(remove, iterations=2) & ~main & ~protected
 
 
+@dataclass(frozen=True)
+class _Shown:
+    """The rush frames a planned range shows. A held stretch (``rushes.holds``) shows a still of the piece, so its cut-out is
+    the still's and the engine is never asked about the other shot (#992)."""
+
+    first: int  # the rush frames asked for: ``[first, end)``
+    end: int
+    order: tuple[int, ...]  # per frame of the range, its frame in those
+
+    @classmethod
+    def of(cls, piece: Piece, rel0: int, rel1: int, raw0: int) -> _Shown | None:
+        """For frames ``[rel0, rel1)`` of ``piece``, whose frame ``rel0`` is rush frame ``raw0``; None without a hold."""
+        whole = holds.donors(piece.frames, piece.hold) if piece.hold else None
+        order = whole[rel0:rel1] if whole else None
+        if not order or order == list(range(rel0, rel1)):
+            return None
+        first = raw0 - rel0 + order[0]
+        return cls(first, first + order[-1] + 1 - order[0], tuple(k - order[0] for k in order))
+
+    def flags(self, rush: dict | None, fps: float, offset: float) -> tuple[list[bool], list[bool]]:
+        """`_frame_flags` of the frames shown; a still does not move."""
+        static, face = _frame_flags(rush, self.first, self.end - self.first, fps, offset)
+        still = [i > 0 and k == self.order[i - 1] for i, k in enumerate(self.order)]
+        return [s or static[k] for s, k in zip(still, self.order)], [face[k] for k in self.order]
+
+
+def _spread(path: Path, order: Sequence[int], fps: float) -> None:
+    """The alpha at ``path``, of the frames asked for, as the range shows them (`_Shown.order`). Replaced atomically: it may
+    be linked to the range cache."""
+    from ..engines.face import display_size  # noqa: PLC0415
+
+    tmp = path.with_name(f".{path.stem}.{os.getpid()}.held.mkv")
+    try:
+        n = write_alpha(tmp, holds.shown(read_alpha(path, raw=True), order), display_size(path), fps, raw=True)
+        if n != len(order):
+            raise StageFailed(
+                f"matte: {path.stem} gave {n} frames with its held picture; the piece has {len(order)}",
+                detail="A processed clip no longer matches the length of the original.",
+                reportable=True,
+            )
+        put_in_place(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _alpha_stats_samples(
     path: Path,
     static: list[bool],
@@ -428,8 +481,8 @@ def alpha_stats(path: Path, static: list[bool], face: list[bool]) -> dict:
 class _DropoutWindow:
     """Scan each frame once with up to HISTORY frames of context on either side."""
 
-    def __init__(self, rush: Path, s0: int, fps: float, tail_clone: int, *, repair: bool = True):
-        self.rush, self.s0, self.fps, self.tail_clone = rush, s0, fps, tail_clone
+    def __init__(self, rush: Path, s0: int, fps: float, tail_clone: int, *, repair: bool = True, held: _Shown | None = None):
+        self.rush, self.s0, self.fps, self.tail_clone, self.held = rush, s0, fps, tail_clone, held
         self.grids: list[np.ndarray] = []
         self.offset = self.start = 0
         self.measured: dict = {"dropouts": []}
@@ -454,6 +507,7 @@ class _DropoutWindow:
             self.tail_clone,
             repairs if self.repair else None,
             focus=range(self.start, stop),
+            shows=[self.held.first + k for k in self.held.order[self.offset :]] if self.held is not None else None,
         )
         for item in result["dropouts"]:
             item["frame"] += self.offset
@@ -477,10 +531,11 @@ def _dropouts(
     repairs: dict[int, np.ndarray] | None = None,
     *,
     focus: range | None = None,
+    shows: Sequence[int] | None = None,
 ) -> dict:
     """Record fields for the ``matte_dropout`` gate: the frames of a finished matte (``alphas``, every frame on the
     small grid) on which a part of the subject is gone although the camera shows it. The rush is decoded only around
-    frames whose subject shrank and grew back."""
+    frames whose subject shrank and grew back. ``shows``: the rush frame each one shows when that is not ``s0 + k``."""
 
     source_shape = None
 
@@ -489,7 +544,13 @@ def _dropouts(
         for k in [k for k in kept if k < a]:
             del kept[k]  # suspects come in order: earlier pictures are not asked for again
         start = max([a, *(k + 1 for k in kept)])
-        decoded = decode_range(rush, s0 + start, s0 + b, fps, tail_clone=tail_clone) if start < b else ()
+        if start >= b:
+            decoded = ()
+        elif shows is None:
+            decoded = decode_range(rush, s0 + start, s0 + b, fps, tail_clone=tail_clone)
+        else:
+            f0, f1 = shows[start], shows[b - 1] + 1
+            decoded = holds.shown(decode_range(rush, f0, f1, fps, tail_clone=tail_clone), [f - f0 for f in shows[start:b]])
         for k, frame in enumerate(decoded, start):
             source_shape = frame.shape[:2]
             kept[k] = dropout.sample(frame, dropout.grid(*source_shape))
@@ -551,15 +612,19 @@ def _foreground_sample_plan(work: list[tuple]) -> dict[str, set[int]]:
     return out
 
 
-def _foreground_source_samples(rush: Path, work: list[tuple], plan: dict[str, set[int]], fps: float) -> list[np.ndarray]:
+def _foreground_source_samples(
+    rush: Path, work: list[tuple], plan: dict[str, set[int]], fps: float, held: dict[str, _Shown] | None = None
+) -> list[np.ndarray]:
     """Camera pixels at the alpha sample positions, used to require that a recovered object is stationary."""
     from PIL import Image  # noqa: PLC0415
 
     out = []
     for item in work:
         key, s0 = str(item[1]), int(item[5])
+        still = (held or {}).get(key)
         for local in sorted(plan.get(key) or []):
-            frame = next(decode_range(rush, s0 + local, s0 + local + 1, fps))
+            at = s0 + local if still is None else still.first + still.order[local]
+            frame = next(decode_range(rush, at, at + 1, fps))
             if frame.shape[1] > FOREGROUND_WIDTH:
                 height = max(1, round(frame.shape[0] * FOREGROUND_WIDTH / frame.shape[1]))
                 frame = np.asarray(Image.fromarray(frame, "RGB").resize((FOREGROUND_WIDTH, height), Image.Resampling.BILINEAR))
@@ -771,6 +836,29 @@ def _has_face(rush: dict | None, t0: float, t1: float) -> bool | None:
             return False
         inside = [min(faces, key=lambda s: abs(s["t"] - (t0 + t1) / 2))]
     return any(s["box"] is not None for s in inside)
+
+
+def _still_has_face(rush: dict | None, still: _Shown, fps: float, offset: float) -> bool:
+    """Whether the face track has a face next to the few frames a held piece shows, in the same shot: they can lie between two
+    samples, and the ones in the piece are the held shot's. Those just before a cut say nothing, so it looks past them."""
+    scenes = [float(s["t"]) for s in (rush or {}).get("scenes") or []]
+    t0, t1 = still.first / fps - offset, still.end / fps - offset
+    slack = 0.5 / fps
+    since = max((s for s in scenes if s <= t0 + slack), default=-math.inf)
+    until = min((s for s in scenes if s >= t1 - slack), default=math.inf)
+    near = [s for s in (rush or {}).get("faces") or [] if since - 1e-6 <= float(s["t"]) <= until - holds.EARLY_S]
+    return any(s["box"] is not None for s in near if t0 - FACE_STEP_S - holds.EARLY_S <= float(s["t"]) < t1 + FACE_STEP_S)
+
+
+def _shows_face(rush: dict | None, piece: Piece, a: int, z: int, fps: float, offset: float) -> bool | None:
+    """`_has_face` for frames ``[a, z)`` of a piece of the main picture, by what the render shows there: a held stretch shows
+    a still, so the face beside it counts, not the other shot's samples. Every stage that works on such a piece asks this,
+    or one of them would leave out a piece that the others made."""
+    face = _has_face(rush, piece.src0 + a / fps, piece.src0 + z / fps if z < piece.frames else piece.src1)
+    raw0 = round((piece.src0 + offset) * fps) + a
+    if face is not False or raw0 < 0 or (still := _Shown.of(piece, a, z, raw0)) is None:
+        return face
+    return _still_has_face(rush, still, fps, offset)
 
 
 def resolve_stride(value: str | int, rush: dict | None, t0: float, t1: float) -> int:
@@ -1143,6 +1231,7 @@ def matte(ctx: Ctx) -> None:
         log("matte: no planned picture range consumes the matte")
         return
     work = []
+    held: dict[str, _Shown] = {}
     before = 0
     for ordinal, scope in enumerate(scopes):
         k = int(scope["piece"])
@@ -1154,9 +1243,13 @@ def matte(ctx: Ctx) -> None:
         raw0 = round((original.src0 + offset) * out_fps) + rel0
         s0, s1 = max(0, raw0), max(0, raw0) + p.frames
         reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone)
-        if reason is None and _has_face(rush, p.src0, p.src1) is False:
-            reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         key = f"{k:04d}" if (a, z) == (original.f0, original.f1) else f"{k:04d}-{rel0:06d}-{rel1:06d}"
+        # the render holds only the main picture
+        if role == "main" and raw0 >= 0 and (still := _Shown.of(original, rel0, rel1, raw0)) is not None:
+            held[key] = still
+        face = _shows_face(rush, original, rel0, rel1, out_fps, offset) if role == "main" else _has_face(rush, p.src0, p.src1)
+        if reason is None and face is False:
+            reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         stride = resolve_stride(ctx.p("matte.stride", "auto"), rush, p.src0, p.src1)
         work.append((ordinal, key, k, p, raw0, s0, s1, reason, before, scope["consumers"], stride))
         before += p.frames
@@ -1184,6 +1277,15 @@ def matte(ctx: Ctx) -> None:
     width, height = int(stream["width"]), int(stream["height"])
     fallback_lock = threading.Lock()
 
+    def asked(item: tuple) -> tuple[int, int]:
+        """The rush frames the engine is asked for: the ones the picture shows."""
+        still = held.get(item[1])
+        return (still.first, still.end) if still is not None else (item[5], item[6])
+
+    def flags(key: str, s0: int, frames: int) -> tuple[list[bool], list[bool]]:
+        still = held.get(key)
+        return still.flags(rush, out_fps, offset) if still is not None else _frame_flags(rush, s0, frames, out_fps, offset)
+
     def request(s0: int, s1: int, stride: int) -> MatteReq:
         return MatteReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, seed_mask=None, stride=stride, tail_clone=tail_clone)
 
@@ -1199,7 +1301,7 @@ def matte(ctx: Ctx) -> None:
 
     def has_remote_work(active: BoundEngine) -> bool:
         return active.manifest.unit == "range" and any(
-            run_range(active, request(item[5], item[6], item[10]), ctx, cache_only=True) is not None for item in runnable
+            run_range(active, request(*asked(item), item[10]), ctx, cache_only=True) is not None for item in runnable
         )
 
     def check_dropouts(key: str, s0: int, alphas: _DropoutWindow, rec: dict) -> None:
@@ -1209,8 +1311,8 @@ def matte(ctx: Ctx) -> None:
             path = out_dir / f"{key}.mkv"
             frames = rec["frames"]
             _repair_dropouts(path, repairs, out_fps, frames)
-            static, face = _frame_flags(rush, s0, frames, out_fps, offset)
-            alphas = _DropoutWindow(rush_path, s0, out_fps, tail_clone, repair=False)
+            static, face = flags(key, s0, frames)
+            alphas = _DropoutWindow(rush_path, s0, out_fps, tail_clone, repair=False, held=held.get(key))
             stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
             rec.update(stats)
             measured = alphas.finish()
@@ -1306,7 +1408,7 @@ def matte(ctx: Ctx) -> None:
                             hooks.callback(ARRIVED.reset, ARRIVED.set(functools.partial(coming.arrived, ordinal)))
                         with frame_budget(limit, frame_pool):
                             try:
-                                return active.run(request(s0, s1, stride), ctx)
+                                return active.run(request(*asked(item), stride), ctx)
                             finally:  # one found in the cache reached no computer
                                 coming.arrived(ordinal)
                                 unfinished.arrived(ordinal)
@@ -1334,7 +1436,7 @@ def matte(ctx: Ctx) -> None:
             # a finished piece that waits for its turn holds nothing: a slow computer's early piece never stops the others
             while submit_at < len(runnable) and sum(not f.done() for f in futures.values()) < in_work and not failed.is_set():
                 item = runnable[submit_at]
-                ordinal, span = item[0], (item[5], item[6])
+                ordinal, span = item[0], asked(item)
                 if futures and span in active_ranges:
                     break
                 future = executor.submit(run_piece, item)
@@ -1350,9 +1452,9 @@ def matte(ctx: Ctx) -> None:
         scan_failed = False
 
         def scan(key: str, s0: int, rec: dict) -> list[np.ndarray]:
-            static, face = _frame_flags(rush, s0, rec["frames"], out_fps, offset)
+            static, face = flags(key, s0, rec["frames"])
             pending_mask = foreground_enabled and "camoverlay" in rec["consumers"]
-            small = None if pending_mask else _DropoutWindow(rush_path, s0, out_fps, tail_clone)
+            small = None if pending_mask else _DropoutWindow(rush_path, s0, out_fps, tail_clone, held=held.get(key))
             stats, sampled = _alpha_stats_samples(out_dir / f"{key}.mkv", static, face, sample_plan.get(key), small)
             rec.update(stats)
             if small is not None:
@@ -1428,19 +1530,22 @@ def matte(ctx: Ctx) -> None:
                             drain()
                             raise
                     futures.pop(ordinal)
-                    active_ranges.discard((s0, s1))
+                    active_ranges.discard(asked(item))
                     fill()
-                if int(res.frames) != p.frames:
+                r0, r1 = asked(item)
+                if int(res.frames) != r1 - r0:
                     raise StageFailed(
-                        f"matte: piece {key} has {res.frames} alpha frames; the piece has {p.frames}",
+                        f"matte: piece {key} has {res.frames} alpha frames; the piece shows {r1 - r0}",
                         detail="A processed clip no longer matches the length of the original.",
                         reportable=True,
                     )
                 _link(Path(res.alpha), dst)
                 if method != "off":
                     assert cache is not None
-                    hit, checks = _refine_piece(ctx, cache, rhash or "", rush_path, s0, s1, out_fps, dst, method, tail_clone)
+                    hit, checks = _refine_piece(ctx, cache, rhash or "", rush_path, r0, r1, out_fps, dst, method, tail_clone)
                     counts["hits" if hit else "misses"] += 1
+                if key in held:
+                    _spread(dst, held[key].order, out_fps)
                 rec = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
                 rec |= {**scope, "src": [s0, s1]}
                 if method != "off":
@@ -1456,7 +1561,7 @@ def matte(ctx: Ctx) -> None:
             drain()
             if foreground_enabled:
                 assert cache is not None and rhash is not None
-                foreground_frames = _foreground_source_samples(rush_path, work, sample_plan, out_fps)
+                foreground_frames = _foreground_source_samples(rush_path, work, sample_plan, out_fps, held)
                 mask, foreground_record = _foreground_mask_cached(
                     ctx,
                     cache,
@@ -1476,10 +1581,10 @@ def matte(ctx: Ctx) -> None:
                         continue
                     item = by_key[key]
                     p, s0 = item[3], int(item[5])
-                    static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
+                    static, face = flags(key, s0, p.frames)
                     src = out_dir / f"{key}.mkv"
                     tmp = ctx.w("scratch") / f"foreground-{os.getpid()}-{key}.mkv"
-                    small = _DropoutWindow(rush_path, s0, out_fps, tail_clone)
+                    small = _DropoutWindow(rush_path, s0, out_fps, tail_clone, held=held.get(key))
                     result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small)
                     if result is None:
                         _alpha_stats_samples(src, static, face, small=small)

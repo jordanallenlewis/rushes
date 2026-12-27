@@ -8,6 +8,8 @@
   import { ago } from '../lib/runs';
   import { shell } from '../lib/shell.svelte';
   import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
+  import { uploads } from '../lib/uploads.svelte';
+  import UploadRow from './start/UploadRow.svelte';
   import Icon from './Icon.svelte';
 
   const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
@@ -61,6 +63,10 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 <div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} in:popIn out:popOut>
+  {#if uploads.active.length}
+    <h2 class="label">On the way</h2>
+    <div class="ups" data-testid="tasks-uploads">{#each uploads.active as u (u.id)}<UploadRow {u} />{/each}</div>
+  {/if}
   {#if rows.active.length}
     <h2 class="label">Running</h2>
     <ul aria-label="Runs that are going">

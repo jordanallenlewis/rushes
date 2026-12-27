@@ -58,7 +58,7 @@ You need Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) and [p
 
 ```bash
 pipx install "rushes[asr,align,face,serve]"
-rushes models fetch --core      # one download, about 400 MB
+rushes models fetch --core      # about 400 MB, once; the first run also fetches the speech model
 rushes serve --open             # the studio, in your browser
 ```
 
@@ -70,8 +70,10 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([more about it](docs/desktop.md)).
-**[Rushes Cloud](https://rushes.cloud)**, for people without the hardware, opens soon.
+A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)).
+
+This repository is **Rushes OSS**, the free, open source version for your own computer.
+**[Rushes Cloud](https://rushes.cloud)** is the hosted service, for people without the hardware. It opens soon.
 
 If Rushes saved you an edit, a star helps others find it.
 
@@ -79,12 +81,13 @@ If Rushes saved you an edit, a star helps others find it.
 
 | Part | What Rushes does |
 |---|---|
-| **Storyboard** | See the video as a sketch and change it before anything is rendered |
+| **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
 | **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
 | **Sound** | A cleaner voice, even loudness, music and effects |
 | **Captions** | One clean line with the spoken word highlighted, plus caption files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
+| **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
 | **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
 | **Your editor** | Finish by hand in [Resolve, Premiere, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
@@ -98,7 +101,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
 
 <p align="center">
   <img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
+    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker cut out in front of it. A strip below marks the 10 cuts across the 52-second raw take."><br>
   <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
 </p>
 
@@ -106,6 +109,10 @@ Real footage from a public NASA interview, edited in one run. [Make it yourself]
 with the measurements and sources.
 
 ## FAQ
+
+**What is the difference between Rushes OSS and Rushes Cloud?** Rushes OSS is free, open source and runs on your own
+computer. Rushes Cloud is a hosted service that edits on rented computers. Rushes OSS works without it
+([compare them](docs/explanation/surfaces.md)).
 
 **Do I need a graphics card?** No. One makes the picture steps much faster ([hardware](docs/hardware.md)).
 
@@ -141,17 +148,20 @@ Thanks to everyone who has made Rushes better.
 <table>
   <tbody>
     <tr>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/jordanallenlewis"><img src="https://github.com/jordanallenlewis.png?size=100" width="100px;" alt="jordanallenlewis"/><br /><sub><b>Jordan Allen Lewis</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Ajordanallenlewis" title="Code">code</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Ajordanallenlewis" title="Documentation">docs</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Ajordanallenlewis" title="Tests">tests</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/chenxiaokeng666-prog"><img src="https://github.com/chenxiaokeng666-prog.png?size=100" width="100px;" alt="chenxiaokeng666-prog"/><br /><sub><b>JELLY</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Achenxiaokeng666-prog" title="Code">code</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/Numxhaux"><img src="https://github.com/Numxhaux.png?size=100" width="100px;" alt="Numxhaux"/><br /><sub><b>zkin</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ANumxhaux" title="Documentation">docs</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/Iamgs05"><img src="https://github.com/Iamgs05.png?size=100" width="100px;" alt="Iamgs05"/><br /><sub><b>Iamgs05</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AIamgs05" title="Code">code</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AIamgs05" title="Tests">tests</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/MRVirus007"><img src="https://github.com/MRVirus007.png?size=100" width="100px;" alt="MRVirus007"/><br /><sub><b>Mohammed Rokerya</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AMRVirus007" title="Documentation">docs</a></td>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/mehmetalikaner"><img src="https://github.com/mehmetalikaner.png?size=100" width="100px;" alt="mehmetalikaner"/><br /><sub><b>Mehmet Ali Kaner</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Amehmetalikaner" title="Tests">tests</a></td>
     </tr>
     <tr>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/mehmetalikaner"><img src="https://github.com/mehmetalikaner.png?size=100" width="100px;" alt="mehmetalikaner"/><br /><sub><b>Mehmet Ali Kaner</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Amehmetalikaner" title="Tests">tests</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/kanalia7355"><img src="https://github.com/kanalia7355.png?size=100" width="100px;" alt="kanalia7355"/><br /><sub><b>金糸雀</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Akanalia7355" title="Tests">tests</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/Dani-Google"><img src="https://github.com/Dani-Google.png?size=100" width="100px;" alt="Dani-Google"/><br /><sub><b>Danish Dev</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ADani-Google" title="Code">code</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/NANA-YMS"><img src="https://github.com/NANA-YMS.png?size=100" width="100px;" alt="NANA-YMS"/><br /><sub><b>NANA</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ANANA-YMS" title="Tests">tests</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/2572604069-wq"><img src="https://github.com/2572604069-wq.png?size=100" width="100px;" alt="2572604069-wq"/><br /><sub><b>fy</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3A2572604069-wq" title="Tests">tests</a></td>
+    </tr>
+    <tr>
       <td align="center" valign="top" width="20%"><a href="https://github.com/vidde7"><img src="https://github.com/vidde7.png?size=100" width="100px;" alt="vidde7"/><br /><sub><b>vidde</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Avidde7" title="Code">code</a></td>
     </tr>
   </tbody>

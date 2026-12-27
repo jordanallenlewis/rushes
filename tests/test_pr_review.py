@@ -168,6 +168,19 @@ def test_bots_skip_the_description_rules():
     assert r.ok
 
 
+def test_the_ending_a_bot_adds_to_its_title_does_not_count():
+    bot = {"user": {"login": "dependabot[bot]", "type": "Bot"}}
+    bump = "chore(deps): bump peter-evans/create-pull-request from 8.1.3 to 8.1.4"
+    ending = " in the actions-minor-patch group across 1 directory"
+    assert run(p=pr(title=bump + ending, body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).ok
+    assert run(p=pr(title=bump + ending.partition(" across")[0], body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).ok
+    assert "**PR title**" in joined(run(p=pr(title=bump + ending)).must)  # a person can shorten it
+    long = bump.replace("8.1.4", "8.1.4" + "x" * 40)
+    assert "**PR title**" in joined(
+        run(p=pr(title=long + ending, body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).must
+    )
+
+
 def test_private_data_in_added_lines_fails():
     for line in [
         "+path = '/ho" + "me/alice/takes/a.mp4'",
@@ -202,6 +215,9 @@ def test_binary_and_media_files_fail_unless_allowed():
     assert run(p=pr(labels=["binary-ok"]), files=files).ok
     big = GOOD_FILES + [f("docs/data.json", patch=None) | {"patch": None}]
     assert "1.5 MB" in joined(run(files=big, sizes={"docs/data.json": 1_500_000}).must)
+    lock = GOOD_FILES + [f("uv.lock", add=3)]  # written by a tool: over 1 MB is normal for it
+    assert run(files=lock, sizes={"uv.lock": 1_500_000}).ok
+    assert "6.0 MB): no binaries, media or files over 5 MB" in joined(run(files=lock, sizes={"uv.lock": 6_000_000}).must)
 
 
 def test_a_text_file_with_no_patch_is_a_truncated_diff_not_a_binary():
@@ -305,6 +321,26 @@ def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
         + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")]
     )
     assert "**Private data:**" in joined(extra.must)
+
+
+def test_the_owners_contributor_cell_passes_in_the_readme_only():
+    handle = "jor" + "danallenlewis"
+    cell = (
+        f'<td align="center" valign="top" width="20%"><a href="https://github.com/{handle}"><img src="https://github.com/{handle}.png?size=100" width="100px;" alt="{handle}"/>'
+        f'</a><a href="https://github.com/{handle}/rushes/pulls?q=is%3Apr+is%3Amerged+author%3A{handle}" title="Code">code</a></td>'
+    )
+    for name, line, private in (
+        ("README.md", cell, False),
+        ("docs/people.md", cell, True),
+        ("README.md", cell + " " + handle, True),
+        ("README.md", f'<a href="https://github.com/{handle}">x</a>', True),
+        ("README.md", f"?q=is%3Apr+is%3Amerged+author%3A{handle}2", True),
+        ("README.md", f'<a href="https://example.com/?q=is%3Apr+is%3Amerged+author%3A{handle}" title="Code">x</a>', True),
+        ("README.md", cell[cell.index("<img") :], True),
+        ("README.md", cell.replace(f"{handle}/rushes/pulls", "someone/else/pulls"), True),
+    ):
+        got = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        assert ("**Private data:**" in joined(got.must)) is private, (name, line)
 
 
 def test_sponsors_url_owner_handle_passes_but_other_use_fails():

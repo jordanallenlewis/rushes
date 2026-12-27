@@ -368,11 +368,14 @@ def _version_tuple(v: str) -> tuple[int, ...]:
 def update_side(theirs: str, ours: str | None = None) -> str | None:
     """Which computer to update when a worker runs another Rushes version: ``"this computer"``, ``"the other device"`` or
     None when they are the same."""
-    from . import __version__  # noqa: PLC0415
+    from . import __version__, newest  # noqa: PLC0415
 
     ours = ours or __version__
     if not theirs or theirs == ours:
         return None
+    a, b = newest.key(theirs), newest.key(ours)
+    if a and b and a != b:  # a beta comes before its release
+        return "this computer" if a > b else "the other device"
     return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the other device"
 
 
@@ -470,6 +473,8 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     why = st.reason
     if side and st.version:
         state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
+    elif cfg.worker_id and st.mismatches:
+        state, why = "update", st.mismatches[0]
     elif cfg.worker_id and st.state == "unreachable":
         why = f"{why}. If it is on and shared, its firewall may be keeping this one out: {LOOK_THERE}"
     stored = (find(cfg.worker_id) or {}) if cfg.worker_id else None

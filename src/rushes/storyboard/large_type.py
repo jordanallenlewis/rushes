@@ -15,10 +15,7 @@ Invariants:
 
 from __future__ import annotations
 
-import itertools
 import json
-import math
-import shutil
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,8 +29,7 @@ from ..bigtype import place as P
 from ..bigtype import words as W
 from ..cache import atomic_write
 from ..decision_id import rev_of
-from ..engines.matte import decode_range, read_alpha
-from ..media import format_duration, probe
+from ..engines.matte import decode_range
 from ..stages import spokentype as T
 from ..util import log
 from . import edits, read
@@ -42,6 +38,7 @@ from .board import spell
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
+RULES = 5  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
 _LOCK = threading.Lock()
 
@@ -98,7 +95,7 @@ def placed(take: Path, run: Path, profile: Any, doc: dict, rev: str, entries: di
 def look_of(profile: Any) -> str:
     keys = ("graphics.type", "render.width", "render.height", "picture.fit", "stages.skip")
     drawings = [profile.section("scenes"), profile.get("brand_values.accent_color")] if profile.get("scenes.enabled") else None
-    return rev_of([T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
+    return rev_of([RULES, T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
 
 
 def _ctx(profile: Any) -> Any:
@@ -271,7 +268,7 @@ def chosen(where: str, rows: list[T.Said]) -> set[int]:
         return {id(s) for s in rows}
     told = [s for s in rows if 3 <= len(s.words) <= 28]
     order = sorted(told, key=lambda s: -max(W.weights(s.words)))
-    return {id(s) for s in order[: max(1, math.ceil(T.KEY_SHARE * len(rows)))]} if told else set()
+    return {id(s) for s in order[: max(1, len(rows) // T.KEY_SHARE)]} if told else set()
 
 
 class Sketch(T.Under):
@@ -279,7 +276,7 @@ class Sketch(T.Under):
 
     def __init__(self, folder: Path, src: tuple[int, int], fit: T.Fit, spans: list[list[float]], over: list[tuple[float, float]]):
         self.folder, self.src, self.fit, self.fps, self.stretches = folder, src, fit, FPS, spans
-        self.people: dict[int, Path] = {}
+        self.people: list[np.ndarray] | None = None  # who stands where, frame by frame
         self.segs, self.spans, self.matte, self.lit = [], [], {}, {}
         self.over = [(round(a * FPS), round(b * FPS)) for a, b in over]
         self.pieces, s = [], 0.0
@@ -292,19 +289,8 @@ class Sketch(T.Under):
         return float(any(a <= f < b for a, b in self.over))
 
     def alphas(self, f0: int, f1: int) -> Iterator[np.ndarray | None]:
-        for p in self.pieces:
-            f, b = max(f0, p.f0), min(f1, p.f1)
-            while f < b:
-                at = p.src0 + (f - p.f0) / FPS
-                n = int(at // read.PIECE_S)
-                k = round((at - n * read.PIECE_S) * FPS)
-                m, got = min(b - f, max(1, round(read.PIECE_S * FPS) - k)), 0
-                if n in self.people:
-                    for a in itertools.islice(read_alpha(self.people[n]), k, k + m):
-                        yield a
-                        got += 1
-                yield from (None for _ in range(got, m))
-                f += m
+        for f in range(f0, f1):
+            yield T._unit(self.people[f]) if self.people is not None and f < len(self.people) else None
 
     def colours(self, f0: int, f1: int, size: tuple[int, int]) -> Iterator[tuple[int, np.ndarray]]:
         for p in self.pieces:
@@ -339,22 +325,24 @@ def part(
     shots = []
     for k, q in enumerate(under.pieces):
         a, b = q.src0, q.src0 + (q.f1 - q.f0) / FPS
-        there = [boxes for t, boxes in seen if a - 0.1 <= t < b + 0.1]
+        there = [boxes for t, boxes, *_ in seen if a - 0.1 <= t < b + 0.1]
+        yaw = [y[0] for t, _, *y in seen if a - 0.1 <= t < b + 0.1 and y and y[0] is not None]
         first = [x[0] for x in there if x]
         face = None
         if first and len(first) >= 0.5 * len(there):
             x, y, w, h = (float(v) for v in np.median(np.array(first), axis=0))
             face = fit.box((x, y, w, h))
-        shots.append(T.Shot(q.f0, q.f1, k, face, round(float(np.median([len(x) for x in there]))) if there else 0, None))
-    tall = size[1] > size[0]
-    T.frame_shots(shots, cfg, tall, size[0] / size[1])
+        many = round(float(np.median([len(x) for x in there]))) if there else 0
+        shots.append(T.Shot(q.f0, q.f1, k, face, many, float(np.median(yaw)) if yaw else None))  # they look into the words
     rows = [s for s in rows if not any(under.covered(f) for f in (round(s.words[0].t0 * FPS), round(s.words[-1].t1 * FPS)))]
     if not rows:
         return []
     for s in rows:
         s.f0, s.f1 = round(s.words[0].t0 * FPS), round(s.words[-1].t1 * FPS)
+    T.look_closer(ctx, under, shots, rows)
+    T.frame_shots(shots, cfg, size[1] > size[0], size[0] / size[1])
     sc = T.Scene(0, total, rows, 0, 0, shots)
-    under.people = cutouts(ctx, folder, under.pieces)
+    under.people = T.quick_people(ctx, under, sc)
     maps = look(bool(ctx.p("matte.enabled", False)), under, sc, (P.MAP_W, max(2, round(P.MAP_W * size[1] / size[0]))), seen)
     back = {}  # word -> the moment the recording says it
     for w in (w for s in rows for w in s.words):
@@ -391,6 +379,7 @@ def block(r: dict, sc: T.Scene, deep: T.Shade, back: dict, mine: list[dict]) -> 
         "face": [round(v, 5) for v in s.view.box(s.face)] if s.speaker else None,  # type: ignore[arg-type]
         "dark": round(deep.side if s.speaker else deep.wash[r["id"], s.f0], 3),
         **({"edit": {k: v for k, v in own.items() if k != "t"}} if own else {}),
+        **({"late": round(start - r["t0"], 3)} if own and own.get("shift") else {}),  # moved in time by hand
     }  # fmt: skip
 
 
@@ -428,20 +417,23 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
         if a is not None:
             m = under.warp(cv2.resize(a, small, interpolation=cv2.INTER_AREA), f, T._shot(sc, f).view, size, soft=False)
             known[f] = True
-            people[f], cut[f] = cv2.dilate(np.clip(m * 255, 0, 255).astype(np.uint8), T.ROUND), soft
+            people[f], cut[f] = (
+                cv2.dilate(T.not_in_the_dark(np.clip(m * 255, 0, 255).astype(np.uint8), T._shot(sc, f), size), T.ROUND),
+                soft,
+            )
     for s in sc.shots:
         if s.face and not all(cut[s.f0 : s.f1]):
-            guess = T.outline(s.view.box(s.face), w, h)
+            guess = T.outline(s.view.box(s.face), w, h, not all(known[s.f0 : s.f1]))
             if not all(known[s.f0 : s.f1]):
                 guess = np.maximum(guess, T.movement(grey[s.f0 : s.f1]))
             people[s.f0 : s.f1] = np.maximum(people[s.f0 : s.f1], guess[None])
     for q, s in zip(under.pieces, sc.shots):
-        for t, boxes in seen:
+        for t, boxes, *_ in seen:
             f = q.f0 + round((t - q.src0) * FPS)
             if q.f0 <= f < q.f1:
                 for b in boxes:
-                    mask = T.outline(s.view.box(under.fit.box(b)), w, h)
                     a, z = max(q.f0, f - 2), min(q.f1, f + 4)
+                    mask = T.outline(s.view.box(under.fit.box(b)), w, h, not all(known[a:z]))
                     people[a:z] = np.maximum(people[a:z], mask[None])
     stand = people.copy()
     for a, b, box in T.burned_text(under, sc.f0, sc.f1, lambda f: T._shot(sc, f)):
@@ -449,28 +441,12 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
     return T.Maps(people, grey, cut, stand)
 
 
-def cutouts(ctx: Any, folder: Path, pieces: list) -> dict[int, Path]:
-    """The quick cut-out of the people in the light copies these stretches use, kept beside them."""
-    out = {}
-    last = lambda p: p.src0 + (p.f1 - p.f0) / FPS  # noqa: E731
-    for n in sorted({k for p in pieces for k in range(int(p.src0 // read.PIECE_S), int(last(p) // read.PIECE_S) + 1)}):
-        clip, there = folder / "light" / f"{n:03d}.mp4", folder / "light" / f"{n:03d}-people.mkv"
-        if not there.is_file() and clip.is_file():
-            got = T.quick_cut(ctx, clip, max(1, math.ceil(format_duration(probe(clip), clip) * FPS)), FPS)
-            if got is None:
-                return out
-            with atomic_write(there) as tmp:
-                shutil.copyfile(got, tmp)
-        if there.is_file():
-            out[n] = there
-    return out
-
-
-def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[float]]]] | None:
-    """Every face of a recording, 5 looks a second, from its light copies; kept beside them. None without a face finder."""
+def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[float]], float | None]] | None:
+    """Every face of a recording, 5 looks a second, from its light copies, and where the largest one looks (its yaw); kept
+    beside them. None without a face finder."""
     out = []
     for n in range(pieces):
-        note = folder / "light" / f"{n:03d}-boxes.json"
+        note = folder / "light" / f"{n:03d}-looks.json"
         rows = read._load(note)
         if rows is None:
             try:
@@ -481,9 +457,11 @@ def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[fl
             except Exception as e:  # noqa: BLE001 - said in the log; the words then stay with the captions
                 log(f"storyboard: no face check of the light copies ({type(e).__name__}: {str(e)[:200]})")
                 return None
-            rows = [[r["t"], [[round(float(v), 4) for v in b[:4]] for b in r["boxes"]]] for r in lines if "boxes" in r]
+            rows = [
+                [r["t"], [[round(float(v), 4) for v in b[:4]] for b in r["boxes"]], r.get("yaw")] for r in lines if "boxes" in r
+            ]
             read._store(note, rows)
-        out += [(n * read.PIECE_S + t, boxes) for t, boxes in rows]
+        out += [(n * read.PIECE_S + t, boxes, yaw) for t, boxes, yaw in rows]
     return out
 
 
@@ -493,10 +471,21 @@ def asks(part_: dict, words: list[int], at: dict[float, float], where: dict) -> 
     out = []
     for n, g in enumerate(part_["type"]):
         own = {k: g["edit"][k] for k in ("text", "shift") if k in g.get("edit", {})}
+        if "shift" in own and "late" in g:  # as far as it moved in the sketch: not out of its part
+            own["shift"] = g["late"]
         keep = {k: g[k] for k in ("n", "levels", "lines", "base", "place", "side")}
         if "place" in g.get("edit", {}):
             keep["fixed"] = True  # the hand put it there
-        out.append({"key": f"{part_['id']}/type{n}", **where, "at": at.get(g["t"], g["t"]), "shown": keep, "edit": own})
+        out.append(
+            {
+                "key": f"{part_['id']}/type{n}",
+                **where,
+                "at": at.get(g["t"], g["t"]),
+                "shown": keep,
+                "edit": own,
+                "hand": bool(g.get("edit")),
+            }
+        )
     return out
 
 

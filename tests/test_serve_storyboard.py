@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
+from rushes import speech_model
 from rushes.cache import EditsLock, RunLock, rush_hash
 from rushes.storyboard import read
 
@@ -51,7 +53,8 @@ def take(tmp_path):
 
 
 @pytest.fixture
-def client(take):
+def client(take, monkeypatch):
+    monkeypatch.setattr(speech_model, "state", lambda prof, take=None: {"state": "ready", "size": None, "name": "m"})
     c = make_client(take.parent)
     c.headers.update(AUTH)
     return c
@@ -109,6 +112,52 @@ def test_an_edit_and_its_undo(client, take):
     assert [x["op"] for x in r.json()["data"]["operations"]] == ["a", "b", "c"]
     assert not (take / "edits.json").exists()
     assert [x["op"] for x in show(client)["log"]["operations"]] == ["a", "b", "c"]
+
+
+def test_edits_sent_one_after_the_other_never_wait_for_each_other(client, take):
+    """The clips an edit looks at are read before the log is locked: reading them settles the log, which waits for that lock."""
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    pic = {"kind": "clip", "file": "harbour.mov", "from": 0.0, "hold": 1.0, "start": {"word": "harbour", "t": 4.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    show(client)
+    done = []
+
+    def both():
+        done.append(send(client, change("a", "title", "First")).status_code)
+        done.append(send(client, change("b", f"beats/{A}/end", {"t1": 5.1})).status_code)
+
+    worker = threading.Thread(target=both, daemon=True)
+    worker.start()
+    worker.join(20)
+    assert done == [200, 200]
+
+
+@pytest.mark.parametrize(("side", "to"), [("end", {"t1": 5.1}), ("start", {"t0": 4.4})])
+def test_the_page_shortens_a_part_and_its_clip_still_shows_the_years_that_fit(client, take, side, to):
+    """Over HTTP, with nothing in the page's edit but the new end or start."""
+    from rushes.storyboard import in_time
+
+    (folder,) = (d for d in (take / "_rushes" / read.LOOK_DIR).iterdir() if d.is_dir())
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}', encoding="utf-8")
+    heard = json.loads((folder / "words-1.json").read_text(encoding="utf-8"))
+    next(w for w in heard["words"] if w["t0"] == 5.2)["w"] = "today."
+    (folder / "words-1.json").write_text(json.dumps(heard), encoding="utf-8")
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    pic = {
+        "kind": "clip",
+        "file": "harbour.mov",
+        "from": 19.5 if side == "end" else 19.32,
+        "hold": 1.5 if side == "end" else 6.0,
+        "start": {"word": "harbour", "t": 4.0},
+    }
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert send(client, change("a", f"beats/{A}/{side}", to)).status_code == 200
+    seen = show(client)["board"]["beats"][0]["seen"]
+    assert 19.5 < seen["from"] < 20.5 and seen["from"] != pic["from"]
 
 
 @pytest.mark.parametrize(
@@ -174,18 +223,34 @@ def test_how_long_it_took_is_no_new_version(client, take):
     assert show(client)["newest"] == first
 
 
-def test_an_edit_answers_within_50_ms(client):
-    """Slice 5: p95 <= 50 ms, with a history longer than a session makes."""
+def test_an_edit_checks_and_returns_only_the_new_operation(client, monkeypatch):
+    """For the 50 ms target, count the work on a long history. One replay in process, only the new row through
+    schema validation and only that row sent back to an up-to-date page."""
+    import subprocess
+    from unittest.mock import Mock
+
+    from rushes import edit_log
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("an edit started a program"))
+    monkeypatch.setattr(edit_log, "_CHECKED", set())
     for i in range(10):
-        send(client, *(change(f"w{i}-{k}", f"order/{D}", {"rank": k}) for k in range(20)))
-    took = []
+        r = send(client, *(change(f"w{i}-{k}", f"order/{D}", {"rank": k}) for k in range(20)))
+        assert r.status_code == 200 and r.json()["data"]["total"] == (i + 1) * 20
+
+    replay = Mock(wraps=edit_log.add_up)
+    check = Mock(wraps=edit_log._check_row)
+    monkeypatch.setattr(edit_log, "add_up", replay)
+    monkeypatch.setattr(edit_log, "_check_row", check)
     for i in range(40):
-        t = time.perf_counter()
-        assert send(client, change(f"e{i}", f"order/{C}", {"rank": i}), seen=200 + i).status_code == 200
-        took.append((time.perf_counter() - t) * 1000)
-    p95 = sorted(took)[37]
-    print(f"edit request p50 {sorted(took)[20]:.1f} ms, p95 {p95:.1f} ms")
-    assert p95 <= (250 if os.environ.get("CI") else 50)
+        replay.reset_mock()
+        check.reset_mock()
+        r = send(client, change(f"e{i}", f"order/{C}", {"rank": i}), seen=200 + i)
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        (row,) = data["operations"]
+        assert data["total"] == 201 + i and row["op"] == f"e{i}"
+        replay.assert_called_once()
+        check.assert_called_once_with(row)
 
 
 # ------------------------------------------------------------------------------------------------------------- media
@@ -222,10 +287,47 @@ def test_a_still_from_the_light_copy(client, take):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=960x540:d=2", "-pix_fmt", "yuv420p", dst], check=True
     )
-    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.04")
+    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.004")
     assert r.status_code == 200 and r.content.startswith(b"\xff\xd8")
     dst.unlink()
     assert client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.0").content == r.content  # kept
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("fps", [10, 20, 24, 25, 30, 60])
+def test_the_last_picture_decodes_to_the_year_on_the_last_frame(client, take, fps):
+    import io
+    import subprocess
+
+    import numpy as np
+    from PIL import Image
+
+    from rushes.clip_time import frame_years
+
+    key = key_of(client)
+    folder = take / "_rushes" / read.LOOK_DIR / key
+    row = json.loads((folder / "file.json").read_text(encoding="utf-8"))
+    (folder / "file.json").write_text(json.dumps({**row, "duration": 10, "picture_s": 10, "fps": fps}), encoding="utf-8")
+    # Seven black or white bars encode the last two digits of the year.
+    years = np.arange(10 * fps) * 10 // fps
+    bars = ((years[:, None] >> np.arange(7)) & 1).astype("uint8") * 255
+    frames = np.repeat(np.repeat(bars[:, None, :], 16, axis=1), 16, axis=2)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "112x16", "-r", str(fps)]
+    movie = take / row["name"] if fps > 30 else folder / "light/000.mp4"
+    subprocess.run([*cmd, "-i", "-", "-pix_fmt", "yuv420p", movie], input=frames.tobytes(), check=True)
+    if fps > 30:
+        # The light copy skips every other frame.
+        key = f"{rush_hash(movie, take / '_rushes/hashes.json')[:20]}-r{read.RECIPE}"
+        folder.rename(folder.parent / key)
+        info = show(client)["files"][row["name"]]
+        assert info["fps"] == 30 and info["source_fps"] == fps
+    for end in (2, 4, 7, 10):
+        r = client.get(f"/media/harbour/@light/{key}/still.jpg?at={end - 0.5 / fps}")
+        assert r.status_code == 200
+        image = np.asarray(Image.open(io.BytesIO(r.content)).convert("L"))
+        digits = [np.mean(bar) > 127 for bar in np.array_split(image, 7, axis=1)]
+        decoded = 1900 + sum(int(bit) << i for i, bit in enumerate(digits))
+        assert decoded == 1900 + years[end * fps - 1] == frame_years([[0, 1900], [1, 1999]], 10, 0, end, fps)[1]
 
 
 # ------------------------------------------------------------------------------------------------------------ making
@@ -285,7 +387,9 @@ def test_stopping_ends_the_programs_it_started(client, tmp_path):
     """As the ffmpeg of a real one: on Windows it went on unseen after Stop."""
     beat = tmp_path / "beat"
     child = (
-        f"import pathlib, time\nwhile True:\n    pathlib.Path({str(beat)!r}).write_text(str(time.time()))\n    time.sleep(0.05)\n"
+        "import pathlib, time\nwhile True:\n"
+        f"    pathlib.Path({str(beat)!r}).write_text(str(time.time()), encoding='utf-8')\n"
+        "    time.sleep(0.05)\n"
     )
     (tmp_path / "parent.py").write_text(
         f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}])\n", encoding="utf-8"
@@ -407,3 +511,40 @@ def test_the_music_of_an_option_can_be_heard(client, take):
 
 def test_the_page_is_told_what_was_answered_before(client):
     assert show(client)["strategy"]["offer"] is None
+
+
+# ------------------------------------------------------------------- where the video cannot start or end (#993)
+def _edges(take, tag, start):
+    """What the read of one style leaves: the word at ``start`` is no start."""
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    words = json.loads((look / "words-1.json").read_text(encoding="utf-8"))["words"]
+    k = next(k for k, w in enumerate(words) if w["t0"] == start)
+    path = look / f"edges-{read.words_key(words)}-{tag}.json"
+    path.write_text(json.dumps({"starts": {str(k): "runs_on"}, "ends": {}}), encoding="utf-8")
+    return path
+
+
+def _made(take, tag):
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["made"]["edges"] = tag
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_notes_on_the_edges_are_there_after_make_again_without_a_restart(take, client):
+    """The same storyboard as before, now with the edges measured: the open page gets them with its next look."""
+    before = show(client)
+    assert "no_start" not in before["words"][A]
+    _edges(take, "aaaaaaaa", 2.0)
+    _made(take, "aaaaaaaa")
+    after = show(client, stamp=before["stamp"])
+    assert after["rev"] == before["rev"] and after["words"][A]["no_start"] == [[2.0, "runs_on"]]
+    assert show(client, stamp=after["stamp"])["same"] is True
+
+
+def test_the_page_shows_the_notes_of_its_own_style(take, client):
+    """Another style asks for more room: its notes, measured later, are not this storyboard's."""
+    _made(take, "aaaaaaaa")
+    _edges(take, "aaaaaaaa", 2.0)
+    os.utime(_edges(take, "bbbbbbbb", 2.4), (time.time() + 60,) * 2)
+    assert show(client)["words"][A]["no_start"] == [[2.0, "runs_on"]]

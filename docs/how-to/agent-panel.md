@@ -1,16 +1,19 @@
 # Talk to the Agent
 
-Choose **Agent** on Storyboard, Run or Review. The header shows the current step and what comes next.
+Choose **Agent** on Storyboard, Run or Review. On Storyboard and Review the top of the panel shows the current step and
+what comes next; on Run that line is above the video.
 On a phone the Agent button counts open questions. **Pause** stays available while work continues.
 A required sign-off stops the run. Choose **Sign off** to review that group.
 
 The conversation starts at the top and follows new messages as it fills up. Expand **steps completed** for
 run history. Select a time in a sentence to jump there. Open **…** beside a decision to change it or read
-**Details**. A **Worth a look** notice offers **Watch** when the video time is known.
+**Details**. A **Worth a look** note says what was found and in which step. It offers
+**Watch** for each known time in the video. Notes that say the same are one note, where the newest came in,
+and what the final check already says is not repeated here. A message Rushes has no plain sentence for stays in the run's log.
 
 ## Answer a question
 
-**Optional, 1 of 2** means you can ignore both questions. Pick the option marked **Current** to keep it.
+**Optional, 1 of 2** means you can ignore both questions. Pick the option with the tick to keep what is there.
 That closes the question locally without sending anything. For scripted takes, compare the reasons and
 play each attempt when source footage and timing are available. **Details** shows the score.
 Choosing the recommended take keeps the existing choice.
@@ -70,7 +73,9 @@ level.
 
 A starting level never travels in a shared profile, just as sign-off does not. How much you are asked is your say, not a
 matter of taste: somebody else's style must not make your videos without you. A shared profile starts with the level you
-chose last. The command line does not read the level; it asks nothing unless you tell it to.
+chose last. The command line does not read the level; it asks nothing unless you tell it to. In an agent session the
+profile and style commands refuse whatever would change your level: restoring an earlier version of the profile,
+putting another profile in its place, or changing what it builds on.
 
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
 earlier decisions and notes. Check for conflicts before applying a suggestion.
@@ -87,8 +92,8 @@ offers are asked, and nothing that you or your profile already said.
   the start of your video with that music, and the storyboard plays what you chose. The mix itself comes with the full edit;
   if your recording has too little sound of the place, or no track fits the mood, the comparison with the storyboard says so.
 - **You decide** hands one question back. **Decide the rest for me** hands over all that are left.
-- **Things decided about the video** lists every choice, who made it and why. **Let me decide this** opens any of them
-  again, at every level.
+- The line that counts the things decided about the video opens a list of every choice, who made
+  it and why. **Let me decide this** opens any of them again, at every level.
 - An answer is an edit like any other: it is in the history, one Undo takes it back, and it touches only the parts it is
   about. What you changed by hand stays where it still fits; an option names what would go.
 - An answer in your own words about what the video is for makes the storyboard again. That needs an AI service; the

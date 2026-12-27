@@ -387,9 +387,11 @@ def scene_spans(
     return out
 
 
-def split_at_joins(pieces: Sequence[dict], joins: Sequence[float], fps: float) -> list[dict]:
+def split_at_joins(
+    pieces: Sequence[dict], joins: Sequence[float], fps: float, keep: Sequence[tuple[float, float]] = ()
+) -> list[dict]:
     """``pieces`` with every one that runs over a join of two recordings cut there. A sliver under ``SHORT_SHOT_S``
-    beside a longer part of the same piece goes: a flash of the other recording."""
+    beside a longer part goes unless it contains speech or footage to keep."""
     out: list[dict] = []
     marks = [round(float(j) * fps) / fps for j in joins]
     for p in pieces:
@@ -397,7 +399,11 @@ def split_at_joins(pieces: Sequence[dict], joins: Sequence[float], fps: float) -
         edges = [a, *(m for m in sorted(marks) if a + 0.5 / fps < m < b - 0.5 / fps), b]
         parts = list(zip(edges, edges[1:]))
         longest = max(y - x for x, y in parts)
-        out += [dict(p, src0=x, src1=y) for x, y in parts if y - x >= SHORT_SHOT_S or y - x == longest]
+        out += [
+            dict(p, src0=x, src1=y)
+            for x, y in parts
+            if y - x >= SHORT_SHOT_S or y - x == longest or any(a < y and x < b for a, b in keep)
+        ]
     return out
 
 

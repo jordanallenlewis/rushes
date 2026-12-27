@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from functools import lru_cache
 from heapq import heappop, heappush
@@ -226,10 +227,27 @@ def units_of(words: list[dict], sentences: list[dict], pieces: list[Piece]) -> l
     return out
 
 
-def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: float, voice_lead: int = 0) -> None:
+VOICE_FIRST = "the voice comes first where the picture changes between the speaker and the screen"
+
+
+def switch_row(b: Unit) -> dict:
+    """The id and the reason of the lead at the change to unit ``b`` that ``cut.split_edits`` asks for."""
+    return VL.overlay_row(["layout", ms(b.src0)], VOICE_FIRST)
+
+
+def frame_units(
+    units: list[Unit],
+    pieces: list[Piece],
+    runtime: float,
+    fps: float,
+    voice_lead: int = 0,
+    straight: Collection[str] = (),
+    late: Callable[[float], float] = VL.written,
+) -> None:
     """Give units back-to-back frames ``[f0, f1)`` over the whole runtime: each boundary is a cut join between the
     two sentences (the one nearest the middle of the pause) or else the middle of the pause. With ``voice_lead``
-    (``cut.voice_lead_frames``) it is that many frames into the next sentence, or before the end of the last one."""
+    (``cut.voice_lead_frames``) it is that many frames into the next sentence, or before the end of the last one.
+    ``late``: how long after its first word is written a sentence is heard (``voice_lead.late_voice``)."""
     total = round(runtime * fps)
     joins = sorted(p.out0 for p in pieces[1:])
     bounds = [0]
@@ -238,7 +256,7 @@ def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: flo
         mid = (lo + hi) / 2
         inside = [j for j in joins if lo - 1e-6 <= j <= hi + 1e-6]
         t = min(inside, key=lambda j: (abs(j - mid), j)) if inside else mid
-        at = VL.switch(a.out1, b.out0, voice_lead, fps)
+        at = None if straight and switch_row(b)["id"] in straight else VL.switch(a.out1, b.out0 + late(b.src0), voice_lead, fps)
         bounds.append(min(total, max(bounds[-1], round(t * fps) if at is None else at)))
     bounds.append(total)
     for k, u in enumerate(units):
@@ -383,11 +401,15 @@ def solve(
     pins: list[dict] | None = None,
     voice_lead: int = 0,
     fade_out_f: int = 0,
+    split: bool = False,
+    straight: Collection[str] = (),
+    late: Callable[[float], float] = VL.written,
 ) -> Result:
     """Plan the presenter's appearances (see the module rules). ``blocked``: output intervals ``(out0, out1, why)``
     where the face may not show (a B-roll span, no camera or no face in it): a unit touching one is forbidden.
     ``voice_lead``: ``cut.voice_lead_frames``; with it a beat's crossfade out (``fade_out_f`` frames) starts on the
-    switch instead of ending there, so the picture does not change before the voice."""
+    switch instead of ending there, so the picture does not change before the voice. ``split``: that lead comes from
+    ``cut.split_edits``, so every switch says why and has an id; ``straight``: the ids taken back."""
     c = config(cfg)
     res = Result(mode=c["mode"])
     total = round(float(runtime) * fps)
@@ -400,7 +422,7 @@ def solve(
                 {"what": "no face beat: no kept sentence (beats are whole sentences; is there a transcript?)", "ids": []}
             )
         return res
-    frame_units(units, pieces, runtime, fps, voice_lead)
+    frame_units(units, pieces, runtime, fps, voice_lead, straight, late)
     cue_units(units, c, float(runtime), chapters, fps, salience, activity)
     for u in units:
         a, b = u.f0 / fps, u.f1 / fps
@@ -449,7 +471,7 @@ def solve(
         segs = _runs(units, lambda u: u.forbidden is None)
     else:
         segs = auto_plan or _search(units, fps, c, total) or [(0, len(units), "screen")]
-    _emit(res, units, segs, fps, c, total, vetoes, voice_lead, fade_out_f)
+    _emit(res, units, segs, fps, c, total, vetoes, voice_lead, fade_out_f, split, straight, late)
     if c["mode"] == "auto" and c["share"] > 0 and not res.appearances:
         res.warnings.append({"what": _why_none(units, c), "ids": []})
     return res
@@ -1356,6 +1378,9 @@ def _emit(
     vetoes: list[dict] | None,
     voice_lead: int = 0,
     fade_out_f: int = 0,
+    split: bool = False,
+    straight: Collection[str] = (),
+    late: Callable[[float], float] = VL.written,
 ) -> None:
     vs = [float(v["t"]) for v in vetoes or [] if v.get("hide", True) and v.get("t") is not None]
     timeline: list[dict] = []
@@ -1391,8 +1416,10 @@ def _emit(
             prev_screen_frames = f1 - f0
         if voice_lead and timeline and timeline[-1]["layout"] != lay:
             a, b = units[i - 1], units[i]
-            if b.f0 == VL.switch(a.out1, b.out0, voice_lead, fps):
-                res.switches.append(VL.record(b.f0, voice_lead, b.out0, a.out1))
+            told = switch_row(b) if split else {}
+            onset = b.out0 + late(b.src0)
+            if b.f0 == VL.switch(a.out1, onset, voice_lead, fps) and told.get("id") not in straight:
+                res.switches.append(VL.record(b.f0, voice_lead, onset, a.out1) | told)
         if timeline and timeline[-1]["layout"] == lay:
             timeline[-1]["f1"] = f1
         else:

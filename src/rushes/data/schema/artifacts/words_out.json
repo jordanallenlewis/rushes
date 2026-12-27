@@ -17,6 +17,10 @@
       "items": {
         "type": "array"
       }
+    },
+    "cut_hash": {
+      "type": "string",
+      "description": "The cut these words belong to. Absent in files of an older Rushes."
     }
   },
   "additionalProperties": true
