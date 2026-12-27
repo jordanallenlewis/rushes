@@ -188,6 +188,28 @@ def test_a_step_that_still_waits_for_a_switched_off_one_has_a_chain():
     assert written == [["cut", "skin", "qa"]] and plan.rank() == ["matte", "skin", "qa"]
 
 
+def test_cut_updates_the_remaining_time_with_graphics_off(ctx_factory, monkeypatch):
+    from rushes.pipeline import load_stages, run_graph
+
+    ctx = ctx_factory(**{"hardware.accel": "cpu", "graphics.enabled": False})
+    ctx._caps = {}
+    monkeypatch.setattr(rp, "footage", lambda ctx: FILM)
+    stages, names = load_stages(), ["cut", "graphics", "render"]
+    deps = run_graph(ctx, stages, names)
+    assert "graphics" in deps["render"]
+    written = []
+    plan = rp.begin(ctx, stages, names, deps, set(), {}, SimpleNamespace(get=list), written.append)
+    assert plan is not None
+    plan.on_state("cut", "running")
+    ctx.w("edl.json").write_text(json.dumps({"runtime": FILM.edit_s / 2}), encoding="utf-8")
+    plan.on_state("cut", "done")
+
+    before, after = written
+    assert after["steps"]["graphics"]["basis"] == "off"
+    assert after["longest_chain"] == ["cut", "render"]
+    assert after["replans"][-1]["left_s"] == before["steps"]["render"]["expected_s"] / 2
+
+
 def test_a_step_that_waits_for_a_late_one_has_the_late_one_before_it():
     clock = [0.0]
     steps = {n: rp.Step(n, s, "budget", lane=n) for n, s in {"late": 10.0, "other": 20.0, "last": 30.0}.items()}
