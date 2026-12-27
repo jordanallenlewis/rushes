@@ -1,0 +1,1 @@
+If the studio crashed or was killed while an edit was paused, the project stayed locked and no new edit could start. The paused edit is now cancelled when its studio is gone, and its finished steps are kept. When a paused edit still holds a project, the message says so and names the way out.

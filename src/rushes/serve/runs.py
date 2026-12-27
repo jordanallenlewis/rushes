@@ -2,6 +2,7 @@
 
 The server reads the event pipe and stdout continuously (a pipe that is not read blocks the run), keeps the last event
 and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels it (SIGTERM to the run, then SIGKILL to the whole group).
+While a run is paused, a helper process ends it should this server be killed (`rushes.paused`).
 Windows has no process groups: there a run is in a Job Object of its own (`rushes.procs`), and cancelling ends
 everything in it.
 """
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import procs
+from .. import paused, procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..events import TERMINAL
@@ -68,6 +69,13 @@ class Run:
     reaped: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
     left: TimeLeft | None = None
+    watch: paused.Watch | None = None  # while it is paused: ends it should this server be gone
+
+    def unwatch(self) -> None:
+        """The run goes on, ended or was cancelled; the caller holds ``lock``."""
+        if self.watch is not None:
+            self.watch, watch = None, self.watch
+            watch.over()
 
     def left_s(self) -> float | None:
         """Seconds until this run ends, as the studio estimates it; None while it cannot tell, and when it is not running."""
@@ -366,6 +374,7 @@ class Runs:
             run.proc.wait()
         with run.lock:
             run.exited = True
+            run.unwatch()
             if run.cancelled and os.name == "posix":  # children that ignored SIGTERM die with the run
                 self._signal(run, signal.SIGKILL)
             run.reaped = True
@@ -406,6 +415,7 @@ class Runs:
                 self._signal(run, signal.SIGTERM, whole=False)  # the run ends its programs: one that stops first is a failed step
                 if run.state == "paused":
                     self._signal(run, signal.SIGCONT)  # a stopped process cannot handle SIGTERM
+                    run.unwatch()
 
                 def kill() -> None:
                     if not run.done.wait(grace_s):
@@ -420,6 +430,11 @@ class Runs:
         self._posix("pause")
         with run.lock:
             self._need_live(run, "pause")
+            if run.watch is None:  # before the run stops: from then on it could not free its folder by itself
+                try:
+                    run.watch = paused.Watch(run.proc.pid)
+                except OSError as e:
+                    raise RushesError("internal", f"the run was not paused: {e}", fix="try again") from e
             self._signal(run, signal.SIGSTOP)
             run.state = "paused"
         return run
@@ -429,6 +444,7 @@ class Runs:
         with run.lock:
             self._need_live(run, "resume")
             self._signal(run, signal.SIGCONT)
+            run.unwatch()
             run.state = "running"
         return run
 

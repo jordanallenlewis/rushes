@@ -474,6 +474,23 @@ class RunLock:
         except OSError:
             return "unknown"
 
+    def _refused(self) -> RushesError:
+        from .paused import stopped  # noqa: PLC0415
+
+        holder = self._holder()
+        if holder.isdigit() and stopped(int(holder)):  # it does not finish by itself
+            return RushesError(
+                "locked",
+                f"a paused edit (pid {holder}) holds {self.path.parent}",
+                fix="resume or cancel it where it was paused; if that studio is no longer open, end it with: "
+                f"kill -9 -- -{holder} (the finished steps are kept)",
+            )
+        return RushesError(
+            "locked",
+            f"another rushes run (pid {holder}) holds {self.path.parent}",
+            fix="wait for that run to finish; the lock frees itself when the process exits",
+        )
+
     def __enter__(self) -> RunLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = _inherited_lock(self.path) if fcntl is not None else None
@@ -486,11 +503,7 @@ class RunLock:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         except OSError:
             os.close(fd)
-            raise RushesError(
-                "locked",
-                f"another rushes run (pid {self._holder()}) holds {self.path.parent}",
-                fix="wait for that run to finish; the lock frees itself when the process exits",
-            ) from None
+            raise self._refused() from None
         os.ftruncate(fd, 1)
         os.lseek(fd, 1, 0)
         os.write(fd, str(os.getpid()).encode())
