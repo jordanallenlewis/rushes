@@ -1098,6 +1098,7 @@ def test_bokeh_with_a_depth_engine_grades_the_blur(ctx_factory, tmp_path, fake_d
     assert hf(out[bottom]) > 0.9 * hf(src[bottom])  # in front of the subject: kept sharp
     state = json.loads((ctx.outdir / "state.json").read_text())["stages"]["bokeh"]
     assert state["range_cache"]["misses"] == 1
+    assert state["pieces_kept"] == [0, 1]
 
 
 def test_grain_sigma_ignores_fine_background_texture():

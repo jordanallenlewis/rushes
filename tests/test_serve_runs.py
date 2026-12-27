@@ -86,6 +86,28 @@ def test_run_argv_and_finish(root, fake, monkeypatch):
     assert c.get("/api/runs", headers=AUTH).json()["data"][0]["run_id"] == run["run_id"]
 
 
+def test_a_run_that_stops_for_its_person_is_waiting(root, tmp_path, monkeypatch):
+    """Not failed: it asks for the sign-off of the cut, or for the storyboard (#1062)."""
+    c = make_client(root)
+    script = tmp_path / "held.py"
+    for data, state in (({"waits_for": "signoff", "group": "cut"}, "waiting"), ({}, "failed")):
+        doc = {"rushes_json": 1, "command": "run", "ok": False, "data": data, "error": None, "warnings": []}
+        script.write_text(f"print({json.dumps(json.dumps(doc))})\nraise SystemExit(1)\n")
+        c.app.state.runs.prefix = [sys.executable, str(script)]
+        run = c.post("/api/takes/take1/run", json={"profile": "talking-head"}, headers=AUTH).json()["data"]
+        assert _wait(c, run["run_id"], lambda v: v["ended"])["state"] == state
+
+
+def test_the_time_before_go_ahead_ends_at_the_question(root, monkeypatch):
+    """Hands-on, `feedback parse` counts what runs until the next sign-off; else everything."""
+    asked = []
+    monkeypatch.setattr("rushes.cli.call", lambda argv: (asked.append(argv) or {"ok": True, "data": {}}, 0))
+    c = make_client(root)
+    for body, hands_on in (({"signoff": True}, True), ({}, False)):
+        assert c.post("/api/takes/take1/feedback/parse", json={"text": "remove this", **body}, headers=AUTH).status_code == 200
+        assert ("--set=review.signoff=true" in asked[-1]) is hands_on
+
+
 def test_rerun_maps_to_force_only(root, fake, monkeypatch):
     monkeypatch.setenv("FAKE_SLEEP", "0")
     c = make_client(root)

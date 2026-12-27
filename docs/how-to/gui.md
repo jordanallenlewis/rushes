@@ -82,7 +82,7 @@ request a different edit. When the run finishes, play the finished video in plac
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
-the profile sets `review.signoff`. **Hands-on** also stops for the cut, look and package. [Sign-off](sign-off.md) says
+the profile sets `review.signoff`. **Hands-on** also stops right after the cut, and before the final video for look and package. [Sign-off](sign-off.md) says
 what each stop means.
 
 ## Name and delete projects

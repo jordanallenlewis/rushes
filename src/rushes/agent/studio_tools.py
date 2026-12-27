@@ -45,7 +45,8 @@ BACKGROUND = _flag(
     "Start it and return at once with a job to follow with rushes_progress. Use it for anything longer than a minute."
 )
 HANDS_ON = _flag(
-    "Wait for the approval of the storyboard and, before the final video, for the sign-offs of cut, look and package. With "
+    "Wait for the approval of the storyboard, right after the cut for its sign-off, and before the final video for those of "
+    "look and package. With "
     "tier draft it makes the small video to look at before signing.",
 )
 
@@ -717,6 +718,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/feedback/parse": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "propose": _ASKS_ITSELF,
+        "signoff": "it only counts the time the page shows, up to the next question",
     },
     "POST /api/takes/{take}/storyboard/edits": {
         "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",

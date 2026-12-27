@@ -1,7 +1,8 @@
 # Sign off cut, look and package before the final render
 
-The final render is the expensive pass. With sign-off turned on, Rushes holds it until you have approved three things
-in order: the **cut**, the **look** (look and sound) and the **package**. Each approval is recorded with the stage keys it covered, so
+With sign-off turned on, Rushes asks you three things in order: the **cut**, the **look** (look and sound) and the
+**package**. It asks for the cut as soon as the cut is made, before the cut-out, the blur and the grading, so you never wait
+for slow work on a cut you do not want. It holds the final render, the most expensive pass, until all three are approved. Each approval is recorded with the stage keys it covered, so
 a later change re-opens only the approvals it touched.
 
 ## Turn it on
@@ -18,7 +19,7 @@ look first, so switching it can make the cut again.
 
 What you ask for once, there or by starting a run with **Hands-on** in the studio, also holds for every later run of an
 [agent program](mcp.md) on the same recordings and profile, and for everything it makes in the same run folder, whatever it
-sends: its final video waits for you. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
+sends: it waits for you after the cut, and again before the final video. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
 request back. In a profile that has `signoff = true` these two are about that one run: the next run waits again, and so does every run of an
 agent, whatever profile it sends to that folder. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
 let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
@@ -40,10 +41,16 @@ rushes signoff package my-take --profile talking-head
 rushes run my-take --profile talking-head                  # the render starts
 ```
 
-Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1). That is no failure: its
+You can leave out `--to`: `rushes run` stops by itself after the cut, and once the cut is signed before the render, with
+`gate_failed` (exit 1). That is no failure: its
 events end with `held` and `waits_for: "signoff"` ([events](../reference/events.md#a-run-that-waits-for-a-person)), and the
-studio says what it waits for. The message names each sign-off that is missing or stale and the fix names the next command. The render is then `held` in
-`rushes status`: it keeps the stage key of the master already on disk (if any), so nothing about that master is
+studio says what it waits for. The message names each sign-off that is missing or stale and the fix names the next command. Before you sign the cut, watch
+it: **Review** in the studio plays it with its sound from a small copy of the recording, or make a file with `rushes draft`.
+When you change the cut, only the cut is made again and you are asked again. The time the studio shows before a change
+counts only the pieces it touches, up to the next question.
+
+The steps that wait are then `held` in `rushes status`. What they made before stays and is used again when nothing about it
+changed; it cannot be signed or published meanwhile, because it was made for the cut before. The render keeps the stage key of the master already on disk (if any), so nothing about that master is
 forgotten, but `rushes publish` refuses while the render is held, because the current inputs no longer match it.
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.

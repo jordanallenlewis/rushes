@@ -1,0 +1,1 @@
+Hands-on asks for the cut right after it is made, before the cut-out, the blur and the grading. Review plays it with its sound, only the touched pieces are made again after a change, and a run that waits for you is no longer recorded as failed.

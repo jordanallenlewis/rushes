@@ -45,7 +45,7 @@ INSTRUCTIONS = (
     "leave it whenever the person wants something else. On failure error.message says what was wrong, error.fix how to repair "
     "it, and `next` is the call that does. data.withheld means the command ran but its result stays on the user's machine. "
     "The way of a video: a project with footage; its storyboard, which you read, change and approve; a hands-on run, which "
-    "stops for the sign-offs of cut, look and package, each after a look at the draft; the final video and its check. For a "
+    "stops right after the cut for its sign-off, before anything slow, and once more before the final video for look and package, each after a look at the draft; the final video and its check. For a "
     "second version ask for a change (rushes_say) or judge decisions by their id (rushes_feedback), and run again. "
     "A tool that needs a guide says so: read it with rushes_guide until its next is null. Start long work with background "
     "and follow it with rushes_progress. "

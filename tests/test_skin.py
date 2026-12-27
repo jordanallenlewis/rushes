@@ -922,8 +922,10 @@ def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_pat
     assert "skipped" not in first["0000"] and "no face landmarks" in first["0001"]["skipped"]
     calls = FakeLandmarker.calls
     assert calls > 0
+    pieces = lambda: json.loads((ctx.outdir / "state.json").read_text())["stages"]["skin"]["pieces_kept"]  # noqa: E731
+    assert pieces() == [0, 2]  # [kept, made]: what the time before "Go ahead" is worked out from
     assert run_stage(ctx, st, force=True)
-    assert FakeLandmarker.calls == calls
+    assert FakeLandmarker.calls == calls and pieces() == [2, 0]
     assert read_artifact(ctx.w("skin.json"), "skin")["pieces"] == first
     assert (ctx.w("skin") / "0000.mkv").exists() and not (ctx.w("skin") / "0001.mkv").exists()
 

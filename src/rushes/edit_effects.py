@@ -7,16 +7,21 @@ time from the seconds ``state.json`` measured in this project. ``markdown()`` pr
 Invariants:
 - Every row of the table is what the cache keys do. Test: tests/test_edit_effects.py::test_the_table_is_what_the_keys_do
 - A time is only said when every step was measured here. Test: tests/test_edit_effects.py::test_time_is_measured_or_not_known
+- A step that keeps its pieces counts only the ones the edit touches. Test: tests/test_edit_effects.py::test_the_time_counts_only_the_touched_pieces
+- A run that asks its person on the way counts up to that question. Test: tests/test_edit_effects.py::test_the_time_ends_at_the_next_question
 """
 
 from __future__ import annotations
 
 import importlib
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
 from . import edit_log
-from .artifacts import _validator
+from .artifacts import _validator, read_artifact
+from .contract import RushesError
+from .cut_spans import PATTERN
 from .edit_log import _entries, difference
 from .pipeline import (
     STAGE_NAMES,
@@ -31,9 +36,13 @@ from .pipeline import (
     stage_graph,
 )
 from .profiles import Profile
+from .signoff import GATED_STAGE, GROUPS, ORDER, SAYS, asks_for_the_cut, enforced, holding
+from .signoff import waiting as comes_again
 from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
+BY_PLACE = ("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans")  # edits that name a place in the recording
+BESIDE_S = 1.0  # a piece this close to a changed place may get another edge
 TABLE_PROFILE = "talking-head"
 PARTS = ("cut", "broll", "graphics", "moves", "qa")
 # What an edit of the storyboard asks of the steps (``storyboard.bind.pins_of``), once it is approved: edit -> (what it
@@ -96,11 +105,21 @@ def piecewise(st: Stage) -> bool:
     return hasattr(importlib.import_module(st.module), "range_cache") or "range_cache" in Path(st.module_file).read_text("utf-8")
 
 
-def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: dict | None = None, waits: bool = False) -> dict:
+def effect(
+    ctx: Ctx,
+    before: dict,
+    now: dict,
+    *,
+    was: dict | None = None,
+    asks: dict | None = None,
+    waits: bool = False,
+    made: Collection[str] = (),
+) -> dict:
     """What going from the edits ``before`` to ``now`` makes again: ``stages`` in order, the ``pieces`` ones among them,
     ``seconds`` measured in this project (None: not known yet), ``kept``: every result is still there from before, so
     nothing is made again; ``say`` in a sentence. ``was`` and ``asks``: what the storyboard asks of the steps, before and
-    now (``approve.wanted``); ``waits``, in the answer ``approve``: a person has to approve it before a run follows."""
+    now (``approve.wanted``); ``waits``, in the answer ``approve``: a person has to approve it before a run follows;
+    ``made``: steps that did it already. A run that asks for a sign-off on the way counts up to that question."""
     from . import kept  # noqa: PLC0415
 
     changed = {c["entry"] for c in _changed(before, now)}
@@ -111,21 +130,28 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     was, asks = was or {}, asks or {}
     direct = readers(stages, sections, flips, values) | pinned(stages, was, asks)
     off = set(ctx.p("stages.skip") or [])
-    names = [n for n in STAGE_NAMES if n in after(ctx.profile, stages, direct) and n not in off and stage_enabled(ctx, stages[n])]
+    again = after(ctx.profile, stages, direct) - set(made) - off
+    every = [n for n in STAGE_NAMES if n in again and stage_enabled(ctx, stages[n])]
+    names = until_the_question(ctx, every)
     out: dict[str, Any] = {"stages": names, "pieces": [n for n in names if piecewise(stages[n])], "seconds": None, "kept": False}
     out["approve"] = waits and was != asks
     then = " Once the storyboard is approved." if out["approve"] else ""
-    if not names:
+    if not every:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
+    if not names:
+        return out | {"seconds": 0.0, "say": "Nothing is made again before Rushes asks you." + then}
     if kept.still_there(ctx, now, _values(ctx, before, now), asks):
         return out | {
             "seconds": 0.0,
             "kept": True,
             "say": "Nothing has to be made again: the earlier result is still here." + then,
         }
-    out["seconds"] = seconds(ctx, names)
+    # a piece keeps its result when the edit names only other places; every other kind of edit may reach all of them
+    share = touched(ctx, before, now) if changed and sections <= {*BY_PLACE} and not values and was == asks else 1.0
+    out["seconds"] = seconds(ctx, names, share)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
-    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
+    question = " Then it asks you." if len(names) < len(every) else ""
+    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{question}{then}"}
 
 
 def step(ctx: Ctx, before: dict, now: dict) -> dict:
@@ -147,7 +173,40 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
     if (last := kept.last(ctx)) is None:
         return None
     (edits, was), doc, (asks, waits) = last, edit_log.document(now), approve.wanted(ctx, now)
-    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits) if was != asks or _changed(edits, doc) else None
+    if was == asks and not _changed(edits, doc):
+        return None
+    # a run that stopped at a question made a part of it already, when it followed the storyboard as it is now
+    made = _made(ctx) if _stopped_for_sign_off(ctx) and not waits and asks == approve.asked(ctx) else ()
+    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits, made=made)
+
+
+def _made(ctx: Ctx) -> set[str]:
+    """The steps that show the edits as they are now: a run that stopped for its person made them. What it did not come to
+    is held (``pipeline._rest_waits``), and what an edit since then touches comes again."""
+    again = comes_again(ctx)
+    return {n for n, r in load_state(ctx)["stages"].items() if r.get("status") == "done" and n not in again}
+
+
+def _stopped_for_sign_off(ctx: Ctx) -> bool:
+    """Whether the last run waits for a sign-off, whatever the settings here say (hands-on is a word of the run)."""
+    rows = load_state(ctx)["stages"].values()
+    return any(r.get("status") == "held" and str(r.get("error") or "").startswith(SAYS) for r in rows)
+
+
+def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
+    """Those of ``names`` a run makes before it asks its person: a new cut is asked for before anything after it, a new look
+    or package before the final video."""
+    stopped = _stopped_for_sign_off(ctx)
+    if stopped or asks_for_the_cut(ctx):
+        if cut := [n for n in names if n in GROUPS["cut"]]:
+            return cut
+        if holding(ctx, groups=ORDER[:1]):
+            return []
+    elif not enforced(ctx):
+        return names
+    if any(n in GROUPS[g] for g in ORDER for n in names) or holding(ctx):
+        return [n for n in names if STAGE_NAMES.index(n) < STAGE_NAMES.index(GATED_STAGE)]
+    return names
 
 
 def _changed(before: dict, now: dict) -> list[dict]:
@@ -174,13 +233,57 @@ def _shared(ctx: Ctx, key: str) -> Any:
     return load(str(ctx.profile.path or ctx.profile.name)).get(key)
 
 
-def seconds(ctx: Ctx, names: list[str]) -> float | None:
-    """How long these stages take together, played with the lanes a run has, or None when one was never measured here."""
+def touched(ctx: Ctx, before: dict, now: dict) -> float:
+    """The share of the edit whose pieces are cut anew when its edits go from ``before`` to ``now``: the pieces at or beside
+    the places that changed, and what comes back into the edit. 1.0 when a place is not known."""
+    try:
+        pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"]
+        said = {r["id"]: r for r in read_artifact(ctx.w("sentences.json"), "sentences")}
+    except (OSError, KeyError, RushesError):
+        return 1.0
+    places = []
+    for name in BY_PLACE:
+        for x in set(before.get(name) or []) ^ set(now.get(name) or []):
+            if name in ("cut", "keep"):
+                if x not in said:
+                    return 1.0
+                places.append(("main", said[x]["t0"], said[x]["t1"]))
+            elif m := PATTERN.match(str(x).removeprefix("word:").removeprefix("trim:")):
+                places.append((m[1], int(m[2]) / 1000, int(m[3]) / 1000))
+            else:  # a trim by its review id
+                return 1.0
+    whole = sum(p["src1"] - p["src0"] for p in pieces)
+    near = sum(
+        p["src1"] - p["src0"]
+        for p in pieces
+        if any(p["rush"] == r and p["src0"] < b + BESIDE_S and a - BESIDE_S < p["src1"] for r, a, b in places)
+    )
+    new = sum(b - a for r, a, b in places if not any(p["rush"] == r and p["src0"] < b and a < p["src1"] for p in pieces))
+    return min(1.0, (near + new) / whole) if whole > 0 else 1.0
+
+
+def _measured(st: Stage, record: dict, share: float) -> float | None:
+    """The seconds a finished step takes when ``share`` of the edit is new to it. One that keeps its pieces measured only
+    those it made last time."""
+    if record.get("secs") is None or record.get("note") == "take store":
+        return None
+    if not piecewise(st):
+        return float(record["secs"])
+    kept = record.get("range_cache") or {}
+    found, made = record.get("pieces_kept") or (int(kept.get("hits") or 0), int(kept.get("misses") or 0))
+    if found and not made:
+        return None  # it only looked its pieces up, so nobody knows how long one takes
+    return float(record["secs"]) * (made + found) / max(1, made) * share
+
+
+def seconds(ctx: Ctx, names: list[str], share: float = 1.0) -> float | None:
+    """How long these stages take together, played with the lanes a run has, or None when one was never measured here.
+    ``share``: of the edit whose pieces are new (``touched``)."""
     from . import runplan  # noqa: PLC0415
 
-    records = load_state(ctx)["stages"]
-    took = {n: r["secs"] for n in names if (r := finished_record(records.get(n))).get("secs") is not None}
-    if len(took) < len(names) or any(finished_record(records[n]).get("note") == "take store" for n in names):
+    records, stages = load_state(ctx)["stages"], load_stages()
+    took = {n: s for n in names if (s := _measured(stages[n], finished_record(records.get(n)), share)) is not None}
+    if len(took) < len(names):
         return None
     graph = stage_graph(ctx.profile)
     steps = {n: runplan.Step(n, float(s), "measured") for n, s in took.items()}
