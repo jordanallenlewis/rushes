@@ -6,6 +6,7 @@ use rushes_desktop_core::environment::{self, Os};
 use rushes_desktop_core::managed::{Bundle, Engines};
 use rushes_desktop_core::restarts::Restarts;
 use rushes_desktop_core::state::State;
+use rushes_desktop_core::updates::{edit_warning, UPDATE_WORK};
 use rushes_desktop_core::{http, runs};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -218,7 +219,11 @@ impl Shared {
     /// What the engine says that stopping it would end: one answer for everything it does (`rushes.serve.going`). `None`
     /// when it does not say, so it may be busy.
     pub fn asked_work(&self, ready: &Ready, timeout: Duration) -> Option<Work> {
-        let answer = http::get(ready, "/api/going", timeout).ok()?;
+        self.work_at(ready, "/api/going", timeout)
+    }
+
+    fn work_at(&self, ready: &Ready, path: &str, timeout: Duration) -> Option<Work> {
+        let answer = http::get(ready, path, timeout).ok()?;
         if answer.status != 404 {
             return (answer.status == 200)
                 .then(|| Work::parse(&answer.body))
@@ -241,31 +246,45 @@ impl Shared {
         })
     }
 
-    /// Nothing would be lost by stopping the engine now, for sure: an engine that does not answer may be busy.
-    pub fn is_idle(&self) -> bool {
-        self.ready().is_none_or(|ready| {
-            self.asked_work(&ready, Duration::from_secs(5))
+    /// Unlike quitting, an update also waits for the person between runs of the same edit.
+    pub fn idle_for_update(&self) -> bool {
+        self.ready().is_some_and(|ready| {
+            self.work_at(&ready, UPDATE_WORK, Duration::from_secs(5))
                 .is_some_and(Work::is_none)
         })
+    }
+
+    pub fn update_warning(&self) -> Option<String> {
+        let answer = http::get(&self.ready()?, UPDATE_WORK, Duration::from_secs(5)).ok()?;
+        edit_warning(&answer.body)
     }
 
     /// Let the engine take no new work, and say in the same answer what goes on: nothing means that nothing can begin
     /// either, so it may be stopped. Otherwise it takes work again. It also does by itself after a minute. `None`: it did
     /// not say, so it may be busy.
     pub fn close_to_work(&self) -> Option<Work> {
+        self.close_at("/api/going")
+    }
+
+    pub fn close_for_update(&self) -> bool {
+        self.close_at(UPDATE_WORK).is_some_and(Work::is_none)
+    }
+
+    fn close_at(&self, path: &str) -> Option<Work> {
         let Some(ready) = self.ready() else {
-            return Some(Work::default());
+            // An engine that disappeared while an update waited could still have an edit under review.
+            return (path != UPDATE_WORK).then(Work::default);
         };
-        let work = match self.set_closed(&ready, true) {
+        let work = match self.set_closed(&ready, path, true) {
             Ok(answer) if answer.status == 200 => Work::parse(&answer.body),
             // an engine from before it cannot be closed
             Ok(answer) if matches!(answer.status, 404 | 405) => {
-                return self.asked_work(&ready, Duration::from_secs(5))
+                return self.work_at(&ready, path, Duration::from_secs(5))
             }
             _ => None,
         };
         if !work.is_some_and(Work::is_none) {
-            let _ = self.set_closed(&ready, false);
+            let _ = self.set_closed(&ready, "/api/going", false);
         }
         work
     }
@@ -273,13 +292,13 @@ impl Shared {
     /// The user agreed to stop what goes on: nothing else may begin until the engine is stopped.
     pub fn close_for_good(&self) {
         if let Some(ready) = self.ready() {
-            let _ = self.set_closed(&ready, true);
+            let _ = self.set_closed(&ready, "/api/going", true);
         }
     }
 
-    fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {
+    fn set_closed(&self, ready: &Ready, path: &str, closed: bool) -> io::Result<http::Answer> {
         let body = format!("{{\"closed\": {closed}}}");
-        http::post(ready, "/api/going", &body, Duration::from_secs(3))
+        http::post(ready, path, &body, Duration::from_secs(3))
     }
 
     /// Stop the engine, which cancels its runs.

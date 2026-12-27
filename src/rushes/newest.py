@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import importlib.metadata
 import json
+import os
 import platform
 import re
 import subprocess
@@ -18,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +186,108 @@ def state() -> dict[str, Any]:
         "notes": f"{RELEASES}/tag/v{__version__}",
         "why": None,
     }
+
+
+def _update_runs(root: Path) -> Iterator[Path]:
+    """A projects folder can itself be a take. Custom --out folders have no fixed name."""
+    for folder, dirs, files in os.walk(root):
+        here = Path(folder)
+        if here.name == "_rushes" and ".trash" in dirs:
+            dirs.remove(".trash")
+        if ".stages" in dirs and (here.name == "_rushes" or "state.json" in files):
+            dirs.remove(".stages")
+        dirs.sort()
+        if here.parent.name == "_rushes" or "state.json" in files or ".lock" in files:
+            yield here
+
+
+def _inside_project(root: Path, run: Path) -> bool:
+    """Only the run start records both folders. A custom --out can also end in _rushes/<profile>."""
+    from .serve.guard import Refused, open_beneath  # noqa: PLC0415
+
+    try:
+        rel = (run / "work/events.ndjson").relative_to(root).as_posix()
+        with open(open_beneath(root, rel), encoding="utf-8") as f:
+            start = json.loads(f.readline(MAX_BYTES))
+    except (Refused, OSError, ValueError):
+        return False
+    if not isinstance(start, dict) or start.get("type") != "run_start":
+        return False
+    take, out = start.get("take"), start.get("outdir")
+    if not isinstance(take, str) or not take or not isinstance(out, str):
+        return False
+    return Path(out.replace("\\", "/")) == Path(take.replace("\\", "/")) / "_rushes" / run.name
+
+
+def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[dict]:
+    """Edits an update must wait for, including runs started outside the studio or held across a restart.
+
+    Read the lock first. A process lets go of it only after writing its review stop. A stale lock file or a
+    "running" record left by a crash is not a reason to wait. Only return project names and step names.
+    """
+    from . import signoff  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, STATE_SCHEMA, finished_record  # noqa: PLC0415
+    from .profiles import name_problem  # noqa: PLC0415
+    from .serve.guard import Refused, open_beneath  # noqa: PLC0415
+    from .serve.runs import _lock_held  # noqa: PLC0415
+
+    edits = []
+    live = live or set()
+    for run in _update_runs(root):
+        standard = run.parent.name == "_rushes" and not name_problem(run.name)
+        take, profile = run.parent.parent.name, run.name
+        active = (standard and (take, profile) in live) or (not (run / ".lock").is_symlink() and _lock_held(run))
+        try:
+            with open(open_beneath(root, (run / "state.json").relative_to(root).as_posix()), encoding="utf-8") as f:
+                state = json.load(f)
+        except (Refused, OSError, ValueError):
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        known = state.get("schema") in (STATE_SCHEMA, 2)
+        if not standard and not active and not known:
+            continue
+        if known or not standard:
+            recorded = state.get("take")
+            name = Path(recorded.replace("\\", "/")).name if isinstance(recorded, str) else ""
+            if not standard:
+                take = name or run.name
+            elif name and name != take and not _inside_project(root, run):
+                take = name
+            profile = state.get("profile") or (profile if standard else "custom")
+            if name_problem(profile):
+                profile = "custom"
+        stages = state.get("stages", {})
+        if not isinstance(stages, dict):
+            stages = {}
+        records = {n: stages[n] for n in STAGE_NAMES if isinstance(stages.get(n), dict)}
+        held = [r for r in records.values() if r.get("status") == "held"]
+        if active:
+            reason = "running"
+        elif held:
+            # Older builds recorded the gate's message without a separate reason.
+            signing = any(r.get("waits_for") == "signoff" or str(r.get("error", "")).startswith(signoff.SAYS) for r in held)
+            reason = "signoff" if signing else "storyboard"
+        elif not stages and not (run / "storyboard.json").exists():
+            # The studio can make a storyboard separately, before the first pipeline step.
+            try:
+                with open(open_beneath(root, (run / "work/storyboard/proposal.json").relative_to(root).as_posix()), "rb"):
+                    reason = "storyboard"
+            except Refused:
+                continue
+        else:
+            continue
+        steps = [n for n, r in records.items() if finished_record(r)]
+        edits.append({"take": take, "profile": profile, "reason": reason, "steps": steps})
+    return edits
+
+
+def for_edits(state: dict, edits: list[dict]) -> dict:
+    """A manual install is offered only when the same projects the app waits for are clear."""
+    if not edits:
+        return state
+    how = "Update after this edit" if len(edits) == 1 else "Update after these edits"
+    return state | {"edits": edits, "command": "", "how": how}
 
 
 def _ask() -> dict:

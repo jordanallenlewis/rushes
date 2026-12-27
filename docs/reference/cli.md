@@ -53,6 +53,7 @@ minor release.
 | `mcp` | beta | - | `--json` `--list` `--pictures` `--root` `--shared-styles` `--sign-off` | serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
 | `serve` | beta | - | `--host` `--json` `--new-token` `--no-account` `--open` `--port` `--profile-path` `--root` `--runner` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
+| `update` | beta | - | `--json` `--root` | check for an update and show how to install it after edits finish |
 | `contract` | beta | - | `--json` `--markdown` | the JSON contract: commands, flags, error kinds, exit codes |
 
 `rushes run --tier draft --json` is `rushes draft --json` under the `run` command: its `data` is the draft record
