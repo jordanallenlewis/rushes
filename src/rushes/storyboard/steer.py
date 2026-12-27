@@ -283,7 +283,7 @@ class Table:
                 idx = [i for i, w in enumerate(said["words"]) if tuple(w) in chosen]
                 duration = self.files.get(name, {}).get("duration")
                 r["spans"] = speech_spans(times, idx, self.prof, last, duration, said["before"], said["after"])
-                r["quiet"] = edits.r3(r["spans"][-1][1] - times[idx[-1]][1])
+                r["quiet"] = [edits.r3(times[idx[0]][0] - r["spans"][0][0]), edits.r3(r["spans"][-1][1] - times[idx[-1]][1])]
             elif silent.get(name):
                 spans = [(a, b) for a, b in cut_spans.minus(r["spans"], silent[name].values()) if b - a >= cut_spans.SHORTEST_S]
                 if not spans:

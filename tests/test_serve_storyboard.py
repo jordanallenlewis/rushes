@@ -351,6 +351,56 @@ def test_a_board_from_before_the_update_keeps_its_words_sound_and_picture(client
     assert "boat" in [w["w"] for w in words]
 
 
+def test_a_bare_look_hides_nothing_an_older_rushes_kept(client, take, monkeypatch):
+    """The player of the edit writes only ``file.json`` into the new folder. Pictures, sound and years stay where they are."""
+    from rushes.serve.storyboard import Boards
+    from rushes.storyboard import in_time
+
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    old = look.rename(look.with_name(look.name.split("-")[0] + "-r3"))
+    (old / "words-1.json").unlink()  # nobody speaks in it
+    (old / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}', encoding="utf-8")
+    info = json.loads((old / "file.json").read_text()) | {"duration": 45.0, "picture_s": 45.0}
+    look.mkdir()
+    for folder in (old, look):
+        (folder / "file.json").write_text(json.dumps(info))
+    boards = Boards()
+    files = boards.files(take, "talking-head")
+    assert files["harbour.mov"]["run"] and files["harbour.mov"]["looked"]
+    for doc in (DATA["board"], {**DATA["board"], "beats": [], "left_out": []}):  # spoken from it, and only shown
+        clip = boards.recorded(take, files, doc)["harbour.mov"]
+        assert clip["key"] == old.name and clip["light"] == [True, False] and clip["voice"]
+    # a copy that is asked for in another folder is made there too
+    made = []
+    monkeypatch.setattr(read, "light_copy", lambda r, piece, n: made.append(Path(r["dir"]).name))
+    monkeypatch.setattr(in_time, "counter", lambda *a: [])
+    monkeypatch.setattr("threading.Thread.start", lambda self: self.run())
+    for key in (old.name, old.name, look.name):
+        rows = {"harbour.mov": {**files["harbour.mov"], "key": key, "light": [True, False]}}
+        boards.prepare(take, take, None, {"harbour.mov"}, rows, {"harbour.mov": {1}})
+    assert made == [old.name, look.name]
+
+
+def test_the_page_shows_a_newer_transcript(client, take):
+    first = show(client)
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    newer = look / "words-2.json"
+    newer.write_text((look / "words-1.json").read_text().replace("boat", "train"))
+    os.utime(newer, (time.time() + 5,) * 2)
+    got = show(client, stamp=first["stamp"])
+    assert "train" in [w[0] for w in got["words"][A]["words"]]
+
+
+def test_edits_on_a_board_without_its_words_cannot_be_compared(client, take):
+    from rushes.serve.storyboard import Showing
+
+    rev = show(client)["rev"]
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    info = json.loads((look / "file.json").read_text()) | {"tracks": [{"tags": None}, {"tags": None}]}
+    (look / "file.json").write_text(json.dumps(info))
+    assert Showing(take, {"start": {}, "operations": []}, []).state({"storyboard/talking-head": {"rev": rev}}) is None
+
+
 def test_only_light_copies_are_served(client, take):
     key = key_of(client)
     base = f"/media/harbour/@light/{key}"

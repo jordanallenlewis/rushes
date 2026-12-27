@@ -664,7 +664,8 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
         inputs = ["-i", str(source)]
         if capability is Capability.VIDEO_CLIP:  # in a file: a maker's comment can be longer than a command may be
             note = Path(temp_dir) / "comment.txt"
-            note.write_text(f";FFMETADATA1\ncomment={_escaped(comment)}\n", encoding="utf-8", newline="\n")
+            # no line end after it: some versions of ffmpeg add that to a comment that ends in a backslash
+            note.write_text(f";FFMETADATA1\ncomment={_escaped(comment)}", encoding="utf-8", newline="\n")
             inputs += ["-f", "ffmetadata", "-i", str(note)]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", *inputs, *codec, str(temp)],

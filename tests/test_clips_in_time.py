@@ -1221,6 +1221,17 @@ def test_a_clip_that_goes_on_in_the_next_part_stays_placed_by_the_words(dated):
     assert seen["from"] == 6.44 and seen.get("placed") != "hand"
 
 
+def test_a_clip_over_a_whole_part_goes_on_although_the_part_begins_with_quiet(dated):
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    clip = {"kind": "clip", "file": "map.mp4", "from": 1.0, "hold": 3.76, "otherwise": {"kind": "speaker"}}
+    doc["beats"][1]["seen"] = clip
+    doc["beats"][2]["seen"] = {**clip, "from": 4.76, "hold": 0.88, "runs_on": True}
+    path.write_text(json.dumps(doc))
+    first, then = (p["pictures"][0] for p in dated.view()["parts"][1:3])
+    assert first["to"] == then["from"] == 4.76 and first["note"] == "It goes on in the next part."
+
+
 def test_who_placed_a_clip_is_nothing_that_is_approved(dated):
     said, _ = proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})

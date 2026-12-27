@@ -63,7 +63,7 @@ def resolve(
     """The parts in playing order, removed ones among them where they would play.
 
     For the finished cut, ``play`` applies later removals and the cut's timing before numbering the parts and joins. The
-    ``quiet`` it adds after the last word of a part is no reason for a picture to end there.
+    ``quiet`` it adds before the first and after the last word of a part is no reason for a picture to end there.
     Without it the page plays the light copies.
 
     ``words``: part id -> ``{"words": [[text, t0, t1], ...], "before": s | None, "after": s | None}``: what is said in the
@@ -135,7 +135,9 @@ def _runs_on(doc: dict, kept: list[dict]) -> None:
         if not mine or not then or not then[0].get("runs_on") or then[0].get("start") or then[0]["file"] != mine[-1]["file"]:
             continue
         at = lambda r, s: played(r["spans"], s["start"]["t"]) if s.get("start") else 0.0  # noqa: E731
-        if at(a, mine[-1]) + float(mine[-1].get("hold") or a["s"]) < a["s"] - a.get("quiet", 0.0) - 0.05:
+        before, after = a.get("quiet", (0.0, 0.0))
+        added = after if mine[-1].get("start") else before + after
+        if at(a, mine[-1]) + float(mine[-1].get("hold") or a["s"]) < a["s"] - added - 0.05:
             continue  # it ends before its part does
         on = min([b["s"], float(then[0].get("hold") or b["s"]), *(at(b, s) for s in then[1:2])])
         a["on"] = r3(on + (b.get("on", 0.0) if len(then) == 1 and on >= b["s"] - 0.05 else 0.0))

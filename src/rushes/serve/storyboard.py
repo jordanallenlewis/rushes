@@ -175,7 +175,8 @@ class Boards:
                 out[name]["source_fps"] = row["fps"]
             if row.get("tracks"):
                 out[name]["tracks"] = row["tracks"]
-            if (run := in_time.kept_counter(folder)) is not None:
+            years = (in_time.kept_counter(rushes / read.LOOK_DIR / k) for k in kept)
+            if (run := next((r for r in years if r is not None), None)) is not None:
                 out[name] |= {"looked": True, **({"run": run} if run else {})}
             if path := next((p for p in brought if p.name == name), None):
                 out[name]["found"] = True  # footage of a public library (rushes.footage)
@@ -194,7 +195,11 @@ class Boards:
     @staticmethod
     def _copies(folder: Path, pieces: int) -> dict:
         """What the page can play from this folder."""
-        light = [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)]
+        try:
+            there = set(os.listdir(folder / "light")) if pieces else set()  # one look, however long the recording is
+        except OSError:
+            there = set()
+        light = [f"{k:03d}.json" in there for k in range(pieces)]
         return {"key": folder.name, "voice": (folder / "voice24.wav").is_file(), "light": light}
 
     def recall(self, take: Path, run: Path, prof: Any) -> None:
@@ -234,13 +239,18 @@ class Boards:
             if name in used and "ingest.audio_track" not in style:
                 if earlier and hearing.newest(look / earlier["key"]) is not None:
                     out[name] |= earlier
+                elif earlier and not tracks and hearing.newest(look / row["key"]) is None:
+                    out[name] |= earlier  # nobody speaks in it: its pictures and its sound are there all the same
                 elif tracks:
                     raise RushesError("usage", f"I could not find the original words for {name} on this storyboard.")
                 continue
-            if not tracks:
-                continue
             if name not in used:
-                out[name]["voice"] = False
+                if earlier and sum(earlier["light"]) > sum(row["light"]):
+                    out[name] |= earlier  # the player of the edit has only looked at what the file is
+                if tracks:
+                    out[name]["voice"] = False
+                continue
+            if not tracks:
                 continue
             own = look / row["key"]
             track = choose_audio_track(tracks, style["ingest.audio_track"]).index
@@ -265,9 +275,10 @@ class Boards:
 
     @staticmethod
     def edges_ident(take: Path, doc: dict, files: dict[str, dict]) -> list:
-        """What changes when the edges of these recordings are measured anew for the style of this storyboard."""
+        """What changes when these recordings are heard again, or their edges measured anew for the style of this storyboard."""
         tag, look = doc["made"].get("edges"), take / "_rushes" / read.LOOK_DIR
-        found = [p for r in files.values() for p in (look / r["key"]).glob(f"edges-*-{tag}.json")] if tag else []
+        kinds = ["words-*.json", "a*/words-*.json", *([f"edges-*-{tag}.json"] if tag else [])]
+        found = [p for r in files.values() for kind in kinds for p in (look / r["key"]).glob(kind)]
         return [tag, *sorted([p.parent.name, p.name, p.stat().st_mtime_ns] for p in found)]
 
     def said(self, take: Path, doc: dict, rev: str, files: dict[str, dict]) -> dict[str, dict]:
@@ -358,10 +369,12 @@ class Boards:
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
             todo = [(there[n][0], ks, files.get(n, {}).get("key", "")) for n, ks in sorted(missing.items()) if n in there]
-            todo = [(p, left, at) for p, ks, at in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
+            todo = [
+                (p, left, at) for p, ks, at in todo if (left := {k for k in ks if (spot, _ident(p), at, k) not in self._tried})
+            ]
             if not todo:
                 return
-            self._tried |= {(spot, _ident(p), k) for p, ks, _ in todo for k in ks}
+            self._tried |= {(spot, _ident(p), at, k) for p, ks, at in todo for k in ks}
             row = self._todo.setdefault(spot, [])
             row += todo
             row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
@@ -627,7 +640,13 @@ class Showing:
     def _docs(self, entries: dict) -> Iterator[tuple[str, dict, str]]:
         for prof in _styles(entries):
             run = self.take / "_rushes" / prof
-            if guard.safe_name(prof) and (got := self.boards.board(run, prof, entries, read_only=True, take=self.take)):
+            if not guard.safe_name(prof):
+                continue
+            try:
+                got = self.boards.board(run, prof, entries, read_only=True, take=self.take)
+            except RushesError:
+                continue  # its words are gone: it cannot be opened
+            if got:
                 yield prof, got[0], got[1]
 
     def state(self, entries: dict) -> dict | None:
