@@ -3828,9 +3828,10 @@ NOTICE_SOURCES: list[StageGates] = [
 def notice_family(r: QARun) -> None:
     picture = r.art("work/picture.json", "picture", {}) or {}
     if picture.get("fit") == "crop":
-        from .moves import decoded_size  # noqa: PLC0415
+        from ..redact import frame_size  # noqa: PLC0415 - not the moves planner's: who reads qa would depend on it
 
-        src = decoded_size(r.art("work/ingest.json", "ingest", {}) or {})
+        main = Path(str((r.art("work/ingest.json", "ingest", {}) or {}).get("main") or ""))
+        src = frame_size(main) if main.is_file() else (0, 0)
         if crop := crop_notice(src, (picture["width"], picture["height"])):
             r.notices.append(crop)
     for e in NOTICE_SOURCES:

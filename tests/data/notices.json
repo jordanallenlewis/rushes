@@ -655,7 +655,9 @@
    {
     "message": "take.mp4 has no sound track: it is edited as a silent video.",
     "say": "The recording has no sound, so I edited it as a silent video."
-   },
+   }
+  ],
+  "stages/ingest.py::tell": [
    {
     "message": "take.mkv is not complete: only its first part could be read.",
     "say": "The recording is not complete, so I used the part that is there. If the camera still has all of it, copy it again."
