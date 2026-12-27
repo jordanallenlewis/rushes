@@ -2240,8 +2240,8 @@ def thumbnails(ctx: Ctx) -> None:
         # Mixed sets use the local recipe without another provider call or frame disclosure.
         creative = CreativeResult(None, "fallback") if staged_cards else write_creative(cfg, request)
         if creative.brief is None or creative.source == "fallback":
-            # the band's order (#303): the edit's stat card, then its title card, then the title
-            words = fallback_texts[(index - 1) % len(fallback_texts)][0]
+            # the band's order (#303): the edit's stat card, then its title card, then the title; a fixed headline can be all there is
+            words = fallback_texts[(index - 1) % len(fallback_texts)][0] if fallback_texts else [fixed_text]
             creative_brief = plain_creative(replace(request, title=" ".join(words)))
         else:
             creative_brief = dict(creative.brief)
