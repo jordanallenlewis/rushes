@@ -58,3 +58,38 @@ test('a picture that cannot be read is named, more than twelve are cut, and Esca
   await page.keyboard.press('Escape');
   await expect(box(page)).toHaveCount(0);
 });
+
+test('more than twelve: the note stays when the picture is drawn, and goes with other examples', async ({ page }) => {
+  await ready(page);
+  await choose(page, 13);
+  await expect(page.getByTestId('thumbs-picture')).toBeVisible();
+  await expect(box(page).getByText('Your 12 examples')).toBeVisible();
+  await box(page).getByRole('combobox', { name: 'case' }).selectOption('b'); // drawn once more
+  await expect(page.locator('.frame[aria-busy="false"]')).toBeVisible();
+  const note = box(page).getByText('Rushes reads 12 pictures at most. Only the first 12 were read.');
+  await expect(note).toBeVisible();
+  await box(page).getByRole('button', { name: 'Choose others' }).click();
+  await expect(note).toHaveCount(0);
+});
+
+test('what the profile has locked is named beside the picture and after saving', async ({ page }) => {
+  await ready(page);
+  await page.route('**/api/look/picture', (route) => route.fulfill(ok({ picture: PIXEL, locked: ['Letters', 'Colour of the words'], shows: true })));
+  await page.route('**/api/look/save', (route) => route.fulfill(ok({ name: 'talking-head', path: 'x', open: [], kept: [], locked: ['thumbnails.poster.font', 'thumbnails.poster.text_color'], locked_titles: ['Letters', 'Colour of the words'], shows: true })));
+  await choose(page);
+  await expect(page.getByTestId('thumbs-locked')).toHaveText('You locked these in this profile, so they stay as they are: Letters, Colour of the words.');
+  await box(page).getByLabel('Name').fill('My look');
+  await box(page).getByRole('button', { name: 'Save as profile' }).click();
+  await expect(page.getByText('Locked, so not changed: Letters, Colour of the words.')).toBeVisible();
+});
+
+test('a locked kind of thumbnail is said before and after saving', async ({ page }) => {
+  await ready(page);
+  await page.route('**/api/look/picture', (route) => route.fulfill(ok({ picture: PIXEL, locked: ['Kind of thumbnail'], shows: false })));
+  await page.route('**/api/look/save', (route) => route.fulfill(ok({ name: 'talking-head', path: 'x', open: [], kept: [], locked: ['thumbnails.style'], locked_titles: ['Kind of thumbnail'], shows: false })));
+  await choose(page);
+  await expect(box(page).getByText('that is locked: this style will not show.')).toBeVisible();
+  await box(page).getByLabel('Name').fill('My look');
+  await box(page).getByRole('button', { name: 'Save as profile' }).click();
+  await expect(page.getByText('so this style does not show.')).toBeVisible();
+});

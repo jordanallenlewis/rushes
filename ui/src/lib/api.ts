@@ -531,7 +531,7 @@ export class Client {
   styleMatch(take: string, profile: string, look = false): Promise<StyleMatch> { return this.get<StyleMatch>(`api/takes/${enc(take)}/style-match`, look ? { profile, look: '1' } : { profile }); }
   // the look of a finished video (capability look): read on the server, answered here, saved as a new profile
   lookRead(file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<LookRead> { return this.put<LookRead>(`api/look/video/${enc(file.name)}`, file, onProgress, signal); }
-  lookPicture(id: string, extend: string, answers: Record<string, string>, from?: { take: string; file: string }): Promise<{ picture: string }> { return this.post('api/look/picture', { id, extends: extend, answers, ...from }); }
+  lookPicture(id: string, extend: string, answers: Record<string, string>, from?: { take: string; file: string }): Promise<{ picture: string; locked?: string[]; shows?: boolean }> { return this.post('api/look/picture', { id, extends: extend, answers, ...from }); }
   /** One example thumbnail, added to the set (none: a new one). The answer says what all pictures of the set share. */
   thumbnailRead(file: File, set: string, signal?: AbortSignal): Promise<LookRead> { return this.put<LookRead>('api/look/thumbnail', file, () => undefined, signal, { set: set || undefined }); }
   /** A thumbnail style into a profile of the person's own. */

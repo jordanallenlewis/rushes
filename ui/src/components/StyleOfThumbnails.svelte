@@ -13,13 +13,13 @@
   import Icon from './Icon.svelte';
 
   const MOST = 12;
-  let { bases, own, taken, onclose, onsaved }: { bases: string[]; own: { id: string; label: string }[]; taken: () => string[]; onclose: () => void; onsaved: (name: string, open: number) => void } = $props();
+  let { bases, own, taken, onclose, onsaved }: { bases: string[]; own: { id: string; label: string }[]; taken: () => string[]; onclose: () => void; onsaved: (name: string, open: number, locked: string[], shows: boolean) => void } = $props();
   let dialog: HTMLDivElement; let picker = $state<HTMLInputElement>();
   let read = $state<LookRead | null>(null);
   let busy = $state(false); let done = $state(0); let all = $state(0); let problem = $state(''); let dragging = $state(false);
-  let examples = $state<{ url: string; name: string }[]>([]); let bad = $state<string[]>([]);
+  let examples = $state<{ url: string; name: string }[]>([]); let bad = $state<string[]>([]); let over = $state(''); // more pictures than fit: said until others are chosen
   let answers = $state<LookAnswers>({});
-  let picture = $state(''); let drawing = $state(false);
+  let picture = $state(''); let drawing = $state(false); let locked = $state<string[]>([]); let shows = $state(true);
   let takes = $state<Take[]>([]); let on = $state('');
   let extend = $state(untrack(() => (bases.includes('talking-head') ? 'talking-head' : bases[0])));
   let into = $state(''); let name = $state(''); let saving = $state(false); let said = $state('');
@@ -43,7 +43,7 @@
     if (!files.length || busy) return;
     const room = MOST - examples.length; const list = files.slice(0, room);
     const mine = new AbortController(); ask = mine;
-    busy = true; done = 0; all = list.length; problem = files.length > room ? `Rushes reads ${MOST} pictures at most. The first ${MOST} were used.` : ''; bad = [];
+    busy = true; done = 0; all = list.length; problem = ''; over = files.length > room ? `Rushes reads ${MOST} pictures at most. Only the first ${MOST} were read.` : ''; bad = [];
     let got = read;
     for (const file of list) {
       try {
@@ -57,7 +57,7 @@
     if (got && got !== read && !mine.signal.aborted) { read = got; answers = {}; }
     else if (mine.signal.aborted && !read) clear();
   }
-  function clear() { examples.forEach((x) => URL.revokeObjectURL(x.url)); examples = []; read = null; answers = {}; picture = ''; bad = []; problem = ''; }
+  function clear() { examples.forEach((x) => URL.revokeObjectURL(x.url)); examples = []; read = null; answers = {}; picture = ''; bad = []; problem = ''; over = ''; locked = []; shows = true; }
   function stop() { ask?.abort(); ask = null; busy = false; }
   function set(r: LookRow, value: string) { answers = answersOf(answers, r, value); }
 
@@ -70,7 +70,7 @@
     drawing = true;
     const h = setTimeout(() => {
       app.client.lookPicture(got.id, base, a, t ? { take: t.take, file: t.videos[0] } : undefined)
-        .then((p) => { if (!dead) { picture = p.picture; problem = ''; } }).catch((e: unknown) => { if (!dead) problem = why(e, 'The picture could not be drawn.'); }).finally(() => { if (!dead) drawing = false; });
+        .then((p) => { if (!dead) { picture = p.picture; problem = ''; locked = p.locked ?? []; shows = p.shows !== false; } }).catch((e: unknown) => { if (!dead) problem = why(e, 'The picture could not be drawn.'); }).finally(() => { if (!dead) drawing = false; });
     }, 200);
     return () => { dead = true; clearTimeout(h); };
   });
@@ -79,7 +79,7 @@
     if (!read || saving || (!into && !name.trim()) || wrong) return;
     saving = true; said = '';
     try { const a = $state.snapshot(answers) as Record<string, string>;
-      const s = into ? await app.client.thumbnailInto(read.id, into, a) : await app.client.lookSave(read.id, name.trim(), extend, a); onsaved(s.name, s.open.length); } catch (err) { said = why(err, 'The style could not be saved.'); } finally { saving = false; }
+      const s = into ? await app.client.thumbnailInto(read.id, into, a) : await app.client.lookSave(read.id, name.trim(), extend, a); onsaved(s.name, s.open.length, s.locked_titles ?? [], s.shows !== false); } catch (err) { said = why(err, 'The style could not be saved.'); } finally { saving = false; }
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
@@ -134,8 +134,8 @@
         </div>
       {/if}
       {#each bad as b (b)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{b}</span></p>{/each}
-      {#if problem}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{problem}</span></p>{/if}
-      <p class="note">Only settings are kept. No picture, face, logo or word of the examples goes into your profile, and no copy of them is stored.</p>
+      {#each [over, problem].filter(Boolean) as p (p)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{p}</span></p>{/each}
+      <p class="note">Only settings are kept. No picture, face, logo or word of the examples goes into your profile. To look for faces Rushes makes a temporary copy, which is deleted at once.</p>
     </div>
   {:else}
     <div class="body two">
@@ -151,7 +151,9 @@
         </div>
         {#each bad as b (b)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{b}</span></p>{/each}
         <p class="sum" data-testid="thumbs-summary">{read.summary}</p>
-        {#if problem}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{problem}</span></p>{/if}
+        {#if locked.length}<p class="sum" data-testid="thumbs-locked">You locked these in this profile, so they stay as they are: {locked.join(', ')}.</p>{/if}
+        {#if !shows}<p class="bad" role="status"><Icon name="warn" size={14} /><span>{locked.length ? 'This profile makes another kind of thumbnail, and that is locked: this style will not show.' : 'Nothing is chosen yet, so this profile keeps its own kind of thumbnail.'}</span></p>{/if}
+        {#each [over, problem].filter(Boolean) as p (p)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{p}</span></p>{/each}
       </div>
       <div class="found">
         {#if rows.asks.length}

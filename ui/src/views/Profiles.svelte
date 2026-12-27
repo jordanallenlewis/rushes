@@ -148,11 +148,11 @@
     select(name);
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
-  async function lookSaved(name: string, open: number) {
+  async function lookSaved(name: string, open: number, locked: string[] = [], shows = true) {
     looking = false; thumbs = false;
     try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
     select(name);
-    said = `Saved as ${name}.${open ? ` ${open} question${open === 1 ? ' was' : 's were'} left open.` : ''} Choose it when you start a project.`;
+    said = `Saved as ${name}.${open ? ` ${open} question${open === 1 ? ' was' : 's were'} left open.` : ''}${locked.length ? ` Locked, so not changed: ${locked.join(', ')}.` : ''}${shows ? '' : ' It makes another kind of thumbnail, so this style does not show.'} Choose it when you start a project.`;
   }
   const pacingKeys = macroKeys(MACROS.find((m) => m.id === 'pacing')!);
   function customChoice(id: string, draft: ProfileDraft) {
