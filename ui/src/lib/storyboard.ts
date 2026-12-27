@@ -45,7 +45,7 @@ export interface BoardDoc {
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
 export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
 export type Words = Record<string, Said>;
-export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; light: boolean[]; run?: Run; found?: boolean; source?: PictureSource }
+export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; track?: number; light: boolean[]; run?: Run; found?: boolean; source?: PictureSource }
 /** Whose a found picture is, and its terms. */
 export interface PictureSource { maker: string; terms: string; url: string; page: string; credit: boolean }
 export interface Making {
@@ -482,7 +482,7 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string }
+export interface Media { light(key: string, piece: number): string; voice(key: string, track?: number): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string }
 const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
@@ -867,7 +867,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
   const first = files[byId.get(kept[0]?.id ?? '')?.at.file ?? ''] ?? Object.values(files)[0];
   const sources: Record<string, Source> = {};
   for (const [name, f] of Object.entries(files)) {
-    sources[name] = { light: f.light.map((there, i) => (there ? media.light(f.key, i) : undefined)) as string[], chunk: 30, voice: f.voice ? media.voice(f.key) : undefined };
+    sources[name] = { light: f.light.map((there, i) => (there ? media.light(f.key, i) : undefined)) as string[], chunk: 30, voice: f.voice ? media.voice(f.key, f.track) : undefined };
   }
   const shots: Shot[] = [];
   const inserts: PlayBoard['inserts'] = [];

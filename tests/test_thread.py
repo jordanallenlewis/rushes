@@ -33,6 +33,20 @@ def test_say_applies_a_direction_as_a_normal_edit_and_records_both_sides(tmp_pat
     assert msgs[0]["text"] == "remove this" and msgs[0]["decision"] == g["id"] and msgs[0]["profile"] == "talking-head"
 
 
+def test_an_unmatched_sentence_leaves_pending_feedback_alone(tmp_path, capsys):
+    from rushes.artifacts import write_artifact
+
+    take, run, pack = _synthetic_run(tmp_path)
+    file = take / "feedback.json"
+    write_artifact(file, "feedback", {"decisions": [{"id": pack["graphics"][0]["id"], "action": "reject"}]})
+    before = file.read_bytes()
+    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "Leave out this sentence: It costs $120.")
+    d = env["data"]
+    assert rc == 0 and d["reply"]["status"] == "unchanged"
+    assert not (take / "edits.json").exists() and file.read_bytes() == before
+    assert d["rerun_from"] is None and not d["reply"]["decisions"]
+
+
 def test_a_second_message_appends_and_a_repeat_changes_nothing(tmp_path, capsys):
     take, run, p = _synthetic_run(tmp_path)
     g = p["graphics"][0]

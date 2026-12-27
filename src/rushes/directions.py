@@ -237,9 +237,14 @@ def _say(*parts: str) -> str:
 
 def _leave_out(text: str, pack: dict, selected: str | None) -> dict | str:
     """Match a whole sentence, counting a line split over two pieces just once."""
-    from .broll import phrase_tokens  # noqa: PLC0415
 
-    want = phrase_tokens(text.replace("’", "'"))
+    def sentence(line: str) -> str:
+        text = " ".join(line.casefold().replace("’", "'").split()).rstrip(".!?…")
+        if len(text) >= 2 and text[0] + text[-1] in ('""', "''", "“”", "‘'"):
+            text = text[1:-1].strip().rstrip(".!?…")
+        return text
+
+    want = sentence(text)
     found = {}
     for cut in pack.get("cuts") or []:
         if cut.get("cold_open") or cut.get("stale") or (selected and cut["id"] != selected):
@@ -250,12 +255,12 @@ def _leave_out(text: str, pack: dict, selected: str | None) -> dict | str:
         else:
             lines = [(s["sid"], s["text"]) for s in cut.get("sentences", []) if "text" in s]
         for sid, line in lines:
-            if want and phrase_tokens(line.replace("’", "'")) == want:
+            if want and sentence(line) == want:
                 found[sid] = cut, line
     if not found:
-        return "No kept sentence matches those words. Use the whole sentence from the review pack"
+        return "No sentence in the cut matches those words"
     if len(found) > 1:
-        return "More than one kept sentence matches those words. Select the piece you mean"
+        return "Select the piece you mean because more than one sentence matches"
     ((sid, (cut, line)),) = found.items()
     action = {"action": "reject"} if len(cut["sids"]) == 1 else {"action": "change", "sid": sid}
     return _change({"id": cut["id"], "rev": cut["rev"], **action}, "cuts", f"Leave out “{line}”", cut.get("out0"))

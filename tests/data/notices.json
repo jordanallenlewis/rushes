@@ -781,6 +781,20 @@
    {
     "message": "Check the transcript at 12.30–14.10 seconds: one word lasts unusually long.",
     "say": "Some words in the transcript may be wrong. Listen to the recording from 0:12 to 0:14."
+   },
+   {
+    "message": "Check the timing of \"it did hold.\" at 2.60 seconds. The words all have the same time.",
+    "say": "Listen to “it did hold.” at 0:02 because the transcript gives every word the same time."
+   }
+  ],
+  "stages/transcribe.py::_told_left_out": [
+   {
+    "message": "Left out because nobody can say them in that time: 'did' at 2.60s.",
+    "say": "I left out “did” at 0:02 because there was no time to say it."
+   },
+   {
+    "message": "Left out because nobody can say them in that time: 'can't' at 2.60s, 'go' at 75.20s.",
+    "say": "I left out “can't” at 0:02 and “go” at 1:15 because there was no time to say them."
    }
   ],
   "stages/transcribe.py::_sign_names": [

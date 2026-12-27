@@ -258,6 +258,28 @@ def key_of(client):
     return next(iter(show(client)["files"].values()))["key"]
 
 
+def test_the_page_plays_the_microphone_it_shows(client, take):
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    file = look / "file.json"
+    info = json.loads(file.read_text())
+    info["tracks"] = [{"tags": {"title": t}} for t in ("Desktop", "Mic")]
+    file.write_text(json.dumps(info))
+    board = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(board.read_text())
+    doc["made"]["style"] = {"ingest.audio_track": "Mic"}
+    board.write_text(json.dumps(doc))
+    (look / "a1").mkdir()
+    (look / "a1/voice24.wav").write_bytes(b"chosen sound")
+    (look / "words-1.json").rename(look / "a1/words-1.json")
+    (look / "words-1.json").write_text(json.dumps({"words": []}))
+    got = show(client)
+    clip = got["files"]["harbour.mov"]
+    assert clip["track"] == 1 and clip["voice"] and got["words"][A]["words"]
+    base = f"/media/harbour/@light/{clip['key']}/a1"
+    assert client.get(f"{base}/voice24.wav").content == b"chosen sound"
+    assert client.get(f"{base}/words-1.json").status_code == 404
+
+
 def test_only_light_copies_are_served(client, take):
     key = key_of(client)
     base = f"/media/harbour/@light/{key}"

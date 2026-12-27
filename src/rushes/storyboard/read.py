@@ -11,6 +11,7 @@ Invariants:
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - Both playback and recognition use the ingest track. Test: tests/test_hearing.py::test_the_storyboard_listens_to_the_same_track_as_ingest
+- Listening to another microphone leaves the first board's words alone. Test: tests/test_hearing.py::test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens
 - In a single recording even a short line counts as talking, as in the full edit. Test: tests/test_made_up_words.py::test_a_short_countdown_keeps_the_same_launch_with_a_storyboard
 - Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
@@ -38,7 +39,7 @@ import numpy as np
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
-from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript, words_file  # noqa: F401 - RECIPE: part of the names of what is kept
+from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
@@ -163,13 +164,14 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
 def voice_files(row: dict) -> tuple[Path, Path]:
     """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
     folder = Path(row["dir"])
-    play, hear = folder / "voice24.wav", folder / VOICE
     track = 0
     if row.get("tracks"):
         from ..stages.ingest import choose_audio_track  # noqa: PLC0415
 
         track = choose_audio_track(row["tracks"], row.get("audio_track", "auto")).index
-    if not play.is_file() or not hear.is_file() or (row.get("tracks") and _load(folder / "track.json") != track):
+        folder = folder / f"a{track}"
+    play, hear = folder / "voice24.wav", folder / VOICE
+    if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
             one = ["-map", f"0:a:{track}", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
@@ -185,8 +187,16 @@ def voice_files(row: dict) -> tuple[Path, Path]:
             )
             if a.stat().st_size <= 44 if a.is_file() else True:
                 raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
-        if row.get("tracks"):
-            _store(folder / "track.json", track)
+    if row.get("tracks"):
+        # The live cut player still uses the recording's single playback file.
+        current = folder.parent / play.name
+        if not current.exists() or not current.samefile(play):
+            with atomic_write(current) as tmp:
+                tmp.unlink()
+                try:
+                    tmp.hardlink_to(play)
+                except OSError:
+                    shutil.copyfile(play, tmp)
     return play, hear
 
 
@@ -254,23 +264,27 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     from ..footage_log import sidecar_of  # noqa: PLC0415
     from ..stages import transcribe as T  # noqa: PLC0415
 
+    wav = None
     if row.get("tracks"):
         row["audio_track"] = ctx.p("ingest.audio_track", "auto")
-        voice_files(row)  # switch playback and recogniser together, also on a transcript cache hit
+        _, wav = voice_files(row)
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
         words = T.sidecar_words(Path(side))
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
-        # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
-        return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
+        if not row.get("dir"):
+            return got
+        return _store((wav.parent if wav else Path(row["dir"])) / "words-sidecar.json", got)
     engine = "whisper.cpp" if T.asr_engine(ctx, sidecar=False) == "whisper.cpp" else "faster-whisper"
     amode, _ = T.align_mode(ctx, engine)
-    kept = words_file(Path(row["dir"]), T.hear_key(ctx, engine, amode))
+    own = wav.parent if wav else Path(row["dir"])
+    kept = own / f"words-{T.hear_key(ctx, engine, amode)}.json"
     if (old := transcript(kept)) is not None and "timing" in old:
         os.utime(kept)
         return old
-    _, wav = voice_files(row)
+    if wav is None:
+        _, wav = voice_files(row)
     from ..media import holds_nothing  # noqa: PLC0415
 
     if holds_nothing(wav):

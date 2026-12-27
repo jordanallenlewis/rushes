@@ -308,7 +308,7 @@ def pack(
     ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
-    from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
+    from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, WORD_KEPT, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -317,7 +317,9 @@ def pack(
     W = {int(w.get("i", k)): w for k, w in enumerate(words or [])}
     stale = set(stale or ())
     # Surface timed cut decisions in the draft without copying unrelated export or chapter warnings.
-    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, WORD_CUT, "short release ", "kept trim "))]
+    warnings = [
+        w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, WORD_CUT, WORD_KEPT, "short release ", "kept trim "))
+    ]
     flags = {int(k): list(v) for k, v in (flags or {}).items()}
     by_model = {int(k): set(v) for k, v in (model_flags or {}).items()}
 

@@ -71,7 +71,7 @@ export class BoardSession {
   readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
   readonly media: sb.Media = {
     light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
-    voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
+    voice: (key, track) => this.client.light(this.take, key, track == null ? 'voice24.wav' : `a${track}/voice24.wav`),
     music: (mood) => this.client.music(this.take, this.profile, mood),
     font: (pair, level) => this.client.typeFont(this.take, pair, level),
     still: (key, at) => this.client.light(this.take, key, 'still.jpg', at),

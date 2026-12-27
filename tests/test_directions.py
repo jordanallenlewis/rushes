@@ -86,6 +86,32 @@ def test_leave_out_a_sentence_needs_a_unique_match_in_the_cut():
     assert not D.parse("Leave out this sentence: Five six seven eight.", pack, selected=first["id"])["understood"]
 
 
+@pytest.mark.parametrize(
+    ("said", "asked"),
+    [
+        ("$1.20", "$120"),
+        ("€1,20", "€120"),
+        ("£20", "$20"),
+        ("-10", "10"),
+        ("2%", "2"),
+        ("1/2", "12"),
+        ("3:45", "345"),
+        ('10"', "10"),
+        ("5'", "5"),
+    ],
+)
+def test_leave_out_a_sentence_preserves_the_numbers_and_their_signs(said, asked):
+    pack = _pack(kept=(0, 1, 2, 3))
+    lines = pack["cuts"][0]["sentences"]
+    lines[1]["text"] = f"It costs {said}."
+    request = f"Leave out this sentence: It costs {asked}."
+    refused = D.parse(request, pack)
+    assert refused.get("refused") and not refused["changes"]
+    lines[2]["text"] = f"It costs {asked}."
+    assert _one(D.parse(request, pack))["decision"]["sid"] == 2
+    assert _one(D.parse(f"Leave out this sentence: “it costs {said}”", pack))["decision"]["sid"] == 1
+
+
 def test_remove_this_at_the_playhead_takes_what_is_on_screen():
     c = _one(D.parse("get rid of this", _full(), at=5.0))  # the B-roll span is on screen over the piece
     assert c["decision"]["id"] == "broll:abcdef0123" and c["decision"]["action"] == "reject"

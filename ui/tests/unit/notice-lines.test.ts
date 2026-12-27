@@ -45,6 +45,16 @@ describe('the notices the stages can write', () => {
 });
 
 describe('notices as messages', () => {
+  it('names both the repeat left out and the words timed together', () => {
+    const messages = [
+      "Left out because nobody can say them in that time: 'did' at 2.60s.",
+      'Check the timing of "it did hold." at 2.60 seconds. The words all have the same time.',
+    ];
+    const lines = noticeEntries(messages.map((message) => note(message, { stage: 'transcribe' }))).map((e) => e.line);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/left out.*did.*0:02/i);
+    expect(lines[1]).toMatch(/it did hold.*0:02/);
+  });
   it('groups the ones that read the same, with every step and time', () => {
     const accent = (id: string, colour: string) => `graphics: ${id}: brand accent ${colour} is too faint as text on x (1.90); template accent kept`;
     const [one, ...rest] = noticeEntries([

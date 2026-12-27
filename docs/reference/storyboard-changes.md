@@ -18,7 +18,7 @@ has only an id.
 | `do` | Needs | What it does |
 | --- | --- | --- |
 | `leave_out` | `part` | Takes the part out of the video. |
-| `bring_back` | `part` | Puts a part back that was left out. |
+| `bring_back` | `part` | Puts a part back, including one removed in Review. If the same cut extends outside the part, it stays as it is. |
 | `move` | `part`, and `after` or `before` another part, or `to`: `first`, `last` | Moves the part. |
 | `start_at` | `part`, `word` | The part starts with this word or phrase. |
 | `end_at` | `part`, `word` | The part ends with this word or phrase. |

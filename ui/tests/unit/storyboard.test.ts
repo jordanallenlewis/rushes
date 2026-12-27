@@ -37,6 +37,15 @@ describe('proposal + edits', () => {
 });
 
 describe('playing', () => {
+  it('plays the track this storyboard was made with', () => {
+    for (const track of [0, 1]) {
+      const clips = { ...files, 'harbour.mov': { ...files['harbour.mov'], track } };
+      const got = sb.playBoard(board, sb.resolve(board, words, {}), { files: clips, captions: {} }, {
+        ...media, voice: (key, n) => `${key}/a${n}/voice24.wav`,
+      });
+      expect(got.sources['harbour.mov'].voice).toBe(`h/a${track}/voice24.wav`);
+    }
+  });
   it('plays exactly the parts, sound and picture without a gap', () => {
     const { now, got } = play();
     expect(boardDuration(got)).toBeCloseTo(now.seconds, 2);

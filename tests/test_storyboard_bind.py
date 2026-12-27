@@ -482,6 +482,18 @@ def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negatio
     assert said == captions == " ".join(lines) and _warned(tmp_path) == []
 
 
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize(
+    "line", ["We had no- notice of the change.", "There was no- noise in the room.", "We saw no- north star."]
+)
+def test_a_shared_start_alone_is_no_reason_to_drop_no(tmp_path, trims, line):
+    lines = ["A week ago.", line, "My brother told me."]
+    _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines, **{"captions.clean_repeats": True})
+    assert said == captions == " ".join(lines)
+    edl = read_artifact(tmp_path / "run/work/edl.json", "edl")
+    assert any("no-" in w for w in review_pack.pack(edl)["warnings"])
+
+
 @pytest.mark.parametrize(
     ("line", "at"),
     [("This is a ni- It's the ninth of them.", {5, 6}), ("Ich bin ni- nicht da.", {5}), ("Das ist nie- niemals gut.", {5})],

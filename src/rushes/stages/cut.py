@@ -28,6 +28,7 @@ Invariants:
 - Closing a wait keeps the other sentences and requested footage. Test: tests/test_quiet_beside_a_cut.py::test_closing_waits_keeps_every_answer_and_requested_stretch
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
+- Keep a possible "no" in sound and captions and say why. Test: tests/test_storyboard_bind.py::test_a_shared_start_alone_is_no_reason_to_drop_no
 """
 
 from __future__ import annotations
@@ -97,6 +98,7 @@ from ..voice_activity import speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
+WORD_KEPT = "I kept "
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
 PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -2546,6 +2548,11 @@ def build_edl(
             single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes, only=touched)
         warn_edges += [WORD_CUT + said for d in taken if (said := wordlib.note(d, words))]
     lang, own = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+    warn_edges += [
+        f'{WORD_KEPT}"{w["w"]}" at {w["t0"]:.2f} seconds because removing it could change the meaning.'
+        for k, w in enumerate(words)
+        if sent_of.get(k) in kept and k not in removed and trimlib.uncertain_no(words, k, lang, own)
+    ]
     warn_edges += [
         f'{WORD_CUT}"{words[k]["w"].strip(",.…")}" at {words[k]["t0"]:.2f}s was taken for a broken-off word; without it the sentence '
         "can say the opposite. Listen there; edits.json keep_trims keeps it (work/trims.json lists the anchor)"

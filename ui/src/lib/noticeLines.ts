@@ -102,6 +102,13 @@ const RULES: Rule[] = [
     const what = /^speech /.test(m[3]) ? 'Some words may be missing from the transcript' : 'Some words in the transcript may be wrong';
     return `${what}. Listen to the recording ${a === b ? `at ${a}` : `from ${a} to ${b}`}.`;
   } },
+  { on: /^Check the timing of "(.+)" at ([\d.]+) seconds\. The words all have the same time\.$/s,
+    say: (m) => `Listen to “${m[1]}” at ${fmtTime(Number(m[2]))} because the transcript gives every word the same time.` },
+  { on: /^Left out because nobody can say them in that time: (.+)\.$/s, say: (m) => {
+    const words = Array.from(m[1].matchAll(/'(.+?)' at ([\d.]+)s/gs), ([, word, t]) => `“${word}” at ${fmtTime(Number(t))}`);
+    if (m[1].endsWith(' ...')) words.push('more words');
+    return `I left out ${and(words)} because there was no time to say ${words.length === 1 ? 'it' : 'them'}.`;
+  } },
   { on: /^Could not read camera signs/, say: 'I couldn’t read the signs in the picture, so names are spelled as I heard them.' },
   { on: /^Camera signs supplied (\d+) spelling corrections/, say: (m) => (m[1] === '0' ? null : `I corrected ${many(m[1], 'word')} in the transcript from signs in the picture.`) },
   { on: /^transcribe: word times are only estimated from the lines/, say: 'Captions and pictures can be a little early or late, because your script or subtitles only give the time of each line.' },

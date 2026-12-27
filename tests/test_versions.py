@@ -105,6 +105,28 @@ def test_compare_names_sentences_in_both_directions_even_after_another_transcrip
         assert d["put_back"] == [{"sid": a, "text": sentences[a]["text"]}]
 
 
+def test_a_new_thumbnail_keeps_the_sentences_of_the_video_it_goes_with(take, capsys):
+    from rushes import history
+
+    from .test_feedback_edges import _take
+
+    run = take / "_rushes" / "talking-head"
+    work = run / "work"
+    work.mkdir(parents=True)
+    sentences = _take()[1]
+    write_artifact(work / "sentences.json", "sentences", sentences)
+    (work / "edl.json").write_text(json.dumps({"kept_sentences": [0, 1, 2, 3]}))
+    _run(capsys, take)
+    write_artifact(take / "edits.json", "edits", {"cut": [1]})
+    (work / "edl.json").write_text(json.dumps({"kept_sentences": [0, 2, 3]}))
+    (run / "out/thumbnail_1.jpg").write_bytes(b"new picture")
+    assert history.record(run, take)["n"] == 2
+    same = history.compare(run, 1, 2)
+    assert same["edits_changed"] == ["cut"] and same["left_out"] == same["put_back"] == []
+    _run(capsys, take)
+    assert history.compare(run, 2, 3)["left_out"] == [{"sid": 1, "text": sentences[1]["text"]}]
+
+
 def test_compare_older_versions_uses_only_their_own_transcript(take, capsys):
     from rushes import history
 
@@ -122,7 +144,8 @@ def test_compare_older_versions_uses_only_their_own_transcript(take, capsys):
     assert history.compare(run, 1, 2)["left_out"] == [{"sid": 1, "text": sentences[1]["text"]}]
     assert history.compare(run, 2, 1)["put_back"] == [{"sid": 1, "text": sentences[1]["text"]}]
     (run / "state.json").unlink()
-    assert "left_out" not in history.compare(run, 1, 2)
+    unsure = history.compare(run, 1, 2)
+    assert "left_out" not in unsure and "sentences" in unsure["note"]
 
 
 def test_revert_restores_edits_and_outputs_keeps_the_newer_one_and_a_rerun_makes_it_again(take, capsys):

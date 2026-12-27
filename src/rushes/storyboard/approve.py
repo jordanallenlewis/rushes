@@ -192,7 +192,7 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     if got is None:
         return None
     doc, rev, _ = got
-    files = boards.files(take, prof)
+    files = boards.recorded(take, boards.files(take, prof), doc)
     said = boards.said(take, doc, rev, files)
     shown = large_type.kept(run, large_type.state_of(doc, said, entries, files)[0])
     return doc, rev, entries, large_type.attach(said, shown), boards.words(take, files)

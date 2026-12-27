@@ -3209,6 +3209,8 @@ def cmd_version(args: argparse.Namespace) -> int:
         d |= {k: d[k] | about(d[k]["n"]) for k in ("a", "b")}
         lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
         lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
+        if d.get("note"):
+            lines.append(d["note"])
         for key, label in (("left_out", "Left out"), ("put_back", "Put back")):
             lines.extend(f"{label} “{s['text']}”" for s in d.get(key, []))
         _out(args, d, "\n".join(lines))

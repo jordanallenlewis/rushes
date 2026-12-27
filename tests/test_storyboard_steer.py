@@ -67,8 +67,8 @@ def test_storyboard_counts_the_quiet_the_cut_keeps_around_speech(it):
     assert part(got, C)["at"] == pytest.approx(part(got, A)["seconds"] + part(got, B)["seconds"])
 
 
-def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
-    from rushes import edit_history, review_pack, thread
+def _remove_second_part(it):
+    from rushes import review_pack, thread
     from rushes.pipeline import Ctx
 
     from .test_review_pack import _write_run
@@ -86,6 +86,13 @@ def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
     before = it.view()
     cut = review_pack.build(it.run, take=it.take)["cuts"][1]
     assert thread.say(ctx, it.prof, "remove this", selected=cut["id"])["reply"]["status"] == "applied"
+    return before, doc
+
+
+def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
+    from rushes import edit_history
+
+    before, doc = _remove_second_part(it)
     after = it.view()
     assert [p["id"] for p in after["parts"]] == [A, C, D]
     assert B in [p["id"] for p in after["left_out"]] and after["seconds"] < before["seconds"]
@@ -93,6 +100,28 @@ def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
     assert approve.load(it.run) == doc  # no new signature on anyone's behalf
     edit_history.act(it.take, "undo", by="person")
     assert it.view()["parts"] == before["parts"]
+
+
+def test_questions_use_the_parts_still_in_the_video(it):
+    _remove_second_part(it)
+    assert "Keep these 4 parts" not in json.dumps(it.view()["questions"])
+
+
+@pytest.mark.parametrize("other", [[], [2]])
+def test_bring_back_undoes_only_the_cut_of_that_part(it, other):
+    from rushes import edit_history
+
+    _, doc = _remove_second_part(it)
+    edits_file = it.take / "edits.json"
+    if other:
+        edits_file.write_text(json.dumps({**json.loads(edits_file.read_text()), "cut": [1, *other]}))
+    before = it.view()["parts"]
+    got = it.do({"do": "bring_back", "part": B})
+    assert got["parts"] == 4 - len(other) and [p["id"] for p in it.view()["parts"]] == ([A, B, D] if other else [A, B, C, D])
+    assert json.loads(edits_file.read_text()).get("cut", []) == other
+    assert approve.load(it.run) == doc
+    edit_history.act(it.take, "undo", by="person")
+    assert it.view()["parts"] == before
 
 
 def test_a_piece_without_words_is_left_out_by_its_source_time(it, monkeypatch):
@@ -104,6 +133,21 @@ def test_a_piece_without_words_is_left_out_by_its_source_time(it, monkeypatch):
     span = f"main:{round(1000 * source['from'])}-{round(1000 * source['to'])}"
     write_artifact(it.take / "edits.json", "edits", {"cut_spans": [span]})
     assert [p["id"] for p in it.view()["parts"]] == [A, C, D]
+    assert it.do({"do": "bring_back", "part": B})["parts"] == 4
+    assert not json.loads((it.take / "edits.json").read_text()).get("cut_spans")
+
+
+def test_bring_back_leaves_a_cut_that_crosses_parts_alone(it, monkeypatch):
+    from rushes.artifacts import write_artifact
+
+    monkeypatch.setattr(Boards, "words", staticmethod(lambda *_: {}))
+    a, b = (part(it.view(), key)["source"] for key in (A, B))
+    span = f"main:{round(1000 * a['from'])}-{round(1000 * b['to'])}"
+    write_artifact(it.take / "edits.json", "edits", {"cut_spans": [span]})
+    before = it.view()
+    with pytest.raises(RushesError, match="outside"):
+        it.do({"do": "bring_back", "part": B})
+    assert it.view() == before
 
 
 def test_view_says_when_the_video_has_no_clean_start(it, monkeypatch):

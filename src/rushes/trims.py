@@ -735,6 +735,20 @@ def _english_start(piece: str, lang: str) -> bool:
     return lang.split("-")[0].lower() == "en" and piece in _ENGLISH_STARTS
 
 
+def uncertain_no(words: list[dict], k: int, lang: str, extra: tuple[str, ...] | list[str]) -> bool:
+    """A shared start alone cannot tell a stutter from a real "no" in "no- notice"."""
+    if _piece(words[k]["w"]).lower() != "no" or not lang.lower().startswith("en"):
+        return False
+    after = _after(words, k, lang, extra)
+    if not after:
+        return False
+    following = norm(words[after[0]]["w"])
+    if following == "no" or not following.startswith("no") or following in _NEGATIONS:
+        return False
+    travel = {"go", "going", "went", "drive", "driving", "drove", "head", "headed", "walk", "walked", "flew", "travelled"}
+    return not (following in {"north", "northward", "northwards"} and k and norm(words[k - 1]["w"]) in travel)
+
+
 def broken_words(
     words: list[dict],
     lang: str = "en",
@@ -795,7 +809,7 @@ def broken_words(
         return range(k - article, k + 1) if new and all(x in small or x.split("'")[0] in small for x in between) else None
 
     for k in range(len(words)):
-        if not _CUT_OFF.fullmatch(words[k]["w"]):
+        if not _CUT_OFF.fullmatch(words[k]["w"]) or uncertain_no(words, k, lang, extra):
             continue
         after = _after(words, k, lang, extra)
         if not after:
@@ -829,8 +843,7 @@ def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: t
         if _english_start(piece, lang) and any(w != piece and w.startswith(piece) for w in after):
             continue
         if piece in {"no", "nie"} and after and after[0] != piece and after[0].startswith(piece):
-            # "no- north" is a stutter. Across a new sentence ("no- It's a normal day") it may be a real no.
-            if after[0] in _NEGATIONS or (piece == "no" and lang.startswith("en") and after[0] not in _DOUBLED["no"]):
+            if after[0] in _NEGATIONS or (piece == "no" and lang.startswith("en") and not uncertain_no(words, k, lang, extra)):
                 continue
         out.add(k)
     return out

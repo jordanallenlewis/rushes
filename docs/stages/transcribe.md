@@ -71,7 +71,8 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-The storyboard and the cut use the same track (`ingest.audio_track`). Even a short countdown counts as talking.
+The storyboard and the cut use the same track (`ingest.audio_track`). Each microphone keeps its own sound and words
+so another style can use a different track without changing the first storyboard. Even a short countdown counts as talking.
 Without the aligner, an answer of one or two words within a second of a word the detector heard stays too.
 A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
 voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
@@ -110,7 +111,8 @@ looks the same to the detector; before, they were left out. With the aligner (`r
 Speech without words is listened to again (this too needs the detector), in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,
 several squeezed together) are heard again once. Distinct words with the same timestamp get a chance to align.
-If three or more still share one instant, the warning names them. A piece that brings back missed speech is taken even if an "uh" in it is
+If three or more still share one instant, Studio names them and gives the time. It also lists repeats left out for lack of time.
+A piece that brings back missed speech is taken even if an "uh" in it is
 lost; a word at its edge is not written twice. There are at most four tries of each kind, or one per minute of a recording
 longer than four minutes. What is still wrong is a warning ("Check the transcript at ... seconds", at most five), and speech without words is in
 `transcribe.json` `speech_gaps`. The storyboard shows it among

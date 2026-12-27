@@ -182,6 +182,35 @@ def test_the_storyboard_listens_to_the_same_track_as_ingest(take):
     assert len(asked) == 2  # the last choice is the same microphone again
 
 
+def test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens(take, monkeypatch):
+    from rushes.contract import RushesError
+    from rushes.profiles import load
+    from rushes.storyboard import approve, propose, steer
+    from tests.test_ingest_tracks import _multitrack
+
+    ctx, _, said = take
+    monkeypatch.setattr("rushes.stages.analyze._select_face", lambda ctx: (None, "not in this test"))
+    _multitrack(ctx.take / "talk.mkv", ["Other", "Mic"], [880, 440], seconds=6)
+    ctx.profile.values["ingest.audio_track"] = "Mic"
+    propose.Maker(ctx.take, ctx.profile, ctx.outdir, threads=1).make(model=False)
+    approve.approve(ctx.take, ctx.outdir, ctx.profile.name)
+    approved = approve.load(ctx.outdir)
+    before = steer.view(ctx.take, ctx.outdir, ctx.profile)
+    assert "bridge" in before["parts"][0]["text"]
+    other = load("base", hardware="cpu")
+    other.values["ingest.audio_track"] = "Other"
+    said["words"] = ["tunnel" if w == "bridge" else w for w in SAID]
+    propose.Maker(ctx.take, other, ctx.outdir.parent / other.name, threads=1).make(model=False)
+    after = steer.view(ctx.take, ctx.outdir, ctx.profile)
+    assert after["parts"] == before["parts"] and after["approval"]["state"] == "approved"
+    assert approve.current(ctx.take, ctx.outdir, ctx.profile.name)[-1]["talk.mkv"][1]["w"] == "bridge"
+    assert approve.load(ctx.outdir) == approved
+    mic = next((ctx.take / "_rushes" / read.LOOK_DIR).glob("*/a1/words-*.json"))
+    mic.unlink()
+    with pytest.raises(RushesError, match="microphone"):
+        steer.view(ctx.take, ctx.outdir, ctx.profile)
+
+
 JOINS = {
     "one format": [(6.13, "stereo", 44100), (5.77, "stereo", 44100), (7.01, "stereo", 44100)],
     "48 kHz": [(6.13, "stereo", 48000), (5.77, "stereo", 48000)],

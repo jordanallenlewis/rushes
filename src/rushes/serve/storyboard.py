@@ -9,6 +9,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- The sound and words come from the board's chosen track. Test: tests/test_serve_storyboard.py::test_the_page_plays_the_microphone_it_shows
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -43,7 +44,7 @@ from ..util import jsonable, log, now
 from . import guard
 
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
-PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
+PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|(?:a\d+/)?voice24\.wav|picture\.(?:png|jpe?g|webp)")
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
 YEARS = -1  # no piece of a clip is missing, only a look for a year counter in it
@@ -166,6 +167,8 @@ class Boards:
             }  # fmt: skip
             if row.get("fps") and row["fps"] != out[name]["fps"]:
                 out[name]["source_fps"] = row["fps"]
+            if row.get("tracks"):
+                out[name]["tracks"] = row["tracks"]
             if (run := in_time.kept_counter(folder)) is not None:
                 out[name] |= {"looked": True, **({"run": run} if run else {})}
             if path := next((p for p in brought if p.name == name), None):
@@ -198,11 +201,40 @@ class Boards:
                 self._library.setdefault(spot, {})[name] = f"{hit['hash'][:20]}-r{read.RECIPE}"
 
     @staticmethod
+    def recorded(take: Path, files: dict[str, dict], doc: dict) -> dict[str, dict]:
+        """Use the microphone chosen when this board was made, even after another style listened."""
+        from ..stages.ingest import choose_audio_track  # noqa: PLC0415
+
+        used = {b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}
+        style = doc["made"].get("style", {})
+        out = dict(files)
+        for name, row in files.items():
+            if not row.get("tracks"):
+                continue
+            out[name] = {k: v for k, v in row.items() if k != "tracks"}
+            if name not in used:
+                out[name]["voice"] = False
+                continue
+            if "ingest.audio_track" not in style:
+                raise RushesError("usage", f"I could not tell which microphone this storyboard used for {name}.")
+            track = choose_audio_track(row["tracks"], style["ingest.audio_track"]).index
+            own = take / "_rushes" / read.LOOK_DIR / row["key"]
+            out[name].update(track=track, voice=(own / f"a{track}" / "voice24.wav").is_file())
+        return out
+
+    @staticmethod
     def words(take: Path, files: dict[str, dict]) -> dict[str, list[dict]]:
-        """File -> its words as last heard."""
+        """File -> its words on the chosen track."""
         out = {}
         for name, row in files.items():
-            got = hearing.newest(take / "_rushes" / read.LOOK_DIR / row["key"])
+            own = take / "_rushes" / read.LOOK_DIR / row["key"]
+            track = row.get("track")
+            sound = own / f"a{track}" if track is not None else own
+            got = hearing.newest(sound) if sound.is_dir() else hearing.newest(own, track or 0)
+            if got is None and track is not None:
+                raise RushesError(
+                    "usage", f"I could not find the words for the chosen microphone in {name}.", fix="Make the storyboard again."
+                )
             out[name] = got["words"] if got else []
         return out
 
@@ -215,7 +247,8 @@ class Boards:
 
     def said(self, take: Path, doc: dict, rev: str, files: dict[str, dict]) -> dict[str, dict]:
         key, tag = f"said:{take}:{rev}", doc["made"].get("edges")
-        ident = (sorted((n, r["key"], r["voice"]) for n, r in files.items()), self.edges_ident(take, doc, files))
+        files = self.recorded(take, files, doc)
+        ident = (sorted((n, r["key"], r["voice"], r.get("track")) for n, r in files.items()), self.edges_ident(take, doc, files))
         if (hit := self._docs.get(key)) and hit[0] == ident:
             return hit[1]
         heard = self.words(take, files)
@@ -405,6 +438,7 @@ def view(
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev, take=take)  # type: ignore[misc]
+    files = boards.recorded(take, files, doc)
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
     plays: dict[str, set[int]] = {}
@@ -644,7 +678,10 @@ def edit(
         said = boards.said(take, doc, rev, files)
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
-            edits.check(doc, said, row)
+            changes = row.get("set", [])
+            if dirs is None and profile is not None:  # steer.change also takes back the review cut that hid a part
+                changes = [c for c in changes if not (c.get("drop") and c["entry"].startswith(("cut/", "cut_spans/")))]
+            edits.check(doc, said, {**row, "set": changes})
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)
             if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):

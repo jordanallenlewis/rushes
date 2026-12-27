@@ -12,6 +12,7 @@ Invariants:
 
 - A summary is at most two sentences, in the past tense, built from the record (never a model's words).
 - ``record`` never fails a run: an output it cannot read is left off its card's figures, not raised.
+- The saved sentences belong to the main video. Test: tests/test_versions.py::test_a_new_thumbnail_keeps_the_sentences_of_the_video_it_goes_with
 """
 
 from __future__ import annotations
@@ -214,7 +215,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     turn["cut_keys"] = agent_rights.video_steps(run, take, "vertical") or {}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
-        turn["version"] = keep(run, Path(take), n)
+        turn["version"] = keep(run, Path(take), n, last)
     write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
     if take is not None and prune:
         _prune(run, [*turns, turn])
@@ -325,7 +326,21 @@ def _sentences(run: Path) -> dict[str, str]:
     }
 
 
-def keep(run: Path, take: Path, n: int) -> str:
+def _spoken(run: Path, last: dict | None) -> dict | None:
+    """The sentences of the saved video. Another output may have changed since the last render."""
+    from . import agent_rights  # noqa: PLC0415
+
+    if last and agent_rights._is_in_place(run, last):
+        return _jload(run / last["version"] / SPOKEN) if last.get("version") else None
+    edl = _jload(run / "work/edl.json")
+    if isinstance(edl, dict) and isinstance(edl.get("kept_sentences"), list) and (lines := _sentences(run)):
+        kept = {str(i) for i in edl["kept_sentences"]}
+        if kept <= lines.keys():
+            return {i: text for i, text in lines.items() if i in kept}
+    return None
+
+
+def keep(run: Path, take: Path, n: int, last: dict | None = None) -> str:
     """Copy ``out/``, ``state.json`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
     Copies, never links: a stage may write an output in place, which would change a linked version too."""
 
@@ -344,11 +359,8 @@ def keep(run: Path, take: Path, n: int) -> str:
         shutil.copy2(Path(run) / "state.json", tmp / "state.json")
     if steps := _finishing(_state(run)):
         jsave(tmp / STEPS, {name: record.get("status") for name, record in steps.items()})
-    edl = _jload(run / "work/edl.json")
-    if isinstance(edl, dict) and isinstance(edl.get("kept_sentences"), list) and (lines := _sentences(run)):
-        kept = {str(i) for i in edl["kept_sentences"]}
-        if kept <= lines.keys():
-            jsave(tmp / SPOKEN, {i: text for i, text in lines.items() if i in kept})
+    if (tmp / "out/master.mp4").is_file() and (spoken := _spoken(run, last)) is not None:
+        jsave(tmp / SPOKEN, spoken)
     move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
@@ -417,12 +429,17 @@ def compare(run: Path, a: int, b: int) -> dict:
     side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": public(t)["outputs"]}  # noqa: E731
     result = {"a": side(ta), "b": side(tb), "edits_changed": changed}
     folders = [Path(run) / t["version"] for t in (ta, tb)]
+    first, second = (_stamp(f / "out/master.mp4") for f in folders)
+    if not first or not second:
+        return result | {"note": "I could not compare the sentences because a saved video is missing."}
+    if first == second:
+        return result | {"left_out": [], "put_back": []}
     before, after = (_jload(f / SPOKEN) for f in folders)
     if not isinstance(before, dict) or not isinstance(after, dict):
         # Older versions kept only edits. Name explicit cuts only while their transcript is still here.
         keys = {_state(f).get("stages", {}).get("transcribe", {}).get("key") for f in [*folders, run]}
         if len(keys) != 1 or None in keys or "cut" not in changed or not (lines := _sentences(run)):
-            return result
+            return result | {"note": "I could not tell which sentences changed from the transcripts saved with these videos."}
         before, after = ({i: text for i, text in lines.items() if int(i) not in e.get("cut", [])} for e in (ea, eb))
     for key, here, there in (("left_out", before, after), ("put_back", after, before)):
         result[key] = [{"sid": int(i), "text": text} for i, text in here.items() if i.isdecimal() and there.get(i) != text]

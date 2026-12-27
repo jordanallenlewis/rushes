@@ -15,6 +15,7 @@ Invariants:
 - ``say`` never signs off and never starts a run: who signs off (``review.signoff``, ``--no-signoff``) is the run's
   choice, made by the person (the studio's autonomy dial), never by a message.
 - Messages are appended under ``<take>/.thread.lock``; ids are ``m1``, ``m2``, ... in writing order.
+- A refused request never applies pending feedback. Test: tests/test_thread.py::test_an_unmatched_sentence_leaves_pending_feedback_alone
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
 
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
-    if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
+    if parsed.get("refused"):
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
@@ -117,10 +118,22 @@ def say(
             if parsed.get("understood") or parsed.get("refused")
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
-        # what a language model read into the message is the model's choice, not the person's
-        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-        res = fb.apply_to_run(ctx, base_profile)
+        if parsed.get("refused") and fb.path(take).exists():
+            res = {
+                "applied": [],
+                "changes": [],
+                "notes": [],
+                "conflicts": [],
+                "warnings": [],
+                "edits_changed": False,
+                "rerun_from": None,
+                "next": None,
+            }
+        else:
+            # what a language model read into the message is the model's choice, not the person's
+            with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
+                fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+            res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0

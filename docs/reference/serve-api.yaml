@@ -2025,8 +2025,9 @@ paths:
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
         {words: [[text, t0, t1]], before, after, no_start?, no_end?: [[time, why]] where it has no clean start or end}; captions: part id -> [[t0, t1, text, [when each word starts]]], both in seconds of the recording. type: the words set
         large, when the style has them; scenes: the drawn scenes.
-        files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
-        /media/{take}/@light/{key}; a found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
+        files: recording -> {key, kind, duration, width, height, fps, voice, track?, light: [bool per 30 s piece]}, key for
+        /media/{take}/@light/{key}. When present, track is the audio track number starting at zero. Its sound is at a{track}/voice24.wav.
+        A found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
         pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|agent|profile,
@@ -2770,12 +2771,12 @@ paths:
   /media/{take}/@light/{key}/{path}:
     get:
       tags: [media]
-      summary: "light/NNN.mp4 (a small copy of 30 s of a recording; .webm with transparency), voice24.wav (its sound) or picture.png (jpg, webp), with Range; HEAD too"
+      summary: "light/NNN.mp4 (30 s of a recording, .webm with transparency), voice24.wav or aN/voice24.wav (its sound) or picture.png (jpg, webp), with Range and HEAD"
       description: Nothing else of the folder is served, and no link is followed. Cache-Control private, max-age=3600.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{20}-r[0-9]{1,4}$"}}
-        - {name: path, in: path, required: true, schema: {type: string, pattern: "^(light/[0-9]{3}[.](mp4|webm)|voice24[.]wav|picture[.](png|jpe?g|webp))$"}}
+        - {name: path, in: path, required: true, schema: {type: string, pattern: "^(light/[0-9]{3}[.](mp4|webm)|(a[0-9]+/)?voice24[.]wav|picture[.](png|jpe?g|webp))$"}}
         - {$ref: "#/components/parameters/range"}
       responses:
         "200": {description: "the whole file (Accept-Ranges bytes)", content: {video/mp4: {}, video/webm: {}, audio/wav: {}, image/png: {}, image/jpeg: {}, image/webp: {}}}

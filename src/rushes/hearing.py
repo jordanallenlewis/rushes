@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -193,21 +194,29 @@ def transcript(path: Path) -> dict | None:
     return doc if all(_is_row(r, *texts) for some, texts in rows for r in some) else None
 
 
-def newest(own: Path) -> dict | None:
-    """The words of one file as they were heard last."""
+def newest(own: Path, track: int = 0) -> dict | None:
+    """The last transcript of this track. Older folders held all tracks together."""
     files = sorted(own.glob("words-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return next((doc for p in files if (doc := transcript(p)) is not None), None)
+    for p in files:
+        suffix = re.search(r"-a(\d+)$", p.stem)
+        if (int(suffix[1]) if suffix else 0) == track and (doc := transcript(p)) is not None:
+            return doc
+    return None
 
 
 def _looked(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     """``sources`` with the folder the light read keeps of each instead of the recording, or [] without a storyboard."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+
     take = Path(ctx.take)
     if not (take / "_rushes" / LOOK_DIR).is_dir():
         return []
     rows = sources(ctx)
-    if not all(path.is_file() for path, _, _ in rows):
+    if not rows or not all(path.is_file() for path, _, _ in rows):
         return []
-    return [(folder(path, take, take / "_rushes" / "hashes.json"), at, end) for path, at, end in rows]
+    choice = read_artifact(ctx.w("ingest.json"), "ingest").get("audio_track") or {}
+    sound = f"a{choice['index']}" if len(choice.get("candidates", [])) > 1 else ""
+    return [(folder(path, take, take / "_rushes" / "hashes.json") / sound, at, end) for path, at, end in rows]
 
 
 def _placed(doc: dict, by: float, end: float | None) -> dict:
@@ -225,18 +234,9 @@ def _placed(doc: dict, by: float, end: float | None) -> dict:
 SILENT: dict = {"words": [], "heard": {"gaps": [], "record": {}, "ran": {}}}
 
 
-def words_file(own: Path, key: str) -> Path:
-    """The transcript belonging to the track currently in the two voice files."""
-    try:
-        track = int(read_text_shared(own / "track.json"))
-    except (OSError, ValueError):
-        track = 0
-    return own / (f"words-{key}-a{track}.json" if track else f"words-{key}.json")
-
-
 def _heard(own: Path, key: str) -> dict | None:
     """The kept transcript the full edit can take, or None if missing or damaged."""
-    doc = transcript(words_file(own, key))
+    doc = transcript(own / f"words-{key}.json")
     if doc is not None and "heard" in doc:
         return doc
     return SILENT if _silent(own) else None
