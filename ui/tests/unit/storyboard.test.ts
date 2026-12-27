@@ -446,3 +446,17 @@ it('offers only the matching sentences and can show a middle sentence without re
   expect(topic.options![0].say).toContain('Check the master.');
   expect(ask('Remove the sentence about the mountains').options ?? []).toEqual([]);
 });
+
+it('finds topics with an article and treats quoted speech as a sentence', () => {
+  const now = sb.resolve(board, words, {});
+  const beats = new Map(sb.beatsOf(board).map(b => [b.id, b]));
+  const said: sb.Said = { words: [['Captions help.', 2, 2.6], ['That is the whole idea.', 2.8, 3.7], ['Make a video.', 4, 5]], before: null, after: null };
+  const ask = (text: string) => boardDirection('Remove the sentence ' + text, B, now, beats, { ...words, [A]: said }, {});
+  for (const topic of ['captions', 'video']) {
+    expect(ask('about the ' + topic)).toEqual(ask('about ' + topic));
+    expect(ask('about the ' + topic).options).toHaveLength(1);
+  }
+  expect(ask('that says "That is the whole idea."').options).toMatchObject([{ focus: A, set: {} }]);
+  expect(ask('saying “Captions help.”').edit?.set).toEqual({ ['beats/' + A + '/start']: { t0: 2.8 } });
+  expect(ask('about the cap').options).toBeUndefined();
+});

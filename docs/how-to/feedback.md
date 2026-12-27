@@ -112,6 +112,7 @@ these without a language model:
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
 | "remove part 2" | Removes the sentences of the second approved storyboard part, even if it plays in several pieces. If the part shares a sentence with another part, nothing changes. |
+| "remove this part" | Removes the whole approved part that contains the selected piece. With no selection, Rushes uses the playhead. If the match is unclear, nothing changes. |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -238,11 +239,11 @@ the mark. The marked notes show again on the frame they were drawn on.
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
-  too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
-  studio drops what was applied from its proposed edits and from `feedback.json`. A note about
+  too, so a file that still holds a change applied before a re-run renamed its piece saves. Studio leaves applied
+  changes out of the list of proposed edits. A saved cut can stay in `feedback.json` across builds and profiles.
+  After **Undo**, adding a note leaves the restored words in place. A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
   answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
-  Delete the log to apply everything again.
 - **It says who decided.** Each entry saved through the studio or `rushes feedback save`, and each applied change,
   has an author: `person`, `agent` or `model` (a language model's suggestion, also when a person pressed Apply). The
   log carries it as `by`; for saved entries it is in `<take>/feedback_by.json`. A `feedback.json` written by hand has

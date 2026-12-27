@@ -74,7 +74,7 @@ Alternatives:
 - Events: a `decided` event for the title with every candidate and score.
 - Log: which server and model wrote the copy, or why the rules title was used.
 
-When Rushes writes the description, it quotes whole sentences that play in the video. A title such as “Dr.” before a name stays with its sentence.
+When Rushes writes the description, it quotes whole sentences that play in the video. Names, dates and amounts such as “Dr. Lee”, “Feb. 12” and “approx. 30 seconds” stay with their sentence.
 Export keeps required footage credits when you edit, copy or save the description. They also appear separately in
 `meta.json` as `footage_credits`. If a chosen thumbnail is missing from this build, the package uses the first picture
 when available and keeps the original choice for future builds.

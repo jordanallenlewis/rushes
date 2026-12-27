@@ -133,12 +133,17 @@ export function stretches(cut: CutEntry, asked: NonNullable<ChangeFields['words'
 
 type Cue = { id: string; t0: number; t1: number; text: string };
 /** What a caption reads without the words that go out of it (or without `refs`); null when it stays as it is. */
-export function captionWithout(pack: ReviewPack, c: Cue, changes: Change[], refs?: string[]): string | null {
+export function captionWithout(pack: ReviewPack, c: Cue, changes: Change[], refs?: string[], removed?: Set<number>): string | null {
   const said = c.text.split(/\s+/).filter(Boolean);
   const words = wordsOf(pack, { ...c, kind: 'caption' }, changes)
     .filter((x) => !x.w.out)
-    .map((x) => ({ w: x.w, out: refs ? refs.includes(x.w.ref) : x.out }));
+    .map(({ w, cut, out }) => {
+      const mid = (w.src0 + w.src1) / 2;
+      const gone = removed?.size && cut.sentences?.some(s => removed.has(s.sid) && s.src0 <= mid && mid < s.src1);
+      return { w, gone, out: refs ? refs.includes(w.ref) : out || gone };
+    });
   if (!words.some((x) => x.out)) return null;
+  if (words.every(x => x.gone)) return '';
   let from = 0;
   const keep = said.map(() => true);
   // words with one time between them stand in one entry

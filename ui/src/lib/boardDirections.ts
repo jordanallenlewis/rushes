@@ -19,7 +19,7 @@ export function boardDirection(text: string, selected: string | undefined, now: 
   const pool = back ? out : kept;
   const target = (back?.[2] ?? remove?.[2] ?? move?.[1] ?? 'this').replace(/^the /, '');
   const position = /^(first|second|third|last)(?: (?:part|sentence|line))?$|^(?:part|sentence|line) #?(\d+)$/.exec(target);
-  const quote = /^(?:(?:part|sentence|line) (?:with |containing )?)?["“'](.+)["”']$/.exec(target);
+  const quote = /^(?:(?:part|sentence|line) (?:(?:with|containing|saying|that says) )?)?["“‘'](.+)["”’']$/.exec(target);
   let hits: Part[] = [];
   if (position) {
     const n = position[1] ? numbers[position[1]] : Number(position[2]);
@@ -48,7 +48,7 @@ export function boardDirection(text: string, selected: string | undefined, now: 
   if (mood) return { edit: music(mood[1]) };
   // A part may contain several sentences. The sketch can trim either edge without sacrificing its neighbours.
   if (remove && (/\b(sentence|line)\b/.test(target) || (quote && !target.startsWith('part ')))) {
-    const topic = quote ? null : /^(?:sentence|line) (?:about|with|containing) (.+)$/.exec(target);
+    const topic = quote ? null : /^(?:sentence|line) (?:about|with|containing) (?:(?:the|a|an) )?(.+)$/.exec(target);
     const lines = kept.flatMap(part => {
       const beat = beats.get(part.id)!;
       const heard = (words[part.id]?.words ?? []).filter(([, a, b]) => {

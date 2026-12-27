@@ -295,12 +295,7 @@ def turn(
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
                 parsed = {"understood": True, "changes": []}
-            refused = bool(parsed.get("refused"))
-            if refused:  # understood, and it would spoil the picture: the answer says what works instead
-                reply.update(status="unchanged", text=parsed["message"])
-                if parsed.get("picks"):
-                    reply["picks"] = parsed["picks"]
-            if not parsed["understood"] and not refused:
+            if not parsed["understood"] and not parsed.get("refused"):
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
@@ -309,10 +304,16 @@ def turn(
                         )
                     except NoRoom as error:
                         reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
-            if parsed["understood"] or refused:
-                note = None
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
+            parsed = thread.with_saved_cuts(ctx, before["feedback"], parsed)
+            refused = bool(parsed.get("refused"))
+            if refused:
+                reply.update(status="unchanged", text=parsed["message"])
+                if parsed.get("picks"):
+                    reply["picks"] = parsed["picks"]
+            if parsed["understood"] or refused:
+                note = None
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
                 feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)

@@ -474,3 +474,20 @@ def test_quoted_words_select_one_sentence_even_when_a_piece_contains_several():
         assert r["changes"][0]["decision"] == {"id": piece["id"], "rev": "r", "action": "change", "sid": sid}
     ambiguous = D.parse('remove "blue"', pack, at=0, sentences=sentences)
     assert not ambiguous["changes"] and [p["sid"] for p in ambiguous["picks"]] == [4, 1]
+
+
+def test_this_part_needs_one_current_unshared_storyboard_match():
+    piece = {"id": "cut:aaaaaaaa", "rev": "r", "out0": 0, "out1": 2, "sids": [4]}
+    other = {**piece, "id": "cut:bbbbbbbb", "sids": [1], "out0": 2, "out1": 4}
+    parts = [{"id": "a", "sids": [4, 1]}]
+    pack = {"cuts": [piece, other], "storyboard_parts": parts}
+    assert D.parse("Remove this part", pack, at=3)["changes"] == D.parse("Remove part 1", pack)["changes"]
+    for bad in [
+        {**pack, "storyboard_parts": []},
+        {**pack, "storyboard_parts": [*parts, {"id": "b", "sids": [1]}]},
+        {**pack, "cuts": [{**piece, "cold_open": True}, other]},
+        {**pack, "cuts": [{**piece, "stale": True}, other]},
+        {**pack, "cuts": [{**piece, "sids": [4, 7]}, other]},
+    ]:
+        result = D.parse("Remove this part", bad, selected=piece["id"], at=3)
+        assert result["refused"] and not result["changes"] and "nothing changed" in result["message"]

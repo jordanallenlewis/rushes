@@ -112,9 +112,9 @@ later, open the profile and use **Ask me again** under **Style → What it asks 
 
 ## Delivery and undo
 
-Questions go through during a run using the latest available context. A run also picks up changes and Undo while it
-works: the message says so until it is done, or says why it could not be. A change to a part of the storyboard waits until
-the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
+Questions go through during a run using the latest available context. A run that accepts live edits picks up changes
+and Undo in order, even if you select a part in Edit and then clear the selection. Changes to the storyboard sketch
+wait until the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
 of work, Studio asks before making a change. The estimate uses the affected steps when known, otherwise the last run.
 Without timings, the estimate is unavailable. Cached work can make the update faster.
 

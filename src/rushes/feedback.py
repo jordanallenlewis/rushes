@@ -176,6 +176,38 @@ def entry_fp(entry: dict) -> str:
     return digest(entry)[:16]
 
 
+def _with_shared_cuts(take: Path, run: Path, doc: dict, rows: list[dict]) -> list[dict]:
+    """The take shares cuts and feedback across profiles, but each run keeps its own log."""
+    wanted = {entry_fp(d) for d in doc.get("decisions", []) if d["id"].startswith("cut:")}
+    wanted.difference_update(r["entry"] for r in rows)
+    root = take / "_rushes"
+    if not wanted or root.is_symlink() or not root.is_dir():
+        return rows
+    shared = []
+    for other in root.iterdir():
+        path = other / LOG_FILE
+        if other == run or other.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            log = read_artifact(path, "feedback_log")
+        except (OSError, RushesError):
+            continue
+        if isinstance(log, dict) and log.get("schema"):
+            shared.extend(r for r in log["applied"] if r["entry"] in wanted and r.get("edit"))
+    return [*rows, *shared]
+
+
+def reviewed_entries(take: Path, doc: dict, log: Path) -> tuple[set[str], set[str]]:
+    """Fingerprints already applied and cuts taken back with Undo."""
+    from . import edit_history  # noqa: PLC0415
+
+    rows = read_artifact(log, "feedback_log")["applied"] if log.is_file() else []
+    rows = _with_shared_cuts(take, log.parent, doc, rows)
+    undone = edit_history.undone(take)
+    done = {r["entry"] for r in rows if r.get("edit") not in undone}
+    return done, {r["entry"] for r in rows if r["id"].startswith("cut:")} - done
+
+
 def note_fp(note: dict) -> str:
     """The applied-log key of a note: its time, text and scope (the same note, the same key)."""
     return "note:" + digest({"t": float(note["t"]), "text": note["text"], "scope": note.get("scope") or "video"})[:16]
@@ -1460,8 +1492,15 @@ def apply_to_run(
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
+        applied_log = log
+        if decisions is None and direction is None and doc.get("decisions"):
+            rows = _with_shared_cuts(take, run, doc, every)
+            # Undo can restore a sentence before the next build restores the piece it came from.
+            current = {c["id"] for c in pack["cuts"]}
+            already = [r for r in rows if r.get("edit") not in undone or (r["id"].startswith("cut:") and r["id"] not in current)]
+            applied_log = {**log, "applied": already}
         res = apply(
-            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            pack, doc, edits, graphics_anchors=anchors, log=applied_log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip
@@ -1790,7 +1829,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     if pack is not None:
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
-        done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
+        rows = read_artifact(lp, "feedback_log").get("applied", []) if lp.is_file() else []
+        done = {r["entry"] for r in _with_shared_cuts(take, run, doc, rows)}
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
                 continue

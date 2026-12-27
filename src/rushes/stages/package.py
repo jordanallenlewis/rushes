@@ -104,8 +104,11 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 
 
 _ABBREVIATION = re.compile(
-    r"(?:[a-z]\.)+|(?:mr|mrs|ms|mx|dr|prof|rev|hon|sr|jr|st|mt|capt|sgt|lt|col|gen|gov|sen|rep|pres|fig|vol|vs|etc|inc|ltd)\.",
+    r"(?:[a-z]\.)+|(?:mr|mrs|ms|mx|dr|prof|rev|hon|sr|jr|st|mt|capt|sgt|lt|col|gen|gov|sen|rep|pres|fig|vol|vs|etc|inc|ltd|approx)\.",
     re.I,
+)
+_BEFORE_NUMBER = frozenset(
+    "jan. feb. mar. apr. jun. jul. aug. sep. sept. oct. nov. dec. no. nos. est. ch. pp. sec. art. dept.".split()
 )
 
 
@@ -117,7 +120,7 @@ def description_lead(words: list[dict], src: list[int], proposal: str = "") -> s
         ids.append(word.get("i", i))
         text.append(word["w"])
         token = word["w"].strip("""“‘"'”’()""")
-        number = token.lower() == "no." and i + 1 < len(words) and words[i + 1]["w"][:1].isdigit()
+        number = token.lower() in _BEFORE_NUMBER and i + 1 < len(words) and words[i + 1]["w"][:1].isdigit()
         if token.endswith((".", "!", "?")) and not number and not _ABBREVIATION.fullmatch(token):
             sentences[ids[0]] = ids, " ".join(text)
             ids, text = [], []

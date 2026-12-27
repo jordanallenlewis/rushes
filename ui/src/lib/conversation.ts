@@ -119,7 +119,10 @@ export function nextTurn(queue: Pending[], active: boolean, sending: boolean, du
   if (sending) return undefined;
   const open = queue.filter(turn => !turn.held && !turn.why);
   if (!active) return open[0];
-  return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
+  return open.find(({ mode, point }) => {
+    const sketch = point?.id?.startsWith('board:') ?? !!point?.part;
+    return mode === 'ask' || (during && !sketch);
+  });
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you

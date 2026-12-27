@@ -530,3 +530,30 @@ def test_a_short_answer_can_stand_alone_beside_a_number():
 
     words = [{"w": w} for w in "No. I took bus No. 4 home.".split()]
     assert description_lead(words, [0, 1, 2, 3, 4, 6]) == "No."
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        *(
+            f"I met Dr. Lee on {month} 12 last year."
+            for month in "Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Sept. Oct. Nov. Dec.".split()
+        ),
+        "We counted approx. 12 birds.",
+        "The sign said est. 1920 in gold letters.",
+        "I read ch. 12 last night.",
+        "Turn to p. 12 for the map.",
+        "We checked pp. 12 to 14.",
+        "We checked sec. 12 of the code.",
+        "The rule is in art. 12 of the charter.",
+        "I worked in dept. 12 last year.",
+    ],
+)
+def test_description_keeps_a_number_with_its_abbreviation(first):
+    from rushes.stages.package import description_lead
+
+    words = [{"w": w} for w in (first + " We walked home.").split()]
+    assert description_lead(words, list(range(len(words)))) == first + " We walked home."
+    for missing in range(len(first.split())):
+        src = [i for i in range(len(words)) if i != missing]
+        assert description_lead(words, src, first.rsplit(".", 2)[0] + ".") == "We walked home."

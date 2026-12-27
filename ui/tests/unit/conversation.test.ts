@@ -22,6 +22,16 @@ describe('Agent conversation', () => {
     expect(nextTurn(queue, true, false, true)?.text).toBe('d');
     expect(nextTurn(queue, false, false, true)?.text).toBe('c'); // a part of the storyboard waits for the end of the run
   });
+  it('sends changes about a rendered part in order when the reference is cleared', () => {
+    const point = { at: 0, id: 'cut:abcdef1234', part: 'beat:1234567890' };
+    const queue: Pending[] = [
+      { text: 'Put the captions at the top', point, mode: 'change' },
+      { text: 'Put the captions at the bottom', point: null, mode: 'change' },
+    ];
+    expect(nextTurn(queue, true, false, true)).toBe(queue[0]);
+    point.id = 'board:' + point.part;
+    expect(nextTurn(queue, true, false, true)).toBe(queue[1]);
+  });
   it('keeps questions separate from directions and lets each level choose', () => {
     expect(question('Why this music')).toBe(true);
     expect(question('Remove this')).toBe(false);

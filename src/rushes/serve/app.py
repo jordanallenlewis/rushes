@@ -796,18 +796,10 @@ def build_app(cfg: Config) -> Starlette:
             if data.get("decisions"):
                 log = in_run(run, feedback.LOG_FILE)
 
-                def applied() -> list[str]:
-                    from .. import edit_history  # noqa: PLC0415
-                    from ..artifacts import read_artifact  # noqa: PLC0415
-
-                    if not log.is_file():
-                        return []
-                    undone = edit_history.undone(t)
-                    rows = read_artifact(log, "feedback_log").get("applied") or []
-                    done = {r["entry"] for r in rows if r.get("edit") not in undone}
-                    return [d["id"] for d in data["decisions"] if feedback.entry_fp(d) in done]
-
-                if ids := await anyio.to_thread.run_sync(applied):
+                done, retired = await anyio.to_thread.run_sync(feedback.reviewed_entries, t, data, log)
+                data["decisions"] = [d for d in data["decisions"] if feedback.entry_fp(d) not in retired]
+                ids = [d["id"] for d in data["decisions"] if feedback.entry_fp(d) in done]
+                if ids:
                     data["applied"] = ids
         return _json(env)
 

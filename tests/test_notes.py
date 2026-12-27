@@ -413,3 +413,13 @@ def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
         assert not (run / "feedback_log.json").exists()
     else:
         assert rc == 0 and (take / "edits.json").exists()
+
+
+def test_a_note_about_this_part_uses_the_whole_approved_part():
+    cuts = [{"out0": 0, "out1": 2, "sids": [4]}, {"out0": 2, "out1": 4, "sids": [1]}]
+    pack = {"cuts": cuts, "storyboard_parts": [{"sids": [4, 1]}]}
+    for t in [1, 3]:
+        assert notes.resolve(_n("Remove this part", t), pack, None, BASE.get)["cut"] == [4, 1]
+    pack["storyboard_parts"].append({"sids": [1]})
+    answer = notes.resolve(_n("Remove this part"), pack, None, BASE.get)
+    assert answer["status"] == "no_target" and "nothing changed" in answer["why"]

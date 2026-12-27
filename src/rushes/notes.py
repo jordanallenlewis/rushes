@@ -193,6 +193,34 @@ def sentences_in(pack: dict, sentences: list[dict] | None = None) -> list[dict]:
     return list(rows.values())
 
 
+def _part_sentences(rows: list[dict], parts: list[dict], part: dict) -> tuple[list[dict], bool]:
+    wanted = set(part["sids"])
+    if any(wanted.intersection(other["sids"]) for other in parts if other is not part):
+        return [], False
+    hits = [row for row in rows if row["id"] in wanted]
+    if any(row["piece"].get("stale") for row in hits):
+        return [], False
+    return hits, bool(hits)
+
+
+NO_PART = "I couldn't match that part to the video, so nothing changed."
+
+
+def part_at(pack: dict, rows: list[dict], at: float | None, selected: str | None = None) -> tuple[list[dict], bool]:
+    """Match a rendered piece to the one approved part containing all its sentences."""
+    cuts = pack.get("cuts") or []
+    if selected:
+        here = [c for c in cuts if c["id"] == selected]
+    else:
+        here = _at(cuts, at, "cuts") if at is not None else []
+    if len(here) != 1 or here[0].get("cold_open") or here[0].get("stale"):
+        return [], False
+    parts = pack["storyboard_parts"]
+    sids = set(here[0].get("sids") or [])
+    matches = [p for p in parts if sids and sids.issubset(p["sids"])]
+    return _part_sentences(rows, parts, matches[0]) if len(matches) == 1 else ([], False)
+
+
 def sentence_match(text: str, rows: list[dict], parts: list[dict] | None = None) -> tuple[list[dict], bool] | None:
     """Matching sentences and whether the request identifies one exact target, possibly a whole part."""
     m = _REMOVE.fullmatch(normal(text).rstrip(".!"))
@@ -205,12 +233,7 @@ def sentence_match(text: str, rows: list[dict], parts: list[dict] | None = None)
         if parts is not None and "part" in target.split():
             if not parts or n > len(parts):
                 return [], False
-            part = parts[n - 1 if n > 0 else -1]
-            wanted = set(part["sids"])
-            if any(wanted.intersection(other["sids"]) for other in parts if other is not part):
-                return [], False
-            hits = [row for row in rows if row["id"] in wanted]
-            return hits, bool(hits) and not any(row["piece"].get("stale") for row in hits)
+            return _part_sentences(rows, parts, parts[n - 1 if n > 0 else -1])
         if rows and n <= len(rows):
             return [rows[n - 1 if n > 0 else -1]], True
         return rows, False
@@ -287,11 +310,15 @@ def resolve(
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
         local = re.fullmatch(
-            rf"(?:please )?(?:(?:cut|remove|drop|lose|delete) (?:(?:this|that)(?: {_NOUN})?|(?:the {_NOUN} )?here)|"
+            rf"(?:please )?(?:(?:cut|remove|drop|lose|delete|take out) (?:(?:this|that)(?: {_NOUN})?|(?:the {_NOUN} )?here)|"
             r"(?:we )?(?:don'?t|do not) need (?:this|that))[.!]*",
             normal(note["text"]),
         )
-        if local:
+        if local and pack.get("storyboard_parts") is not None and "part" in local[0].rstrip(".!").split():
+            cands, exact = part_at(pack, sentences_in(pack, sentences), t)
+            if not exact:
+                return out | {"status": "no_target", "why": NO_PART}
+        elif local:
             cands, _p = _sentence_at(pack, t, sentences)
             exact = len(cands) == 1
         else:

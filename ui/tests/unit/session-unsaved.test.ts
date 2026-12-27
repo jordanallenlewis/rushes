@@ -240,4 +240,42 @@ describe('saved edits', () => {
     s.undo();
     expect(s.feedbackFile().decisions?.[0].action).toBe('reject');
   });
+
+  it('Remove part replaces a sentence cut and Undo restores the sentence cut', async () => {
+    const { s } = await session();
+    const cut = { id: 'cut:abcd123456', rev: '12345678' };
+    s.edit(fb => ({ fb, changes: [{ ...cut, fb: { sid: 0 }, label: 'Remove the first sentence' }] }), cut.id);
+    s.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }), cut.id);
+    expect(s.feedbackFile().decisions).toEqual([{ ...cut, action: 'reject' }]);
+    expect(s.proposed).toBe(1);
+    s.undo();
+    expect(s.feedbackFile().decisions).toMatchObject([{ ...cut, action: 'change', sid: 0 }]);
+  });
+
+  it.each(['approve', 'reject'] as const)('a music vote of %s replaces the saved track choice', async action => {
+    const { app, s } = await session();
+    const music = { id: 'music:abcd123456', rev: '12345678' };
+    const profile = { 'sound.music': 'warm-keys', 'captions.position': 0.8 };
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], profile });
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: vote(fb, music, action), changes }), music.id);
+    expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
+    expect(s.feedbackFile().decisions).toEqual([{ ...music, action }]);
+    s.undo();
+    expect(s.feedbackFile().profile).toEqual(profile);
+    s.redo();
+    expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
+  });
+
+  it('choosing a track replaces the earlier music vote without clearing other sounds', async () => {
+    const { s } = await session();
+    const music = { id: 'music:abcd123456', rev: '12345678' };
+    const effect = { id: 'sfx:abcd123456', rev: '12345678' };
+    s.edit(fb => ({ fb: vote(vote(fb, music, 'reject'), effect, 'reject'), changes: [] }));
+    const track = { id: 'profile:sound.music', profile: { 'sound.music': 'warm-keys' }, label: 'Warm keys' };
+    s.edit(fb => ({ fb, changes: [track] }), music.id);
+    expect(s.feedbackFile().decisions).toEqual([{ ...effect, action: 'reject' }]);
+    s.undo();
+    expect(s.feedbackFile().decisions).toHaveLength(2);
+  });
 });

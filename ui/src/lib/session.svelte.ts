@@ -407,7 +407,15 @@ export class Session {
     this.wentBack = [];
     const next = fn(this.fb, this.changes);
     if (id && next.fb.votes[id] && next.fb.votes[id] !== this.fb.votes[id]) {
-      next.changes = next.changes.filter(c => c.id !== id || (c.action !== 'reject' && !id.startsWith('move:')));
+      const removePart = id.startsWith('cut:') && next.fb.votes[id].action === 'reject';
+      next.changes = next.changes.filter(c => {
+        if (id.startsWith('music:') && c.id === 'profile:sound.music') return false;
+        return c.id !== id || (!removePart && c.action !== 'reject' && !id.startsWith('move:'));
+      });
+    } else if (id?.startsWith('music:') && next.changes.some(c => c.id === 'profile:sound.music')) {
+      const votes = { ...next.fb.votes };
+      for (const key of Object.keys(votes)) if (key.startsWith('music:')) delete votes[key];
+      next.fb = { ...next.fb, votes };
     }
     this.settle(next.fb, next.changes);
     this.canUndo = true;

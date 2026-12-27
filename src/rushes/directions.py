@@ -239,19 +239,16 @@ def _say(*parts: str) -> str:
 
 def _sentences(s: str, pack: dict, selected: str | None, at: float | None, sentences: list[dict] | None) -> dict | None:
     rows = notes.sentences_in(pack, sentences)
-    match = notes.sentence_match(s, rows, pack.get("storyboard_parts"))
+    parts = pack.get("storyboard_parts")
+    match = notes.sentence_match(s, rows, parts)
     if not match:
         return None
     choices, exact = match
-    if not choices and "storyboard_parts" in pack and "part" in s.split():
-        return {
-            "understood": False,
-            "changes": [],
-            "refused": True,
-            "picks": [],
-            "message": "I couldn't match that part to the video, so nothing changed.",
-        }
-    if (hit := notes._REMOVE.fullmatch(s)) and notes.NEAR.fullmatch(hit[1]):
+    hit = notes._REMOVE.fullmatch(s)
+    near = hit and notes.NEAR.fullmatch(hit[1])
+    if near and parts is not None and "part" in s.split():
+        choices, exact = notes.part_at(pack, rows, at, selected)
+    elif near:
         if selected:
             choices = [r for r in rows if selected == r["piece"]["id"]]
         elif at is not None:
@@ -260,6 +257,14 @@ def _sentences(s: str, pack: dict, selected: str | None, at: float | None, sente
         else:
             choices = []
         exact = len(choices) == 1
+    if not choices and parts is not None and "part" in s.split():
+        return {
+            "understood": False,
+            "changes": [],
+            "refused": True,
+            "picks": [],
+            "message": notes.NO_PART,
+        }
     if not exact:
         picks = [{"id": r["piece"]["id"], "rev": r["piece"]["rev"], "sid": r["id"], "text": r["text"]} for r in choices or rows]
         return {

@@ -8,7 +8,7 @@
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import type { Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
-import { mountLetters, retext, type Letters } from './letters';
+import { mountLetters, retext, type Letter, type Letters } from './letters';
 import { captionWithout, removedSentences, stretches } from './words';
 import type { Box, CutEntry, ReviewPack } from './types';
 
@@ -203,6 +203,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
 
   // -- the cut
   const removed = sentenceCuts(pack, plan, changes) ?? new Set<number>();
+  let retime: ((event: Letter) => Letter[]) | undefined;
   let touched = false;
   let pieces: LivePiece[] = [];
   plan.pieces.forEach((p, i) => {
@@ -243,7 +244,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       }
       return b > a ? [a, b] : null;
     };
-    const seconds = <T extends { t0: number; t1: number }>(e: T): T[] => {
+    retime = e => {
       const got = span(Math.round(e.t0 * fps), Math.max(Math.round(e.t0 * fps) + 1, Math.round(e.t1 * fps)));
       return got ? [{ ...e, t0: (got[0] - 0.2) / fps, t1: (got[1] - 0.2) / fps }] : [];
     };
@@ -261,7 +262,6 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
         const k = lay.pieces.findIndex((p) => p.was === i);
         return k > 0 && lay.pieces[k - 1].was === i - 1 ? [[lay.pieces[k].at, n] as [number, number]] : [];
       }),
-      captions: plan.captions && { ...plan.captions, events: plan.captions.events.flatMap(seconds) },
     };
   }
 
@@ -317,24 +317,18 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   let captions = out.captions;
   if (captions) {
     let events = captions.events;
-    const shift = (t: number) => {
-      if (out.pieces === plan.pieces) return t;
-      const f = Math.round(t * fps);
-      const p = plan.pieces.findIndex((x) => x.at <= f && f < x.at + x.frames);
-      const q = p < 0 ? undefined : partAt(out.pieces, p, f - plan.pieces[p].at);
-      return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
-    };
+    // Match cues before closing gaps. A caption can stay on through the pause after its last word.
     const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
     for (const c of pack.captions) {
-      const [t0, t1] = [shift(c.t0), shift(c.t1)];
-      if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      const text = of(c.id)?.text ?? captionWithout(pack, c, changes) ?? undefined;
+      const { t0, t1 } = c;
+      const remaining = captionWithout(pack, c, changes, undefined, removed);
+      const text = gone(c.id) || (removed.size && remaining === '') ? '' : of(c.id)?.text ?? remaining;
       if (text === '') events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      else if (text !== undefined) events = retext(events, t0, t1, text);
+      else if (text != null) events = retext(events, t0, t1, text);
     }
     if (line !== undefined) {
       const by = (t0: number, t1: number) => {
-        const c = pack.captions.find((x) => shift(x.t0) <= (t0 + t1) / 2 && (t0 + t1) / 2 < shift(x.t1));
+        const c = pack.captions.find((x) => x.t0 <= (t0 + t1) / 2 && (t0 + t1) / 2 < x.t1);
         return (line - (c?.placement?.baseline ?? line)) * captions!.h;
       };
       events = events.map((e) => {
@@ -343,6 +337,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
         return { ...e, spans: e.spans.map((s) => (s.tags?.pos ? { ...s, tags: { ...s.tags, pos: down(s.tags.pos) as [number, number] } } : s.tags?.move ? { ...s, tags: { ...s.tags, move: down(s.tags.move) } } : s)) };
       });
     }
+    if (retime) events = events.flatMap(retime);
     if (events !== captions.events) captions = { ...captions, events };
   }
   const beds = (pack.sound ?? []).filter((x) => /^(music|ambience):/.test(x.id));

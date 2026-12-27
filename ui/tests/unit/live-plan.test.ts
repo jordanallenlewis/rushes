@@ -267,3 +267,20 @@ it('leaves no pause between removed sentences and warns if the preview cannot sh
   expect(notShown({ ...pack, cuts }, { ...plan, pieces: [] }, asked, {})).toMatch(/sentence/);
   expect(notShown({ ...pack, cuts: cuts.slice(0, 1) }, { ...plan, pieces: plan.pieces.slice(0, 1) }, asked, {})).toMatch(/sentence/);
 });
+
+it.each(['One.', 'First line.'])('drops the caption “%s” through the removed sentence’s trailing pause', text => {
+  const cuts = [{ ...pack.cuts[0], sentences: [
+    { sid: 0, src0: 0, src1: 0.7 }, { sid: 1, src0: 1.1, src1: 2 },
+  ], words: [
+    { ref: 'a', text: 'One.', src0: 0, src1: 0.7 }, { ref: 'b', text: 'Two.', src0: 1.1, src1: 2 },
+  ] }, ...pack.cuts.slice(1)];
+  const captions = [
+    { ...pack.captions[0], text, t1: 1.1 },
+    { ...pack.captions[1], text: 'Two.', t0: 1.1, t1: 2 },
+  ];
+  const events = [said(text, 0, 1.1), said('Two.', 1.1, 2)];
+  const live = { ...plan, captions: { ...letters, events } };
+  const now = changed(live, { ...pack, cuts, captions }, [change('cut:a', { sid: 0 })], {});
+  expect(now.captions!.events.map(e => e.spans.at(-1)!.text)).toEqual(['Two.']);
+  expect(now.captions!.events[0].t0).toBeCloseTo(0.4, 1);
+});
