@@ -71,6 +71,7 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
+from .. import why_cut
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
 
@@ -395,7 +396,7 @@ def plan(
             for sid in cut:
                 s = S_of.get(sid)
                 if s and gap0 - 1e-6 <= float(s["t0"]) and float(s["t1"]) <= gap1 + 1e-6 and flags.get(sid, set()) & CUT_FLAGS:
-                    after = sorted(flags[sid] & CUT_FLAGS)[0].replace("_", " ")
+                    after = why_cut.cut(flags[sid] & CUT_FLAGS)  # the sentence every place shows
                     break
         o0, o1 = float(p["out0"]), float(p["out1"])
         chapter = k > 0 and any(o0 - 1e-6 <= t < o1 for t in chap_t)
@@ -2060,7 +2061,7 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0
                     if hand
                     else f"the body moves at the cut ({body:.0%} of the picture changes)"
                 )
-            why = f"static reframe {cov:.2f}x: {what}" + (f"; a {forced} was cut here" if forced else "")
+            why = f"static reframe {cov:.2f}x: {what}" + (f"; {forced}" if forced else "")
             m = _move("cut-cover", k, p, int(p["f0"]), int(p["f1"]), cov, cov, c, c, "hold", why, score, head)
             m["cover"], m["jump_px"] = "static", round(delta, 1)
             if body is not None:
@@ -2077,7 +2078,7 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0
             seen[k] = NO_COVER
             continue
         why = f"{DISSOLVE_FRAMES}-frame dissolve: the face jumps {delta:.0f} px at the cut (1080p)" + (
-            f"; a {forced} was cut here" if forced else ""
+            f"; {forced}" if forced else ""
         )
         if delta >= STATIC_PX:
             why += ", no room for a static reframe next to the neighbouring framing"

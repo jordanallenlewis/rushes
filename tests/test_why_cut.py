@@ -551,6 +551,16 @@ def test_a_word_a_person_took_out_and_a_broken_word_are_stored_as_such(tmp_path)
     assert why_cut.trim_kind(base | {"explanation": "x"}) == "opener"
 
 
+def test_a_filler_a_person_took_out_says_so_and_not_filler_word(tmp_path):
+    words = _w("We went um home today.", 1.0, 0.6)
+    spec = [(w["w"], w["t0"], w["t1"]) for w in words]
+    um = words[2]
+    edits = {"schema": "rushes.edits/2", "cut_words": [f"word:main:{round(um['t0'] * 1000)}-{round(um['t1'] * 1000)}"]}
+    ctx = _sidecar(tmp_path, spec, edits=edits, **{"cut.fillers": "keep"})
+    (item,) = json.loads(ctx.w("trims.json").read_text())["items"]
+    assert (item["action"], item["why"], item["says"]) == ("cut", "hand", "Cut: you took it out")
+
+
 def test_the_report_has_the_reason_beside_every_strip(tmp_path):
     take, run, p = _edit(tmp_path)
     edl = json.loads((run / "work/edl.json").read_text())
