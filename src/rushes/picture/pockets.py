@@ -9,8 +9,8 @@ real thing looks like that: each point of the patch shows either the subject or 
    (`rushes.picture.dropout`), so it says nothing, also at the first and last frame.
 2. **At the same place** (`_answers`): while the picture there stands still, it shows one thing. At least `ENOUGH` of the
    answer's frames show the picture of the frame in doubt, with no change on the way. The room is only ever answered like
-   this, and only where the picture is, over an area, off by less than `TINT` too: a dark sleeve in front of a dark chair is
-   not the chair (`_tinted`).
+   this, including the soft rim of a lasting clear opening (`_rim_answers`). Over an area the picture must be
+   off by less than `TINT` too: a dark sleeve in front of a dark chair is not the chair (`_tinted`).
 3. **Along with the arm** (`_followed`): light and folds move with a sleeve, so its picture is also looked for a little way
    off, on the last sure frames before the doubt and the first ones after it. That can only answer "subject", between two
    lasting answers of which one is the subject, and not where the picture could be the room that was seen there. Over an
@@ -39,11 +39,13 @@ wide of it shows); and, within a doubt, a shadow or a thing that has nearly the 
 part of the gap, or for one frame in one that is almost shut, or that has a pattern so fine that it evens out to the
 sleeve's colour. That part is filled.
 
-Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
-thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
+Only a patch that is thick on at least one frame, well inside the subject's outline and closed off by it is judged.
+Hair, soft outlines and the thin soft rim of a real opening are left to the model. Works on the small grid of
+`rushes.picture.dropout`.
 
 Invariants:
-- A gap whose uncertain area grows with the opening stays open. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
+- A gap whose uncertain area grows with the opening stays open even beside a soft rim. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
+- A narrow sliver is judged only as part of a thicker patch on another frame. Test: tests/test_matte_pockets.py::test_the_first_sliver_belongs_to_the_same_gap
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
 - A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
 - A room that comes near the colour of the sleeve within a doubt is not filled without a report. Test: tests/test_matte_pockets.py::test_a_gap_whose_room_looks_like_the_sleeve_for_a_moment_is_not_filled_in_silence
@@ -67,7 +69,7 @@ from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distan
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "enclosed", "half_open", "plan"]
 
-POCKET_VERSION = 6  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 7  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: half the minimum width of a patch
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
@@ -121,20 +123,30 @@ def enclosed(alpha: np.ndarray) -> np.ndarray:
     return (labels != 0) & ~outside[labels] & (alpha >= CLEAR_ALPHA)
 
 
+def _squares(mask: np.ndarray) -> np.ndarray:
+    """Bottom right corners of 2 by 2 squares in ``mask``."""
+    out = np.zeros_like(mask)
+    out[1:, 1:] = mask[1:, 1:] & mask[:-1, 1:] & mask[1:, :-1] & mask[:-1, :-1]
+    return out
+
+
+def _thick(patch: np.ndarray, r: int) -> bool:
+    """At an even width the centre of a thick patch falls between pixels."""
+    core = _erode(patch, max(1, r - 1))
+    return bool((_squares(core) if r > 1 else core).any())
+
+
 def half_open(alpha: np.ndarray) -> np.ndarray | None:
-    """The pixels of thick half see-through patches enclosed by the subject, with their soft rim; None without one.
+    """The pixels of half see-through patches enclosed by the subject, with their soft rim; None without one.
 
     ``alpha``: 0..1 on the measuring grid. Most frames end at the first erosion."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
     r = max(1, round(THICK * alpha.shape[1] / WIDTH))
     half = (alpha >= CLEAR_ALPHA) & (alpha < SURE)
-    core = _erode(half, max(1, r - 1))
-    if r > 1:
-        # At an even width the centre falls between pixels.
-        core[1:] &= core[:-1]
-        core[:, 1:] &= core[:, :-1]
-        core[0] = core[:, 0] = False
+    # Keep the first and last sliver of a moving gap, but not the soft corners of an already clear opening.
+    # Only once the whole run is known can `_decide` check that the patch gets thick.
+    core = _squares(half & _erode(alpha >= CLEAR_ALPHA, r + 1))
     if not core.any():
         return None
     margin = max(1.0, 0.015 * min(alpha.shape))  # the outline's own soft edge, as the final check leaves it out
@@ -240,6 +252,22 @@ def _lasting(sure: np.ndarray) -> np.ndarray:
     return sure & (back + on - 1 > BLIP)
 
 
+def _rim_answers(
+    raw: np.ndarray, lasting: tuple[np.ndarray, np.ndarray], place: np.ndarray, i: int, n: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """The room and subject sides of a soft edge in the sure frames before or after a doubt.
+
+    When a gap first opens, one column of its rim can be a quarter of the patch. Count it only within two pixels
+    of both lasting clear room in the patch and solid subject. It must stay on the same side of half alpha and
+    `_answers` still checks the picture at the pixel itself."""
+    from scipy.ndimage import maximum_filter  # noqa: PLC0415
+
+    room, subject = lasting
+    edge = place & maximum_filter(room & place, size=(1, 5, 5)) & maximum_filter(subject, size=(1, 5, 5))
+    edge[i : i + n] = False
+    return _lasting(edge & (raw < 0.5)), _lasting(edge & (raw > 0.5))
+
+
 def plan(
     alphas: Sequence[np.ndarray],
     rgbs: Sequence[np.ndarray],
@@ -292,6 +320,9 @@ def _decide(
     from scipy import ndimage as ndi  # noqa: PLC0415
 
     h, w = alphas[i].shape
+    r = max(1, round(THICK * w / WIDTH))
+    if not any(_thick(patch, r) for patch in doubt):
+        return None
     px = max(1, round(w / 320))
     size, pad = 2 * px + 1, 8 * px
     box: Box = (
@@ -322,6 +353,11 @@ def _decide(
         outside.append((np.count_nonzero(b) - np.count_nonzero(b[box] & place)) / a.size)
     if suspects(outside):
         return None
+    if (lasting[0] & place).any():
+        room_rim, subject_rim = _rim_answers(raw, lasting, place, i, len(doubt))
+        says_room |= room_rim
+        says_subject |= subject_rim
+        lasting = lasting[0] | room_rim, lasting[1] | subject_rim
     lean = float(np.mean(raw[i : i + len(doubt)][(slice(None), *inner)][doubt]))
     sides = _sides(says_room, says_subject, lasting, i, len(doubt))
     # surely room on one side of the doubt, surely subject on the other

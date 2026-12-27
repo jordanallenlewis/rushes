@@ -116,12 +116,15 @@ def _moving_gap(step=4, noise=1.0):
 
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
-def test_the_doubt_moves_with_the_opening(tmp_path, stride):
+@pytest.mark.parametrize("soft", [False, True])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft):
     if stride > 1:
         pytest.importorskip("cv2")
     from rushes.engines import EngineCtx
 
     pictures, model, gaps = _moving_gap()
+    if soft:  # Even when the chair is clearly visible, the gap has a soft rim.
+        model = [ndi.gaussian_filter(a, 0.65) for a in model]
     clip = tmp_path / "opening.mkv"
     write_rgb(clip, pictures, FPS)
     decoded = list(decode_range(clip, 0, N, FPS))
@@ -133,8 +136,28 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride):
     res = run_matte(MatteReq(clip, 0, N, FPS, stride=stride), ctx, infer, work_width=W)
     out = list(read_alpha(res.alpha))
     for i in OPENING:
+        assert _half(out[i]) == 0, i
         assert out[i][gaps[i]].mean() < 0.2, i
         assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+        assert interior_dips(out[i], decoded[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("width", [360, W])
+def test_the_first_sliver_belongs_to_the_same_gap(backwards, width):
+    """The gap starts two pixels wide. A separate thin contour on the shirt never grows into a patch."""
+    pictures, model, gaps = _moving_gap(step=2)
+    soft = [ndi.gaussian_filter(a[:, :width], 0.8) for a in model]
+    line = np.s_[100:145, 170:172]
+    for i in OPENING:
+        soft[i][line] = 0.6
+    way = slice(None, None, -1 if backwards else 1)
+    out = _settled(soft[way], [p[:, :width] for p in pictures[way]])[way]
+    for i in OPENING:
+        assert out[i][gaps[i][:, :width]].mean() < 0.2, i
+        np.testing.assert_allclose(out[i][line], soft[i][line], atol=1 / 65535)
+    for i in range(OPENING.stop, N):
+        np.testing.assert_allclose(out[i], soft[i], atol=1 / 65535)
 
 
 def test_a_doubted_gap_without_a_sure_answer_is_not_a_lost_hand():
@@ -280,6 +303,7 @@ def test_the_same_picture_answers_where_sleeve_and_chair_look_alike():
 
 
 def test_the_final_check_fails_without_settling_and_passes_with_it():
+    assert DIP_FRACTION_LIMIT == 0.0005
     pictures, _, _, model = _opening()
     before = [interior_dips(a)["dip_fraction"] for a in model]
     after = [interior_dips(a)["dip_fraction"] for a in _settled(model, pictures)]
