@@ -198,3 +198,124 @@ def test_noise_only_skips_tone_gates_with_confirmed_empty_transcript(ctx_factory
         assert r.info["tone"] == r.info["harshness"] == "not checked (no speech in this edit)"
     else:
         assert r.gates["harshness"] is False
+
+
+# ------------------------------------------------------------------------------------------------ a clip of a few seconds
+def _sample_voice(t0: float, seconds: float, only: tuple[float, float] | None = None):  # noqa: ANN202
+    """A stretch of the sample take's voice and its words in it."""
+    import json
+    import subprocess
+
+    root = Path(__file__).parents[1] / "examples" / "sample-take"
+    cut = ["-ss", str(t0), "-t", str(seconds), "-i", str(root / "take.mp4"), "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"]
+    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", *cut], capture_output=True, check=True).stdout, np.float32)
+    words = [(w["t0"] - t0, w["t1"] - t0) for w in json.loads((root / "transcript.json").read_text(encoding="utf-8"))["words"]]
+    return x, [(a, b) for a, b in words if a >= 0 and b <= seconds]
+
+
+def _finished(tmp_path, x, words, **cfg):  # noqa: ANN001, ANN003, ANN202
+    from rushes.audio.chain import finish
+    from rushes.audiolab import tone_ratios
+
+    src = tmp_path / "voice.wav"
+    sf.write(src, x, SR, subtype="FLOAT")
+    rep = finish(src, words, {"target_lufs": -14.0, "true_peak": -1.5, **cfg}, tmp_path / "w")
+    bus, _ = sf.read(tmp_path / "w" / "voice_bus.wav", dtype="float32")
+    return rep, bus, round(tone_ratios(bus, SR)["hf_ratio"] - tone_ratios(x, SR)["hf_ratio"], 2)
+
+
+@pytest.mark.parametrize(("t0", "seconds"), [(0.6, 2.0), (37.5, 2.0), (37.5, 3.0)])
+def test_a_clip_of_a_few_words_is_no_brighter_than_the_final_check_allows(tmp_path, t0, seconds):
+    """#1007: tone match measured before the peaks were caught, and catching them made a short clip more than 1 dB brighter."""
+    x, words = _sample_voice(t0, seconds)
+    rep, _, delta = _finished(tmp_path, x, words)
+    assert delta <= 1.0
+    bright = rep["stages"]["bright_match"]
+    excess = bright["before_hf_ratio"] - bright["source_hf_ratio"] - 1.0
+    assert excess > 0 and excess < -bright["shelf_db"] < excess + 0.35  # and no more is taken than it needs
+    assert rep["out"]["I"] == pytest.approx(-14.0, abs=0.5) and rep["out"]["TP"] <= -1.0
+    _, _, airy = _finished(tmp_path, x, words, air_db=2.0)  # the final check compares with the recording, not with the shelf
+    assert airy <= 1.0
+    _, _, off = _finished(tmp_path, x, words, tone_match=False)
+    assert off > 1.0  # a person who turned it off gets no shelf
+
+
+def test_a_voice_within_the_limit_keeps_every_sample():
+    from rushes.audio.chain import bright_match
+    from rushes.audiolab import tone_ratios
+
+    x, _ = speechlike(6.0, seed=5, level=0.1)
+    ref = tone_ratios(x, SR)["hf_ratio"]
+    near = _bright(x, 1.0)
+    y, info = bright_match(near, SR, ref, 16.0)
+    assert y is near and info["shelf_db"] == 0.0
+    y, info = bright_match(near, SR, ref, 16.0, limit=0.2)  # a stricter profile is asked, not a fixed number
+    assert info["shelf_db"] < 0 and tone_ratios(y, SR)["hf_ratio"] - ref <= 0.2
+    _, info = bright_match(_bright(x, 9.0), SR, ref, 16.0)
+    assert info["shelf_db"] == -4.0  # never more than this
+
+
+def test_a_voice_that_stays_too_bright_is_said(tmp_path, monkeypatch):
+    from rushes.audio import chain
+
+    monkeypatch.setattr(chain, "TONE_MAX", 0.1)
+    rep, _, delta = _finished(tmp_path, *_sample_voice(37.5, 2.0))
+    assert delta > 1.0 and rep["stages"]["bright_match"]["limit_reached"]
+    assert any(w.startswith("brightness match: still") for w in rep["warnings"])
+
+
+def test_both_shelves_share_one_budget(tmp_path, monkeypatch):
+    from rushes.audio import chain
+
+    rooms = []
+    real = chain.bright_match
+    monkeypatch.setattr(
+        chain, "bright_match", lambda x, sr, ref, over, limit, cap: rooms.append(cap) or real(x, sr, ref, over, limit, cap)
+    )
+    rep, _, _ = _finished(tmp_path, *_sample_voice(0.6, 1.0))
+    first, last = (rep["stages"][k]["shelf_db"] for k in ("tone_match", "bright_match"))
+    assert first < 0 and rooms == [pytest.approx(chain.TONE_MAX + first)] and -first - last <= chain.TONE_MAX
+
+
+def test_the_bass_stays_in_its_limit_when_the_treble_is_taken_back(tmp_path, monkeypatch):
+    """A cut in the treble is a larger share of bass: the bass check is asked again behind it."""
+    from rushes.audio import chain
+
+    asked = []
+    real = chain.boom_match
+    monkeypatch.setattr(chain, "boom_match", lambda *a, **k: asked.append(1) or real(*a, **k))
+    x, words = _sample_voice(37.5, 3.0)
+    rep, _, _ = _finished(tmp_path, x, words)
+    assert rep["stages"]["bright_match"]["shelf_db"] < 0 and len(asked) >= 2
+    boom = rep["stages"]["boom_match"]
+    assert boom["after_sub150_ratio"] <= boom["limit_db"]
+
+
+@pytest.mark.parametrize(
+    ("words", "treble", "stops"),
+    [
+        ([[1.0, 1.5, "Yes."]], 3.0, False),
+        ([[1.0, 1.5, "Yes."]], 9.0, True),  # nothing the chain does by itself: it really is harsh
+        ([[1.0, 1.3, "We"], [1.4, 1.8, "did."], [2.0, 2.4, "Yes."]], 3.0, True),
+        ([], 3.0, True),  # no word times: nothing says that the speech is short
+        ([[0.5 * k, 0.5 * k, "x"] for k in range(9)], 3.0, True),  # words without a length are no short speech either
+        ([[0.3 * k, 0.3 * k + 0.03, "x"] for k in range(20)], 3.0, True),
+    ],
+    ids=["half a second", "really harsh", "a second and more", "no times", "no lengths", "rough times"],
+)
+def test_qa_only_remarks_on_a_bright_voice_when_there_is_less_than_a_second_of_speech(
+    ctx_factory, tmp_path, words, treble, stops
+):
+    from rushes.stages import qa
+
+    x, _ = speechlike(6.0, seed=8, level=0.1)
+    ctx = ctx_factory()
+    ctx.w("x").parent.mkdir(parents=True, exist_ok=True)
+    sf.write(ctx.w("voice_edit.wav"), x, SR, subtype="FLOAT")
+    sf.write(ctx.w("voice_bus.wav"), _bright(x, treble), SR, subtype="FLOAT")
+    r = qa.QARun(ctx=ctx, Q={"max_harshness": 1.0}, master=Path("unused.mp4"), probe={})
+    r._arts |= {"speech": words, "work/words.json": None}
+    qa.harshness_check(r, ctx.w("voice_bus.wav"))
+    assert r.gates["harshness"] is False  # the limit is the same, and what was measured is recorded
+    assert ("harshness" in r.warn_only) is not stops
+    assert any("this is a remark" in n for n in r.notices) is not stops

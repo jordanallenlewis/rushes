@@ -391,3 +391,22 @@ def test_qa_audio_offset_catches_a_delayed_master(tmp_path):
         )
     assert abs(audio_offset_ms(tmp_path / "ref.wav", tmp_path / "ok_d.wav")) <= 1.0
     assert audio_offset_ms(tmp_path / "ref.wav", tmp_path / "late_d.wav") == pytest.approx(25.0, abs=1.0)
+
+
+def test_the_stage_tells_the_chain_the_limits_of_the_final_check(ctx_factory, monkeypatch):
+    """The chain ends the voice within the limits qa asks for, so it has to know the ones of this profile."""
+    from rushes.audio import chain
+    from rushes.stages.audio import audio
+
+    class Seen(Exception):
+        pass
+
+    def finish(_voice, _words, cfg, *_a, **_k):
+        assert (cfg["max_harshness"], cfg["max_boom"]) == (0.4, -7.0)
+        raise Seen
+
+    monkeypatch.setattr(chain, "finish", finish)
+    x, words = speechlike(6.0, seed=3, level=0.1)
+    ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": "voice", "qa.max_harshness": 0.4, "qa.max_boom": -7.0})
+    with pytest.raises(Seen):
+        audio(ctx)
