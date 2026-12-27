@@ -258,7 +258,7 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
             )
         if e.filename:
             return RushesError(
-                "stage_failed",
+                "bad_input",
                 f"Rushes has no permission to use {e.filename}.",
                 fix='add --user "$(id -u):$(id -g)" after docker run, so that it works as you'
                 if method() == "docker"

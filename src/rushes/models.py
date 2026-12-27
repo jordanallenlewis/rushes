@@ -323,7 +323,7 @@ def _failed(e: BaseException, f: dict, dest: Path, mid: str) -> RushesError:
         plain = RushesError("stage_failed", f"The download failed: {e}", fix="run the same command again")
     here = _arrived(dest)
     kept = f" {here / 1e6:.1f} of {f['size'] / 1e6:.1f} MB are here and stay; the next try goes on from there." if here else ""
-    return RushesError(plain.kind, f"{mid}: {plain.message}{kept}", fix=plain.fix)
+    return RushesError("stage_failed", f"{mid}: {plain.message}{kept}", fix=plain.fix)
 
 
 def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
