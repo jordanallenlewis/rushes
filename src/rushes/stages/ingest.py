@@ -26,7 +26,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
-from .. import sdr
+from .. import sdr, sound_clock
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
@@ -589,12 +589,13 @@ def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, li
             sound += [
                 x for j, a in enumerate(tracks) if (t := track_label(a)) for x in (f"-metadata:s:a:{j}", f"handler_name={t}")
             ]
-            kind = "mov"
+            read, kind = "+genpts", "mov"
         else:
             raw = any(str(a.get("codec_name")).startswith("pcm") for a in tracks)  # not every kind of it fits in Matroska
+            read = "+genpts+discardcorrupt"  # the last packet is mostly half there: no decoder reads it
             picture, sound, kind = ["-c:v", "copy"], ["-c:a", "flac" if raw else "copy"], "matroska"
         with atomic_write(dst) as tmp:
-            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-fflags", "+genpts", "-i", src, "-map", "0:v:0", "-map", "0:a?"]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-fflags", read, "-i", src, "-map", "0:v:0", "-map", "0:a?"]
             run([*cmd, *picture, *sound, "-f", kind, tmp])
     return dst, open_recording(dst), whys
 
@@ -640,6 +641,8 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     v0 = seen[0]
     w, h = _shown_size(v0)
     rate = fps_rational(fps_of(v0))
+    if not all(sdr.ordinary(v) for v in seen):
+        w, h = w // 2 * 2, h // 2 * 2  # for H.264
     colour = output_colour(v0) if sdr.ordinary(v0) else sdr.ORDINARY
     # clips that are made plain are as large as a camera makes them: without loss they would fill a disk
     lossless = mezzanine_encoder("ffv1", "yuv420p").cargs if all(sdr.ordinary(v) for v in seen) else PLAIN_ENCODE
@@ -684,9 +687,8 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     return lengths
 
 
-def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict], bool]:
-    """``clips`` one after the other in one file, where each lies in it (``{file, t0, t1}``), and whether their streams
-    were copied. Clips of one format
+def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
+    """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
     are joined with their streams copied; when any differs (size, frame rate, codecs, sound format, no sound) or has to be
     made plain (`plain_filters`) they are conformed to the first clip and encoded instead (``conform_clips``)."""
     probes = [open_recording(c) for c in clips]
@@ -704,7 +706,7 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict], bool]:
         why = "; ".join(f"{n}: {', '.join(bad)}" for n, bad in differ.items())
         log(f"ingest: clips cannot be joined as they are ({why}); conforming them to {clips[0].name}")
         dst = out_dir / "joined.mkv"
-        return dst, clip_spans(clips, conform_clips(clips, probes, dst)), False
+        return dst, clip_spans(clips, conform_clips(clips, probes, dst))
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
     listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
     run(
@@ -728,7 +730,7 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict], bool]:
             dst,
         ]
     )
-    return dst, clip_spans(clips, [seconds for seconds, _cut_off in lengths]), True
+    return dst, clip_spans(clips, [seconds for seconds, _cut_off in lengths])
 
 
 def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
@@ -790,7 +792,7 @@ def _voice_track(
     ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict], *, name: str | None = None, clips: list[Path] | None = None
 ) -> None:
     """``work/voice.wav``: the chosen audio stream of ``src_audio`` as mono 48 kHz, recorded in ``info``. ``name``:
-    what the person calls that file, when it is a copy. ``clips``: the recordings ``src_audio`` was joined from without encoding them again."""
+    what the person calls that file, when it is a copy. ``clips``: the recordings ``src_audio`` was joined from."""
     name = name or src_audio.name
     choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
     track = choice.index
@@ -818,24 +820,34 @@ def _voice_track(
             rejected=[c for c in cands if c["index"] != track],
             confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
         )
-    to_voice = ["-c:a", "pcm_f32le", ctx.w("voice.wav")]
     if not clips:
-        voice = ["-i", src_audio, "-map", f"0:a:{track}", "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", "48000"]
-        run(["ffmpeg", "-v", "error", "-y", *voice, *to_voice])
+        _sound_of(src_audio, track, ctx.w("voice.wav"))
         return
     # each clip on its own clock, for exactly as long as the joined file plays it: the sound of a clip is mostly some
     # milliseconds shorter or longer than its picture, and joined back to back those add up (#1145)
-    legs = []
-    for i, c in enumerate(info["clips"]):
-        samples = round(float(c["t1"]) * 48000) - round(float(c["t0"]) * 48000)
-        legs.append(
-            f"[{i}:a:{track}]{ON_FILE_CLOCK},aresample=48000,aformat=sample_fmts=flt:channel_layouts=mono,apad,"
-            f"atrim=end_sample={samples},asetpts=N/SR/TB[a{i}]"
-        )
-    graph = ";".join(legs) + ";" + "".join(f"[a{i}]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[v]"
-    where, names = short_names(clips)
-    cmd = ["ffmpeg", "-v", "error", "-y", *[x for n in names for x in ("-i", n)], "-filter_complex", graph, "-map", "[v]"]
-    run([*cmd, *to_voice[:-1], ctx.w("voice.wav").absolute()], cwd=where)
+    with atomic_write(ctx.w("voice.wav")) as tmp, sf.SoundFile(tmp, "w", 48000, 1, subtype="FLOAT", format="WAV") as voice:
+        one = ctx.w(CLIPS_DIR) / "voice.wav"
+        for path, c in zip(clips, info["clips"]):
+            left = round(float(c["t1"]) * 48000) - round(float(c["t0"]) * 48000)
+            if len(audio_streams(open_recording(path))) > track:
+                _sound_of(path, track, one)
+                for block in sf.blocks(one, blocksize=1 << 20, dtype="float32"):
+                    voice.write(block[:left])
+                    left -= min(left, len(block))
+            for n in range(left, 0, -(1 << 20)):
+                voice.write(np.zeros(min(n, 1 << 20), np.float32))
+        one.unlink(missing_ok=True)
+
+
+def _sound_of(path: Path, track: int, wav: Path) -> None:
+    """One audio stream as mono 48 kHz on the clock of its file (`sound_clock`)."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-y", "-i", path, "-map", f"0:a:{track}", "-af", "ashowinfo"]
+    with sound_clock.messages() as said:
+        run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], stderr=said, env=sound_clock.quiet_env())
+        plan = sound_clock.put_in_step(wav, said)
+    if len(plan) > 1 or abs(plan[0][1]) >= SEEN_S / 10:
+        moved = ", ".join(f"{by:+.2f} s from {t:.1f} s on" for t, by in plan[:4])
+        log(f"ingest: the sound of {path.name} has gaps by its own time stamps; put back in step ({moved})")
 
 
 @stage(
@@ -865,7 +877,6 @@ def ingest(ctx: Ctx) -> None:
     inserts = {f for f in brolls.values() if f is not None}
     clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
     spans: list[dict] = []
-    copied = False
     if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
         raise StageFailed(
             "ingest.clips cannot be used with a separate camera or audio file (ingest.cam, ingest.audio)",
@@ -874,7 +885,7 @@ def ingest(ctx: Ctx) -> None:
             detail="Use either several clips or a separate camera or sound recording.",
         )
     if len(clips) > 1:
-        main, spans, copied = join_clips(ctx, clips)
+        main, spans = join_clips(ctx, clips)
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
     pr = open_recording(main)
@@ -980,7 +991,9 @@ def ingest(ctx: Ctx) -> None:
         raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
     if ext_audio or aud:
         streams = audio_streams(open_recording(ext_audio)) if ext_audio else aud
-        _voice_track(ctx, info, ext_audio or main, streams, name=None if ext_audio else name, clips=clips if copied else None)
+        _voice_track(
+            ctx, info, ext_audio or own, streams, name=None if ext_audio else name, clips=clips if len(clips) > 1 else None
+        )
     else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
         message = f"{name} has no sound track: it is edited as a silent video."
         log(f"ingest: {message} (a separate recording: set [ingest] audio)")

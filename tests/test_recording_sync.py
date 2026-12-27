@@ -87,6 +87,17 @@ def test_a_hole_in_the_recording_is_no_false_alarm(tmp_path, own):
     assert all(abs(r["sound_ms"]) < 3 for r in got["places"] if r["sound_ms"] is not None)
 
 
+@pytest.mark.parametrize("stamps", ["TS+(0.03*(2*random(0)-1))/TB", "floor(TS*TB/0.064)*0.064/TB", "TS*1.001"])
+def test_uneven_stamps_do_not_blind_the_check(tmp_path, own, stamps):
+    """A recorder that stamps its sound unevenly, or whose clock runs a little fast: a moved film is still found."""
+    uneven = tmp_path / "take.mkv"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(own), "-map", "0", "-c", "copy", "-bsf:a", f"setts=ts='{stamps}'"]
+    subprocess.run([*cmd, str(uneven)], check=True)
+    good, bad = (measured(film(tmp_path / f"{by}.mp4", KEPT, by), uneven) for by in (0.0, 0.2))
+    assert good["sounds_measured"] >= 2 and not good["wrong"], good
+    assert bad["sounds_measured"] >= 2 and bad["wrong"]
+
+
 def test_the_files_behind_the_take_are_asked(tmp_path):
     ing = {
         "main": "/x/work/clips/joined.mp4", "clip_files": ["/gone/a.mp4", "/gone/b.mp4"], "video_delays": {},

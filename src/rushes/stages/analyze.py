@@ -404,8 +404,9 @@ def validate_proxy(path: Path, *, expected_samples: int | range, fps: float) -> 
         ) from e
     if len(pts) not in allowed:
         wanted = " or ".join(map(str, allowed))
+        log(f"analyze: ffmpeg produced {len(pts)} analyze samples; expected {wanted}")
         raise StageFailed(
-            f"the picture of the recording is damaged: parts of it cannot be read ({len(pts)} analyze samples; expected {wanted})",
+            "the picture of the recording is damaged: a part of it cannot be read",
             fix=DAMAGED_FIX,
             detail="Check that the main recording plays and shows a picture.",
         )
@@ -452,9 +453,10 @@ def _proxy(
                 grey_file(out).unlink(missing_ok=True)
                 raise _RestartDecode
         errors.append(f"{dec}: {(r.stderr or '').strip()[-300:]}")
+    log(f"analyze: ffmpeg could not read the picture: {'; '.join(errors)[-600:]}")
     raise StageFailed(
-        f"ffmpeg failed in analyze: {'; '.join(errors)[-600:]}",
-        fix="check that the rush plays; re-run ingest",
+        "the picture of the recording is damaged: a part of it cannot be read",
+        fix=DAMAGED_FIX,
         detail="Check that the main recording plays and shows a picture.",
     )
 

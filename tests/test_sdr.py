@@ -257,6 +257,27 @@ def test_a_second_camera_in_hdr_with_late_sound_is_converted_and_placed(take, ca
     assert ing["offsets"]["cam"] == pytest.approx(0, abs=0.04)
 
 
+def test_an_ordinary_camera_whose_sound_starts_late_is_placed(take, capsys):
+    speech = str(Path(__file__).resolve().parents[1] / "examples" / "sample-take" / "take.mp4")
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8"]
+    out = ["-pix_fmt", "yuv420p"]
+    subprocess.run([*cmd, "-t", "8", "-i", speech, "-map", "0:v", "-map", "1:a", *out, str(take / "screen.mp4")], check=True)
+    late = ["-itsoffset", "0.5", "-ss", "0.5", "-t", "7.5", "-i", speech, "-map", "0:v", "-map", "1:a"]
+    subprocess.run([*cmd, *late, *out, str(take / "cam.mp4")], check=True)
+    _env, ing = ingest(take, capsys, "--set", "ingest.cam=cam*", "--set", "ingest.main=screen*")
+    assert ing["cam"] == str(take / "cam.mp4") and ing["offsets"]["cam"] == pytest.approx(0, abs=0.04)
+
+
+def test_two_odd_clips_are_joined(take, capsys):
+    film(take.parent / "even.mkv", "wide", 1)
+    size = f"crop={W - 1}:{H - 1}:0:0:exact=1"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(take.parent / "even.mkv"), "-vf", size, "-c:v", "ffv1", "-c:a", "copy"]
+    for name in ("line1.mkv", "line2.mkv"):
+        subprocess.run([*cmd, "-pix_fmt", "yuv420p10le", str(take / name)], check=True)
+    _env, ing = ingest(take, capsys, "--set", "ingest.clips=line*")
+    assert ordinary(ing["main"]) == PLAIN and (ing["width"], ing["height"]) == (W - 2, H - 2)
+
+
 def test_the_storyboards_still_of_a_fast_hdr_recording_is_converted(tmp_path):
     """A light copy leaves out every second picture of 50 a second: the still then comes from the recording itself."""
     from rushes.serve import storyboard as board
@@ -271,22 +292,40 @@ def test_the_storyboards_still_of_a_fast_hdr_recording_is_converted(tmp_path):
     assert np.abs(shown(tmp_path / "still.jpg") - wanted("hlg")).max() < 7
 
 
-def test_an_intro_inside_a_short_is_converted(tmp_path):
-    from types import SimpleNamespace
-
-    from rushes.render.compose import run_chain
+def test_an_intro_inside_a_short_is_converted(tmp_path, monkeypatch):
+    """Both kinds of Short: the whole picture made to fit, and the windows a reframed one is put together from."""
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import Window, WindowSources, compose_window
     from rushes.stages import shorts
 
-    intro = film(tmp_path / "intro.mp4", "hlg")
-    ctx = SimpleNamespace(p=lambda _k: str(intro))
-    edl = {"intro": {"place": "after_hook", "at_frame": 10, "frames": 50}, "out_fps": 25}
-    at, src = shorts._intro_run(ctx, edl, 0, 100)
-    assert at == 10
-    graph = run_chain("0:v", src.start, src.frames, 25, "v", sdr.ORDINARY, plain=src.plain)
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(intro), "-filter_complex", graph, "-map", "[v]", *sdr.ORDINARY.args()]
-    subprocess.run([*cmd, "-c:v", "ffv1", str(tmp_path / "sting.mkv")], check=True)
-    assert ordinary(tmp_path / "sting.mkv") == PLAIN
-    assert np.abs(shown(tmp_path / "sting.mkv") - wanted("hlg")).max() < 5
+    from .test_shorts import _take_ctx
+
+    ctx = _take_ctx(tmp_path, fit="pad")
+    ctx.profile.values["render.intro"] = str(film(tmp_path / "intro.mp4", "hlg", 2))
+    edl = read_artifact(ctx.w("edl.json"), "edl") | {
+        "intro": {"place": "after_hook", "requested": "after_hook", "fallback": False, "reason": "x", "at_frame": 0, "frames": 30,
+                  "duration": 1.0, "at": 0.0}}  # fmt: skip
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    graphs = []
+    monkeypatch.setattr(shorts, "encode", lambda _ctx, graph, inputs, *_a: graphs.append((graph, inputs)))
+    monkeypatch.setattr(shorts, "_check", lambda *_a: None)
+    shorts.render_fit(ctx, 1, 0.0, 1.0, ctx.w("mix.wav"))
+    graph, inputs = graphs[0]
+    assert inputs[-1][-1].endswith("intro.mp4") and sdr.filters(tmp_path / "intro.mp4") in graph
+    _at, src = shorts._intro_run(ctx, edl, 0, 25)
+    window = WindowSources(25.0, "25", W, H, "yuv420p", [(0, src)], colour=sdr.ORDINARY)
+    encoder = mezzanine_encoder("ffv1", "yuv420p")
+    compose_window(Window(0.0, 1.0, 0, 25, ()), window, None, encoder, tmp_path / "part.mkv")
+    assert np.abs(shown(tmp_path / "part.mkv") - wanted("hlg")).max() < 5
+
+
+def test_the_storyboards_check_compares_ordinary_colours(tmp_path):
+    from rushes.storyboard.check import _still
+
+    a = _still(film(tmp_path / "clip.mp4", "pq"), 0.5, (W, H)).astype(float)
+    got = np.array([a[60:150, k * W // 6 + 20 : (k + 1) * W // 6 - 20].mean((0, 1)) for k in range(6)])
+    assert np.abs(got - wanted("pq")).max() < 7
 
 
 def test_other_looks_at_a_file_have_ordinary_colours_too(tmp_path, monkeypatch):
@@ -365,9 +404,13 @@ def test_an_hdr_film_is_finished_with_its_thumbnails_in_ordinary_colours(take, c
     assert ordinary(out / "out" / "master.mp4") == PLAIN
     qa = json.loads((out / "out" / "qa.json").read_text())
     assert qa["gates"]["recording_sync"] is True
-    truth, sheet = shown(out / "out" / "master.mp4").mean(0), shown(out / "out" / "contact.jpg").mean(0)
-    assert np.abs(sheet - truth).max() < 40  # the sheet has black between its pictures
     from PIL import Image
+
+    sheet = np.asarray(Image.open(out / "out" / "contact.jpg").convert("RGB")).astype(float)[14:174, 14:314]  # its first picture
+    raw = ["ffmpeg", "-v", "error", "-ss", "1", "-i", str(out / "out" / "master.mp4"), "-frames:v", "1", "-vf", "scale=320:180"]
+    film_ = subprocess.run([*raw, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    same = np.frombuffer(film_, np.uint8).reshape(180, 320, 3).astype(float)[10:170, 10:310]
+    assert np.abs(np.median(sheet, (0, 1)) - np.median(same, (0, 1))).max() < 10
 
     thumb = np.asarray(Image.open(out / "out" / "thumbnail_1.jpg").convert("RGB")).astype(float).mean((0, 1))
     cmd = ["ffmpeg", "-v", "error", "-ss", "3", "-i", str(out / "out" / "master.mp4"), "-frames:v", "1", "-f", "rawvideo"]

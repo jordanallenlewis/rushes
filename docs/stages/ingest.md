@@ -76,7 +76,7 @@ Most recordings are read as they are. Four kinds get a copy in `work/clips/` onc
 
 All but the first are encoded near-lossless (H.264, CRF 12) with the sound as it was. That is one more encode of the whole recording, and the copy can be larger than a phone's file. It is made once and used again while the recording is the same. Joined clips (`ingest.clips`) are made plain while they are joined, so HDR and ordinary clips can be mixed. Extra clips, an intro and an outro are converted where they are read, without a copy.
 
-Sound is always read on the clock of its picture: when it starts later than the picture, or has a hole, the gap is silence. Every joined clip is heard on its own clock, so sound that is some milliseconds shorter than its picture does not add up. The final check measures the result ([`recording_sync`](qa.md)). A recording shorter than half a second is refused.
+The voice is read by the time stamps in the recording: when it starts later than the picture, or has a hole, the gap is silence. Only a step that lasts counts (40 ms or more), so a recorder that stamps its sound unevenly loses nothing (`rushes/sound_clock.py`). Every joined clip is heard on its own clock, so sound that is some milliseconds shorter than its picture does not add up. The final check measures the result ([`recording_sync`](qa.md)). A recording shorter than half a second is refused.
 
 ## Inputs and outputs
 

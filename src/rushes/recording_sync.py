@@ -14,13 +14,13 @@ Invariants:
 
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from . import sound_clock
 from .media import cfr_filter
 from .timeline import heard_pieces, video_offset_s
 
@@ -32,6 +32,7 @@ LEAST_S = 1.5  # a shorter part of the edit says too little
 SOUND_ROOM_S = 12.0  # the sound is looked for this far to each side
 PICTURE_ROOM_S = 2.0
 TOLERANCE_MS = 67.0  # two frames at 30 fps, as for the lips (``stages.qa.LIP_SYNC_TOLERANCE_MS``)
+FINER_S = 0.015
 SAME = 0.4  # how alike two stretches of sound are, 0..1, to be the same one (unrelated speech: 0.1; a finished mix: 0.8)
 SAME_MOVES = 0.7
 AS_GOOD = 0.9  # the planned place counts when it is nearly as alike as the best one: a repeated sound fits in many places
@@ -47,20 +48,14 @@ def _ffmpeg(*args: Any) -> bytes:
 
 def _sound(path: Path, start: float, seconds: float, track: int = 0) -> np.ndarray:
     """The sound from ``start`` (it may lie before the file) on, by its time stamps, silence where the file has none."""
-    n, before = round(seconds * RATE), max(0, round(-start * RATE))
-    cut = ["-ss", f"{max(0.0, start):.6f}", "-t", f"{max(0.0, seconds - before / RATE):.6f}", "-i", path]
-    af = f"aresample={RATE},aformat=sample_fmts=s16:channel_layouts=mono,ashowinfo"
+    n, before = round(seconds * RATE), max(0.0, -start)
+    cut = ["-ss", f"{max(0.0, start):.6f}", "-t", f"{max(0.0, seconds - before):.6f}", "-i", path]
+    af = f"ashowinfo,aresample={RATE},aformat=sample_fmts=s16:channel_layouts=mono"
     cmd = ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "info", *cut, "-map", f"0:a:{track}", "-af", af]
-    done = subprocess.run([*map(str, cmd), "-f", "s16le", "-"], capture_output=True, check=False)
-    got, out, at = np.frombuffer(done.stdout[: len(done.stdout) // 2 * 2], np.int16) / 32768.0, np.zeros(n, np.float64), 0
-    # each frame at its own time: a filter that fills holes leaves small ones, and other ones with every start
-    for t, many in re.findall(rb"\] n:\d+ .*?pts_time:(-?[\d.]+) .*?nb_samples:(\d+)", done.stderr):
-        k, part = before + round(float(t) * RATE), got[at : at + int(many)]
-        at += int(many)
-        a, b = max(0, k), min(n, k + len(part))
-        if b > a:
-            out[a:b] = part[a - k : b - k]
-    return out
+    done = subprocess.run([*map(str, cmd), "-f", "s16le", "-"], capture_output=True, check=False, env=sound_clock.quiet_env())
+    got = np.frombuffer(done.stdout[: len(done.stdout) // 2 * 2], np.int16) / 32768.0
+    # finer than the voice of the edit is laid, so that what is left over there is seen here
+    return sound_clock.laid(got, RATE, sound_clock.steps(*sound_clock.frames(done.stderr), FINER_S), -before, n)
 
 
 def _moves(path: Path, start: float, seconds: float, fps: float) -> np.ndarray:

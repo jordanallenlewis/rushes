@@ -95,6 +95,17 @@ def test_a_clip_with_late_sound_or_picture_keeps_them_in_step_when_joined(take, 
     assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(1.0, abs=0.04)
 
 
+def test_files_that_only_look_short_are_whole(take, capsys):
+    """H.264 in AVI gives its pictures no time stamps, and a file may start late: neither was cut off."""
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=440:d=2.5", *CODECS[:-2], "-c:a", "pcm_s16le",
+       take / "take.avi")  # fmt: skip
+    assert media.real_duration(media.probe(take / "take.avi"), take / "take.avi")[1] is False
+    late = take.parent / "late.mkv"
+    ff("-itsoffset", "6", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", *CODECS[:-2], "-copyts", late)
+    seconds, cut_off = media.real_duration(media.probe(late), late)
+    assert not cut_off and seconds == pytest.approx(2, abs=0.1)
+
+
 @pytest.mark.parametrize("live", ["0", "1"])  # with the old length still in the file, and with none (a crashed recorder)
 def test_a_cut_off_recording_is_used_as_far_as_it_goes(take, capsys, live):
     whole = take.parent / "whole.mkv"
@@ -108,6 +119,25 @@ def test_a_cut_off_recording_is_used_as_far_as_it_goes(take, capsys, live):
     assert ing["originals"] == {"main": "take.mkv"}
     assert ("does not say how long it is" if live == "1" else "cut off") in ing["warnings"][0]
     assert media.conformed_frame_count(ing["main"], 30) == pytest.approx(ing["duration"] * 30, abs=3)
+
+
+@pytest.mark.parametrize("name", ["take.mp4", "take.mkv"])
+@pytest.mark.parametrize("share", [0.4, 0.49, 0.94])
+def test_a_cut_off_recording_goes_on_past_ingest(take, capsys, name, share):
+    """With the pictures out of their order, as most recorders write them: the last one is half there, and so are those
+    that lean on it. At 94 % less than half a second is missing."""
+    whole = take.parent / name
+    noisy = ("-vf", "noise=alls=12:allf=t", "-c:v", "libx264", "-preset", "veryfast", "-bf", "3", "-pix_fmt", "yuv420p")
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=8", "-f", "lavfi", "-i", "sine=440:d=8", *noisy, "-c:a", "aac",
+       *(["-movflags", "+faststart"] if name.endswith("mp4") else []), whole)  # fmt: skip
+    data = whole.read_bytes()
+    (take / name).write_bytes(data[: int(len(data) * share)])
+    out = take.parent / "out"
+    main(["run", str(take), "--to", "analyze", "--profile", "gameplay", "--out", str(out), "--json"])
+    env = json.loads(capsys.readouterr().out)
+    assert env["ok"], env["error"]
+    ing = json.loads((out / "work" / "ingest.json").read_text())
+    assert "cut off" in ing["warnings"][0] and ing["duration"] == pytest.approx(8 * share, abs=1.2)
 
 
 def test_a_whole_recording_is_read_as_it_is(take, capsys):

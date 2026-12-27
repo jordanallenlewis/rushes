@@ -9,6 +9,7 @@ import os
 import re
 import struct
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
@@ -58,11 +59,10 @@ def duration(p: str | Path) -> float:
 
 # Decoded sound on the file's own clock, the one its picture is read on: silence where the sound starts late or has a
 # hole, no stretching. Without it ffmpeg writes the samples back to back and everything after the hole comes too early.
-# A step under 40 ms is left alone (FFmpeg by itself: under 100 ms): recorders stamp their sound that unevenly, and a
-# correction can be heard, while an error of 40 ms cannot be seen.
-ON_FILE_CLOCK = "aresample=async=1:min_hard_comp=0.04:first_pts=0"
+# FFmpeg leaves steps under 100 ms alone. That is right for looking at a sound; the voice of an edit is read by `rushes.sound_clock`.
+ON_FILE_CLOCK = "aresample=async=1:first_pts=0"
 TAIL_LOOK_S = 2.0  # the last packets are looked for from this long before the end a file claims
-CUT_OFF_S = 0.5  # a file whose last packet ends this long before the end it claims was cut off
+CUT_OFF_S = 1.0  # a file whose last packet ends this long before the end it claims was cut off
 
 
 def open_recording(p: str | Path) -> dict:
@@ -93,22 +93,40 @@ def _is_mp4(p: Path) -> bool:
         return f.read(12)[4:8] in (b"ftyp", b"mdat", b"wide", b"free", b"skip")
 
 
-def _last_packet(p: str | Path, start: float | None = None) -> float | None:
-    """When the last packet ends, on the file's own timestamps (read from ``start`` on); None when there is none."""
+_ENDS_EARLY = (b"partial file", b"File ended prematurely")  # what FFmpeg says of a file that is shorter than it should be
+
+
+def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | None, bool]:
+    """When the last whole packet ends, on the file's own timestamps (read from ``start`` on; None when there is none), and
+    whether the file stops in the middle of one."""
     part = [] if start is None else ["-read_intervals", f"{max(0.0, start):.3f}%"]
-    cmd = ["ffprobe", "-v", "error", *part, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(p)]
-    last = None
-    with subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
-    ) as proc:
-        for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
-            at, _, lasts = line.strip().partition(",")
-            try:
-                end = float(at) + (float(lasts.strip(",")) if lasts.strip(",") not in ("", "N/A") else 0.0)
-            except ValueError:
-                continue
-            last = end if last is None else max(last, end)
-    return last
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        *part,
+        "-show_entries",
+        "packet=pts_time,dts_time,duration_time,flags",
+        "-of",
+        "csv=p=0",
+        str(p),
+    ]
+    last, half = None, False
+    with tempfile.TemporaryFile() as said:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=said, text=True, encoding="utf-8", errors="replace") as proc:
+            for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
+                at, coded, lasts, flags = [*line.strip().split(","), "", "", ""][:4]
+                half = "C" in flags
+                if half:
+                    continue
+                try:
+                    end = float(at if at not in ("", "N/A") else coded) + (float(lasts) if lasts not in ("", "N/A") else 0.0)
+                except ValueError:
+                    continue
+                last = end if last is None else max(last, end)
+        said.seek(0)
+        text = said.read(1 << 20)
+    return last, half or any(x in text for x in _ENDS_EARLY)
 
 
 def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
@@ -118,15 +136,17 @@ def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
     zero = float(fmt.get("start_time") or 0.0)
     try:
         claimed = format_duration(pr, p)
-        end = _last_packet(p, zero + claimed - TAIL_LOOK_S)
-        if end is not None and end - zero >= claimed - CUT_OFF_S:
+        end, half = _last_packet(p, zero + claimed - TAIL_LOOK_S)
+        if end is not None and end - zero >= claimed - CUT_OFF_S and not half:
             return claimed, False
+        if zero > CUT_OFF_S and end is not None and end >= claimed - CUT_OFF_S and not half:
+            return end - zero, False  # a file that starts late and counts its length from nought
     except RushesError:
         claimed = None
-    end = _last_packet(p)
+    end, half = _last_packet(p)
     if end is None or end <= zero:
         return format_duration(pr, p), False
-    if claimed is not None and end - zero >= claimed - CUT_OFF_S:  # a file that cannot be read from the middle
+    if claimed is not None and end - zero >= claimed - CUT_OFF_S and not half:  # a file that cannot be read from the middle
         return claimed, False
     return end - zero, True
 

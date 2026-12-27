@@ -115,7 +115,7 @@ class WindowSources:
         for at, s in getattr(self, which) or []:
             a, b = max(f0, at), min(f1, at + s.frames)
             if b > a:
-                out.append(Source(s.path, s.start if s.hold else s.start + (a - at), b - a, s.tail_clone, s.hold))
+                out.append(Source(s.path, s.start if s.hold else s.start + (a - at), b - a, s.tail_clone, s.hold, s.plain))
         return out
 
 

@@ -907,7 +907,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             x, y = max(at, a), min(at + src.frames, b)
             if y > x:
                 start = src.start if src.hold else src.start + x - at
-                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold)))
+                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold, src.plain)))
     intro = _intro_run(ctx, edl, S0, S1)
     if intro is not None:
         base.append(intro)
