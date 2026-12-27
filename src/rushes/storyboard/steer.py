@@ -18,6 +18,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import math
 from pathlib import Path
 from typing import Any
@@ -297,8 +298,11 @@ class Table:
 
     def master_seconds(self) -> float | None:
         """Use the measured duration only for a finished video made with these edits and this approval."""
-        from .. import agent_rights, kept, project_desk  # noqa: PLC0415
+        from .. import agent_rights, kept  # noqa: PLC0415
         from ..pipeline import Ctx  # noqa: PLC0415
+
+        # by its name: it reaches the draft and the command line, which no step's result depends on (cache.fingerprint_modules)
+        project_desk = importlib.import_module("rushes.project_desk")
 
         if not (self.run / "out/master.mp4").is_file():
             return None
