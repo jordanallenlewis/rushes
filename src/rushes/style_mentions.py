@@ -58,8 +58,10 @@ class Mention:
             raise Unavailable("I’m not sure which part to cut, so I left the video unchanged.")
         timing = {k: v for k, v in self.settings.items() if k in ("cut.lead_in", "cut.lead_pad", "intro.place")}
         # The output time is always zero. The transcript number distinguishes successive openings in the feedback log.
-        sid = notes.first_sentence(read_artifact(edl, "edl")["pieces"]) if edl.is_file() else None
-        note = f"{notes.CUT_FIRST} [{sid}]" if sid is not None else notes.CUT_FIRST
+        opening = notes.opening_cut(read_artifact(edl, "edl")["pieces"] if edl.is_file() else [])
+        if opening["status"] != "applied":
+            raise Unavailable(opening["why"])
+        note = f"{notes.CUT_FIRST} [{opening['cut'][0]}]"
         return {
             "note": {"text": note, "scope": "video", "t": 0.0},
             "profile": timing,

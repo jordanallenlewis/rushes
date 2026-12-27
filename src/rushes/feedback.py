@@ -763,6 +763,14 @@ def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     return False
 
 
+def _sentence_reversed(record: dict, edits: dict) -> bool:
+    for change in record.get("changes", []):
+        field, sids = change["path"], change.get("value")
+        if field in ("cut", "keep") and change["op"] == "add" and isinstance(sids, list):
+            return any(sid not in edits.get(field, []) for sid in sids)
+    return False
+
+
 def copilot_items(report: dict) -> list[dict]:
     """Direction and both critic rounds, including advisory corrections after a recut."""
     items = [*report["suggestions"], *(item for group in report["rounds"] for item in group)]
@@ -938,6 +946,7 @@ def apply(
     bounds: Any = None,
     locks: set[str] | frozenset[str] = frozenset(),
     scoped: bool = False,
+    fresh_notes: bool = False,
     by: dict[str, str] | None = None,
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
@@ -1071,7 +1080,8 @@ def apply(
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
-        if fp in done:
+        # A new message can cut a restored sentence again. Replaying feedback.json never does.
+        if fp in done and not (fresh_notes and _sentence_reversed(done[fp], ed)):
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
@@ -1449,7 +1459,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by,
+            fresh_notes=direction is not None, by=by,
         )  # fmt: skip
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.

@@ -33,7 +33,8 @@ def edit(tmp_path, monkeypatch):
 
     names = ["transcribe", "bokeh", "captions", "render"]
     skipped = {n: {"status": "skipped"} for group in signoff.GROUPS.values() for n in group if n not in names}
-    write_artifact(out / "state.json", "state", {"stages": skipped, "history": [], "files": {}, "notes": []})
+    state = {"take": str(take), "profile": "base", "stages": skipped, "history": [], "files": {}, "notes": []}
+    write_artifact(out / "state.json", "state", state)
     needs = {"transcribe": ["<take>/input.txt"], "bokeh": ["work/transcribe.txt"], "render": ["work/bokeh.txt"]}
     for name in names:
         reads = ["captions.max_chars"] if name == "captions" else []
@@ -48,10 +49,10 @@ def edit(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "placement", lambda *a: Placement("cpu", 0.0))
     monkeypatch.setenv("RUSHES_UNDO_CACHE_GB", "0")
 
-    def run(*settings, wait="signoff"):
+    def run(*settings, wait="signoff", folder=take):
         options = ["review.signoff=true", "hardware.utilization=false", "bokeh.enabled=true"]
         profile = load("base", hardware="cpu", overrides=[*options, *settings])
-        ctx = pipeline.Ctx(take, out, profile, serial=True)
+        ctx = pipeline.Ctx(folder, folder / "_rushes" / "base", profile, serial=True)
         calls.clear()
         try:
             ok = pipeline.run(ctx, only=names)
@@ -210,6 +211,18 @@ def test_update_waits_for_the_lock_then_the_signoff(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(newest, "check", lambda: newest.state() | {"newest": "9.0.0", "newer": True})
     assert main(args) == 0
     assert "pip install" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_update_names_the_renamed_project_at_signoff(edit, tmp_path, capsys, resume):
+    run, _, _ = edit
+    ctx = run()
+    renamed = ctx.take.rename(tmp_path / "Greenhouse")
+    if resume:
+        run(folder=renamed)
+    assert main(["update", "--root", str(tmp_path)]) == 0
+    text = capsys.readouterr().out
+    assert "Greenhouse (base)" in text and "Talk (base)" not in text
 
 
 @pytest.mark.parametrize(

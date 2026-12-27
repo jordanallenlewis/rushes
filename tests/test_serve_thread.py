@@ -189,6 +189,8 @@ def _spoken_edit(root, first, pause=1.22, last="Here are the roots.", kept=(0, 1
 
     words, sentences = [], []
     for sid, line in enumerate([first, "Look at the leaves.", last]):
+        if not line:
+            continue
         start = len(words)
         begin = words[-1]["t1"] + pause if words else 0.3
         for i, word in enumerate(line.split()):
@@ -252,6 +254,49 @@ def test_styled_opening_after_a_recut_targets_the_new_first_sentence(root, pause
     undo = {"mode": "undo", "undo": result["reply"]["id"], "text": "Undo"}
     assert client.post(endpoint, json=undo, headers=AUTH).json()["ok"]
     assert json.loads(edits.read_text()) == before
+
+
+def test_styled_opening_can_cut_a_restored_sentence_again(root):
+    from rushes import cli
+
+    first = "Welcome to my greenhouse."
+    _spoken_edit(root, first, pause=0.3)
+    _cut_opening(root, "Cut the intro in #plain-spoken", 0.8)
+    _spoken_edit(root, first, pause=0.3, kept=(1, 2))
+    client = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    change = {"mode": "change", "run": False}
+    restore = client.post(endpoint, json=change | {"text": "Put this back", "at": 0}, headers=AUTH).json()["data"]
+    assert restore["reply"]["status"] == "applied"
+    edits = root / "take1/edits.json"
+    assert json.loads(edits.read_text())["keep"] == [0]
+    _spoken_edit(root, first, pause=0.3)
+    replay, rc = cli.call(["feedback", "apply", str(root / "take1"), "--profile", "talking-head"])
+    assert rc == 0 and not replay["data"]["edits_changed"]
+    body = {"text": "Remove the opening in #vlog", "at": 0.8}
+    preview = client.post("/api/takes/take1/feedback/parse", json=body, headers=AUTH).json()["data"]
+    assert preview["understood"]
+    reply = client.post(endpoint, json=change | body, headers=AUTH).json()["data"]["reply"]
+    assert reply["status"] == "applied" and "#vlog" in reply["text"]
+    saved = json.loads(edits.read_text())
+    assert saved["cut"] == [0] and not saved.get("keep") and saved["profile"]["cut.lead_in"] == 0.25
+
+
+def test_styled_opening_leaves_the_last_sentence_and_timing_alone(root):
+    first = "Welcome to my greenhouse."
+    _spoken_edit(root, first, pause=0.3, last=None, kept=(0, 1))
+    _cut_opening(root, "Cut the intro in #plain-spoken", 0.8)
+    _spoken_edit(root, first, pause=0.3, last=None, kept=(1,))
+    client = make_client(root)
+    body = {"text": "Cut the intro in #vlog", "at": 0.8}
+    files = [root / "take1" / name for name in ("edits.json", "feedback.json", "_rushes/talking-head/feedback_log.json")]
+    before = [path.read_bytes() for path in files]
+    preview = client.post("/api/takes/take1/feedback/parse", json=body, headers=AUTH).json()["data"]
+    change = body | {"mode": "change", "run": False}
+    result = client.post("/api/takes/take1/thread", json=change, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "unchanged" and not result["next"]
+    assert preview["refused"] and not preview["changes"] and preview["message"] == result["reply"]["text"]
+    assert [path.read_bytes() for path in files] == before
 
 
 def test_styled_opening_preview_matches_the_cut(root):

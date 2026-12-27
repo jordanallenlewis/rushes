@@ -117,11 +117,11 @@ def _moving_gap(step=4, noise=1.0, **colours):
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("soft, dark", [(False, False), (True, False), (True, True)])
-@pytest.mark.parametrize("noise, peak", [(1, HALF[3]), (12, HALF[3]), (12, 0.80)])
+@pytest.mark.parametrize("noise, peak", [(1, HALF[3]), (12, HALF[3]), (12, 0.80), (12, (0.70, 0.80))])
 def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise, peak):
     colours = {"sleeve": (60, 59, 58), "room": (16, 16, 16), "shirt": (70, 66, 63)} if dark else {}
     pictures, model, gaps = _moving_gap(noise=noise, **colours)
-    model[15][gaps[15]] = peak
+    model[15][gaps[15]] = np.linspace(*peak, gaps[15].sum()) if isinstance(peak, tuple) else peak
     if soft:
         model = [ndi.gaussian_filter(a, 0.65) for a in model]
     out, decoded = _render_gap(tmp_path, stride, pictures, model)
@@ -130,6 +130,14 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise, p
         assert out[i][gaps[i]].mean() < 0.2, i
         assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
         assert interior_dips(out[i], decoded[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+def test_a_noisy_opening_can_start_with_a_dark_sliver():
+    pictures, model, gaps = _moving_gap(step=3, noise=12, sleeve=(60, 59, 58), room=(16, 16, 16), shirt=(70, 66, 63))
+    model[12][gaps[12]] = 0.80
+    out = _settled([ndi.gaussian_filter(a, 0.65) for a in model], pictures)
+    for i in OPENING:
+        assert out[i][gaps[i]].mean() < 0.2, i
 
 
 @ffmpeg_only

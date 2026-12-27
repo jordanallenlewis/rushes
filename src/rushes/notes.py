@@ -186,9 +186,14 @@ def _removed_at(pack: dict, t: float) -> list[dict]:
     return [r for r in said if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
 
 
-def first_sentence(pieces: list[dict]) -> int | None:
+def opening_cut(pieces: list[dict], expected: str | None = None) -> dict:
     first = next((p for p in pieces if p.get("sids")), None)
-    return int(first["sids"][0]) if first and not first.get("cold_open") else None
+    sid = int(first["sids"][0]) if first and not first.get("cold_open") else None
+    if sid is None or (expected and expected != str(sid)):
+        return {"status": "no_target", "why": "I couldn’t tell which sentence opens the edit, so I left it unchanged."}
+    if not any(int(s) != sid for p in pieces for s in p.get("sids") or []):
+        return {"status": "no_target", "why": "That’s the only sentence left, so I kept it."}
+    return {"status": "applied", "cut": [sid]}
 
 
 def resolve(
@@ -215,10 +220,7 @@ def resolve(
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
         if opening := _FIRST.fullmatch(normal(note["text"])):
-            sid = first_sentence(pack.get("cuts") or [])
-            if sid is None or (opening[1] and opening[1] != str(sid)):
-                return out | {"status": "no_target", "why": "I couldn’t tell which sentence opens the edit."}
-            return out | {"status": "applied", "cut": [sid]}
+            return out | opening_cut(pack.get("cuts") or [], opening[1])
         cands, _p = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
             return out | {"status": "applied", "cut": [int(cands[0]["id"])]}

@@ -40,8 +40,9 @@ Names with spaces get quotes, as in `#"My cuts"`. Delete the name or use **Remov
 In a storyboard title such as “Title: Episode #1”, the hash stays in the title.
 
 “Cut the intro in #plain-spoken” cuts the first sentence of the current edit and uses that style’s
-opening timing, wherever the playhead is. If Rushes can’t tell which sentence opens the edit, it leaves
-both the words and the timing alone. “Tighter in #vlog”
+opening timing, wherever the playhead is. You can cut a sentence again after you put it back and rebuild.
+If only one sentence remains or Rushes can’t tell which sentence opens the edit, it leaves both the
+words and the timing alone. “Tighter in #vlog”
 shortens pauses relative to the vlog style. The reply names the style. Your next request uses the
 project’s usual profile with the edits you kept. If a name is missing, Rushes leaves the video alone.
 

@@ -348,6 +348,12 @@ def test_first_sentence_needs_a_clear_target(cuts):
     assert result["status"] == "no_target" and "cut" not in result
 
 
+@pytest.mark.parametrize("cuts", [[{"sids": [3]}], [{"sids": [3]}, {"sids": [3]}]])
+def test_a_first_sentence_cut_must_leave_another_sentence(cuts):
+    result = notes.resolve(_n("Cut the first sentence [3]", 0), {"cuts": cuts}, None, BASE.get)
+    assert result["status"] == "no_target" and "cut" not in result
+
+
 def test_always_batch_is_atomic_on_late_layout_error(tmp_path):
     from rushes.contract import RushesError
 

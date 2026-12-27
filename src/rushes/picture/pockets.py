@@ -44,7 +44,7 @@ Hair, soft outlines and the thin soft rim of a real opening are left to the mode
 `rushes.picture.dropout`.
 
 Invariants:
-- A noisy opening stays open even when the model leans towards the sleeve on one frame. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
+- A noisy opening stays open even when the model leans towards the sleeve across part or all of one frame's gap. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
 - A thick strip with clear room on one or both sides can be part of a widening gap. Test: tests/test_matte_pockets.py::test_a_widening_gap_keeps_the_newly_visible_room
 - Clear room on both sides of a narrow strip does not split a moving patch in time. Test: tests/test_matte_pockets.py::test_a_strip_that_narrows_between_blended_frames_stays_open
 - A narrow sliver is judged only as part of a thicker patch on another frame. Test: tests/test_matte_pockets.py::test_the_first_sliver_belongs_to_the_same_gap
@@ -71,7 +71,7 @@ from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distan
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "enclosed", "half_open", "plan"]
 
-POCKET_VERSION = 10  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 11  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: half the minimum width of a patch
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
@@ -450,8 +450,8 @@ def _answers(
     if noisy:
         # Average the same pixels in each picture, leaving the sleeve's soft rim out of the room.
         core = here & (alphas[i][box] <= LEANS)
-        # A high alpha across most of the patch is not a rim. The whole sequence decides the lean.
-        if np.count_nonzero(core) * 2 < np.count_nonzero(here):
+        # A high alpha across most of the patch or in a solid part of it is more than a thin rim.
+        if np.count_nonzero(core) * 2 < np.count_nonzero(here) or _erode(here & ~core, 1).any():
             core = here
         weight = _smooth(core.astype(np.float32), size)[core, None]
 

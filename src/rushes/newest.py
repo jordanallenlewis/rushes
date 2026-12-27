@@ -201,6 +201,24 @@ def _update_runs(root: Path) -> Iterator[Path]:
             yield here
 
 
+def _inside_project(root: Path, run: Path) -> bool:
+    """Only the run start records both folders. A custom --out can also end in _rushes/<profile>."""
+    from .serve.guard import Refused, open_beneath  # noqa: PLC0415
+
+    try:
+        rel = (run / "work/events.ndjson").relative_to(root).as_posix()
+        with open(open_beneath(root, rel), encoding="utf-8") as f:
+            start = json.loads(f.readline(MAX_BYTES))
+    except (Refused, OSError, ValueError):
+        return False
+    if not isinstance(start, dict) or start.get("type") != "run_start":
+        return False
+    take, out = start.get("take"), start.get("outdir")
+    if not isinstance(take, str) or not take or not isinstance(out, str):
+        return False
+    return Path(out.replace("\\", "/")) == Path(take.replace("\\", "/")) / "_rushes" / run.name
+
+
 def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[dict]:
     """Edits an update must wait for, including runs started outside the studio or held across a restart.
 
@@ -230,10 +248,12 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
         if not standard and not active and not known:
             continue
         if known or not standard:
-            # A custom --out can also end in _rushes/<profile>.
             recorded = state.get("take")
             name = Path(recorded.replace("\\", "/")).name if isinstance(recorded, str) else ""
-            take = name or (take if standard else run.name)
+            if not standard:
+                take = name or run.name
+            elif name and name != take and not _inside_project(root, run):
+                take = name
             profile = state.get("profile") or (profile if standard else "custom")
             if name_problem(profile):
                 profile = "custom"
