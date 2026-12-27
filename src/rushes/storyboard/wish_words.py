@@ -96,7 +96,8 @@ _MAKE = r"(?:make|keep|have|get|set|leave|hold|let|want|need|bring|take)"
 _LESS = r"(?:cut|trim|shorten|reduce|shrink|condense)"
 _MORE = r"(?:lengthen|extend|stretch|expand|increase)"
 _OFF = r"(?:cut|trim|lose|shave|drop|remove|knock|chop|lop|delete|get rid of|leave out|(?:cut|take|trim|shave|knock|chop) (?:out|off|away))"
-_AGAIN = r"(?:(?:another|a further|an extra|an additional) )?"
+_EXTRA = r"(?:another|a further|an extra|an additional)"
+_AGAIN = rf"(?:{_EXTRA} )?"
 _NOW = r"(?: than (?:now|before|this|that|it is(?: now)?))?"
 _FROM_IT = rf"(?: (?:off|out|away|less|more|shorter)| (?:(?:off|out) of|from|off) {_ALL})?"
 _LONG = rf"(?: (?:long|(?:{_WHOLE} )?{_VIDEO}))?"
@@ -177,6 +178,7 @@ def _between(low: float, high: float) -> dict:
 def _frame(c: str) -> tuple[str, list[float]]:
     """A sentence without its lengths, in small letters and long forms: ("cut it to @", [180.0])."""
     c = _BOTH.sub(lambda m: f"{m[1]} {m[3]}{m[2]}", c.lower().replace("’", "'"))
+    c = re.sub(rf"\b({_EXTRA}) (?=(?:hour|minute|second)\b)", r"\1 one ", c)
     found = [_seconds(m) for m in LENGTH.finditer(c)]
     c = re.sub(r"[\w']+", lambda m: _SHORT.get(m[0], m[0]), LENGTH.sub("@", c))
     c = " ".join(_FILL.sub(" ", c).split())
@@ -206,19 +208,22 @@ def _length(c: str) -> dict | None:
 
 
 # ------------------------------------------------------------------------------------------------- what a wish is about
+CHANGED_MIND = re.compile(r"\bchang(?:e[ds]?|ing)\s+(?:my|our)\s+minds?\b", re.I)
 CAUTION = re.compile(
     r"\b(?:not|never|no|nope|nor|neither|none|nobody|nothing|without|hardly|cannot|\w+n['’]t|"
     r"(?:do|does|did|is|are|was|were|wo|ca|could|should|would|must|has|have|had|need)nt|"
     r"actually|wait|hold\s+on|hang\s+on|sorry|scratch|forget|instead|rather|unless|if|but|cancel|undo|yet|any ?more|back|"
-    r"when|once|until|provided|assuming|depending|refuse|avoid|"
+    rf"when|once|until|provided|assuming|depending|refuse|avoid|{CHANGED_MIND.pattern}|"
     r"stop|nevermind|i\s+meant?|on\s+second\s+thoughts?|on\s+reflection|kidding|joking|(?:was|is)\s+a\s+joke|ignore|except|otherwise)\b",
     re.I,
 )
+_WHEN = r"(?:any ?more|now|any longer)"
 _CUT_REASON = re.compile(
-    r"(?:(?:i|we|you) (?:do not|don['’]t|no longer) (?:really )?need to (?:keep|include) (?:it|that|this|them)(?: in)?"
+    rf"(?:(?:i|we|you) (?:really )?(?=no longer |.* (?:keep|include|{_WHEN})\b)"
+    r"(?:do not|don['’]t|no longer) (?:really )?need (?:to (?:keep|include) )?(?:it|that|this|them)(?: in)?"
     r"|(?:it|that|this|they) (?:really )?(?:(?:adds?|contributes?) nothing|(?:does not|doesn['’]t|do not|don['’]t) (?:add|contribute) anything)"
-    rf"(?: new| useful)?(?: to (?:it|the {_VIDEO}))?)"
-    r"(?: any ?more| now| any longer)?",
+    rf"(?: new| useful| of (?:value|use|interest|importance))?(?: to (?:it|the {_VIDEO}))?)"
+    rf"(?: {_WHEN})?",
     re.I,
 )
 _ARTICLE = r"(?:the|my|our|his|her|their|this|that|these|those) "
@@ -279,7 +284,7 @@ def _items(what: str, *, choice: bool) -> list[str] | None:
         if not piece:
             return None
         if out:
-            piece = re.sub(r"^about\s+", "", piece, flags=re.I)  # noqa: PLW2901 - "about the models and about the city"
+            piece = re.sub(r"^(?:also\s+|about\s+){1,2}", "", piece, flags=re.I)  # noqa: PLW2901
         if out and part_numbers(out[-1]) and re.fullmatch(rf"#?{_COUNT}(?:\s*(?:-|–|to)\s*{_COUNT})?", piece, re.I):
             piece = f"part {piece}"  # noqa: PLW2901 - "part 5, 6 and the boat"
         if not (_thing(piece) or re.fullmatch(_ANY, piece, re.I)):
@@ -318,6 +323,8 @@ def _about(do: str, what: str, *, choice: bool = False) -> dict | None:
     if _BARE_NUMBERS.fullmatch(what):
         what = f"parts {what}"  # "leave out 11 and 12"
     each = _items(what, choice=choice)
+    if each is None and do == "keep" and _LIST.search(what):
+        return {"do": None, "why": KEEP_LIST}
     if each is None or (do != "leave_out" or len(each) == 1) and any(re.fullmatch(_ANY, x, re.I) for x in each):
         return None  # the music is no part, and there is only one kind of none
     return {
@@ -408,7 +415,7 @@ _IT = r"(?:it|this|that|the (?:whole )?(?:video|film|storyboard|story))"
 _NO = r"(?:do not|don['’]t|never|(?:must|should|can) not|(?:must|should|ca)n['’]t)"
 _JOIN = re.compile(
     r"(?:\s*,\s*(?:(?:and|but|then)\s+)?|\s+(?:and then|and|then|but)\s+)"
-    rf"(?=(?:please |definitely )?(?:{_GO}|leave|take|keep|end|finish|close|open|start|begin|make|move|put|bring|restore|"
+    rf"(?=(?:please |definitely |also )?(?:{_GO}|leave|take|keep|end|finish|close|open|start|begin|make|move|put|bring|restore|"
     r"add|include|call|name|title|change|set|use|swap|switch|shorten|lengthen|extend|trim|at least|at most|no music|"
     r"no longer|no more|never more|don['’]t|do not|never cut|hold the camera|turn off)\b)",
     re.I,
@@ -470,7 +477,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
          lambda m: {"do": "open", "what": m[1], "point": True}),
         # what goes, what comes back, what stays; the turned-round ones first
         (r"i want (.+?) (?:out|gone)", lambda m: _about("leave_out", m[1])),
-        (rf"(.+?) (?:(?:{_MODAL} )?stays?(?: in)?,? and so (?:should|must|does|do)|(?:is|are) (?:essential|needed),? and so (?:is|are)) (.+)", lambda m: _about("keep", f"{m[1]} and {m[2]}")),
+        (rf"(.+?) (?:(?:{_MODAL} )?stays?(?: in)?,? (?:and so|as) (?:should|must|does|do)|(?:is|are) (?:essential|needed),? (?:and so|as) (?:is|are)) (.+)", lambda m: _about("keep", f"{m[1]} and {m[2]}")),
         (r"(?:i|we) need (.+)|(.+?) (?:(?:is|are) (?:(?:both|all) )?(?:a must|needed|essential)|must be in it|has to be in it)|(?:i would like|i want) (.+?) to stay",
          lambda m: _about("keep", m[1] or m[2] or m[3])),
         (rf"{_NO}\s+(?:leave|keep)\s+(.+?)\s+in", lambda m: _about("leave_out", m[1], choice=True)),
@@ -490,12 +497,13 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (r"keep\s+(?!out\b)(.+?)\s+out(?:\s+of\s+(?:it|this|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
         (rf"{_NO}\s+(?:touch|change)\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
         (r"leave\s+(.+?)\s+(?:alone|as (?:it is|they are))", lambda m: _about("keep", m[1])),
-        (r"leave\s+(.+?)\s+in(?:\s+(?:it|the video))?", lambda m: _about("keep", m[1])),
+        (r"leave\s+(.+?)\s+in(?:\s+(?:it|the video))?(?: for now)?", lambda m: _about("keep", m[1])),
         (r"keep\s+(.+?)(?:\s+in(?:\s+(?:it|the video))?)?(?: for now)?", lambda m: _about("keep", m[1])),
     ]
 ]  # fmt: skip
 A_PART = "I can only set the length of the whole video. For one part, say at which words it should start or end"
 UNCLEAR = "send each change you want in a separate sentence"
+KEEP_LIST = "name each part to keep in a separate sentence"
 _WHICH_PLACE = "I can put a part first or last, or before or after another part. Say which"
 _LESS_OR_TO = (
     "I do not know whether this is how much shorter it should be, or how long. Say “30 seconds shorter” or “make it 30 seconds”"

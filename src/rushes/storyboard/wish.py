@@ -783,6 +783,8 @@ def _settle(f: Finder, w: dict) -> dict:
     also_out = [k for k in got.get("rest", []) if do == "leave_out" and k not in f.parts_in(w.get("spared", []))]
     line: Any = got.get("line")
     words = bool(line) and f.part_of_it(line, got["keys"][0], hidden=do != "leave_out")
+    if line and do == "leave_out" and not words and (end := f.part_at(line["file"], line["t1"])):
+        words = f.part_of_it(line, end, hidden=False)
     spans = [line] if words or line and do == "leave_out" else f.spans([*got["keys"], *also_out])
     out = w | {"spans": spans, "sure": got["sure"], **({"words": True} if words else {})}
     if do == "leave_out" and got.get("also"):
@@ -1878,7 +1880,7 @@ def _settled(f: Finder, w: dict, before: dict | None, last: _Named) -> list[dict
     """A sentence, or one wish of it, with what it means on this storyboard: a wish with ``got`` (``_settle``), one for each
     topic of a list."""
     w = _this_part(f, _pointed(f, w, before, last), before)
-    if "each" in w and not _one_name(f, w):
+    if w["do"] and "each" in w and not _one_name(f, w):
         verb = {"leave_out": "leave out", "bring_back": "bring back", "keep": "keep"}[w["do"]]
         more = {k: w[k] for k in ("but", "sentence") if k in w}
         rows = [{"text": f"{verb} {x['what']}", "do": w["do"], **x, **more} for x in w["each"]]
@@ -1922,14 +1924,17 @@ _MANY = re.compile(r"(?:them|these|those|they)(?: (?:both|all|two))?|both(?: of 
 def _pointed(f: Finder, w: dict, before: dict | None, last: _Named) -> dict:
     """ "Bring back the way home and put it at the end": "it" is the last part that was named, not the one that is selected."""
     f.meant = {}
-    for k in ("what", "near"):
-        said = w.get(k, "")
+    targets = [*w.get("each", [w]), *w.get("but", []), {"what": w.get("near", ""), "quoted": w.get("quoted")}]
+    for target in targets:
+        if target.get("quoted"):
+            continue
+        said = target.get("what", "")
         some = last.by("many") or last.before["many"]
         if (m := re.fullmatch(r"(?:the )?(first|last) one", said, re.I)) and len(some) > 1 and w["do"] not in ("open", "end"):
             f.meant[said.lower()] = some[:1] if m[1].lower() == "first" else some[-1:]  # of what was just named
             continue
         who = "one" if _ONE.fullmatch(said) else "many" if _MANY.fullmatch(said) else ""
-        if w["do"] is None or w.get("quoted") or not who or re.match(r"this\b", said, re.I) and f.selected in f.t.beats:
+        if w["do"] is None or not who or re.match(r"this\b", said, re.I) and f.selected in f.t.beats:
             continue
         if before and before["do"] is None and not before.get("remark"):
             return {**w, "do": None, "blocked": True, "why": f"name the part you mean by “{said}”"}
@@ -1999,21 +2004,22 @@ def _against(f: Finder, ready: list[dict]) -> tuple[list[dict], list[tuple[str, 
     stay: dict[str, str] = {}
     names = {"length": "lengths", "open": "openings", "end": "endings", "title": "titles", "music": "kinds of music"}
     what = lambda w: json.dumps({k: v for k, v in w.items() if k in ("line", "spans", "seconds", "by", "share", "side", "within", "way", "title", "to")}, sort_keys=True)  # noqa: E731  # fmt: skip
+    targets = [n for n, w in enumerate(ready) if w["do"] == "length" and not w.keys() & {"side", "within"}]
+    if len(targets) == 2:
+        goal, adjustment = (ready[n] for n in targets)
+        if "seconds" in goal and "way" not in goal and "seconds" not in adjustment:
+            seconds = edits.r3(goal["seconds"] * adjustment.get("share", 1) + adjustment.get("by", 0))
+            if seconds >= SHORTEST_S:
+                ready[targets[1]] = {**goal, "seconds": seconds, "text": f"{goal['text']}, {adjustment['text']}"}
+                out[targets[0]] = ""
     for do, name in names.items():
-        mine = [n for n, w in enumerate(ready) if w["do"] == do]
-        if do == "length" and len(mine) == 2:
-            goal, adjustment = (ready[n] for n in mine)
-            if "seconds" in goal and not goal.keys() & {"side", "within", "way"} and "seconds" not in adjustment:
-                seconds = edits.r3(goal["seconds"] * adjustment.get("share", 1) + adjustment.get("by", 0))
-                if seconds >= SHORTEST_S:
-                    ready[mine[0]] = {**goal, "seconds": seconds, "text": f"{goal['text']}, {adjustment['text']}"}
-                    out[mine[1]] = ""
-                    continue
+        mine = [n for n, w in enumerate(ready) if w["do"] == do and n not in out]
         if (
             do == "length"
             and len(mine) > 1
             and (
                 "seconds" in ready[mine[-1]]
+                and (len(targets) <= 1 or "seconds" in ready[targets[-1]])
                 and len({ready[n].get("sentence") for n in mine}) == len(mine)
                 or all("seconds" in ready[n] for n in mine)
                 and len(_lengths([(ready[n], n) for n in mine])) == len(mine)
@@ -2031,12 +2037,20 @@ def _against(f: Finder, ready: list[dict]) -> tuple[list[dict], list[tuple[str, 
             return frozenset(k for k in [f.part_at(line["file"], line["t0" if w["do"] == "open" else "t1"])] if k)
         return frozenset(f.parts_in(w.get("spans", [])))
 
+    cuts: list[dict] = []
+    restored = set()
+    for n, w in enumerate(ready):
+        if w.get("words"):
+            if w["do"] == "leave_out":
+                cuts.extend(w["spans"])
+            elif w["do"] == "bring_back" and not _minus(w["spans"], cuts):
+                restored.add(n)
     playing = sum(r["keep"] for r in f.t.rows)
     for a, w in enumerate(ready):
         for b, x in enumerate(ready):
             if w["do"] == "open" and x["do"] == "end" and parts(w) & parts(x) and playing > 1:
                 out[a] = out[b] = "one part cannot come first and last. Name another part for one of them"
-            if w["do"] == "leave_out" and x["do"] == "keep" and x.get("words"):
+            if w["do"] == "leave_out" and x["do"] in ("keep", "bring_back") and x.get("words") and b not in restored:
                 if any(
                     s["file"] == t["file"] and s["t0"] < t["t1"] and t["t0"] < s["t1"] for s in w["spans"] for t in x["spans"]
                 ):
@@ -2092,7 +2106,7 @@ def _open_wishes(
     for n, w in enumerate(wishes):
         if (
             any(x["do"] == "length" for x in wishes)
-            and (w["do"] == "keep" or w.get("but"))
+            and (w["do"] == "keep" or w.get("but") or w.get("why") == wish_words.KEEP_LIST)
             and n in ready
             and all("why" in x for x in ready[n])
         ):
@@ -2181,17 +2195,22 @@ def carry_out(take: Path, run: Path, prof: Any, text: str, *, by: str = origin.P
         names = quoted([w["text"] for w in blocked])
         rest = quoted([w["text"] for w in wishes if not w.get("blocked")])
         withheld = f" for {rest}" if rest else ""
-        help_ = (
-            "put the title in quotation marks"
-            if any(w.get("why") == wish_words._TITLE_LIKE for w in wishes)
-            else blocked[0].get("why", wish_words.UNCLEAR)
-        )
+        if any(wish_words.CHANGED_MIND.search(w["text"]) for w in blocked):
+            help_ = f"you said {names}"
+            say = f"I changed nothing because {help_}."
+        else:
+            help_ = (
+                "put the title in quotation marks"
+                if any(w.get("why") == wish_words._TITLE_LIKE for w in wishes)
+                else blocked[0].get("why", wish_words.UNCLEAR)
+            )
+            say = f"I could not read {names}, so I changed nothing{withheld} — {help_}."
         return {
             "changed": [],
             "left": [{"text": w["text"], "why": help_} for w in blocked],
             "ops": [],
             "moved": False,
-            "text": f"I could not read {names}, so I changed nothing{withheld} — {help_}.",
+            "text": say,
         }
     ready, told, dark, remarks = _open_wishes(t, f, text, wishes, early)
     ready, against, stay = _against(f, ready)
@@ -2411,8 +2430,11 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
             m > n and not _switches(sheet.live[m]) and not is_request(sheet.live[m]) for e in entries for m in order.get(e, [])
         )
 
-    def trimmed_by_hand(w: dict, n: int) -> bool:
-        for key in f.parts_in(w["spans"]):
+    def trimmed_by_hand(w: dict, n: int) -> list[dict]:
+        trimmed = []
+        for key in f.own():
+            if not f.inside(key, w["spans"]):
+                continue
             for side, field in (("start", "t0"), ("end", "t1")):
                 entry = f"beats/{key}/{side}"
                 if not moved_by_hand(n, entry):
@@ -2420,14 +2442,16 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
                 # A repeated cut may have left the edge where an earlier edit set it.
                 last = next((m for m in reversed(order[entry]) if m <= n), None)
                 if last == n:
-                    return True
+                    trimmed.append(key)
+                    break
                 edge = t.part(key)[field]
                 if w["do"] == "leave_out" and last is not None:
                     change = next(c for c in sheet.live[last]["set"] if c["entry"] == entry)
                     edge = change.get("to", {}).get(field, t.beats[key]["at"][field])
                 if any(s[field] < edge if side == "start" else s[field] > edge for s in w["spans"]):
-                    return True
-        return False
+                    trimmed.append(key)
+                    break
+        return f.spans(trimmed)
 
     def plays(key: str, spans: list[dict]) -> bool:
         if key not in kept:
@@ -2445,8 +2469,19 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
     for given, n in sorted(asks, key=lambda x: x[1]):
         w, do = dict(given), given["do"]
         if w.get("words"):
-            if not trimmed_by_hand(w, n):
-                out.append((w, n))
+            if trimmed := trimmed_by_hand(w, n):
+                stream = f._stream()
+                spans, lines = [], []
+                for s in _minus(w["spans"], trimmed):
+                    words = [r for r in _once(stream[s["file"]]) if s["t0"] <= (r[1] + r[2]) / 2 <= s["t1"]]
+                    if words:
+                        spans.append({**s, "t0": words[0][1], "t1": words[-1][2]})
+                        lines.append(" ".join(r[4] for r in words))
+                if not spans:
+                    continue
+                w["spans"] = spans
+                w["text"] = f"{BRIEFLY[do]} {quoted(lines)}"
+            out.append((w, n))
             continue
         if n < last.get(do, -2) or do == "length" and n not in lengths:
             continue
@@ -2523,6 +2558,16 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
     return out
 
 
+def _plays(t: steer.Table, span: dict) -> bool:
+    """Whether any part plays this footage, without counting the air around a cut."""
+    return any(
+        max(a, r["t0"], span["t0"]) < min(b, r["t1"], span["t1"]) - edits.EPS
+        for r in t.rows
+        if r["keep"] and t.beats[r["id"]]["at"]["file"] == span["file"]
+        for a, b in r["spans"]
+    )
+
+
 def follow(boards: Any, take: Path, run: Path, prof: str, row: dict) -> list[dict]:
     """The edit that goes over to another version of the storyboard, and after it one edit for each wish that still counts,
     carried out on the parts of that version. What a person did by hand stays as it is."""
@@ -2539,8 +2584,9 @@ def follow(boards: Any, take: Path, run: Path, prof: str, row: dict) -> list[dic
         e: at[r["op"]] for e, r in sheet.last.items() if e in entries and not is_request(r) and _decided(r, e, asked=False)
     }
     f = Finder(t)
-    brought = [k for k in f.own() if f"beats/{k}/keep" in by_hand and entries[f"beats/{k}/keep"].get("keep")]
-    brought_spans = f.spans(brought)
+    manual = {k: entries[e]["keep"] for k in f.own() if (e := f"beats/{k}/keep") in by_hand}
+    brought_spans = f.spans([k for k in manual if manual[k]])
+    removed = f.spans([k for k in manual if not manual[k]])
     # what somebody took out or put back after a length was asked for: how long it is now is what they wanted
     changed = [n for e, r in sheet.last.items() if e.startswith("beats/") and (n := at[r["op"]]) >= 0 and not _switches(r)]
     away = f.spans([k for k in f.own() if not next(r for r in t.rows if r["id"] == k)["keep"]])
@@ -2568,6 +2614,14 @@ def follow(boards: Any, take: Path, run: Path, prof: str, row: dict) -> list[dic
     row = {**row, "set": [*row["set"], *(c for c in changes if c["entry"] not in own)]}
     new = steer.Table(take, run, SimpleNamespace(name=prof), t.boards)
     new.add({"schema": edit_log.SCHEMA, "by": origin.PERSON, "at": now(), "op": row["op"], "set": row["set"][: len(own)]})
+    for key in f.own():
+        at = t.beats[key]["at"]
+        for side, edge, other in (("start", "t0", "t1"), ("end", "t1", "t0")):
+            if f"beats/{key}/{side}" not in by_hand:
+                continue
+            removed.append({**at, other: t.part(key)[edge]})
+            if key in new.beats and _plays(t, {**new.beats[key]["at"], other: at[edge]}):
+                raise RushesError("usage", "I kept the current version because your trim would cut into another part.", fix="")
     # what was set by hand under a request, on a part this version does not have, goes with the request
     fits = lambda c: "drop" in c or not c["entry"].startswith(("beats/", "order/")) or c["entry"].split("/")[1] in new.beats  # noqa: E731
     row["set"] = [c if fits(c) else {"entry": c["entry"], "drop": True} for c in row["set"]]
@@ -2604,6 +2658,8 @@ def follow(boards: Any, take: Path, run: Path, prof: str, row: dict) -> list[dic
             op = edit_history.in_group(row["op"])
             t.add(c._edit(op, f"Still asked for: “{strategy.clip(w['text'], 120)}”", [{"entry": f"asks/{op}", "to": w}]))
             c.edits.append(t.history["operations"][-1])
+    if any(_plays(t, s) for s in removed):
+        raise RushesError("usage", "I kept the current version because the new one would bring back footage you removed.", fix="")
     if not _within_limits(c):
         raise RushesError("usage", "This version cannot meet the length limit you set.", fix="")
     if t.rows and c.kept:

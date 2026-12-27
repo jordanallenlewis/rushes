@@ -91,18 +91,25 @@ def test_free_words_do_not_keep_or_remove_a_part(it, say, names):  # noqa: F811
         "The penguins have to stay.", "The penguins should stay.", "The penguins must not go.", "Keep the penguins.", "Don't cut the penguins.",
         "Leave the penguins in.", "The part about the penguins stays.", "My dad has to stay.", "I want the penguins to stay.",
         "The penguins cannot go.", "The penguins cannot be cut.", "The penguins can't be missing.",
+        "Keep the city and also the penguins.", "Keep the penguins, and also my father.",
+        "The city should stay, as should the penguins.",
+        "Keep the city and the part with the polar bears.", "The city and the bit about the baby penguins must stay.",
     ],
 )  # fmt: skip
 def test_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F811
     before = it.titles()
     got = it.ask(f"Make it 1 minute. {say}")
     assert it.titles() == before and ("have to stay" in got["text"] or "I changed nothing" in got["text"])
+    assert not got["ops"] and got["left"] and got["text"].count(".") == 1
 
 
 @pytest.mark.parametrize(
     "say",
     [
         "The city should stay and so should my father",
+        "The city should stay, as should my father",
+        "My father must stay, as must the city",
+        "Keep the city and also my father",
         "My father and the city are both essential",
         "My father and the city must both stay",
         "The city is essential and so is my father",
@@ -214,11 +221,17 @@ def test_a_free_sentence_cannot_undo_an_earlier_request(it, text):  # noqa: F811
 
 
 @pytest.mark.parametrize("subject", ["Part 5", "The snow", "My father", "Part 99"])
-def test_an_unread_subject_does_not_mean_the_selection(it, subject):  # noqa: F811
+@pytest.mark.parametrize("cut", ["Cut it", "Cut it and the snow", "Remove part 3 and that one"])
+def test_an_unread_subject_does_not_mean_the_selection(it, subject, cut):  # noqa: F811
     before = it.view()["parts"]
-    got = it.ask(f"{subject} is boring. Cut it.", selected=it.id(CITY))
+    got = it.ask(f"{subject} is boring. {cut}.", selected=it.id(CITY))
     assert not got["ops"] and got["left"] and it.view()["parts"] == before
     assert "I changed nothing" in got["text"] and got["text"].count(".") == 1
+
+
+def test_it_in_a_list_names_the_part_just_mentioned(it):  # noqa: F811
+    it.ask("Leave out my father. Cut it and the snow.", selected=it.id(CITY))
+    assert CITY in it.titles() and not {FATHER, SNOW} & set(it.titles())
 
 
 def test_this_names_the_selected_part(it):  # noqa: F811
@@ -534,6 +547,11 @@ def test_what_was_kept_and_left_out_at_once_is_held_on_a_new_version(it):  # noq
     [
         "We don’t need to keep it",
         "We don’t need to keep it anymore",
+        "We don’t need it anymore",
+        "I really don’t need it anymore",
+        "I no longer need that",
+        "It adds nothing of value",
+        "It doesn't contribute anything of value to the film",
         "It doesn’t add anything",
         "It adds nothing",
         "It does not add anything to the video",
@@ -568,6 +586,8 @@ def test_a_reason_for_a_cut_does_not_keep_the_part(it, reason):  # noqa: F811
     "refusal",
     [
         "On second thoughts, leave it out",
+        "I changed my mind, leave it out",
+        "We've changed our minds, skip it",
         "On second thoughts, keep it out",
         "Don’t put it back",
         "Never add it back",
@@ -613,12 +633,23 @@ def test_a_refusal_cannot_restore_a_part(it, monkeypatch, refusal):  # noqa: F81
         "Actually, I'm not sure",
         "On second thoughts, keep it",
         "Keep it in for now",
+        "I changed my mind, keep it",
+        "I've changed my mind",
+        "Leave it in for now",
     ],
 )
 def test_an_unclear_correction_stops_every_wish(it, correction):  # noqa: F811
     got = it.ask(f"No music. Leave out part 5. {correction}!")
     assert len(it.titles()) == 17 and correction in got["text"]
     assert not it.ops()
+
+
+@pytest.mark.parametrize("title", ["First Frost", "“First Frost”"])
+def test_changing_your_mind_keeps_the_old_title(it, title):  # noqa: F811
+    it.by_hand("Title", title="Winter")
+    got = it.ask(f"Call it {title}. I changed my mind, keep the old name.")
+    assert not got["ops"] and got["left"] and it.view()["title"] == "Winter"
+    assert got["text"] == "I changed nothing because you said “I changed my mind, keep the old name”."
 
 
 @pytest.mark.parametrize("goal, limit", [(75, "Extend it to 80 seconds"), (120, "Cut it to 119 seconds")])
@@ -704,6 +735,7 @@ def test_a_new_goal_replaces_a_conflicting_limit(it):  # noqa: F811
 
 
 @pytest.mark.parametrize("words", [
+    "We don't need it", "I don't need that",
     "We don’t need to do that", "We don’t need to do that anymore", "Hold on, don’t", "Wait a minute, don’t", "Don’t do that yet",
     "Sorry, I meant something else", "Actually I’m unsure", "Scratch that", "I take it back",
     "Cancel that change", "Forget I said that", "I’d rather think it over", "Not until tomorrow",
@@ -782,6 +814,34 @@ def test_removing_a_part_by_hand_keeps_its_restored_words_hidden(it):  # noqa: F
     assert next(p["text"] for p in it.view()["parts"] if p["title"] == FATHER).endswith("first frost")
 
 
+def test_a_join_cannot_undo_a_manual_removal(it):  # noqa: F811
+    it.ask("Leave out ‘of the first frost and I still write in the same book’")
+    it.ask("Bring back ‘of the first frost’")
+    it.by_hand("Remove", **{f"beats/{it.id(FATHER)}/keep": {"keep": False}})
+    before = it.view()["parts"]
+    with pytest.raises(wish.RushesError, match="removed"):
+        over(it, "a", left=(), together=2)
+    assert it.view()["parts"] == before
+
+
+def test_a_join_cannot_undo_a_manual_trim(it):  # noqa: F811
+    it.ask("Leave out ‘of the first frost and I still write in the same book’")
+    steer.change(it.take, it.run, it.prof, [{"do": "end_at", "part": it.id(FATHER), "word": "frost"}])
+    before = it.view()["parts"]
+    with pytest.raises(wish.RushesError, match="removed"):
+        over(it, "a", left=(), together=2)
+    assert it.view()["parts"] == before
+
+
+def test_a_trim_cannot_swallow_the_kept_words_of_the_next_part(it):  # noqa: F811
+    it.ask("Leave out ‘and the newspapers wrote that the warming was over. One cold month in one country’")
+    steer.change(it.take, it.run, it.prof, [{"do": "end_at", "part": it.id(SNOW), "word": "newspapers"}])
+    before = it.view()["parts"]
+    with pytest.raises(wish.RushesError, match="trim"):
+        over(it, "a", left=(), together=2)
+    assert it.view()["parts"] == before
+
+
 @pytest.mark.parametrize("repeat", [False, True])
 @pytest.mark.parametrize("side,word", [("end", "newspapers"), ("start", "May")])
 def test_a_manual_trim_replaces_the_cut_at_that_end(it, side, word, repeat):  # noqa: F811
@@ -799,10 +859,57 @@ def test_a_manual_trim_replaces_the_cut_at_that_end(it, side, word, repeat):  # 
         assert it.entries()[f"beats/{key}/{side}"] == edge
 
 
-@pytest.mark.parametrize("cut", ["part 5", "parts 4 to 6", "‘You take the readings of thousands of stations’"])
-def test_kept_words_cannot_be_cut_in_the_same_request(it, cut):  # noqa: F811
+@pytest.mark.parametrize("word", ["newspapers", "over"])
+def test_a_manual_trim_keeps_the_cut_in_the_next_part(it, word):  # noqa: F811
+    out = "and the newspapers wrote that the warming was over. " + interview.SAID[15][1]
+    it.ask(f"Leave out ‘{out}’")
+    key = it.id(SNOW)
+    t = steer.Table(it.take, it.run, it.prof)
+    _, last = t.phrase(t.part(key), word)
+    it.by_hand("Trim", **{f"beats/{key}/end": {"t1": last[2]}})
+    for op, left in (("a", ()), ("b", (0,))):
+        over(it, op, left=left)
+        assert next(p["text"] for p in it.view()["parts"] if p["title"] == SNOW).rstrip(".").endswith(word)
+        assert "One cold month" not in it.titles()
+
+
+@pytest.mark.parametrize("whole,word", [(False, "cold"), (True, "country")])
+def test_trimming_the_start_preserves_the_cut_in_the_part_before_it(it, whole, word):  # noqa: F811
+    start = "We had snow in May that year " if whole else ""
+    it.ask(f"Leave out ‘{start}and the newspapers wrote that the warming was over. One cold month in one country’")
+    key = it.id("One cold month")
+    t = steer.Table(it.take, it.run, it.prof)
+    first, _ = t.phrase(t.part(key), word)
+    it.by_hand("Trim", **{f"beats/{key}/start": {"t0": first[1]}})
+    over(it, "a", left=())
+    assert next(p["text"] for p in it.view()["parts"] if p["id"] == key).startswith(word)
+    assert "newspapers" not in " ".join(p["text"] for p in it.view()["parts"])
+    assert (SNOW in it.titles()) != whole
+
+
+def test_manual_trims_at_both_ends_replace_the_whole_word_cut(it):  # noqa: F811
+    it.ask("Leave out ‘and the newspapers wrote that the warming was over. One cold month in one country’")
+    steer.change(
+        it.take,
+        it.run,
+        it.prof,
+        [
+            {"do": "end_at", "part": it.id(SNOW), "word": "newspapers"},
+            {"do": "start_at", "part": it.id("One cold month"), "word": "country"},
+        ],
+    )
+    assert not wish.asked(it.take, it.run, it.prof.name)
+    over(it, "a", left=())
+    assert "newspapers country says" in " ".join(p["text"] for p in it.view()["parts"])
+
+
+@pytest.mark.parametrize("cut,keep", [
+    ("part 5", "Don’t cut"), ("parts 4 to 6", "Don’t cut"), ("‘You take the readings of thousands of stations’", "Don’t cut"),
+    ("part 5", "Include"), ("parts 4 to 6", "Put in"), ("part 5", "Bring back"),
+])  # fmt: skip
+def test_kept_words_cannot_be_cut_in_the_same_request(it, cut, keep):  # noqa: F811
     before = it.view()["parts"]
-    got = it.ask(f"Leave out {cut}. Don’t cut ‘the readings of thousands of stations’.")
+    got = it.ask(f"Leave out {cut}. {keep} ‘the readings of thousands of stations’.")
     assert not got["ops"] and got["left"] and it.view()["parts"] == before
     assert "I changed nothing" in got["text"] and got["text"].count(".") == 1
 
@@ -821,6 +928,21 @@ def test_a_difference_after_a_goal_uses_that_goal(it, adjust, goal):  # noqa: F8
     assert [w["seconds"] for w in wish.asked(it.take, it.run, it.prof.name)] == [goal]
     over(it, "a", left=())
     assert abs(it.view()["seconds"] - goal) < 15
+
+
+@pytest.mark.parametrize(
+    "adjust,goal",
+    [("Add another 30 seconds", 150), ("Cut 20 seconds", 100), ("Make it half as long", 60), ("Add another minute", 180)],
+)
+@pytest.mark.parametrize("limit", ["At least {low} seconds", "At most 3 minutes", "Between 45 and 180 seconds"])
+def test_a_limit_does_not_change_what_an_adjustment_is_based_on(it, adjust, goal, limit):  # noqa: F811
+    it.ask(f"Make it two minutes. {adjust}. {limit.format(low=goal - 30)}.")
+    for op in ("", "a"):
+        if op:
+            over(it, op, left=())
+        asked = wish.asked(it.take, it.run, it.prof.name)
+        assert [w["seconds"] for w in asked if not w.keys() & {"side", "within"}] == [goal]
+        assert len(asked) == 2 and abs(it.view()["seconds"] - goal) < 15
 
 
 @pytest.mark.parametrize("say", ["Call it ‘First Frost’", "Start with part 3", "No music"])
