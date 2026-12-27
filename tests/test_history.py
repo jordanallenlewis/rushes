@@ -163,3 +163,20 @@ def test_stages_are_in_pipeline_order_not_finish_order(tmp_path):
     assert turn["stages"] == [early, late]
     assert f"Re-ran from {early}." in history.summary(turn | {"decisions": []}, first=False)
     assert all("stamp" not in c for c in history.public(turn)["outputs"]) and all(c["stamp"] for c in turn["outputs"])
+
+
+def test_parallel_stages_do_not_change_the_effects_a_version_records(tmp_path):
+    def version(first, second):
+        run = tmp_path / first
+        _outputs(run, thumbs=0)
+        order = ("audio", first, second, "render", "shorts")
+        _run_events(run, "run-1", *order)
+        stages = {n: {"status": "done", "key": f"k-{n}", "at": f"2026-01-01T00:00:0{i}Z"} for i, n in enumerate(order)}
+        write_artifact(run / "state.json", "state", {"stages": stages, "history": []})
+        (run / "work" / "sfx.json").write_text('{"events": [{"t": 1}]}')
+        return history.record(run)
+
+    before, after = version("captions", "sfx"), version("sfx", "captions")
+    for field in ("keys", "cut_keys"):
+        assert before[field]["effects"]
+        assert after[field] == before[field]

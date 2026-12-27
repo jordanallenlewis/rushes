@@ -364,6 +364,27 @@ def test_signed_before_the_sound_effects_were_placed(desk, monkeypatch):
     assert desk.render(only="sfx") == "done" and desk.render() == "done"
 
 
+@pytest.mark.parametrize(
+    ("later", "settings", "stale"),
+    [
+        ("audio", {}, True),
+        ("bokeh", {}, False),
+        ("matte", {}, False),
+        ("matte", {"camoverlay.enabled": True, "camoverlay.style": "cutout"}, True),
+        ("matte", {"graphics.type": "damaged"}, True),  # cannot tell if the matte was an input
+    ],
+)
+def test_only_a_later_input_can_invalidate_the_sound_effects(desk, later, settings, stale):
+    """A camera cut-out depends on the matte and supplies transitions to the sound effects."""
+    path = desk.run / "state.json"
+    state = json.loads(path.read_text())
+    state["profile_values"] = settings
+    state["stages"]["sfx"]["at"] = "2026-01-01T00:00:01Z"
+    state["stages"][later]["at"] = "2026-01-01T00:00:02Z"
+    path.write_text(json.dumps(state))
+    assert (agent_rights.steps(desk.run, desk.take)["effects"] is None) is stale
+
+
 def test_the_other_steps_of_a_run_hold_nobody(desk):
     """The key of the sound effects depends on whether the check runs too; the documented order signs once."""
     desk.sign()
