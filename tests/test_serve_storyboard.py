@@ -319,6 +319,38 @@ def test_an_edited_board_from_before_track_selection_can_open_and_switch(client,
     assert approve.load(run) == signed
 
 
+@pytest.mark.parametrize("since", ["nothing", "a look", "another transcript"])
+def test_a_board_from_before_the_update_keeps_its_words_sound_and_picture(client, take, since):
+    """What was kept of the recording lies in the older folder. Later looks at the same file must not hide it."""
+    from rushes.profiles import load
+    from rushes.storyboard import approve, steer
+
+    prof = load("talking-head")
+    run = take / "_rushes" / prof.name
+    approve.approve(take, run, prof.name)
+    before = steer.view(take, run, prof)
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    old = look.rename(look.with_name(look.name.split("-")[0] + "-r3"))
+    if since != "nothing":  # the player of the edit looks at the file, another style listens to it
+        look.mkdir()
+        (look / "file.json").write_bytes((old / "file.json").read_bytes())
+    if since == "another transcript":
+        (look / "words-2.json").write_text((old / "words-1.json").read_text().replace("boat", "train"))
+        (look / "voice24.wav").write_bytes(b"another sound")
+
+    page = show(client)
+    assert page["words"] == DATA["words"] and page["approval"]["state"] == "approved"
+    clip = page["files"]["harbour.mov"]
+    assert clip["light"] == [True] and clip["voice"] and "earlier" not in clip
+    base = f"/media/harbour/@light/{clip['key']}"
+    assert client.get(f"{base}/voice24.wav").content == (old / "voice24.wav").read_bytes()
+    assert client.get(f"{base}/light/000.mp4").status_code == 200
+    now = steer.view(take, run, prof)
+    assert now["parts"] == before["parts"] and now["approval"] == before["approval"]
+    words = approve.current(take, run, prof.name)[-1]["harbour.mov"]
+    assert "boat" in [w["w"] for w in words]
+
+
 def test_only_light_copies_are_served(client, take):
     key = key_of(client)
     base = f"/media/harbour/@light/{key}"

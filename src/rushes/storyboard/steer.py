@@ -226,7 +226,7 @@ class Table:
                 self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
         self.boards.recall(self.take, self.run, prof)
-        self.files = self.boards.files(self.take, prof.name)
+        self.looked = self.boards.files(self.take, prof.name)
         self.read(read_only=read_only, newest=newest)
         self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
@@ -246,6 +246,7 @@ class Table:
             where = f"{self.take} --profile {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
         self.doc, self.rev, self.newest = got
+        self.files = self.boards.recorded(self.take, self.looked, self.doc)
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.large()
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
@@ -281,6 +282,7 @@ class Table:
                 idx = [i for i, w in enumerate(said["words"]) if tuple(w) in chosen]
                 duration = self.files.get(name, {}).get("duration")
                 r["spans"] = speech_spans(times, idx, self.prof, last, duration, said["before"], said["after"])
+                r["quiet"] = edits.r3(r["spans"][-1][1] - times[idx[-1]][1])
             elif silent.get(name):
                 spans = [(a, b) for a, b in cut_spans.minus(r["spans"], silent[name].values()) if b - a >= cut_spans.SHORTEST_S]
                 if not spans:
@@ -405,6 +407,8 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
                 pic["run"] = run
         if speaker:
             pic["speaker"] = _layout(s, known) == "screen+cam"
+        if "on" in row and k == len(shown) - 1:
+            pic["on"] = True
         if plays < PICTURE_MIN_S:
             pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
         elif left is not None and left < wanted - 0.05:
@@ -459,11 +463,15 @@ def _no_flash(pics: list[dict], clips: dict[str, dict]) -> None:
     for pic, was, now in zip(shown, [dict(r) for r in rows], run_on.close(rows, length)):
         if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
             pic |= {"at": edits.r3(now["at"]), "seconds": edits.r3(now["end"] - now["at"])}
+            if pic.get("on"):  # the next part takes the clip over from where it is said to end
+                pic["note"] = "It goes on in the next part."
+                continue
             if "to" in pic:
                 pic["from"] = edits.r3(now["from"])
                 pic["to"] = edits.r3(now["to"])
             pic["note"] = "It runs up to the picture next to it so the speaker does not flash between them."
     for pic in pics:
+        pic.pop("on", None)
         if run := pic.pop("run", None):
             fps = clips[pic["file"]].get("fps")
             pic["years"] = clip_time.frame_years(run, pic["clip_seconds"], pic["from"], pic["to"], fps)
@@ -746,7 +754,7 @@ def _follow(t: Table, c: dict, rows: list[dict]) -> list[dict]:
     doc, said = t.doc, t.said
     if c["do"] == "use_newest":  # its parts show other pictures
         doc, rev, _ = t.boards.board(t.run, t.prof.name, entries)
-        said = t.boards.said(t.take, doc, rev, t.files)
+        said = t.boards.said(t.take, doc, rev, t.looked)
     more = in_time.follow(doc, t.entries, entries, said, lambda: {p["file"]: p for p in t.pictures()}, fixed)
     new = {x["entry"] for x in more}
     return [*(x for x in rows if x["entry"] not in new), *more]

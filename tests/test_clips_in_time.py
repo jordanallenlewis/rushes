@@ -1205,6 +1205,22 @@ def test_the_page_notes_the_years_when_the_next_part_goes_and_only_where_a_clip_
     assert ends_at(dated) == 2023
 
 
+def test_a_clip_that_goes_on_in_the_next_part_stays_placed_by_the_words(dated):
+    """The view adds the quiet after the last word of a part. That is no end of the clip, and no choice of anybody."""
+    proposed(dated, **{"from": 6.44, "hold": 1.68})
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    more = {"kind": "clip", "file": "map.mp4", "from": 8.12, "hold": 0.88, "runs_on": True, "otherwise": {"kind": "speaker"}}
+    doc["beats"][1]["seen"] = more
+    path.write_text(json.dumps(doc))
+    first, then = (p["pictures"][0] for p in dated.view()["parts"][:2])
+    assert first["to"] == then["from"] == 8.12 and first["at"] + first["seconds"] == pytest.approx(then["at"], abs=0.01)
+    assert first["note"] == "It goes on in the next part." and "on" not in first
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    seen = edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]
+    assert seen["from"] == 6.44 and seen.get("placed") != "hand"
+
+
 def test_who_placed_a_clip_is_nothing_that_is_approved(dated):
     said, _ = proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
@@ -1877,6 +1893,31 @@ def test_the_part_that_shows_gets_its_light_copy(tmp_path, monkeypatch):
     assert made == [2, 2]
     Boards().prepare(take_, tmp_path, None, {"map.mp4"}, files, {"map.mp4": {0}})
     assert made == [2, 2]
+
+
+def test_a_clip_an_older_rushes_looked_at_is_prepared_where_its_board_plays_it(tmp_path, monkeypatch):
+    """Looking at it anew would start an empty folder, and the copies that are there would no longer be found."""
+    from rushes.cache import rush_hash
+    from rushes.storyboard import read
+
+    clip = tmp_path / "map.mp4"
+    clip.write_bytes(b"x")
+    look = tmp_path / "_rushes" / read.LOOK_DIR
+    own = look / f"{rush_hash(clip, tmp_path / '_rushes/hashes.json')[:20]}-r{read.EARLIER}"
+    (own / "light").mkdir(parents=True)
+    video = {"kind": "video", "width": 64, "height": 36, "fps": 30.0, "picture_s": 45.0, "duration": 45.0}
+    (own / "file.json").write_text(json.dumps(video))
+    (own / "light/000.json").write_text("{}")
+    made = []
+    monkeypatch.setattr(read, "light_copy", lambda r, piece, n: made.append((r["dir"], r["path"], piece[0])))
+    monkeypatch.setattr(in_time, "counter", lambda *a: [])
+    monkeypatch.setattr("threading.Thread.start", lambda self: self.run())
+    boards = Boards()
+    files = boards.files(tmp_path, "base")
+    assert files["map.mp4"]["light"] == [True, False]
+    boards.prepare(tmp_path, tmp_path, None, {"map.mp4"}, files, {"map.mp4": {0, 1}})
+    assert made == [(str(own), str(clip), 1)] and [d.name for d in look.iterdir()] == [own.name]
+    assert boards.files(tmp_path, "base")["map.mp4"]["light"][0]
 
 
 def test_insert_window_keeps_a_time_hint():

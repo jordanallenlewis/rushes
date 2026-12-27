@@ -39,7 +39,7 @@ import numpy as np
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
-from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript
+from ..hearing import EARLIER, LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - EARLIER: for the page
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,

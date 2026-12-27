@@ -83,7 +83,8 @@ def placed(take: Path, run: Path, profile: Any, doc: dict, rev: str, entries: di
     bare = {k: {n: x for n, x in v.items() if n != "type"} for k, v in said.items()}
     if not T.is_on(profile):
         return bare
-    files = Boards().files(take, profile.name)
+    boards = Boards()
+    files = boards.recorded(take, boards.files(take, profile.name), doc)
     got = kept(run, state_of(doc, bare, entries, files)[0], look_of(profile))
     try:
         return attach(bare, got or make(take, run, profile, doc, bare, entries, files))

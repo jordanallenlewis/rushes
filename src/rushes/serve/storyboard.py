@@ -11,6 +11,7 @@ Invariants:
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
 - The sound and words come from the board's chosen track. Test: tests/test_serve_storyboard.py::test_the_page_plays_the_microphone_it_shows
 - A board made before track selection keeps its original recording. Test: tests/test_serve_storyboard.py::test_an_edited_board_from_before_track_selection_can_open_and_switch
+- What an older Rushes kept of a recording still counts for the boards made from it. Test: tests/test_serve_storyboard.py::test_a_board_from_before_the_update_keeps_its_words_sound_and_picture
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -67,7 +68,7 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
-        self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
+        self._todo: dict[tuple[str, str], list[tuple[Path, set[int], str]]] = {}
         self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
@@ -146,7 +147,8 @@ class Boards:
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
-        was looked at, and the profile's own clips that have a light copy."""
+        was looked at, and the profile's own clips that have a light copy. ``earlier``: the same of what an older Rushes kept
+        of it, for ``recorded``."""
         brought = sources.files(take)
         found = [*read.material(take), *brought]
         rushes = take / "_rushes"
@@ -156,16 +158,19 @@ class Boards:
                 keys[p.name] = f"{file_hash[:20]}-r{read.RECIPE}"
         out = {}
         for name, key in {**self._library.get((str(take), prof), {}), **keys}.items():
-            folder = rushes / read.LOOK_DIR / key
-            row = read._load(folder / "file.json")
-            if row is None or folder.is_symlink():
+            older = f"{key.partition('-')[0]}-r{read.EARLIER}"
+            kept = {k: row for k in (key, older) if (row := self._kept(rushes / read.LOOK_DIR / k)) is not None}
+            if not kept:
                 continue
+            key = next(iter(kept))  # until somebody looks at the file again, what an older Rushes kept is all there is
+            folder, row = rushes / read.LOOK_DIR / key, kept[key]
             pieces = len(read.pieces_of(row)) if row.get("kind") == "video" else 0
             out[name] = {
-                "key": key, "kind": row["kind"], "duration": row["duration"], "width": row.get("width"), "height": row.get("height"),
-                "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
-                "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
+                **self._copies(folder, pieces), "kind": row["kind"], "duration": row["duration"], "width": row.get("width"),
+                "height": row.get("height"), "fps": read.copy_fps(row["fps"]) if row.get("fps") else None,
             }  # fmt: skip
+            if older in kept:
+                out[name]["earlier"] = self._copies(rushes / read.LOOK_DIR / older, pieces)
             if row.get("fps") and row["fps"] != out[name]["fps"]:
                 out[name]["source_fps"] = row["fps"]
             if row.get("tracks"):
@@ -181,6 +186,16 @@ class Boards:
                         "credit": terms["credit"],
                     }  # fmt: skip
         return out
+
+    @staticmethod
+    def _kept(folder: Path) -> dict | None:
+        return None if folder.is_symlink() else read._load(folder / "file.json")
+
+    @staticmethod
+    def _copies(folder: Path, pieces: int) -> dict:
+        """What the page can play from this folder."""
+        light = [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)]
+        return {"key": folder.name, "voice": (folder / "voice24.wav").is_file(), "light": light}
 
     def recall(self, take: Path, run: Path, prof: Any) -> None:
         """Find the light copies of the style's clips that were made before this process started, by the hashes kept then."""
@@ -203,29 +218,32 @@ class Boards:
 
     @staticmethod
     def recorded(take: Path, files: dict[str, dict], doc: dict) -> dict[str, dict]:
-        """Use the microphone chosen when this board was made, even after another style listened."""
+        """The files as this board was made from them: with the microphone chosen then, even after another style listened. A
+        board from before that choice plays the first track, from the folder that an older Rushes kept its words in."""
         from ..stages.ingest import choose_audio_track  # noqa: PLC0415
 
         used = {b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}
         style = doc["made"].get("style", {})
         out = dict(files)
+        look = take / "_rushes" / read.LOOK_DIR
         for name, row in files.items():
-            if not row.get("tracks"):
+            tracks, earlier = row.get("tracks"), row.get("earlier")
+            if not tracks and not earlier:
                 continue
-            out[name] = {k: v for k, v in row.items() if k != "tracks"}
+            out[name] = {k: v for k, v in row.items() if k not in ("tracks", "earlier")}
+            if name in used and "ingest.audio_track" not in style:
+                if earlier and hearing.newest(look / earlier["key"]) is not None:
+                    out[name] |= earlier
+                elif tracks:
+                    raise RushesError("usage", f"I could not find the original words for {name} on this storyboard.")
+                continue
+            if not tracks:
+                continue
             if name not in used:
                 out[name]["voice"] = False
                 continue
-            own = take / "_rushes" / read.LOOK_DIR / row["key"]
-            if "ingest.audio_track" not in style:
-                # Before track selection the first stream and its words lived together in the recording's r3 folder.
-                old = own.with_name(own.name.split("-")[0] + "-r3")
-                if old.is_symlink() or hearing.newest(old) is None:
-                    raise RushesError("usage", f"I could not find the original words for {name} on this storyboard.")
-                out[name].update(key=old.name, voice=(old / "voice24.wav").is_file())
-                out[name]["light"] = [(old / "light" / f"{k:03d}.json").is_file() for k in range(len(row["light"]))]
-                continue
-            track = choose_audio_track(row["tracks"], style["ingest.audio_track"]).index
+            own = look / row["key"]
+            track = choose_audio_track(tracks, style["ingest.audio_track"]).index
             out[name].update(track=track, voice=(own / f"a{track}" / "voice24.wav").is_file())
         return out
 
@@ -339,11 +357,11 @@ class Boards:
         there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [(there[n][0], ks) for n, ks in sorted(missing.items()) if n in there]
-            todo = [(p, left) for p, ks in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
+            todo = [(there[n][0], ks, files.get(n, {}).get("key", "")) for n, ks in sorted(missing.items()) if n in there]
+            todo = [(p, left, at) for p, ks, at in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
             if not todo:
                 return
-            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
+            self._tried |= {(spot, _ident(p), k) for p, ks, _ in todo for k in ks}
             row = self._todo.setdefault(spot, [])
             row += todo
             row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
@@ -359,7 +377,7 @@ class Boards:
                 if not self._todo.get(spot):
                     self._busy.discard(spot)
                     return
-                p, wanted = self._todo[spot].pop(0)
+                p, wanted, at = self._todo[spot].pop(0)
             try:
                 if p.parent == take / pages.FOLDER:
                     shot = pages.shot_of(p)
@@ -378,6 +396,9 @@ class Boards:
                         "page": True,
                     }
                     read._store(folder / "file.json", row)
+                elif at.endswith(f"-r{read.EARLIER}"):  # this board plays from there
+                    own = rushes / read.LOOK_DIR / at
+                    row = {**(self._kept(own) or {}), "name": p.name, "path": str(p), "dir": str(own)}
                 else:
                     row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
