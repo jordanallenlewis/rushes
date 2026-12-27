@@ -547,7 +547,7 @@ route('GET', '/api/profile/preview/{id}', (req, res, p) => {
 });
 
 const SLOW_MS = Number(opt('--slow-upload', '0')); // so many ms for every piece that arrives
-const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
+const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|mxf|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
 const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'audio' : 'video');
 const created = new Map();
 const overlay = new Map();

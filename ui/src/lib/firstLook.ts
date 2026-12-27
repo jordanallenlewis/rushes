@@ -5,7 +5,7 @@ export interface FirstLook { duration: number | null; width: number | null; heig
 const WAIT_MS = 6000;
 
 export function firstLook(file: File): Promise<FirstLook | null> {
-  if (typeof document === 'undefined' || !URL.createObjectURL) return Promise.resolve(null);
+  if (typeof document === 'undefined' || !URL.createObjectURL || /\.mxf$/i.test(file.name)) return Promise.resolve(null);
   return new Promise((done) => {
     const sound = file.type.startsWith('audio/');
     const el = document.createElement(sound ? 'audio' : 'video') as HTMLVideoElement;

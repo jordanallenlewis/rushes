@@ -184,6 +184,14 @@ def _umask() -> int:
     return m
 
 
+def test_mxf_upload_is_listed_as_video(root):
+    c = make_client(root)
+    assert put(c, "take1", "camera.MXF", b"clip").status_code == 201
+    files = c.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
+    assert ("camera.MXF", "video") in [(f["name"], f["kind"]) for f in files]
+    assert c.get("/media/take1/source/camera.MXF", headers=AUTH).headers["content-type"] == "application/mxf"
+
+
 def test_upload_empty_file(root):
     r = put(make_client(root), "take1", "silence.wav", b"")
     assert r.status_code == 201 and (root / "take1" / "silence.wav").read_bytes() == b""

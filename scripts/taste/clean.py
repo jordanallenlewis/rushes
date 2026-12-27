@@ -11,13 +11,33 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from rushes import llm
+from rushes import llm, schema
 
 IN_ADDRESS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/?#\s'\"<>]*@", re.I)
 GONE = "***"
 NAMES = {"id", "schema", "what", "kind", "known", "from", "expect", "outcome", "better", "vote", "place", "traps", "differ"}
 
 Clean = Callable[[str], str]
+
+
+def settings(values: dict) -> dict:
+    """Public choices only. A profile can also hold addresses, key names, file paths and the person's own text."""
+    out = {}
+    profile = schema.json_schema(ports=[])
+    for key, value in values.items():
+        spec = profile
+        for part in key.split("."):
+            spec = spec.get("properties", {}).get(part, {})
+        if not spec:
+            continue
+        if isinstance(value, (bool, int, float)) or value in spec.get("enum", ()):
+            out[key] = value
+        elif key in ("llm.model", "llm.local_model"):
+            if isinstance(value, str) and re.fullmatch(r"[\w.-]+(?:[/:][\w.-]+)*", value):
+                out[key] = value
+        elif key in ("llm.services", "llm.pins", "stages.skip") and isinstance(value, list):
+            out[key] = [s for s in value if isinstance(s, str) and re.fullmatch(r"[\w:=.-]+", s)]
+    return out
 
 
 def _secrets(cfg: dict[str, Any]) -> set[str]:

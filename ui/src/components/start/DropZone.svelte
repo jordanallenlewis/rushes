@@ -23,7 +23,7 @@
     <h1 id="first-title">{touch ? 'Start with a video' : 'Drop a video here'}</h1>
     <p>Rushes finds the best parts and shows them to you as a storyboard. Your own file stays as it is.</p>
     <button class="btn primary" data-command="project.choose" disabled={busy || !app.caps.upload} onclick={() => picker?.click()}>{touch ? 'Choose from this phone' : 'Choose a video'}</button>
-    <input bind:this={picker} hidden type="file" aria-label="Video files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void take(f); }} />
+    <input bind:this={picker} hidden type="file" aria-label="Video files" multiple accept="video/*,audio/*,.mkv,.mts,.mxf" onchange={(e) => { const f = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void take(f); }} />
   </div>
   <p class="more">
     {@render more?.()}

@@ -17,7 +17,8 @@ ingest: main=take.mp4 640x360@30.00 51.0s
 
 Everything Rushes makes goes into `my-take/_rushes/`. Your recordings are never changed. Video files are `.mp4`, `.mov`,
 `.mkv`, `.webm`, `.avi`, `.m4v`, `.mts` and `.mxf`. Sound files are `.wav`, `.flac`, `.mp3`, `.m4a`, `.aac`, `.ogg` and
-`.opus`. Other files are left alone.
+`.opus`. Other files are left alone. You can add MXF footage on the start page and edit it even though the browser
+cannot play it in the preview.
 
 The settings below work for one run with `--set`. To keep them, write them in [your own
 profile](first-run-profile.md#make-a-profile).

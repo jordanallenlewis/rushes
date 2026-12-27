@@ -69,7 +69,7 @@ def alone(folder: Path) -> Generator[None]:
 
 
 # --------------------------------------------------------------------------------------------------------------- pairs
-def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
+def real_pairs(what: str, made: list[dict], kept: Path, overrides: dict | None = None) -> list[dict]:
     """One pair per recording. ``settled``: there is nothing to look at, and why. ``missing``: the version that made nothing
     that can be shown. Nobody wins by that, but ``verdict`` does not forget it."""
     pairs = []
@@ -78,6 +78,7 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
         pair = {
             "id": rec.id,
             "kind": rec.kind,
+            "profile": profiles.asked_name(getattr(rec, "profile", "")),
             "about": rec.about,
             "credit": rec.credit,
             "told": rec.id,
@@ -87,6 +88,17 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
             "missing": None,
         }
         pair |= {f"made_{k}": {x: row[k].get(x) for x in ("ok", "seconds", "by", "error")} for k in ("new", "old")}
+        old, new = (row[k].get("settings", {}) for k in ("old", "new"))
+        keys = {"llm.provider", "llm.model", "llm.frames", "llm.seed", "llm.routing", *(overrides or {})}
+        keys.update(k for k in ("llm.pins", "llm.services", "llm.local_model") if old.get(k) or new.get(k))
+        if what == "thumbnails":
+            keys.update(k for k in old.keys() | new.keys() if k.startswith(("thumbnails.creative.", "thumbnails.judge.")))
+        if old and new:
+            keys.update(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+        for side in ("old", "new"):
+            keys.update(row[side].get("take_keys", []))
+        for side, values in (("old", old), ("new", new)):
+            pair[f"made_{side}"]["settings"] = {k: values[k] for k in sorted(keys & values.keys())} if values else None
         broken = {k: row[k]["error"] for k in ("new", "old") if not row[k]["ok"]}
         sides: dict[str, views.Side] = {}
         for k in ("new", "old"):
@@ -211,6 +223,12 @@ def _named(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _choices(values: dict | None) -> str:
+    if values is None:
+        return "not reported"
+    return ", ".join(f"`{k}={_cell(json.dumps(v))}`" for k, v in values.items()) or "none"
+
+
 def report(doc: dict) -> str:
     """The whole result as a page of text, to be read or pasted."""
     pairs = [p for p in doc["pairs"] if not p["known"]]
@@ -270,6 +288,22 @@ def report(doc: dict) -> str:
         lines.append("")
     if votes := doc.get("votes"):
         lines += ["## Votes from the page", "", votes["summary"], ""]
+    if "judge_settings" in doc:  # an older report can still be opened to count votes
+        lines += ["## Settings", "", f"**Judge** {_choices(doc['judge_settings'])}", ""]
+        if doc.get("hardware"):
+            lines += [f"**Hardware** `{doc['hardware']}`", ""]
+        if doc.get("overrides"):
+            lines += [f"**Requested for both versions** {_choices(doc['overrides'])}", ""]
+        for p in pairs:
+            old, new = (p[f"made_{k}"]["settings"] for k in ("old", "new"))
+            common = {k: v for k, v in (old or {}).items() if (new or {}).get(k) == v}
+            shared = _choices(old) if old == new else _choices(common) if common else ""
+            lines.append(f"- **{p['id']}** ({p['profile']}) {shared}".rstrip())
+            if old != new:
+                for label, values in (("Old", old), ("New", new)):
+                    own = {k: v for k, v in values.items() if k not in common} if values is not None else None
+                    lines.append(f"  - **{label}** {_choices(own)}")
+        lines.append("")
     lines += [
         "## How to read this",
         "",
@@ -391,7 +425,9 @@ def compare(args: argparse.Namespace) -> int:
     recs = recordings.chosen(recordings.listed(args.recordings), args.only)
     own = any(r.own for r in recs)
     say(f"{some(len(recs), 'recording')} of {some(len({r.kind for r in recs}), 'kind')}")
-    maker = profiles.load("talking-head", overrides=args.set).section("llm")
+    requested = profiles.load("talking-head", overrides=args.set)
+    maker = requested.section("llm")
+    args.overrides = clean.settings({k: v for k, v in requested.values.items() if requested.source.get(k) == "--set"})
     if args.what == "thumbnails" and not maker.get("routing") and roles.pins(maker).get("judge") == "off":
         args.set = [*args.set, "thumbnails.judge.provider=none"]
     # --set is about making: it neither chooses the judge nor allows it anything, but what it forbids holds for both
@@ -447,7 +483,7 @@ def _compare(
         notes.append(
             f"Only {some(len(made), 'recording')} of {some(len({m['recording'].kind for m in made}), 'kind')}: a proof needs all five."
         )
-    pairs = real_pairs(args.what, made, work / "stills")
+    pairs = real_pairs(args.what, made, work / "stills", args.overrides)
     by_rules = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
     if by_rules:
         notes.append(f"A model is connected, but these were made by the built-in rules alone: {', '.join(by_rules)}.")
@@ -496,6 +532,8 @@ def _compare(
     recordings.store(out / "key.json", key)
     doc = {
         "schema": "rushes.taste-result/1", "what": args.what, "old": both["old"].name, "new": both["new"].name,
+        "hardware": profiles.asked_name(args.hardware) if args.hardware else None, "overrides": args.overrides,
+        "judge_settings": clean.settings({f"llm.{k}": v for k, v in cfg.items()}) if not args.no_judge else {},
         "judge": judge.name if judge else None, "judge_sees": bool(judge and judge.pictures), "judges": args.judges,
         "asked": judge.asked if judge else 0, "reused": judge.reused if judge else 0, "unusable": judge.unusable if judge else 0,
         "notes": notes, "pairs": [_plain(p) for p in pairs],

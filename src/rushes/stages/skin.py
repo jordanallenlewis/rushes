@@ -56,7 +56,7 @@ from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
-from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
+from ..media import conformed_read, fps_rational, output_colour, probe, source_frame, video_stream
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
@@ -1926,7 +1926,7 @@ def skin(ctx: Ctx) -> None:
     plan: list[dict] = []
     for k, (p, _, _) in enumerate(placed):
         key = mezzanine.piece_name(k)
-        raw0 = round((p.src0 + offset) * out_fps)
+        raw0 = source_frame(p.src0, offset, out_fps, clamp=False)
         s0, s1 = piece_range(p, out_fps, out_fps, offset=offset)
         dst = piece_file(ctx, role, key)
         dst.parent.mkdir(parents=True, exist_ok=True)

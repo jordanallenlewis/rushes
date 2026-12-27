@@ -190,9 +190,10 @@ def source_rate(fps: float) -> Fraction:
     return Fraction(fps).limit_denominator(1_000_000)
 
 
-def source_frame(src0: float, offset: float, fps: float) -> int:
-    """First frame of a piece after the rush is conformed to the render rate."""
-    return max(0, round((Fraction(str(src0)) + Fraction(str(offset))) * source_rate(fps)))
+def source_frame(src0: float, offset: float, fps: float, *, clamp: bool = True) -> int:
+    """First frame on the conformed rush. Coverage checks need the signed frame when a camera started late."""
+    frame = round((Fraction(str(src0)) + Fraction(str(offset))) * source_rate(fps))
+    return max(0, frame) if clamp else frame
 
 
 RATE_FIT = 0.01  # a clip's rate within this share of a whole step of the video's: at most one picture off in 100

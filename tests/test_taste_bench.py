@@ -135,7 +135,7 @@ if LINES == "crash":
 said = pathlib.Path(a[a.index("--out") + 1]).parents[2] / "asked.txt"
 with open(said, "a") as f:
     f.write(" ".join(a[a.index("-p"):a.index("--out")] + a[a.index("--json"):]) + "\\n")
-if a[0] == "run" and "thumbnails" in a[-1]:
+if a[0] == "run" and "thumbnails" in a:
     (run / "out").mkdir(parents=True)
     from PIL import Image
     items = []
@@ -964,9 +964,46 @@ def test_when_judges_are_trusted(right, wrong, twice, trusted):
     assert bench.check_of(pairs)["trusted"] is trusted
 
 
+@pytest.mark.parametrize("what", versions.WHAT)
+def test_settings_of_the_take_and_the_judge_are_only_in_the_result(run, tmp_path, monkeypatch, what):
+    """Give each stand-in a different default, and both the same take, override and separate judge."""
+    for folder, seed in (("vo", 16), ("vn", 19)):
+        code = tmp_path / folder / "src" / "rushes"
+        # Use the real profile loader and take overrides. Only the command that makes the pictures is a stand-in.
+        with (code / "__init__.py").open("a") as f:
+            f.write(f"import os\n__version__ = '0.0.0'\n__path__.append({str(ROOT / 'src/rushes')!r})\n")
+            f.write("os.environ['RUSHES_PROFILE_PATH'] = os.path.dirname(__file__)\n")
+        (code / "talking-head.toml").write_text(
+            f'extends = "builtin:talking-head"\n[cut]\npre_roll = {seed / 100}\n[llm]\nseed = {seed}\n'
+            'api_key_env = "PRIVATE_MAKER"\n[thumbnails.judge]\nprovider = "none"\n'
+        )
+    (tmp_path / "own" / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": {"cut.max_pause": 0.73}}))
+    fake = Fake(tmp_path / "answers", by_quality)
+    fake.pictures = what == "thumbnails"
+    monkeypatch.setattr(judge, "find", lambda *_a: fake)
+    judge_options = ["--judges", "1", "--judge", "seed=27", "--judge", "model=judge-model", "--judge", "api_key_env=PRIVATE_NAME"]
+    _, doc, report = run(what, "--only", "r0", "--hardware", "cpu", "--set", "llm.frames=false", *judge_options)
+    pair = next(p for p in doc["pairs"] if not p["known"])
+    assert pair["profile"] == "talking-head" and doc["hardware"] == "cpu" and doc["overrides"] == {"llm.frames": False}
+    for side, seed in (("old", 16), ("new", 19)):
+        values = pair[f"made_{side}"]["settings"]
+        assert values["llm.seed"] == seed and values["cut.pre_roll"] == seed / 100 and values["cut.max_pause"] == 0.73
+        if what == "thumbnails":
+            assert values["thumbnails.judge.provider"] == "none"
+    assert doc["judge_settings"]["llm.seed"] == 27 and doc["judge_settings"]["llm.model"] == "judge-model"
+    assert "talking-head" in report and report.count("cut.max_pause=0.73") == 1
+    for label, seed in (("Old", 16), ("New", 19), ("Judge", 27)):
+        assert any(f"**{label}**" in line and f"llm.seed={seed}" in line for line in report.splitlines())
+    assert not any(t in report + json.dumps(doc) for t in ("PRIVATE_MAKER", "PRIVATE_NAME"))
+    blind = (tmp_path / "out" / "page.html").read_text() + "".join(q.user + q.system for q in fake.seen)
+    assert fake.seen and all(t not in blind for t in ("llm.seed", "judge-model", "talking-head"))
+
+
 def test_thumbnails_of_two_versions_under_the_same_conditions(run, tmp_path):
     """Both are asked in the same words, the first three pictures count, and the page has them."""
     _, doc, _ = run("thumbnails", "--no-judge", "--set", "thumbnails.count=3", "--hardware", "cpu")
+    assert not doc["judge_settings"] and doc["overrides"] == {"thumbnails.count": 3}
+    assert all(p["made_old"]["settings"] is None for p in doc["pairs"] if not p["known"])
     assert all(
         p[f"made_{k}"]["ok"] and p[f"made_{k}"]["by"] == "rules" for p in doc["pairs"] if not p["known"] for k in ("old", "new")
     )

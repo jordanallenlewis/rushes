@@ -25,7 +25,7 @@ from scipy import signal
 from .dsp import db, momentary, undb
 from .soundpack import AUTHOR, LICENCE
 
-VERSION = 3  # of the rules and the sounds: another one plays the sounds again
+VERSION = 4  # of the rules and the sounds: another one plays the sounds again
 ROLES = ("contact", "answer", "sweep", "grow")
 SAY = {"contact": "a click", "answer": "a soft pop", "sweep": "a sweep", "grow": "a growing texture"}
 # contact and answer: the tone (Hz); sweep and grow: where the band starts and arrives (Hz); air: how much noise is in the hits
@@ -40,6 +40,7 @@ SMALL_SWEEP = 0.1  # a layout change or the smallest card
 LEAD = (4, 8)  # frames a sweep starts before it peaks
 HIT_OFF, SWEEP_OFF = 1, 2  # frames a hit, a sweep may peak away from its picture
 MERGE = 3  # frames: changes closer than this are one sound
+SPACE_S = 0.03  # from the end of one sound to the start of the next, including steps of a list
 QUIET = 4  # frames of quiet before an important small sound
 IMPORTANT = 0.6  # weight from which a small sound is important
 HUSH_DB = (12.0, 20.0)  # dB the music goes down for that quiet, and at most where that is not enough
@@ -242,7 +243,8 @@ def place(
 
 
 def _touch(a: dict, b: dict) -> bool:
-    return abs(a["frame"] - b["frame"]) < MERGE or (a["span"][0] < b["span"][1] and b["span"][0] < a["span"][1])
+    gap = max(a["span"][0] - b["span"][1], b["span"][0] - a["span"][1])
+    return abs(a["frame"] - b["frame"]) < MERGE or gap < SPACE_S - 1e-6
 
 
 def arrange(
@@ -878,7 +880,8 @@ def check(
         ),
         "steps_rise": all(abs(v) <= 0.3 for v in rises),
         "repeats_vary": repeats == 0,
-        "changes_are_one_sound": nearest is None or nearest >= MERGE,
+        "changes_are_one_sound": (nearest is None or nearest >= MERGE)
+        and all(b[0] - a[1] >= SPACE_S - 1e-6 for a, b in zip(spans, spans[1:], strict=False)),
         "quiet_before": all(
             r["quiet_frames"] >= QUIET - 0.1 and (r["quiet_db"] <= r["peak_db"] - STILL_DB or r["quiet_db"] <= -50) for r in quiet
         ),

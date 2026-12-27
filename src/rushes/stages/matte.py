@@ -42,6 +42,7 @@ shows there. The range the engine is asked for leaves the other shot at a piece'
 reads it as the half second of lead it throws away.
 
 Invariants:
+- Coverage and the cut-out start on the frame render uses. Test: tests/test_held_frames.py::test_picture_layers_agree_at_half_a_frame
 - A frame that shows a held picture has that picture's cut-out. Test: tests/test_held_frames.py::test_a_piece_that_starts_inside_a_card_gets_the_persons_cut_out_and_blur
 - Publish overlapping remote piece checks in EDL order. Test: tests/test_matte.py::test_remote_checks_overlap_in_order
 - A remote piece holds frame memory only while it is prepared or finished here. Test: tests/test_matte.py::test_a_piece_at_the_worker_lends_its_memory_to_the_next_one
@@ -92,7 +93,7 @@ from ..engines.matte import (
 from ..engines.ports import FALLBACK_KINDS, ProviderCreationError, device_label
 from ..engines.processors import Processors
 from ..engines.remote import RemoteEngine, WorkerDisconnected
-from ..media import fps_rational, probe, video_stream
+from ..media import fps_rational, probe, source_frame, video_stream
 from ..picture import dropout
 from ..pipeline import Ctx, StageFailed, stage
 from ..pipeline import cancelled as run_cancelled
@@ -855,7 +856,7 @@ def _shows_face(rush: dict | None, piece: Piece, a: int, z: int, fps: float, off
     a still, so the face beside it counts, not the other shot's samples. Every stage that works on such a piece asks this,
     or one of them would leave out a piece that the others made."""
     face = _has_face(rush, piece.src0 + a / fps, piece.src0 + z / fps if z < piece.frames else piece.src1)
-    raw0 = round((piece.src0 + offset) * fps) + a
+    raw0 = source_frame(piece.src0, offset, fps, clamp=False) + a
     if face is not False or raw0 < 0 or (still := _Shown.of(piece, a, z, raw0)) is None:
         return face
     return _still_has_face(rush, still, fps, offset)
@@ -1240,7 +1241,7 @@ def matte(ctx: Ctx) -> None:
         rel0, rel1 = a - original.f0, z - original.f0
         src0, src1 = original.src0 + rel0 / out_fps, original.src0 + rel1 / out_fps
         p = Piece(original.rush, src0, src1, a / out_fps, z / out_fps, a, z)
-        raw0 = round((original.src0 + offset) * out_fps) + rel0
+        raw0 = source_frame(original.src0, offset, out_fps, clamp=False) + rel0
         s0, s1 = max(0, raw0), max(0, raw0) + p.frames
         reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone)
         key = f"{k:04d}" if (a, z) == (original.f0, original.f1) else f"{k:04d}-{rel0:06d}-{rel1:06d}"

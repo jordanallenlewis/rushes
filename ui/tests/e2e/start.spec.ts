@@ -78,6 +78,21 @@ test('a drop on the first screen starts a project; what is no recording starts n
   await expect(page.getByText(/^Ubung am See 1\.mp4/)).toBeVisible();
 });
 
+test('MXF can be edited even though the browser cannot play it', async ({ page }) => {
+  await page.goto('');
+  const picker = page.getByLabel('Video files');
+  await expect(picker).toHaveAttribute('accept', /\.mxf/);
+  await picker.setInputFiles({ name: 'Camera.MXF', mimeType: 'application/mxf', buffer: Buffer.from('clip') });
+  await expect(page.getByText(/Rushes can edit MXF files.*browser.*preview/)).toBeVisible();
+  await expect(page.locator('.facts')).toContainText('Camera.mxf');
+  await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText(/Rushes can edit MXF files/)).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await make(page).click();
+  await expect(page).toHaveURL(/\/talking-head\/storyboard$/);
+});
+
 test('one page holds the recording, the words, shape, length and style, with one white button', async ({ page }) => {
   await page.goto('');
   await choose(page, TAKE);

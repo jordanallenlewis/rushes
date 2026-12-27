@@ -166,7 +166,7 @@
     {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
   </div>
   {#if app.caps.upload}<button class="btn sm ghost add" onclick={() => picker?.click()}><Icon name="plus" size={14} />{all.length ? 'Add another file' : touch ? 'Choose from this phone' : 'Choose a video'}</button>{/if}
-  <input bind:this={picker} hidden type="file" aria-label="Video files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { add(e.currentTarget.files); e.currentTarget.value = ''; }} />
+  <input bind:this={picker} hidden type="file" aria-label="Video files" multiple accept="video/*,audio/*,.mkv,.mts,.mxf" onchange={(e) => { add(e.currentTarget.files); e.currentTarget.value = ''; }} />
   {#if app.caps.imports && take}<ImportFrom {take} bind:busy={importing} onannounce={(text) => (announce = text)} onarrived={poll} />{/if}
 {/snippet}
 
@@ -191,6 +191,9 @@
         <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
         {#if clash}<p class="clash" role="status"><span>You already have a project called {requested}.</span><button class="btn sm" onclick={toClash}>{clash.runs.length ? 'Open it' : 'Continue it'}</button></p>{/if}
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
+        {#if all.some((f) => /\.mxf$/i.test(f.name) && !broken.some((b) => b.name === f.name))}
+          <p class="help">Rushes can edit MXF files. Your browser can’t play them in the preview.</p>
+        {/if}
         {@render recordings()}
         {#if !forBoard && app.caps.start && all.length}
           {#key JSON.stringify(serverFiles.map((f) => [f.name, f.size, f.mtime, f.mark]))}
