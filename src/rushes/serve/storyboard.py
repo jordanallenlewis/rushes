@@ -68,7 +68,8 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
-        self._todo: dict[tuple[str, str], list[tuple[Path, set[int], str]]] = {}
+        self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
+        self._plays_from: dict[Path, str] = {}  # a clip whose board plays what an older Rushes kept -> that folder
         self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
@@ -228,7 +229,7 @@ class Boards:
         from ..stages.ingest import choose_audio_track  # noqa: PLC0415
 
         used = {b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}
-        style = doc["made"].get("style", {})
+        style = doc.get("made", {}).get("style", {})
         out = dict(files)
         look = take / "_rushes" / read.LOOK_DIR
         for name, row in files.items():
@@ -376,8 +377,10 @@ class Boards:
             if not todo:
                 return
             self._tried |= {(spot, _ident(p), at, k) for p, ks, at in todo for k in ks}
+            for p, _, at in todo:
+                self._plays_from[p] = at
             row = self._todo.setdefault(spot, [])
-            row += todo
+            row += [(p, ks) for p, ks, _ in todo]
             row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
             if spot in self._busy:
                 return
@@ -391,7 +394,7 @@ class Boards:
                 if not self._todo.get(spot):
                     self._busy.discard(spot)
                     return
-                p, wanted, at = self._todo[spot].pop(0)
+                p, wanted = self._todo[spot].pop(0)
             try:
                 if p.parent == take / pages.FOLDER:
                     shot = pages.shot_of(p)
@@ -410,7 +413,7 @@ class Boards:
                         "page": True,
                     }
                     read._store(folder / "file.json", row)
-                elif at:  # what an older Rushes kept: this board plays from there
+                elif at := self._plays_from.get(p):  # what an older Rushes kept: this board plays from there
                     own = rushes / read.LOOK_DIR / at
                     row = {**(self._kept(own) or {}), "name": p.name, "path": str(p), "dir": str(own)}
                 else:

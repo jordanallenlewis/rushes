@@ -41,9 +41,10 @@ ON_SCREEN = ("graphics", "broll", "cards", "moves", "overlays", "layout", "capti
 LENGTHS = ("graphics", "broll", "cuts")
 MIN_S = 0.5  # the shortest a direction makes a graphic, an insert or a piece
 UNDERSTANDS = (
-    "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “leave out this sentence: …”, “put this back”, "
-    "“take out the uh at 1:44”, “move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
-    "the playhead or one named by its name"
+    # every answer that says this is part of the talk a model gets: as it grows, what the person said has less room
+    "it understands “2 seconds longer” or “shorter”, “remove this”, “leave out this sentence: …”, “put this back”, "
+    "“take out the uh at 1:44”, “move the camera to the top left” and “put the captions at the top”, about the selected decision, one at "
+    "the playhead or one named"
 )
 
 # ------------------------------------------------------------------------------------------------------- grammar
