@@ -123,6 +123,8 @@ the final composition when you press **Remake thumbnail**.
 The other thumbnails stay in place. **Restore original** brings back the automatic choice for that slot.
 Remaking and restoring appear in the edit history. Trying a preview leaves the history alone.
 Changing just the words keeps the band or poster style and reuses the frame measurements.
+If the new words no longer fit an automatic number layout, Preview and Remake both adapt the layout.
+If the finished picture fails a check, your previous edit stays in place.
 The default limit is three words. You can set it with `thumbnails.score.max_words`.
 
 Rushes uses the original recording for a new composition. Choose a moment inside a kept shot, clear of private

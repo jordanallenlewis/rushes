@@ -54,6 +54,21 @@ def test_keep_the_words_with_the_picture():
     assert "TWO TENTHS" not in {i["words"] for i in pool}
 
 
+@ffmpeg_only
+def test_a_kept_piece_can_contain_several_shots(ctx_factory, tmp_path, monkeypatch):
+    ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], title="Sailing home", **{"thumbnails.score.ocr": "off"})
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"] = [dict(edl["pieces"][0], src1=11.7)]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    write_artifact(ctx.w("words.json"), "words", speech("The sail broke."))
+    stage.thumbnails(ctx)
+    report = json.loads(ctx.o("thumbnails.json").read_text())
+    (boat,) = [c for c in report["items"] if c["text"] == "SAIL BROKE"]
+    assert 0.3 <= boat["take_t"] < 4
+    assert [i["shot"] for i in report["ideas"] if i["words"] == "SAIL BROKE"] == [[0.3, 4]]
+
+
 def test_blind():
     pool = [ideas.Idea("Which one?", "SIX BOATS", "number", "one source"), ideas.Idea("Find it?", "", "detail", "another")]
     assert ideas.rank("", pool) == ideas.rank("", pool[::-1])
@@ -251,22 +266,32 @@ def test_a_possible_cost_or_a_comparison_is_not_a_result():
         "It can cost 20 dollars.",
         "It will cost 20 dollars.",
         "It cost 20 dollars, give or take.",
+        "It was supposed to cost 20 dollars. It was free.",
+        "I thought it cost 20 dollars. It was free.",
+        "We expected it to cost 20 dollars. It was free.",
+        "They estimated the trip cost 20 dollars.",
+        "We hoped to save 30 litres.",
+        "We assumed the pump saved 30 litres.",
         "The pump would have saved 30 litres.",
         "It's a small push, about as much as two bags of sugar weigh.",
         "It weighs the same as three boxes of books.",
     ):
         pool = ideas.propose("Our test", speech(sentence), [], [(0, 6)], bool)
         assert not [i["words"] for i in pool if ideas.NUMBER.search(i["words"])], sentence
+    words = speech("I thought it cost 20 dollars. It cost 15 dollars to take the ferry.")
+    pool = ideas.propose("Our test", words, [], [(0, 6)], bool)
+    assert {i["words"] for i in pool if ideas.NUMBER.search(i["words"])} == {"COST 15 DOLLARS"}
 
 
 def test_a_pause_or_a_new_shot_does_not_cancel_a_condition():
-    words = speech("It could have cost 20 dollars.")
-    for word in words[3:]:
-        word["t0"] += 1
-        word["t1"] += 1
-    for windows in ([(0, 6)], [(0, 2), (2, 6)]):
-        pool = ideas.propose("Our test", words, [], windows, bool)
-        assert not [i["words"] for i in pool if ideas.NUMBER.search(i["words"])]
+    for sentence in ("It could have cost 20 dollars.", "We expected to save 30 litres.", "I thought it cost 20 dollars."):
+        words = speech(sentence)
+        for word in words[3:]:
+            word["t0"] += 1
+            word["t1"] += 1
+        for windows in ([(0, 6)], [(0, 2), (2, 6)]):
+            pool = ideas.propose("Our test", words, [], windows, bool)
+            assert not [i["words"] for i in pool if ideas.NUMBER.search(i["words"])]
 
 
 def test_a_count_cannot_lose_its_unit_at_a_cut():

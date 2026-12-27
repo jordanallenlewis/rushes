@@ -99,6 +99,42 @@ def test_all_pairs_play_both_ways_and_only_a_direct_win_advances(setup, monkeypa
     assert doc["opening"] == 1 and not doc["made"]["ready"]
 
 
+def test_rules_compare_every_pair_even_with_different_openings(maker, monkeypatch):  # noqa: F811
+    m, _ = maker
+    answers(monkeypatch)
+    look = spoken(
+        [
+            "The pump passed the test.",
+            "The motor ran for another hour.",
+            "We measured the pressure at both valves.",
+            "We then turned off the power.",
+        ]
+    )
+    m.reader.read = lambda _: look
+    m.reader.seconds["read"] = 1
+    seen = []
+    faults = eyes.visible_faults
+
+    def watch(doc):
+        seen.append(eyes.movie(doc))
+        return faults(doc)
+
+    monkeypatch.setattr(eyes, "visible_faults", watch)
+    doc = m.make()
+    assert doc["made"]["ideas"] == 3
+    assert len(seen) == 6
+    pairs = {frozenset(pair) for pair in zip(seen[::2], seen[1::2])}
+    assert len(set(seen)) == len(pairs) == 3
+    assert all(len(pair) == 2 for pair in pairs)
+    assert doc["opening"] == 1
+
+
+def test_the_blind_vote_can_prefer_a_different_opening(setup):  # noqa: F811
+    st, plan, _, document, _ = setup
+    _, without_greeting, moved_greeting = ideas.drafts(st, plan, plan, model=False)
+    assert eyes.compare(st, document(moved_greeting), document(without_greeting), False)
+
+
 def test_frames_follow_the_edit(tmp_path, monkeypatch):
     stills = tmp_path / "stills"
     stills.mkdir()
@@ -255,6 +291,12 @@ def test_an_explanation_can_give_a_time_or_quantity():
     assert eyes.explains("The speaker repeats the opening at 1:30.")
     assert eyes.explains("The label reads 10 gallons but the speaker says 2.")
     assert eyes.explains("The first line repeats.")
+    assert eyes.explains("The second point contradicts the first.")
+    assert eyes.explains("The frame rate drops to 12 frames per second.")
+    assert eyes.explains("The frame rate drops from 30 to 12.")
+    assert eyes.explains("The speaker repeats two points from the opening.")
+    assert eyes.explains("The label shows 1/2 litre instead of 2.")
+    assert eyes.explains("The figure changes from 15% to 20%.")
 
 
 def test_the_only_cut_after_a_goodbye_is_a_real_signoff(tmp_path):
@@ -370,6 +412,19 @@ def test_an_upgrade_checks_kept_and_omitted_words(maker, monkeypatch, before, af
         "Pacing: 7 out of 10",
         "Beat 2: 8/10",
         "Pace and flow: 7 / 10",
+        "Pace and flow 7 / 10",
+        "Pace and flow – 7 / 10",
+        "I’d rate the pacing 3 out of 10.",
+        "The opening scene gets four out of five.",
+        "Sound and picture quality 4.5 stars.",
+        "Story and structure 70%",
+        "Overall tone 80 per cent.",
+        "Story structure 7 on a scale of 10.",
+        "Flow and delivery 7 on 10.",
+        "8/10 for the opening sequence.",
+        "7/10 pacing and flow.",
+        "The opening scene 4/5 overall.",
+        "I would give the pacing a 7.",
     ],
 )
 def test_a_score_cannot_authorise_a_cut(setup, monkeypatch, score):  # noqa: F811

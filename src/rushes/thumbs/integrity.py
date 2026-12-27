@@ -81,7 +81,12 @@ def dissolve(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> bool:
     # A pan across a smooth gradient changes every pixel by the same colour.
     shifts = delta[matches]
     varied = ((shifts - np.median(shifts, axis=0)) ** 2).mean(axis=1) > 4**2
-    return bool(varied.mean() > 1 / 3)
+    if varied.mean() > 1 / 3:
+        return True
+    # A flat background can outvote the overlapping subjects. Unlike a gradient it has one colour.
+    colours = b[matches]
+    flat = ((colours - np.median(colours, axis=0)) ** 2).mean(axis=1) < 4**2
+    return bool(flat.mean() > 0.5 and varied.sum() > 0.1 * matches.size)
 
 
 def transition(left: np.ndarray, middle: np.ndarray, right: np.ndarray) -> bool:

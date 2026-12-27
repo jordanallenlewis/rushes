@@ -37,9 +37,7 @@
       preview = status = '';
       return;
     }
-    const fields: Record<string, string | number> = { text: text.trim() };
-    if (layouts.has(layout)) fields.layout = layout;
-    if (frame != null) fields.frame = frame;
+    const fields = change;
     const controller = new AbortController();
     status = 'Updating preview…';
     const timer = setTimeout(async () => {

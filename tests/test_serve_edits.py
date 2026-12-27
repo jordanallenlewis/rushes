@@ -14,6 +14,7 @@ from rushes.cache import EditsLock
 from rushes.pipeline import STAGE_NAMES, STATE_SCHEMA
 
 from .test_serve_api import AUTH, make_client
+from .test_thumbs import _stage_ctx, ffmpeg_only
 
 URL = "/api/takes/harbour/edits"
 WORDS = {"t": 4, "text": "Hi"}
@@ -531,3 +532,33 @@ def test_word_limit_also_applies_before_the_first_render(client, take):
     reply = client.post("/api/takes/harbour/thumbnail", json={"slot": 1, "change": {"text": "MY BOAT IS BLUE"}})
     assert reply.status_code == 400 and "3 words" in reply.text
     assert on_disk(take) == before
+
+
+@ffmpeg_only
+def test_a_failed_plain_thumbnail_remake_keeps_the_saved_words(ctx_factory, tmp_path, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import thumbnails
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "thumbnails.score.ocr": "off"})
+    monkeypatch.setattr(thumbnails, "_cutout_engine", lambda _: (None, "no matte"))
+    monkeypatch.setattr("rushes.serve.history.load", lambda *_: ctx.profile)
+    client = make_client(ctx.take.parent)
+    client.headers.update(AUTH)
+
+    def render():
+        thumbnails.thumbnails(ctx)
+        return read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]
+
+    def edit(text, action=""):
+        return client.post(f"/api/takes/take/thumbnail{action}?profile=t", json={"slot": 1, "change": {"text": text}})
+
+    assert render()["layout"] == "plain"
+    assert edit("SIMPLE EDITS").status_code == 200
+    assert render()["text"] == "SIMPLE EDITS"
+    before = on_disk(ctx.take), edit_log.load(ctx.take)
+    for action in ("/preview", ""):
+        refused = edit("BETTER CUTS", action)
+        assert refused.status_code == 400 and "background" in refused.text
+        assert (on_disk(ctx.take), edit_log.load(ctx.take)) == before
+    ctx.profile.values["thumbnails.count"] = 3
+    assert render()["text"] == "SIMPLE EDITS"

@@ -100,13 +100,23 @@ RATING = (
     set("a an the i give rate rated this it is was gets my overall score of out rating stars star points point percent".split())
     | _NUMBER_WORDS.keys()
 )
+CARDINALS = {word: n for word, n in _NUMBER_WORDS.items() if word not in ("first", "second", "third")}
+SCALE = re.compile(
+    r"[★☆]|\d\s*(?:out\s+of|on a scale|stars?)\b|^\s*\d+(?:\.\d+)?\s*/\s*\d+|"
+    r"\d\s*(?:points?|(?:/|of|over|on)\s*\d+)(?:\W*$|\s+(?:for|on|out of|overall)\b)|"
+    r"^\D*\d+(?:\.\d+)?\s*(?:%|per\s*cent)\W*$|"
+    r"\b(?:(?:rate[ds]?|rating|score[ds]?|give|gets?)\b\D*|an?\s+)\d+(?:\.\d+)?(?:\W*$|\s+for\b)"
+)
 
 
 def explains(text: str) -> bool:
     """A rating alone gives no reason to change the edit."""
+    numbers = re.sub(r"\b[a-z]+\b", lambda m: CARDINALS.get(m[0], m[0]), text.casefold())
+    if SCALE.search(re.sub(r"[-–—]", " ", numbers)):
+        return False
     text = re.split(r"(?<!\d):|:\s+", text, maxsplit=1)[-1]
     words = re.findall(r"[^\W\d_]+", text.casefold())
-    if re.search(r"\d|[%★☆]", text) or any(w in _NUMBER_WORDS for w in words):
+    if re.search(r"\d|%", text) or any(w in CARDINALS for w in words):
         return len(set(words) - RATING) >= 2
     return bool(words)
 
@@ -115,16 +125,6 @@ def compare(story: Story, old: dict, new: dict, model: bool) -> bool | None:
     """Two independent votes, including after a loss. An abstention or a split keeps the incumbent."""
     if story.expired:
         return None
-    if not model:
-
-        def first_point(doc: dict) -> int | None:
-            return next((n for b in doc["beats"] for n in b["units"] if not greeting(story.by_n[n]["text"])), None)
-
-        if first_point(old) != first_point(new):
-            reason = "The opening stayed because moving it could change the meaning."
-            if reason not in story.refused:
-                story.refuse(reason)
-            return None
     votes = []
     # The first answer may change what we know about the model. Freeze both sides before either vote.
     sides = [movie(d, story.small) if model else visible_faults(d) for d in (old, new)]

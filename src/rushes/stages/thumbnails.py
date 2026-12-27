@@ -952,7 +952,7 @@ STRONG_PORTRAIT = 0.3  # of `pictures.picture`: worth keeping when only the word
 WORDS_OVER_WRITING = "no words: they would lie over text that is burned into the footage"
 NO_TITLE = "the video has no title, so its cover has no words: set package.title"
 NO_MODEL = "the headline comes from the edit’s own cards or spoken words"
-NO_LINE = "no words: no line is clear to someone who has not seen the video, or another thumbnail has it"
+NO_LINE = "This picture has no words because no unused line clearly fits it."
 FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too dark or bright"
 FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
 
@@ -1913,7 +1913,7 @@ def chosen_photo(
         if lines is None or any(is_private(line) or not _cleared(ctx, line) for line, *_ in lines):
             return None
     photo = _photo(path, source_t, track, preview=preview)
-    if photo.faces and not track:
+    if photo.faces:
         with Image.open(path) as image:
             if not pick.clear_portraits(source_t, image, photo.faces):
                 return None
@@ -2016,6 +2016,114 @@ def _automatic(work: Path, key: str, editing: bool) -> dict | None:
         return data
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def restager(ctx: Ctx, *, root: Path | None = None) -> Callable:
+    """Reuse the saved composition for both the full-size check in Studio and the finished thumbnail."""
+    settings = ctx.profile.section("thumbnails")
+    width, height = int(settings["width"]), int(settings["height"])
+    work = ctx.w(DIR)
+
+    def asset(path: Path) -> Path:
+        if root is not None and not path.resolve().is_relative_to(root):
+            raise ValueError("A picture for this thumbnail is missing.")
+        return path
+
+    def restage(base: dict, text: str, size: tuple[int, int], output: Path, variation: int) -> dict:
+        photo = base["_photo"]
+        if "staged" not in base:
+            # Test the lighting change on a small proxy first. Only the winning change needs another composite.
+            brief = json.loads(asset(Path(base["brief"])).read_text())
+            plate = brief["plate"]
+            if variation == 1 and not base["pass"]:
+                for line in brief["headline"]["lines"]:
+                    line["style"] = "white"
+            elif variation == 1:
+                plate["contrast"] = min(1.35, plate["contrast"] * 1.12)
+            elif variation == 2:
+                plate["tone"] *= 0.88
+            else:
+                side = "right" if brief["headline"]["lines"][0].get("x", 0) < width / 2 else "left"
+                brief["headline"], _ = assemble_module._headline(
+                    [{"text": w, "emphasis": i == 0} for i, w in enumerate(text.upper().split())],
+                    side,
+                    size,
+                    panel="panel" in brief,
+                )
+            if size != (width, height):
+                with Image.open(asset(Path(base["file"]))) as original:
+                    small = original.resize(size)
+                image = (
+                    ImageEnhance.Contrast(small).enhance(1.12) if variation == 1 else ImageEnhance.Brightness(small).enhance(0.88)
+                )
+                image.save(output, quality=94, subsampling=0)
+                return {**base, "file": str(output), "gates": dict(base["gates"]), "score": deepcopy(base["score"])}
+            folder = work / f"candidate-{photo.index}"
+            for field in (plate["file"], brief["subject"]["rgb"], brief["subject"]["alpha"]):
+                asset(folder / field)
+            if panel := brief.get("panel"):
+                asset(folder / panel["file"])
+            rendered = render_brief(brief, base_dir=folder)
+            face = base["layout"] == "subject"
+            scored = score_candidate(
+                rendered.image,
+                layout_from_render(brief, rendered, face_present=face),
+                table(settings, "score") or None,
+                expression=expression_value(base["frame_scores"]) if face else None,
+            )
+            gates = _gate_results(
+                rendered.metrics,
+                base["frame_scores"],
+                face,
+                False,
+                None,
+                0,
+                height,
+                float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
+                rendered.masks if face else None,
+            )
+            if not face:
+                gates.pop("eyes_open")
+                gates.pop("face_present")
+            rendered.image.save(output, quality=94, subsampling=0)
+            jsave(output.with_suffix(".json"), brief)
+            return {
+                **base,
+                "file": str(output),
+                "brief": str(output.with_suffix(".json")),
+                "score": scored,
+                "text": text,
+                "gates": {**base["gates"], **gates, **scored["gates"]},
+                "compositor": rendered.metrics,
+                "gate_results": rendered.metrics,
+            }
+        direction = base["staged"]
+        for panel in direction["scenes"].values():
+            asset(Path(panel["file"]))
+        if photo.matte:
+            asset(Path(photo.matte))
+        candidate = {
+            "_photo": photo,
+            "t": photo.source_t,
+            "score": base["frame_scores"],
+            "cutout": (photo.matte, base["cutout"]) if photo.matte else None,
+        }
+        card = _staged_card(
+            ctx,
+            candidate,
+            size,
+            work,
+            0,
+            {**direction["concept"], "words": text},
+            direction["scenes"],
+            base["creative"],
+            base["notices"],
+            output=output,
+            variation=variation,
+        )
+        return {**base, **card}
+
+    return restage
 
 
 @stage(
@@ -2164,11 +2272,16 @@ def thumbnails(ctx: Ctx) -> None:
     report(0.0, "picking candidate frames")
     steps_s = dict.fromkeys(("cheap", "measure", "matte", "finish", "compose"), 0.0)
     planning = time.monotonic()
+    cuts = sorted({float(scene["t"]) for scene in presenter.get("scenes") or []})
+    shots = []
+    for start, end in windows:
+        edges = [start, *(t for t in cuts if start < t < end), end]
+        shots.extend(itertools.pairwise(edges))
     pool = ideas.propose(
         title,
         headline_words,
         graphics.get("cues") or [],
-        windows,
+        shots,
         lambda text: _cleared(ctx, text),
         int(table(settings, "score").get("max_words", 3)),
     )
@@ -2186,91 +2299,7 @@ def thumbnails(ctx: Ctx) -> None:
             jsave(path.with_suffix(".json"), {"key": measurements, "at": at, "photo": {**vars(photo), "path": str(path)}})
         return photo
 
-    def restage(base: dict, text: str, size: tuple[int, int], output: Path, variation: int) -> dict:
-        photo = base["_photo"]
-        if "staged" not in base:
-            # Test the lighting change on a small proxy first. Only the winning change needs another composite.
-            brief = json.loads(Path(base["brief"]).read_text())
-            plate = brief["plate"]
-            if variation == 1 and not base["pass"]:
-                for line in brief["headline"]["lines"]:
-                    line["style"] = "white"
-            elif variation == 1:
-                plate["contrast"] = min(1.35, plate["contrast"] * 1.12)
-            elif variation == 2:
-                plate["tone"] *= 0.88
-            else:
-                side = "right" if brief["headline"]["lines"][0].get("x", 0) < width / 2 else "left"
-                brief["headline"], _ = assemble_module._headline(
-                    [{"text": w, "emphasis": i == 0} for i, w in enumerate(text.upper().split())],
-                    side,
-                    size,
-                    panel="panel" in brief,
-                )
-            if size != (width, height):
-                with Image.open(base["file"]) as original:
-                    small = original.resize(size)
-                image = (
-                    ImageEnhance.Contrast(small).enhance(1.12) if variation == 1 else ImageEnhance.Brightness(small).enhance(0.88)
-                )
-                image.save(output, quality=94, subsampling=0)
-                return {**base, "file": str(output), "gates": dict(base["gates"]), "score": deepcopy(base["score"])}
-            rendered = render_brief(brief, base_dir=work / f"candidate-{photo.index}")
-            face = base["layout"] == "subject"
-            scored = score_candidate(
-                rendered.image,
-                layout_from_render(brief, rendered, face_present=face),
-                table(settings, "score") or None,
-                expression=expression_value(base["frame_scores"]) if face else None,
-            )
-            gates = _gate_results(
-                rendered.metrics,
-                base["frame_scores"],
-                face,
-                False,
-                None,
-                0,
-                height,
-                float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
-                rendered.masks if face else None,
-            )
-            if not face:
-                gates.pop("eyes_open")
-                gates.pop("face_present")
-            rendered.image.save(output, quality=94, subsampling=0)
-            jsave(output.with_suffix(".json"), brief)
-            return {
-                **base,
-                "file": str(output),
-                "brief": str(output.with_suffix(".json")),
-                "score": scored,
-                "text": text,
-                "gates": {**base["gates"], **gates, **scored["gates"]},
-                "compositor": rendered.metrics,
-                "gate_results": rendered.metrics,
-            }
-        direction = base["staged"]
-        candidate = {
-            "_photo": photo,
-            "t": photo.source_t,
-            "score": base["frame_scores"],
-            "cutout": (photo.matte, base["cutout"]) if photo.matte else None,
-        }
-        card = _staged_card(
-            ctx,
-            candidate,
-            size,
-            work,
-            0,
-            {**direction["concept"], "words": text},
-            direction["scenes"],
-            base["creative"],
-            base["notices"],
-            output=output,
-            variation=variation,
-        )
-        return {**base, **card}
-
+    restage = restager(ctx)
     frame_notes: list[str] = []
 
     def finish(cards: list[dict], weak: list[str], timings: dict, lane: str, **more: Any) -> None:

@@ -110,6 +110,8 @@ def thumbnail(take: Path, body: dict, run: Path | None = None, prof: str = "", d
 
 def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: dict, *, saving: bool = False) -> dict:
     """Draw a preview or check a pending save without changing the files of the run."""
+    from PIL import Image  # noqa: PLC0415
+
     from ..stages import thumbnails as stage  # noqa: PLC0415
     from ..thumbs import rounds  # noqa: PLC0415
 
@@ -126,7 +128,8 @@ def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: d
         ctx = Ctx(take, run, profile, apply_take_profile=False)
         work = guard.confine(run, "work/thumbs")
         settings = profile.section("thumbnails")
-        limits = rounds.limits_from(stage.table(settings, "score"))
+        score = stage.table(settings, "score")
+        limits = rounds.limits_from(score)
         originals = work / "originals.json"
         saved = json.loads(originals.read_text()) if originals.is_file() else None
 
@@ -140,13 +143,13 @@ def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: d
                     return {}
                 raise RushesError("usage", "Make the thumbnails before previewing a change.")
             card = saved["cards"][slot - 1]
-            text, design, at, idea = rounds.edit_fields(card, change, saved.get("pool", []), limits, cleared)
+            pool = saved.get("pool", [])
+            text, design, at, _ = rounds.edit_fields(card, change, pool, limits, cleared)
         except ValueError as exc:
             raise RushesError("usage", str(exc), fix="Change the words or layout.") from None
         width = rounds.PREVIEW
         height = round(width * profile.get("thumbnails.height") / profile.get("thumbnails.width"))
-        manual = at is not None
-        if not manual:
+        if at is None:
             at = card.get("take_t")
         edl = artifacts.read_artifact(ctx.w("edl.json"), "edl")
         redacted = stage.redaction_windows(ctx, edl["pieces"])
@@ -185,25 +188,42 @@ def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: d
                     raise RushesError("usage", "Choose a clear frame inside a kept shot.", fix="Try a suggested frame.")
             style = card.get("layout", saved.get("style", "poster"))
             options = stage.design_options(ctx, style)
-            if saving:
-                if style in ("band", "poster"):
-                    trial = {**card, "slot": slot, "_photo": photo}
-                    if manual:
-                        trial["frame_scores"] = {"manual": True}
-                    try:
-                        rounds.draw_edit(
-                            trial, design, text, idea, (settings["width"], settings["height"]), options, limits, Path(tmp)
-                        )
-                    except ValueError as exc:
-                        raise RushesError("usage", str(exc), fix="Try another frame or fewer words.") from None
-                return {}
-            made = rounds.draw(
-                photo, design, text, (width, height), options.get("position", "auto"), final=False, style=style, options=options
-            )
-            if not made.gates["whole_head"]:
-                raise RushesError("usage", "This crop cuts through a head.", fix="Try a suggested frame.")
+            if saving or (style not in ("band", "poster") and set(change) == {"text"}):
+                try:
+                    trial = rounds.redraw(
+                        {**card, "slot": slot, "_photo": photo},
+                        change,
+                        pool,
+                        (settings["width"], settings["height"]),
+                        score,
+                        options,
+                        Path(tmp),
+                        lambda _: photo,
+                        cleared,
+                        stage.restager(ctx, root=work),
+                    )
+                except ValueError as exc:
+                    raise RushesError("usage", str(exc), fix="Try another frame or fewer words.") from None
+                if saving:
+                    return {}
+                with Image.open(trial["file"]) as rendered:
+                    image = rendered.resize((width, height))
+            else:
+                made = rounds.draw(
+                    photo,
+                    design,
+                    text,
+                    (width, height),
+                    options.get("position", "auto"),
+                    final=False,
+                    style=style,
+                    options=options,
+                )
+                if not made.gates["whole_head"]:
+                    raise RushesError("usage", "This crop cuts through a head.", fix="Try a suggested frame.")
+                image = made.image
             jpg = io.BytesIO()
-            made.image.save(jpg, format="JPEG", quality=90)
+            image.save(jpg, format="JPEG", quality=90)
             return {"jpeg": base64.b64encode(jpg.getvalue()).decode("ascii")}
     except (guard.Refused, media.NotThere, OSError, KeyError, IndexError, ValueError, TypeError):
         raise RushesError("usage", "This thumbnail preview is unavailable.", fix="Make the thumbnails again.") from None

@@ -49,7 +49,10 @@ OUTCOME = re.compile(
 )
 LIMIT = 24
 QUALIFIED = re.compile(
-    r"\b(?:if|unless|never|not|without|except|can|could|would|should|might|maybe|perhaps|possibly|probably|likely|suppose|imagine|"
+    r"\b(?:if|unless|never|not|without|except|can|could|would|should|might|maybe|perhaps|possibly|probably|likely|"
+    r"thought|heard|apparently|supposedly|reportedly|think(?:s|ing)?|guess(?:es|ed|ing)?|"
+    r"(?:suppos|imagin|believ|assum|hop|estimat|figur)(?:e[ds]?|ing)|(?:expect|claim|predict|seem|rumou?r)(?:s|ed|ing)?|"
+    r"to cost|(?:planned|planning|wanted|intended|meant|going) to (?:save|lose|gain|spend|pay|earn|take)|"
     r"will|said|says|told|wait|like|equivalent to|same as|as \w+ as|give or take)\b|\bmay\s+\w|n['’]t\b|['’](?:d|ll)\b|\.\.\.",
     re.I,
 )

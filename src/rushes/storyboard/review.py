@@ -499,6 +499,20 @@ def _safe(story: Story, old: Plan, new: Plan) -> bool:
     return weight(story, new) <= weight(story, old) + 1
 
 
+def _keeps_opening(story: Story, old: dict, new: dict) -> bool:
+    """The rules can rank two openings, but cannot tell whether moving the first point changes its meaning."""
+
+    def first_point(doc: dict) -> int | None:
+        return next((n for b in doc["beats"] for n in b["units"] if not eyes.greeting(story.by_n[n]["text"])), None)
+
+    if first_point(old) == first_point(new):
+        return True
+    reason = "The opening stayed because moving it could change the meaning."
+    if reason not in story.refused:
+        story.refuse(reason)
+    return False
+
+
 def choose(story: Story, sketch: Plan, first: Plan, document: Callable[..., dict], maker: Any, current: dict) -> dict:
     """Round robin. Even the winner must have beaten the board already on the page."""
     restarting = bool(current["made"].get("source"))
@@ -531,7 +545,11 @@ def choose(story: Story, sketch: Plan, first: Plan, document: Callable[..., dict
             if vote is not None:
                 winner, loser = (i, j) if vote else (j, i)
                 wins[winner].add(loser)
-    eligible = [i for i, p in enumerate(plans) if held in wins[i] and _safe(story, incumbent, p)]
+    eligible = [
+        i
+        for i, p in enumerate(plans)
+        if (model or _keeps_opening(story, docs[held], docs[i])) and held in wins[i] and _safe(story, incumbent, p)
+    ]
     best = max([held, *eligible], key=lambda i: len(wins[i]))
     plan = plans[best]
     if best != held:
@@ -696,7 +714,9 @@ def improve(
             if view in visited:
                 continue
             visited.add(view)
-            if eyes.compare(story, doc, candidate, model) is not True:
+            if eyes.compare(story, doc, candidate, model) is not True or (
+                not model and not _keeps_opening(story, doc, candidate)
+            ):
                 tried.append(row["did"])
                 continue
             maker.remember(doc)

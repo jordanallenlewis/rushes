@@ -539,6 +539,8 @@ def redraw(
         trial["gates"].pop("one_promise", None)  # the automatic verdict applied to the old words
         if look(trial, size, limits)["pass"]:
             return trial
+        if not trial["gates"].get("subject_contrast", True):
+            raise ValueError("The subject blends into the background.")
         raise ValueError("Check " + ", ".join(_faults(trial)) + ".")
     if at is not None:
         photo = frame(at)

@@ -1,6 +1,7 @@
 """Synthetic source damage, edit boundaries and the final, placed head."""
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -247,12 +248,33 @@ def test_moving_dissolves_and_clean_pans(tmp_path, monkeypatch):
     assert not pick.clean_frame(tmp_path, 2)
 
 
+def test_moving_dissolve_with_a_large_uniform_background():
+    from .thumb_scenes import machine
+
+    left = np.asarray(machine())
+    video = cv2.VideoCapture(str(Path(__file__).parent / "fixtures/real/studio.mp4"))
+    ok, frame = video.read()
+    video.release()
+    assert ok
+    right = cv2.resize(frame[:, :, ::-1], left.shape[1::-1])
+
+    def pan(image, dx):
+        return cv2.warpAffine(image, np.float32([[1, 0, dx], [0, 1, 0]]), left.shape[1::-1], borderMode=cv2.BORDER_REFLECT)
+
+    for speed in (60, 100, 140):
+        frames = []
+        for t in (-0.2, 0, 0.2):
+            mix = 0.5 + t / 1.5
+            frames.append(integrity.sample(cv2.addWeighted(pan(left, speed * t), 1 - mix, pan(right, -speed * t), mix, 0)))
+        assert integrity.transition(*frames)
+
+
 def test_tilting_across_a_sky_is_not_a_fade():
     from .thumb_scenes import boat, machine, mountains, person
 
     for draw in (boat, mountains):
         a = np.asarray(draw())
-        for distance in (20, 36, 50):
+        for distance in (20, 36, 50, 60):
             assert not integrity.transition(*(integrity.sample(np.roll(a, dy, axis=0)) for dy in (-distance, 0, distance)))
     a, b = np.asarray(machine()), np.asarray(person())
     frames = [
@@ -277,6 +299,36 @@ def test_face_first_found_on_the_chosen_frame(tmp_path, monkeypatch, preview):
         monkeypatch.setattr(pick, "default_measure", lambda expression=expression: lambda *_: expression)
         photo = stage.chosen_photo(None, 6, tmp_path / "frame.png", edl, {"main": "film"}, "main", {}, [], 0, preview=preview)
         assert bool(photo) == ok
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_a_face_track_does_not_clear_another_face(tmp_path, monkeypatch, preview):
+    from PIL import ImageOps
+
+    from .thumb_scenes import PERSON_FACE, person
+
+    image = person()
+    image.paste(ImageOps.mirror(image).crop((480, 0, 960, 540)), (480, 0))
+    image.paste("white", (480, 0, 960, 40))
+    left = [v / s for v, s in zip(PERSON_FACE, image.size * 2)]
+    right = [1 - left[0] - left[2], *left[1:]]
+    presenter = {"faces": [_row(6, 0, 0, box=left)]}
+    monkeypatch.setattr(stage, "_grab", lambda _, t, path, *a: image.save(path))
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+    monkeypatch.setattr(stage, "detect_faces", lambda _: [left, right])
+    monkeypatch.setattr(pick, "grab_many", lambda _, times, *a: (([t], np.asarray(image)) for t in times))
+    edl = {"pieces": [{"src0": 4.3, "src1": 7.7}], "fps": 10}
+    opened = {"ear": 0.3, "mar": 0.02}
+
+    def measure(t, rgb):
+        return other if rgb[0, :, 0].mean() > 200 else opened
+
+    monkeypatch.setattr(pick, "default_measure", lambda: measure)
+    for other in ({"ear": 0.08, "blink": 0.95, "mar": 0.01}, None, opened):
+        photo = stage.chosen_photo(
+            None, 6, tmp_path / "frame.png", edl, {"main": "film"}, "main", presenter, [], 0, preview=preview
+        )
+        assert bool(photo) == (other == opened)
 
 
 @ffmpeg_only

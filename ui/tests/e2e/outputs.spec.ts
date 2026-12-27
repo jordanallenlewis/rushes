@@ -98,7 +98,7 @@ test('run switcher: every run of the take with its profile, status and time, new
 test('remake the selected thumbnail without changing its neighbours', async ({ page }) => {
   const jpeg = (n: number) => readFileSync(`mock/fixtures/root/sample-take/_rushes/talking-head/mock/live/render/${n}.jpg`, 'base64');
   await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: {
-    items: [1, 2, 3].map(slot => ({ slot, idea: 'What changed?', design: 'frame', take_t: slot, text: '' })),
+    items: [1, 2, 3].map(slot => ({ slot, idea: 'What changed?', design: 'number', take_t: slot, text: 'COST 20 DOLLARS' })),
     ideas: [{ question: 'Six weeks?', layout: 'number', words: 'SIX WEEKS', at: 5 }],
     frames: [2, 8.5],
   } }));
@@ -114,6 +114,9 @@ test('remake the selected thumbnail without changing its neighbours', async ({ p
   await page.goto('#/take/sample-take/talking-head/outputs');
   await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
   await page.getByRole('button', { name: 'Thumbnail 2', exact: true }).click();
+  const wordsOnly = page.waitForRequest(/\/thumbnail\/preview\?/);
+  await page.getByLabel('Words', { exact: true }).fill('BUDGET TRIP');
+  expect((await wordsOnly).postDataJSON()).toEqual({ slot: 2, change: { text: 'BUDGET TRIP' } });
   await page.getByRole('combobox', { name: 'Idea' }).selectOption('Six weeks?');
   await expect(page.getByLabel('Words', { exact: true })).toHaveValue('SIX WEEKS');
   await page.getByLabel('Words', { exact: true }).fill('6 WEEKS');
