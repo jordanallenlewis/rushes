@@ -179,11 +179,20 @@ def test_style_on_one_request_uses_the_current_cut_and_keeps_undo(root):
     ],
 )
 def test_styled_opening_cuts_the_first_sentence_even_when_it_names_a_word(root, first, request_text):
+    _spoken_edit(root, first)
+    _cut_opening(root, request_text, 2.2)
+
+
+def _spoken_edit(root, first, pause=1.22, last="Here are the roots."):
+    from rushes.artifacts import write_artifact
+    from rushes.stages import cut
+
     words, sentences = [], []
-    for sid, line in enumerate([first, "Look at the leaves.", "Here are the roots."]):
+    for sid, line in enumerate([first, "Look at the leaves.", last]):
         start = len(words)
+        begin = words[-1]["t1"] + pause if words else 0.3
         for i, word in enumerate(line.split()):
-            t = 2 * sid + 0.3 + 0.2 * i
+            t = begin + 0.2 * i
             words.append({"w": word, "i": len(words), "t0": t, "t1": t + 0.18})
         sentences.append(
             {"id": sid, "w0": start, "w1": len(words) - 1, "t0": words[start]["t0"], "t1": words[-1]["t1"], "text": line}
@@ -191,14 +200,51 @@ def test_styled_opening_cuts_the_first_sentence_even_when_it_names_a_word(root, 
     take = root / "take1"
     run = take / "_rushes" / "talking-head"
     edit = _write_run(run, (words, sentences, 6.0, 30.0, 30.0, [0, 1, 2], [], []))
+    if pause < 0.6:
+        pieces = cut.build_pieces(words, {0, 1, 2}, sentences, {"max_pause": 0.6, "pre_roll": 0.3, "post_roll": 0.1})
+        cut.snap(pieces, 30, 6)
+        pieces = cut.place(pieces, 30)
+        assert len(pieces) == 1 and pieces[0]["sids"] == [0, 1, 2]
+        edit["edl"].update(pieces=pieces, runtime=pieces[-1]["out1"], chapters=[], source="take.mp4", reject=[], warnings=[])
+        write_artifact(run / "work/edl.json", "edl", edit["edl"])
     (root / "profiles").mkdir()
     (root / "profiles/plain-spoken.toml").write_text('extends = "talking-head"\n[cut]\nlead_in = 0.6\nmax_pause = 1.2\n')
-    body = {"mode": "change", "text": request_text, "at": edit["edl"]["pieces"][2]["out0"] + 0.2, "run": False}
+
+
+def _cut_opening(root, request_text, at):
+    body = {"mode": "change", "text": request_text, "at": at, "run": False}
     result = make_client(root).post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]
     assert result["reply"]["status"] == "applied" and "#plain-spoken" in result["reply"]["text"]
-    edits = json.loads((take / "edits.json").read_text())
+    assert "first sentence" in result["reply"]["text"]
+    edits = json.loads((root / "take1/edits.json").read_text())
     assert edits.get("cut") == [0]
     assert edits["profile"] == {"cut.lead_in": 0.6}
+
+
+def test_styled_opening_in_continuous_speech(root):
+    _spoken_edit(root, "Welcome to my greenhouse.", pause=0.3)
+    _cut_opening(root, "Cut the intro in #plain-spoken", 2.2)
+
+
+def test_styled_opening_preview_matches_the_cut(root):
+    _spoken_edit(root, "Welcome to my greenhouse.", last="That was the intro.")
+    body = {"text": "Cut the intro in #plain-spoken", "at": 2.2}
+    preview = make_client(root).post("/api/takes/take1/feedback/parse", json=body, headers=AUTH).json()["data"]
+    assert preview["understood"]
+    assert "first sentence" in preview["changes"][0]["say"]
+    assert preview["changes"][0]["profile"] == {"cut.lead_in": 0.6}
+    assert not (root / "take1/edits.json").exists()
+    _cut_opening(root, body["text"], body["at"])
+
+
+def test_styled_opening_preview_uses_this_edits_timing(root):
+    from rushes.artifacts import write_artifact
+
+    _spoken_edit(root, "Welcome to my greenhouse.")
+    write_artifact(root / "take1/edits.json", "edits", {"profile": {"cut.lead_in": 0.6}})
+    body = {"text": "Cut the intro in #plain-spoken", "at": 2.2}
+    preview = make_client(root).post("/api/takes/take1/feedback/parse", json=body, headers=AUTH).json()["data"]
+    assert preview["changes"][0]["say"] == "Cut the first sentence"
 
 
 def test_unclear_styled_opening_leaves_the_playhead_alone(root):

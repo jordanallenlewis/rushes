@@ -327,6 +327,19 @@ def test_sentence_containment_precedes_tolerance():
     assert notes.resolve(_n("cut this", 1.01), pack, sentences, BASE.get)["cut"] == [2]
 
 
+def test_first_sentence_uses_the_edit_order_but_a_playhead_in_silence_still_needs_a_choice():
+    pack = {"cuts": [{"out0": 0, "out1": 3, "src0": 4, "sids": [3, 4]}]}
+    sentences = [{"id": 3, "t0": 4.3, "t1": 5}, {"id": 4, "t0": 5.3, "t1": 7}]
+    assert notes.resolve(_n("Cut the first sentence", 0), pack, sentences, BASE.get)["cut"] == [3]
+    assert notes.resolve(_n("Cut this", 0), pack, sentences, BASE.get)["status"] == "needs_pick"
+
+
+@pytest.mark.parametrize("cuts", [[], [{"sids": []}], [{"sids": [3], "cold_open": True}, {"sids": [0, 1]}]])
+def test_first_sentence_needs_a_clear_target(cuts):
+    result = notes.resolve(_n("Cut the first sentence", 0), {"cuts": cuts}, None, BASE.get)
+    assert result["status"] == "no_target" and "cut" not in result
+
+
 def test_always_batch_is_atomic_on_late_layout_error(tmp_path):
     from rushes.contract import RushesError
 

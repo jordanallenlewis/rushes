@@ -190,17 +190,14 @@ def state() -> dict[str, Any]:
 
 def _update_runs(root: Path) -> Iterator[Path]:
     """A projects folder can itself be a take. Custom --out folders have no fixed name."""
-    from .profiles import name_problem  # noqa: PLC0415
-
     for folder, dirs, files in os.walk(root):
         here = Path(folder)
+        if here.name == "_rushes" and ".trash" in dirs:
+            dirs.remove(".trash")
+        if ".stages" in dirs and (here.name == "_rushes" or "state.json" in files):
+            dirs.remove(".stages")
         dirs.sort()
-        if here.name == "_rushes":
-            for name in dirs:
-                if not name_problem(name) and not (here / name).is_symlink():
-                    yield here / name
-            dirs.clear()
-        elif "state.json" in files or ".lock" in files:
+        if here.parent.name == "_rushes" or "state.json" in files or ".lock" in files:
             yield here
 
 
@@ -219,7 +216,7 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
     edits = []
     live = live or set()
     for run in _update_runs(root):
-        standard = run.parent.name == "_rushes"
+        standard = run.parent.name == "_rushes" and not name_problem(run.name)
         take, profile = run.parent.parent.name, run.name
         active = (standard and (take, profile) in live) or (not (run / ".lock").is_symlink() and _lock_held(run))
         try:
@@ -229,9 +226,10 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
             state = {}
         if not isinstance(state, dict):
             state = {}
-        if not standard:
-            if not active and state.get("schema") not in (STATE_SCHEMA, 2):
-                continue
+        known = state.get("schema") in (STATE_SCHEMA, 2)
+        if not standard and not active and not known:
+            continue
+        if not standard or (known and state.get("profile") and state["profile"] != profile):
             take = Path(str(state.get("take") or "").replace("\\", "/")).name or run.name
             profile = state.get("profile")
             if name_problem(profile):

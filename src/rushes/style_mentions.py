@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from . import directions, profiles, share
+from . import directions, notes, profiles, share
 from .contract import RushesError
 from .setkeys import SAFE_SET_KEYS
 
@@ -48,13 +48,20 @@ class Mention:
         values["style.notes"] = "\n".join(dict.fromkeys(filter(None, rules)))
         return replace(current, name=self.name, values=values)
 
-    def cuts_opening(self) -> bool:
+    def opening_change(self) -> dict | None:
         text, _ = directions._words(self.text)
         if not _CUT_OPENING.match(text):
-            return False
+            return None
         if not _CUT_OPENING.fullmatch(text.rstrip(",")):
             raise Unavailable("I’m not sure which part to cut, so I left the video unchanged.")
-        return True
+        timing = {k: v for k, v in self.settings.items() if k in ("cut.lead_in", "cut.lead_pad", "intro.place")}
+        return {
+            "note": {"text": notes.CUT_FIRST, "scope": "video", "t": 0.0},
+            "profile": timing,
+            "say": notes.CUT_FIRST + (f" and use the opening timing from #{self.name}" if timing else ""),
+            "stage": "cut",
+            "t": None,
+        }
 
     def confirmation(self, confirmed: str | None) -> dict | None:
         if self.whole and self.settings and confirmed != self.name:

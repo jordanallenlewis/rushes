@@ -76,7 +76,16 @@ def test_an_edit_also_when_it_is_paused(c):
         assert work(c) == {"edit": 1}
 
 
-@pytest.mark.parametrize("folder, parent", [("take1/_rushes/base", False), ("take1/_rushes/base", True), ("Other output", True)])
+@pytest.mark.parametrize(
+    "folder, parent",
+    [
+        ("take1/_rushes/base", False),
+        ("take1/_rushes/base", True),
+        ("Other output", True),
+        ("take1/_rushes", False),
+        ("take1/_rushes/Exports/First", True),
+    ],
+)
 def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root, folder, parent):  # noqa: F811
     if parent:
         (root / "_rushes").mkdir()
@@ -90,7 +99,7 @@ def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root, 
     }
     state = out / "state.json"
     data = {"stages": stages}
-    if folder == "Other output":
+    if folder != "take1/_rushes/base":
         data.update(schema="rushes.state/2", take=str(root / "take1"), profile="base")
     state.write_text(json.dumps(data))
     client = make_client(root)

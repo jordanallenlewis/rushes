@@ -117,9 +117,10 @@ def _moving_gap(step=4, noise=1.0, **colours):
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("soft, dark", [(False, False), (True, False), (True, True)])
-def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark):
+@pytest.mark.parametrize("noise", [1, 12])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise):
     colours = {"sleeve": (60, 59, 58), "room": (16, 16, 16), "shirt": (70, 66, 63)} if dark else {}
-    pictures, model, gaps = _moving_gap(**colours)
+    pictures, model, gaps = _moving_gap(noise=noise, **colours)
     if soft:
         model = [ndi.gaussian_filter(a, 0.65) for a in model]
     out, decoded = _render_gap(tmp_path, stride, pictures, model)
@@ -132,13 +133,17 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark):
 
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
-def test_a_widening_gap_keeps_the_newly_visible_room(tmp_path, stride):
-    widths = [12] * 12 + [13, 14, 14, 15, 16] + [16] * 13
+@pytest.mark.parametrize("opening", [[13, 14, 14, 15, 16], [13, 14, 15, 17, 18]])
+def test_a_widening_gap_keeps_the_newly_visible_room(tmp_path, stride, opening):
+    widths = [12] * 12 + opening + [opening[-1]] * 13
     pictures, model, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=1)
+    strip = gaps[-1] & ~gaps[0]
+    strip[:, 287:] = False
     for i in OPENING:
-        model[i][gaps[-1] & ~gaps[0]] = HALF[i - OPENING.start]
+        model[i][strip] = HALF[i - OPENING.start]
     out, _ = _render_gap(tmp_path, stride, pictures, model)
     assert out[OPENING[-1]][gaps[-1] & ~gaps[0]].mean() < 0.2
+    assert out[OPENING[-1]][strip].mean() < 0.2
     for i in OPENING:
         assert out[i][gaps[0]].mean() < 0.05
 

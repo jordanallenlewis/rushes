@@ -530,6 +530,25 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   expect(app.client.say).not.toHaveBeenCalled();
 });
 
+it('previews the same styled cut it sends after approval', async () => {
+  const { s } = open();
+  s.lastSecs = { render: 90 };
+  s.point = { at: 2.2 };
+  const text = 'Cut the intro in #plain-spoken';
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name: 'plain-spoken', description: '' }]);
+  vi.spyOn(app.client, 'parseDirection').mockImplementation(async (_, __, body) => ({
+    understood: true, via: 'rules', message: '',
+    changes: [{ say: body.text === text ? 'Cut the first sentence' : 'Take out “intro.” at 0:02.7', stage: 'cut', t: null }],
+  }));
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ cuts: [], removed: [] } as never);
+  await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value: text } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByTestId('understood')).toHaveTextContent(/^Cut the first sentence\.$/);
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByText('Make change'));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text, at: 2.2 })));
+});
+
 it('says each notice in plain words with its time, once, and leaves the rest to the log', async () => {
   const { s } = open();
   const note = (stage: string, message: string, t: number, video_t?: number) => ({ stage, kind: 'warning', message, fix: null, t, ...(video_t === undefined ? {} : { video_t }) });

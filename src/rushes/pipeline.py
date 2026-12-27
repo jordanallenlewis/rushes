@@ -691,37 +691,37 @@ def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
         return None
 
 
-# cache.code_fingerprint(stage.module) for load_stages() at 882f21a9c, the last build that
-# stored only the combined key. These are candidates: the entire key must still match.
+# cache.code_fingerprint(stage.module) from load_stages() at 882f21a9c, 671a81f0a and the two
+# 0.4 betas (newest first). Older records have only the combined key, which must match in full.
 _LEGACY_REVIEW_CODE = {
-    "ingest": "05cd3a13eea07fbb",
-    "analyze": "11ea6aa78e37396a",
-    "transcribe": "f74da0ee4c10af6d",
-    "retakes": "6409392f0cf86546",
-    "plan": "5102c17102787282",
-    "cut": "750361ecf91e3742",
-    "scan": "750361ecf91e3742",
-    "picture": "372ba95df6aee1a8",
-    "broll": "f74da0ee4c10af6d",
-    "cards": "57a47f7e8f5796af",
-    "layout": "f74da0ee4c10af6d",
-    "audio": "e25dfcea68f0a3bd",
-    "moves": "f701c77dfd241b82",
-    "matte": "f74da0ee4c10af6d",
-    "skin": "f74da0ee4c10af6d",
-    "bokeh": "f74da0ee4c10af6d",
-    "camoverlay": "f74da0ee4c10af6d",
-    "graphics": "e7ef4f473b1b14ae",
-    "chapterstrip": "583ec1c0c34811db",
-    "scenes": "3cc5bc5c023d1a19",
-    "spokentype": "f74da0ee4c10af6d",
-    "captions": "f74da0ee4c10af6d",
-    "sfx": "ba6e44238140388c",
-    "render": "6410195395530449",
-    "qa": "e7ef4f473b1b14ae",
-    "package": "ef8ed7a666f31c5e",
-    "thumbnails": "de01327c10658a18",
-    "shorts": "1def2e5f6fbdcd09",
+    "ingest": ("05cd3a13eea07fbb", "3825e34ca5c114fa", "452b18c4aacaadbf", "2ea5fc6e564a8c48"),
+    "analyze": ("11ea6aa78e37396a", "4cb0ea97b6ce4a75", "0d985c2e00ae2b92", "12aed8ee1c4b98c0"),
+    "transcribe": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "7b3bb6d5fca3ddf8"),
+    "retakes": ("6409392f0cf86546", "691d98d02b578eaa", "fdb84be6d3c9ec09", "9664a3c67d0b9be4"),
+    "plan": ("5102c17102787282", "ee6a8a16dfb624b4", "0854fcdd62840ed1", "033cce65798e8ba6"),
+    "cut": ("750361ecf91e3742", "f93ad40cc2f5ce61", "78449efba88db623", "a3cc352781846037"),
+    "scan": ("750361ecf91e3742", "f93ad40cc2f5ce61", "78449efba88db623", "a3cc352781846037"),
+    "picture": ("372ba95df6aee1a8", "71e81163bc07da7f", "c7172a24280a6279", "0d4ca8098c34ff48"),
+    "broll": ("f74da0ee4c10af6d", "332ea9967d1b5895", "228c1449c685bc01", "78936296c82a9110"),
+    "cards": ("57a47f7e8f5796af", "caf7428acc6e31db", "ce54ddbb5c48a0a6", "8f14a854023262da"),
+    "layout": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "fefbcdb114d8ec1f"),
+    "audio": ("e25dfcea68f0a3bd", "d57df8b208831045", "5d22b115659b0a76", "8f022650be80a476"),
+    "moves": ("f701c77dfd241b82", "d243456d9605cba3", "97977652dbc09cbe", "621c35ecb17c6ef5"),
+    "matte": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "fefbcdb114d8ec1f"),
+    "skin": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "fefbcdb114d8ec1f"),
+    "bokeh": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "fefbcdb114d8ec1f"),
+    "camoverlay": ("f74da0ee4c10af6d", "f39854b2a385b4df", "1f16a95299ade4c4", "fefbcdb114d8ec1f"),
+    "graphics": ("e7ef4f473b1b14ae", "289c9ad699439b45", "f02e57ad0c7c35d1", "d696b75a16ae05d8"),
+    "chapterstrip": ("583ec1c0c34811db", "23b2c7bbebdac733", "b12f73eb0b478b73", "e7ac3cd7992b7ffb"),
+    "scenes": ("3cc5bc5c023d1a19", "f188f8c56f844b4a"),
+    "spokentype": ("f74da0ee4c10af6d", "f39854b2a385b4df"),
+    "captions": ("f74da0ee4c10af6d", "f39854b2a385b4df", "6affd81753f01efd", "22cf98d85eb740c6"),
+    "sfx": ("ba6e44238140388c", "41c6c9bb835a0b0e", "558043efc407f0aa", "bfa42d7e82214572"),
+    "render": ("6410195395530449", "48df98d363425df0", "52dec8cac7304e0c", "b255d7274d3c7f65"),
+    "qa": ("e7ef4f473b1b14ae", "289c9ad699439b45", "f02e57ad0c7c35d1", "a8c332051cc50caa"),
+    "package": ("ef8ed7a666f31c5e", "e87f2da5d4996837", "fadf0de5d747e7f1", "5572512846628a24"),
+    "thumbnails": ("de01327c10658a18", "33fc979e8b1784bd", "e59a460f2c687015", "e55057fb76586bf6"),
+    "shorts": ("1def2e5f6fbdcd09", "c4dad903c7893bee", "a4132ba5d8d7f940", "6e05e27d2bd675c1"),
 }
 
 
@@ -733,17 +733,16 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     The stage version, engine, tool and all inputs must still match. Never use that code to key new work."""
     if record.get("status") != "done" or not record.get("key"):
         return None
-    code = None
+    codes: tuple[str, ...] = ()
     if ctx._shared.get("review_keys", {}).get(st.name) == record["key"]:
-        code = record.get("code", _LEGACY_REVIEW_CODE.get(st.name))
+        codes = (record["code"],) if "code" in record else _LEGACY_REVIEW_CODE.get(st.name, ())
     chosen = record.get("chosen")
     if not chosen:
-        if not code:
-            return None
-        key = cache_key(ctx, st, code=code)
-        if key == record.get("planned_key") and _planned_worker_busy(ctx, st):
-            return record["key"]
-        return record["key"] if key == record["key"] else None
+        for code in codes:
+            key = cache_key(ctx, st, code=code)
+            if key == record["key"] or (key == record.get("planned_key") and _planned_worker_busy(ctx, st)):
+                return record["key"]
+        return None
     if not engine_in_use(ctx, st):
         return None
     from .engines import builtin_ports  # noqa: PLC0415
@@ -759,7 +758,10 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
     view = ctx.for_stage(st.name)
     view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp, code=code) == record["key"] else None
+    for code in codes or (None,):
+        if cache_key(view, st, fp, code=code) == record["key"]:
+            return record["key"]
+    return None
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:

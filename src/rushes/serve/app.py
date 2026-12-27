@@ -875,7 +875,8 @@ def build_app(cfg: Config) -> Starlette:
         t = take_dir(request.path_params["take"])
         body = await _small_body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
-        argv = ["feedback", "parse", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        text = _text(body.get("text"), "text")
+        argv = ["feedback", "parse", str(t), "--profile", prof]
         if body.get("at") is not None:
             at = body["at"]
             if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
@@ -885,7 +886,27 @@ def build_app(cfg: Config) -> Starlette:
             argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
         if body.get("propose") is True:
             argv.append("--propose")
-        return await cli([*argv, *profile_flags()])
+        elif "#" in text:
+            from .. import directions, style_mentions  # noqa: PLC0415
+
+            def preview() -> dict | str:
+                dirs = profile_dirs()
+                _, run = run_dir(request.path_params["take"], prof)
+                ctx, _ = history_mod.context(t, run, prof, dirs)
+                try:
+                    style = style_mentions.resolve(text, ctx.profile, dirs)
+                    if style and (opening := style.opening_change()):
+                        return {"understood": True, "changes": [opening], "via": "rules", "message": opening["say"]}
+                except style_mentions.Unavailable as error:
+                    return {"understood": False, "refused": True, "changes": [], "via": "rules", "message": str(error)}
+                return style.text if style else text
+
+            if len(text) <= directions.MAX_TEXT:
+                proposal = await anyio.to_thread.run_sync(preview)
+                if isinstance(proposal, dict):
+                    return _ok("feedback parse", proposal)
+                text = proposal
+        return await cli([*argv, f"--text={text}", *profile_flags()])
 
     @handle("thread show")
     async def thread_get_ep(request: Request) -> Response:

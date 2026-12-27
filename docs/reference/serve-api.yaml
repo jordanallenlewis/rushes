@@ -2008,8 +2008,14 @@ paths:
   /api/takes/{take}/feedback/parse:
     post:
       tags: [cli]
-      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message}; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
+      summary: "Preview a typed direction without saving feedback or edits"
       description: >-
+        Runs `rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]` for a plain direction.
+        Returns {understood, via, changes, message}. Each change includes say, stage, t and a decision or profile settings.
+        Without propose, a request to cut the intro in a named style includes a note to cut the first sentence
+        and any opening timing changes from that style. The preview can write the review pack it reads
+        (work/draft/review.json), as GET review-pack does. The body limit is 64 KB (413), text is at most
+        2000 characters and at must be a finite number of seconds, zero or more.
         A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
         the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
         A named place for the captions becomes the nearest line there that stays clear of faces; one that would cover

@@ -77,7 +77,10 @@ type Read = DirectionAnswer['changes'][number];
 /** How much longer (or shorter, below 0) one change makes the video, in seconds; null when only the run can tell. */
 function longerBy(c: Read, pack: ReviewPack | null): number | null {
   const d = c.decision;
-  if (!d) return Object.keys(c.profile ?? {}).every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  if (!d) {
+    const keys = Object.keys(c.profile ?? {});
+    return keys.length && keys.every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  }
   if (OVER_CUT.test(d.id)) return 0;
   const gone = pack?.removed.find((r) => r.id === d.id);
   if (gone) return d.action === 'reject' ? gone.src1 - gone.src0 : 0;

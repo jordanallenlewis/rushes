@@ -261,7 +261,7 @@ def turn(
         problem = ""
         try:
             style = style_mentions.resolve(text, profile, profile_dirs) if mode != "undo" else None
-            opening = mode == "change" and style is not None and style.cuts_opening()
+            opening = style.opening_change() if mode == "change" and style else None
         except style_mentions.Unavailable as error:
             style, problem = None, str(error)
         if style:
@@ -296,11 +296,10 @@ def turn(
                 }
             elif opening:
                 # Use the sentence note directly. The direction parser can also read “intro” as a spoken word.
-                text, at = "Cut the first sentence", 0.0
                 parsed = {"understood": False, "changes": []}
             else:
                 parsed = directions.parse_to_run(ctx, guidance, text, at=at, selected=selected)
-            note = {"text": text, "scope": "video", "t": float(at or 0)}
+            note = opening["note"] if opening else {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
@@ -318,12 +317,11 @@ def turn(
             if not parsed["understood"] and not refused:
                 probe = feedback.apply_to_run(ctx, guidance, dry_run=True, direction=thread._merge({}, parsed, note))
                 if style and opening:
-                    timing = {k: v for k, v in style.settings.items() if k in ("cut.lead_in", "cut.lead_pad", "intro.place")}
                     if not probe["edits_changed"]:
                         refused = True
                         reply.update(status="unchanged", text="I couldn’t cut the first sentence, so I left the video unchanged.")
-                    elif timing:
-                        parsed["changes"].append({"profile": timing, "say": "Use the style’s opening timing"})
+                    elif opening["profile"]:
+                        parsed["changes"].append(opening)
                 elif not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
                         parsed = directions.parse_to_run(
@@ -349,7 +347,9 @@ def turn(
                     answer = "I can't change that yet. Saved as a note. The video has not changed."
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
-                if style:
+                if style and opening and status == "applied":
+                    answer, said = f"I cut the first sentence using #{style.name}.", [opening["say"]]
+                elif style:
                     answer = f"I used #{style.name}. {answer}" if status == "applied" else f"I tried #{style.name}. {answer}"
                 reply.update(
                     text=answer,

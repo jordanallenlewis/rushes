@@ -6,7 +6,8 @@ The first phrase that matches names the note's **intent**:
 
 - **local** intents act on what is at ``t``: cut the sentence there, keep the removed sentence at the cut there, hide
   the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
-  ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
+  ``edits.json`` for this video only. An explicit first sentence follows the order of the edit, even with silence
+  before the first word. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
 - **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
   same value): ``video`` writes a per-take value into ``edits.json`` ``profile``; ``always`` writes a locked key with
   provenance into the profile file (``rushes.profile_edit``).
@@ -24,6 +25,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 SCOPES = ("video", "always")
+CUT_FIRST = "Cut the first sentence"
 
 # (intent, pattern): the first match wins, so specific phrases come before general ones.
 PHRASES: tuple[tuple[str, str], ...] = (
@@ -206,6 +208,11 @@ def resolve(
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
+        if normal(note["text"]) == CUT_FIRST.lower():
+            first = next((p for p in pack.get("cuts") or [] if p.get("sids")), None)
+            if not first or first.get("cold_open"):
+                return out | {"status": "no_target", "why": "I couldn’t tell which sentence opens the edit."}
+            return out | {"status": "applied", "cut": [int(first["sids"][0])]}
         cands, _p = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
             return out | {"status": "applied", "cut": [int(cands[0]["id"])]}

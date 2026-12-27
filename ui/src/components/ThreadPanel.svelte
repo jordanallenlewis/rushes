@@ -281,7 +281,7 @@
         if (!confirmed && seconds >= 60 && s && !active && (!tag || (!tag.whole && (known || !styles)))) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
-          const parsed = await app.client.parseDirection(take, profile, { text: direction, at: body.at, id: body.id }).catch(() => null);
+          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {

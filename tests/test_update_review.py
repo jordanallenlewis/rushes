@@ -91,13 +91,23 @@ def test_update_between_two_signoffs_runs_no_finished_step_again(edit):
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_first_update_while_waiting_for_look(edit, monkeypatch, changed):
+@pytest.mark.parametrize(
+    "codes",
+    [
+        ("f74da0ee4c10af6d",) * 3,  # 882f21a9c
+        ("f39854b2a385b4df",) * 3,  # 671a81f0a
+        ("1f16a95299ade4c4", "1f16a95299ade4c4", "6affd81753f01efd"),  # 0.4.0-beta.2
+        ("7b3bb6d5fca3ddf8", "fefbcdb114d8ec1f", "22cf98d85eb740c6"),  # 0.4.0-beta.1
+    ],
+)
+def test_first_update_while_waiting_for_look(edit, monkeypatch, changed, codes):
     run, calls, _ = edit
-    for name in ("transcribe", "bokeh", "captions"):
+    stages = ("transcribe", "bokeh", "captions")
+    for name in stages:
         pipeline.REGISTRY[name].module = f"rushes.stages.{name}"
     with monkeypatch.context() as old:
-        # These three stages shared an import graph in the last build before source fingerprints were saved.
-        old.setattr(cache, "code_fingerprint", lambda module: "f74da0ee4c10af6d")
+        fingerprints = dict(zip(stages, codes))
+        old.setattr(cache, "code_fingerprint", lambda module: fingerprints.get(module.split(".")[-1], "old"))
         ctx = run()
         keys = signoff.fingerprints(pipeline.load_state(ctx)["stages"])
         signoff.save(ctx.outdir, signoff.sign({}, "cut", keys, at="now"))
@@ -200,7 +210,19 @@ def test_update_waits_for_the_lock_then_the_signoff(tmp_path, capsys, monkeypatc
     assert "pip install" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("path", ["Talk/_rushes/base", "Export", "Talk/Custom edit", ".", "out/Talk"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Talk/_rushes/base",
+        "Export",
+        "Talk/Custom edit",
+        ".",
+        "out/Talk",
+        "Talk/_rushes",
+        "Talk/_rushes/Exports",
+        "Talk/_rushes/Exports/First",
+    ],
+)
 def test_update_checks_both_levels_and_custom_outputs(tmp_path, capsys, monkeypatch, path):
     (tmp_path / "_rushes").mkdir()
     (tmp_path / "state.json").write_text("{}")
@@ -218,7 +240,7 @@ def test_update_checks_both_levels_and_custom_outputs(tmp_path, capsys, monkeypa
 
 def test_update_counts_parent_child_and_custom_lock_but_not_trash(tmp_path):
     stages = {"render": {"status": "held", "waits_for": "signoff"}}
-    for path in ("_rushes/base", "Talk/_rushes/base", "Talk/_rushes/.trash/gone"):
+    for path in ("_rushes/base", "Talk/_rushes/base", "Talk/_rushes/.trash/gone", "Talk/_rushes/.stages/transcribe"):
         out = tmp_path / path
         out.mkdir(parents=True)
         (out / "state.json").write_text(json.dumps({"schema": pipeline.STATE_SCHEMA, "stages": stages}))
