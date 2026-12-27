@@ -871,7 +871,12 @@ export interface ThreadMessage {
 }
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
-export interface ThreadSaid {
+export type ThreadSaid = {
+  /** No messages have been written yet. Ask before repeating this change with this name. */
+  confirm_style: string;
+  next: null;
+  run: null;
+} | {
   message: ThreadMessage;
   reply: ThreadMessage;
   /** Said while a run works: the run picks it up, and the message and its answer come then. */
@@ -879,7 +884,7 @@ export interface ThreadSaid {
   rerun_from: string | null;
   next: string | null;
   run: Run | null;
-}
+};
 /** `rushes feedback apply` data (the parts the studio reads). */
 /** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
 export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
