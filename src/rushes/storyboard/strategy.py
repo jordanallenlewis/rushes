@@ -14,6 +14,7 @@ Invariants:
 - An answer that is changed takes its own edits back and nothing else. Test: tests/test_storyboard_strategy.py::test_any_answers_can_all_be_taken_back
 - Only an answer that would hold for any video can go into a profile (``habit``). Test: tests/test_storyboard_habits.py::test_answers_of_one_video_never_become_a_habit
 - A change made by hand is never overwritten by an answer; it is named. Test: tests/test_storyboard_strategy.py::test_changes_by_hand_stay
+- A length in own words leaves alone what somebody set by hand. Test: tests/test_storyboard_words.py::test_a_length_leaves_alone_what_was_set_by_hand
 """
 
 from __future__ import annotations
@@ -114,12 +115,15 @@ class Sheet:
         row = self.last.get(entry)
         if row is None:  # there from the start: written in the take's own edits
             return entry in self.entries
-        return not any(c["entry"].startswith("strategy/") for c in row["set"])
+        return entry in _beside(row) or not any(c["entry"].startswith("strategy/") for c in row["set"])
 
     def touched_by_hand(self, key: str) -> bool:
-        return any(self.by_hand(f"beats/{key}/{what}") for what in ("keep", "start", "end", "camera", "seen")) or self.by_hand(
-            f"order/{key}"
-        )
+        from . import numbers  # noqa: PLC0415
+
+        own = [f"beats/{key}/{what}" for what in ("keep", "start", "end", "camera", "seen")] + [f"order/{key}"]
+        own += [e for e in self.entries if e.startswith(f"beats/{key}/{edits.LARGE}")]
+        own += [e for e, _ in numbers.of_part(self.entries, self.beats[key])]
+        return any(map(self.by_hand, own))
 
     def show(self, key: str) -> dict:
         """The seconds of the recording an option can play."""
@@ -154,7 +158,7 @@ class Sheet:
             if answers:
                 own = {key for key in answers if latest[key] == i and key != f"strategy/{what}"}
                 everything = [c["entry"] for c in row["set"] if not c["entry"].startswith("strategy/")]
-                own |= {e for key in own for e in answers[key].get("entries", everything)}
+                own |= {e for key in own for e in answers[key].get("entries", everything)} | _beside(row)
                 row = {**row, "set": [c for c in row["set"] if c["entry"] in own]}
             if row["set"]:
                 rows.append(row)
@@ -178,6 +182,11 @@ class Sheet:
             else:
                 out[entry] = {"entry": entry, "to": value}
         return list(out.values()), stays
+
+
+def _beside(row: dict) -> set[str]:
+    """What an edit with an answer in it changes besides, as the person asked for it: "make it 3 minutes and leave out part 5"."""
+    return {e for c in row["set"] if c["entry"].startswith("strategy/") for e in (c.get("to") or {}).get("beside", [])}
 
 
 def _apply(entries: dict, changes: list[dict]) -> dict:
@@ -636,6 +645,187 @@ def ask(rows: list[dict], entries: dict) -> dict[str, list[str]]:
     had = sum(1 for k in entries if k == "strategy/point" or k.startswith("strategy/ask-"))
     unknown = [r["id"] for r in open_ if r["unknown"]][: max(0, GUIDED_MOST - had)]
     return {"hands-off": [], "guided": unknown, "hands-on": [r["id"] for r in open_]}
+
+
+# ------------------------------------------------------------------------------------------ answers in the person's own words
+TRIES = 12
+CLOSE = 0.05  # this near to a length in own words it has it
+
+
+def in_words(s: Sheet, what: str, wanted: dict[str, Any], words: str, by: str, **more: Any) -> list[dict]:
+    """The edit of an answer nobody offered: ``wanted``, with the earlier answer to ``what`` taken back. What it names is
+    set also where a change made by hand stood: the person says it now."""
+    changes = {c["entry"]: c for c in s.changes(what, {})[0]} | {k: {"entry": k, "to": v} for k, v in wanted.items()}
+    answer = {"choice": more.pop("choice", "own"), "by": by, "words": words, "entries": sorted(wanted), **more}
+    return [*changes.values(), {"entry": f"strategy/{what}", "to": answer}]
+
+
+def opens_with(s: Sheet, key: str) -> dict[str, Any]:
+    """The entries that put a part first; nothing when the video opens with it, or with a copy of its line."""
+    first = s.kept[0]["id"]
+    return {} if key == first or (s.beats[first].get("again") and s.text(first) == s.text(key)) else _rank_first(s, key)
+
+
+def filmed(s: Sheet) -> list[str] | None:
+    """The parts of the video in the order of the recordings; None when nobody can tell it."""
+    known = {b["at"]["file"]: b["rank"] - b["at"]["t0"] for b in s.beats.values() if not b.get("moved") and not b.get("again")}
+    at = {r["id"]: s.beats[r["id"]]["at"] for r in s.kept}
+    if any(a["file"] not in known for a in at.values()):
+        return None
+    first = [k for k in at if s.beats[k].get("again")]  # a line that opens the video and plays again in its place
+    return first + sorted((k for k in at if k not in first), key=lambda k: known[at[k]["file"]] + at[k]["t0"])
+
+
+def in_order(s: Sheet, order: list[str], words: str, by: str) -> list[dict]:
+    """The edit that plays the parts in ``order``, whatever moved them before: the person names the whole order now."""
+    ranks = sorted(r["rank"] for r in s.kept)
+    if len(set(ranks)) < len(ranks):
+        ranks = [ranks[0] + i for i in range(len(ranks))]
+    rows = in_words(s, "order", {f"order/{k}": {"rank": r} for k, r in zip(order, ranks)}, words, by)
+    opening = str((s.entries.get("strategy/opening") or {}).get("choice", "")).removeprefix("part:")
+    return [*rows, {"entry": "strategy/opening", "drop": True}] if opening and opening != order[0] else rows
+
+
+def stays(s: Sheet) -> set[str]:
+    """What a length never takes out: the first and the last part, what somebody set by hand, and what was chosen to open with."""
+    chosen = {str((s.entries.get(f"strategy/{w}") or {}).get("choice", "")).removeprefix("part:") for w in ("point", "opening")}
+    ends = {s.kept[0]["id"], s.kept[-1]["id"]}
+    return {r["id"] for r in s.kept if r["id"] in chosen | ends or s.beats[r["id"]].get("again") or s.touched_by_hand(r["id"])}
+
+
+def to_length(s: Sheet, seconds: float, words: str, by: str, *, most: bool = False) -> list[dict]:
+    """The edit that brings the video to about ``seconds`` (``most``: at most that), or [] when it has that length already or
+    nothing comes nearer. The parts are chosen the way the storyboard itself is cut to a length (``fit_length``). What an
+    earlier length left out can come back; what the person left out does not."""
+    from .fit_length import WHY  # noqa: PLC0415
+
+    now_ = sum(r["s"] for r in s.kept)
+    near = lambda x: (most and x > seconds, abs(x - seconds))  # noqa: E731
+    if now_ <= seconds if most else abs(now_ - seconds) <= CLOSE * seconds:
+        return []
+    base = s.before("length")
+    fixed = stays(base)
+    back = {
+        r["id"] for r in base.rows if not r["keep"] and s.beats[r["id"]].get("why") == WHY and not base.touched_by_hand(r["id"])
+    }
+    pool = [r for r in base.rows if r["keep"] or r["id"] in back]
+    best: tuple[tuple[bool, float], set[str]] | None = None
+    for kept in _choices(base, pool, fixed, seconds):
+        x = sum(r["s"] for r in pool if r["id"] in kept)
+        if best is None or near(x) < best[0]:
+            best = near(x), kept
+    if best is None or best[0] >= near(now_):
+        return []
+    wanted = {f"beats/{r['id']}/keep": {"keep": r["id"] in best[1]} for r in pool if (r["id"] in best[1]) != r["keep"]}
+    return in_words(s, "length", wanted, words, by, seconds=edits.r3(seconds), **({"most": True} if most else {}))
+
+
+def _choices(s: Sheet, pool: list[dict], fixed: set[str], seconds: float) -> list[set[str]]:
+    """Some sets of parts that last about ``seconds``, ``fixed`` in all of them."""
+    whole = sum(r["s"] for r in pool)
+    everything = {r["id"] for r in pool}
+    if whole <= seconds:
+        return [everything]
+    if not s.speech:  # views without words: the weakest go first
+        out, left = [everything], set(everything)
+        for k in _can_go(s, fixed):
+            left = left - {k}
+            out.append(left)
+        return out
+    from . import fit_length  # noqa: PLC0415
+
+    rows, t = [], 0.0
+    for i, r in enumerate(pool):
+        rows.append(
+            {"id": i, "parts": [r["id"]], "t0": t, "t1": t + r["s"], "text": s.text(r["id"]), "loud": False, "again": None}
+        )
+        t += r["s"]
+    base = fit_length._section(rows, set())
+    out, aim = [], seconds
+    stay = {i for i, r in enumerate(pool) if r["id"] in fixed}
+    for _ in range(TRIES):
+        kept = fit_length._choose(rows, base, aim, stay, set())
+        if not kept:  # what has to stay is longer than this
+            if aim >= whole:
+                break
+            aim = min(whole, aim * 1.25)
+            continue
+        out.append({pool[i]["id"] for i in kept})
+        got = sum(pool[i]["s"] for i in kept)
+        if abs(got - seconds) <= CLOSE * seconds or not got:
+            break
+        aim = min(aim * min(1.5, max(0.5, seconds / got)), 0.99 * whole)
+    return out
+
+
+_LEAD = re.compile(
+    r"^(?:(?:just |only )?that |(?:please )?remember(?: that|:)? |(?:the (?:main |one |most important )?(?:point|thing|message)(?: to remember)? is(?: that|:)? )"
+    r"|(?:i (?:think|want|would like|'d like) )?(?:people|viewers|everybody|everyone|somebody|they|them)(?: should| must| to) (?:remember|know)(?: that|:)? )",
+    re.I,
+)  # fmt: skip
+
+
+def said_line(s: Sheet, words: str) -> str | None:
+    """The one part in which ``words`` are said as whole sentences, for an answer that names a line; None for anything else."""
+    from ..broll import phrase_tokens  # noqa: PLC0415
+
+    text = re.sub(r"[“”\"«»]", " ", words.replace("’", "'"))
+    text = " ".join(text.split())
+    for line in dict.fromkeys((text, _LEAD.sub("", text))):
+        want = phrase_tokens(line)
+        if len(want) < 4 or (line.rstrip().endswith("?") and not any("?" in s.text(r["id"]) for r in s.kept)):
+            continue
+        found = [r["id"] for r in s.kept if not s.beats[r["id"]].get("again") and _whole_line(s.text(r["id"]), want)]
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def _whole_line(text: str, want: list[str]) -> bool:
+    """Whether ``want`` is one or more whole sentences of ``text``."""
+    from ..broll import phrase_tokens  # noqa: PLC0415
+
+    lines = [phrase_tokens(x) for x in re.split(r"(?<=[.?!…])\s+", text)]
+    lines = [x for x in lines if x]
+    return any(sum(lines[a:b], []) == want for a in range(len(lines)) for b in range(a + 1, len(lines) + 1))
+
+
+def follow_up(doc: dict, words: dict[str, dict], history: dict, row: dict) -> list[dict]:
+    """What an edit asks for besides itself. An answer in own words to what the video is for that names a line which is said
+    opens the video with it. Going on with a newer storyboard fits it to the length somebody asked for in words."""
+    own = {c["entry"]: c.get("to") for c in row.get("set", [])}
+    point = own.get("strategy/point") or {}
+    if point.get("choice") == "own" and point.get("words"):
+        s = Sheet(doc, words, history)
+        key = said_line(s, point["words"]) if s.kept else None
+        # an opening the person chose stays
+        if key and "strategy/opening" not in s.entries and not s.by_hand(f"order/{s.kept[0]['id']}"):
+            wanted = opens_with(s, key)
+            if wanted:
+                entries = sorted({*point.get("entries", []), *wanted})
+                return [
+                    *({"entry": k, "to": v} for k, v in wanted.items()),
+                    {"entry": "strategy/point", "to": {**point, "entries": entries}},
+                ]
+    if versions := {k: v for k, v in own.items() if k.startswith("storyboard/") and v}:
+        earlier = history["operations"][: history["operations"].index(row)]
+        was = edit_log.add_up(history["start"], earlier)["entries"]
+        if all(was.get(k) in (None, v) for k, v in versions.items()):  # the first edit only notes which version it was made on
+            return []
+        s = Sheet(doc, words, history)
+        asked = s.entries.get("strategy/length") or {}
+        if asked.get("seconds") and s.kept:
+            back = s.before("length")
+            clean = {**history, "operations": back.history["operations"]}
+            rows = to_length(
+                Sheet(doc, words, clean), asked["seconds"], asked["words"], asked["by"], most=bool(asked.get("most"))
+            )
+            if rows:
+                keep = {c["entry"] for c in rows}
+                old = [c for c in s.changes("length", {})[0] if c["entry"] not in keep]
+                return [*old, *rows]
+            return [*s.changes("length", {})[0], {"entry": "strategy/length", "to": {**asked, "entries": []}}]
+    return []
 
 
 def rest(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> list[dict]:

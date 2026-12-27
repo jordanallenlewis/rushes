@@ -209,8 +209,33 @@ def _undo(ctx: Any, reply: dict) -> None:
         receipt.unlink()
 
 
+def _on_board(ctx: Any, text: str, selected: str, words: str | None, seen: dict | None, msgs: list[dict]) -> dict | None:
+    """The answer to a change of the storyboard in plain words; None when it is about the finished cut and no part of the
+    storyboard is selected."""
+    from .storyboard import words as plain  # noqa: PLC0415
+
+    part = selected.removeprefix("board:")
+    asked = msgs[-1].get("again") if len(msgs) > 1 and msgs[-2].get("profile") == ctx.profile.name else None
+    question = text.removesuffix(words).strip() if words and text != words else ""
+    cut = not part and (ctx.outdir / "work/edl.json").is_file()
+    got = plain.say(
+        ctx.take, ctx.outdir, ctx.profile, words or text, selected=part or None, seen=seen, before=asked, question=question
+    )
+    kind = got.pop("kind")
+    if cut and kind != "done" and (kind == "other" or directions.parse_to_run(ctx, ctx.profile, text).get("understood")):
+        return None
+    return got
+
+
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    seen: dict | None = None,
 ) -> dict:
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -235,7 +260,15 @@ def turn(
         }
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
-        if mode == "ask":
+        board = (selected or "").startswith("board:") or not (ctx.outdir / "work/edl.json").is_file()
+        board = board and (ctx.outdir / "work/storyboard/proposal.json").is_file()
+        if mode == "change" and board:
+            mine["decision"] = selected = selected if (selected or "").startswith("board:") else "board:"
+            told = _on_board(ctx, text, str(selected), words, seen, msgs)
+            if told is None:  # said on the storyboard and meant for the finished cut: nothing is written, the page sends it there
+                return {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "elsewhere": True}
+            reply |= told
+        elif mode == "ask":
             try:
                 reply["text"] = _answer(ctx, text, msgs, at, selected)
             except NoRoom as error:

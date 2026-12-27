@@ -48,6 +48,27 @@ The chip says what “this” refers to. Try “Why this opening?”, “Remove 
 On a storyboard, try “Move this earlier” or “Change the title to My first garden”. The storyboard itself is a sketch.
 Once you approve it, the full edit follows it.
 
+### Change the storyboard in plain words
+
+This works without an AI service:
+
+| You want | Say, for example |
+| --- | --- |
+| Another length | “Make it 3 minutes”, “cut 30 seconds”, “at most 90 seconds” |
+| Something out, or back | “Leave out part 5”, “cut the part about my father”, “bring back the way home” |
+| A start and an end | “Start with part 4”, “end on “we do not go back”” |
+| Another order | “Move part 3 after part 5”, “swap parts 2 and 6”, “put it in the order I filmed it” |
+| A shorter part | “Shorten part 7 to 8 seconds”, “end part 4 at “a year”” |
+| Another picture | “Show map.png on part 3”, “remove the picture from part 3” |
+| Another title | “Call it “First Frost”” |
+
+Name a part by its number, its title or words that are said in it. Join two wishes with “and”. The answer says what
+changed and how long the video is now; one **Undo** takes the whole request back.
+
+When a name fits two parts, or only half of a message was understood, nothing changes and the agent asks. Press an
+answer, or write “part 5” or “yes”. For a new length it leaves out whole parts, the weakest first, and never one you
+changed yourself: it says so. **Make again** keeps the length you asked for.
+
 In Review, press **D** to focus the agent box. Choose **Add note** or press **N** to write a note at the current
 moment. **Send to agent** moves the draft and its timestamp into the box. Check the message and press **Send**.
 
@@ -97,7 +118,8 @@ offers are asked, and nothing that you or your profile already said.
 - An answer is an edit like any other: it is in the history, one Undo takes it back, and it touches only the parts it is
   about. What you changed by hand stays where it still fits; an option names what would go.
 - An answer in your own words about what the video is for makes the storyboard again. That needs an AI service; the
-  options work without one.
+  options work without one. When your answer names a line that is said, the video opens with that line, with or without
+  a service.
 
 ### Stop being asked the same thing
 
@@ -114,8 +136,8 @@ later, open the profile and use **Ask me again** under **Style → What it asks 
 ## Delivery and undo
 
 Questions go through during a run using the latest available context. A run also picks up changes and Undo while it
-works: the message says so until it is done, or says why it could not be. A change to a part of the storyboard waits until
-the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
+works: the message says so until it is done, or says why it could not be. A change of the storyboard is made at once, as
+with the pointer. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
 of work, Studio asks before making a change. The estimate uses the affected steps when known, otherwise the last run.
 Without timings, the estimate is unavailable. Cached work can make the update faster.
 

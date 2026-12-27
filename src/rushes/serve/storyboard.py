@@ -51,6 +51,7 @@ KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
 SAY_MOST = 200
+ASKS_MORE = re.compile(r"strategy/point|storyboard/.+")  # an edit of these can bring others with it (``strategy.follow_up``)
 SHOT = ("address", "day", "title", "look", "kind", "width", "height", "area", "line", "from", "sharp")
 FOUND_PIECES = 60  # half an hour of a found film
 FOUND = "found footage"
@@ -653,10 +654,14 @@ def edit(
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
+        asks = [r for r in rows if any(ASKS_MORE.fullmatch(c["entry"]) for c in r.get("set", []))]
+        for row in asks:  # an answer that names a line opens with it; a newer version keeps the length that was asked for
+            more = {c["entry"]: c for c in strategy.follow_up(doc, said, history, row)}
+            row["set"] = [*(c for c in row["set"] if c["entry"] not in more), *more.values()]
         for row in touch:
             more = {c["entry"]: c for c in _and_so(doc, history, row, said, clips)}
             row["set"] = [*(c for c in row["set"] if c["entry"] not in more), *more.values()]
-        entries = edit_log.add_up(**history)["entries"] if touch else entries
+        entries = edit_log.add_up(**history)["entries"] if touch or asks else entries
         edits.check_result(doc, said, entries)
 
         changed = {c["entry"] for row in rows for c in row.get("set", []) if c["entry"].startswith("scenes/") and "to" in c}

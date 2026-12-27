@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+from .. import edit_log
+from ..contract import RushesError
 from ..direct.select import Redundant, Requires, Section, solve
 from ..direct.select.signals import sections
 from ..salience import rules_salience
@@ -68,8 +71,20 @@ _MADE_OF = {
 }
 
 
-def wanted(prof: Any, speech: bool) -> float:
-    """Seconds the storyboard should have, 0 = as long as it needs."""
+def asked(take: Any) -> float:
+    """The length somebody asked for on the storyboard itself ("make it 3 minutes"), 0 = nobody did."""
+    if take is None or not (Path(take) / edit_log.LOG).is_file():
+        return 0.0
+    try:
+        return float((edit_log.snapshot(Path(take)).get("strategy/length") or {}).get("seconds", 0) or 0)
+    except RushesError:  # said once already, where the brief is read
+        return 0.0
+
+
+def wanted(prof: Any, speech: bool, take: Any = None) -> float:
+    """Seconds the storyboard should have, 0 = as long as it needs. What was asked for this ``take`` goes before the profile."""
+    if own := asked(take):
+        return own
     if not speech:
         return float(prof.get("cut.target_s", 0) or 0)
     return float(prof.get("cut.selector_target_s", 0) or 0) if prof.get("cut.selector", "off") != "off" else 0.0

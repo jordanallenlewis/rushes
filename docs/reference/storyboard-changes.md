@@ -39,7 +39,10 @@ has only an id.
 | `place` | `to`: `up`, `down`, `auto` | Makes the sound of the place louder or quieter. |
 | `answer` | `question`, and `option` or `text` | Answers an open question. The option `you_decide` leaves it to Rushes. |
 | `decide_rest` | | Leaves every open question to Rushes. |
-| `use_newest` | | Goes on with the newest storyboard. |
+| `use_newest` | | Goes on with the newest storyboard, fitted to the length you asked for. |
+| `length` | `seconds`; optional `to`: `most` | Brings the whole video to about that length, or with `most` to no more than that. It leaves out whole parts, the weakest first, and never one that was set by hand. Give it last: it works around the changes before it. |
+| `order` | `parts`, or `to`: `filmed` | Plays the parts in this order (name every part of the video once), or in the order they were filmed. |
+| `open_with` | `part` | Puts a part first, as the answer to how the video opens. |
 
 When a part gets shorter or longer, or a picture beside a clip changes, the clip shows the years that fit the words again. One
 whose `from` you gave stays, unless that was the second the words had chosen, or 0 where they choose none. This is worked out

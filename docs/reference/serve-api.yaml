@@ -2410,7 +2410,10 @@ paths:
         rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
         profile's review.signoff holds.
         Studio may send mode with text (1 to 2000 characters). With ask, only a message and answer are recorded.
-        The selected id may be board: followed by a part id for a storyboard question. With change, only the new
+        The selected id may be board: followed by a part id (or nothing) for a storyboard question or change. A change of the
+        storyboard is one edit of its log: the reply has its op, no run starts, and it does not wait for one. A question
+        back has again. board says which storyboard was shown, so that a number never means another part. The answer is
+        only {elsewhere: true} when the message is about the finished video; send it again without the id. With change, only the new
         direction is applied, with checked model proposals available when the rules do not understand it. With undo,
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
@@ -2438,6 +2441,10 @@ paths:
                 no_signoff: {const: true}
                 run: {type: boolean}
                 during: {type: boolean, description: "with change or undo: a run that works picks it up (202)"}
+                board:
+                  type: object
+                  required: [rev, ops]
+                  properties: {rev: {type: string}, ops: {type: integer}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}
@@ -3064,7 +3071,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, done, failed, cancelled]}
+        state: {enum: [running, paused, done, failed, waiting, cancelled], description: "waiting: it stopped for its person, for a sign-off or the storyboard; nothing failed"}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

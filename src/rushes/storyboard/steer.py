@@ -5,8 +5,7 @@ words: "end part 3 at 'the wall'", "show low-water.mp4 on part 2". ``change`` tu
 same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. All of
 a call is one entry in the history: one undo takes it back.
 
-A change in free words ("tell it more calmly") is not one of ``CHANGES``: it needs a model (#1034). It belongs here, as
-one more ``do`` that ends in the same edit.
+What a person says on the page in plain words ("make it 3 minutes") becomes such a list in ``words`` (#1034).
 
 Invariants:
 - A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
@@ -26,10 +25,11 @@ from .. import clip_time, edit_log, origin
 from ..broll import INSERT_DEFAULTS, norm, phrase_tokens
 from ..contract import RushesError
 from . import approve, edits, in_time, offers, pages, run_on, strategy
+from .board import clock_text
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
-    "large_words", "numbers", "no_numbers", "page",
+    "large_words", "numbers", "no_numbers", "page", "open_with",
 )  # fmt: skip
 CHANGES = (
     *ABOUT_ONE_PART,
@@ -42,6 +42,8 @@ CHANGES = (
     "answer",
     "decide_rest",
     "use_newest",
+    "length",
+    "order",
 )
 NUMBERS = (
     "bars",
@@ -96,11 +98,18 @@ SCHEMA: dict[str, Any] = {
                 "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part; the only way to add one): `part` and `data`, "
                 "or `file` and `text`. "
                 "no_numbers takes it away. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
-                "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
+                "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard. "
+                "length: `seconds` the whole video should last, `to` most when it may be shorter; parts somebody set by hand stay. "
+                "open_with: `part` comes first, as the answer to how the video opens. order: `parts`, every part of the video once, in the new order, or `to` filmed.",
             },
             "part": {
                 "type": ["string", "integer"],
                 "description": "The part's number or id, as `view` shows it before this call.",
+            },
+            "parts": {
+                "type": "array",
+                "items": {"type": ["string", "integer"]},
+                "description": "order: all parts, as they should play.",
             },
             "after": {"type": ["string", "integer"]},
             "before": {"type": ["string", "integer"]},
@@ -143,7 +152,7 @@ SCHEMA: dict[str, Any] = {
             "seconds": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "How long it shows (default: to the end of the part).",
+                "description": "How long it shows (default: to the end of the part). length: how long the video should be.",
             },
             "size": {"type": "number", "minimum": 0.4, "maximum": 2},
             "x": {"type": "number", "minimum": 0, "maximum": 1},
@@ -841,6 +850,14 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             return _move(t, c, row), f"Moved “{name}”"
         if do == "page":
             return _page(t, c, row)
+        if do == "open_with":
+            s = strategy.Sheet(t.doc, t.said, t.history)
+            if not row["keep"]:
+                raise _no("This part is left out.", "bring it back first")
+            wanted, told = strategy.opens_with(s.before("opening"), key), c.get("text") or f"“{name}”"
+            if key == s.kept[0]["id"]:
+                return [], ""
+            return strategy.in_words(s, "opening", wanted, told, origin.PERSON, choice=f"part:{key}"), f"Opens with “{name}”"
         if do == "whole":
             both = [x for side in ("start", "end") for x in _set(t, f"beats/{key}/{side}", None)]
             return both, f"All of “{name}” again"
@@ -882,6 +899,27 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         return _set(t, "sound", now or None), f"{'Music' if do == 'music' else 'The sound of the place'}: {to}"
     if do == "answer":
         return _answer(t, c), f"Answered {strategy.clip(c['question'], 40)}"
+    if do == "order":
+        s = strategy.Sheet(t.doc, t.said, t.history)
+        if "to" in c:
+            _one_of(c, ("filmed",))
+            if (order := strategy.filmed(s)) is None:
+                raise _no("Nobody can tell in which order these parts were filmed.", "give `parts`")
+        else:
+            _need(c, "parts")
+            order = [t.part(p)["id"] for p in c["parts"]]
+        if sorted(order) != sorted(r["id"] for r in s.kept):
+            raise _no(f"An order names every part of the video once: 1 to {len(s.kept)}.", "to move only some, use move")
+        if order == [r["id"] for r in s.kept]:
+            return [], ""
+        return strategy.in_order(s, order, c.get("text") or "The order you gave", origin.PERSON), "The order of the parts"
+    if do == "length":
+        _need(c, "seconds")
+        most = "to" in c and _one_of(c, ("most",)) == "most"
+        told = c.get("text") or f"{'At most' if most else 'About'} {clock_text(c['seconds'])}"
+        s = strategy.Sheet(t.doc, t.said, t.history)
+        rows = strategy.to_length(s, float(c["seconds"]), told, origin.PERSON, most=most)
+        return rows, f"The length: {'at most' if most else 'about'} {clock_text(c['seconds'])}"
     if do == "decide_rest":
         return strategy.rest(t.doc, t.said, t.history, t.prof), "Left the open questions to Rushes"
     if t.newest == t.rev:
@@ -889,14 +927,14 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
     return _set(t, f"storyboard/{t.prof.name}", {"rev": t.newest}), "Went on with the newest storyboard"
 
 
-def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
-    """Carry out a list of changes (``SCHEMA``) as one edit: ``{changed, say, questions, seen, make_again}``."""
+def change(take: Path, run: Path, prof: Any, given: Any, *, most: int = CHANGES_MOST) -> dict:
+    """Carry out a list of changes (``SCHEMA``) as one edit: ``{changed, seconds, parts, questions, seen, make_again, op}``."""
     import jsonschema  # noqa: PLC0415
 
     from ..serve.storyboard import SAY_MOST, edit  # noqa: PLC0415
 
     try:
-        jsonschema.validate(given, SCHEMA)
+        jsonschema.validate(given, {**SCHEMA, "maxItems": most})
     except jsonschema.ValidationError as e:
         where = "/".join(str(p) for p in e.absolute_path) or "the list"
         raise _no(
@@ -904,6 +942,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         ) from None
     t = Table(take, run, prof)
     by, rev, wanted, said = origin.who(), t.rev, {}, []
+    answered: set[str] = set()  # what an answer about the whole video set, and not a change of its own
     for c in given:
         rows, say = _changes(t, c)
         if not rows:
@@ -913,12 +952,20 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
             if x["entry"].startswith("strategy/") and (x.get("to") or {}).get("by") == origin.PERSON:
                 x = {**x, "to": {**x["to"], "by": by}}  # noqa: PLW2901 - an answer says who gave it
             wanted[x["entry"]] = x
+        ours = {x["entry"] for x in rows}
+        answered = answered | ours if any(e.startswith("strategy/") for e in ours) else answered - ours
         said.append(say)
         step = {"schema": edit_log.SCHEMA, "op": f"step-{len(said)}", "by": by, "at": "2026-01-01T00:00:00Z", "set": rows}
         t.history = {**t.history, "operations": [*t.history["operations"], step]}
         t.read()
     before = edit_log.add_up(t.history["start"], t.history["operations"][: t.start])["entries"]
     final = [x for x in wanted.values() if "to" in x or x["entry"] in before]
+    beside = sorted(x["entry"] for x in final if x["entry"] not in answered and not edit_log.AUTOMATIC.fullmatch(x["entry"]))
+    if (
+        beside
+        and (k := next((k for k, x in enumerate(final) if x["entry"].startswith("strategy/") and "to" in x), None)) is not None
+    ):
+        final[k] = {**final[k], "to": {**final[k]["to"], "beside": beside}}
     if all(edit_log.AUTOMATIC.fullmatch(x["entry"]) for x in final):  # also none at all
         raise _no("The storyboard is like this already.", "look at it with `rushes storyboard view`")
     pin, rows = f"storyboard/{prof.name}", []
@@ -938,4 +985,5 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "seen": approve.state(now.run, now.doc, now.entries, now.said)["seen"],
         "make_again": "brief" in wanted and plan["again"],  # the new purpose only counts in a storyboard made with it
+        "op": rows[-1]["op"],
     }

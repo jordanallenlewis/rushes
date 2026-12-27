@@ -111,7 +111,9 @@ def cards_asked(prof: Any, about: str = "") -> set[str]:
     }
 
 
-def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", *, whole: bool = False) -> Plan:
+def rules_plan(
+    look: dict, units: list[dict], prof: Any, about: str = "", *, whole: bool = False, take: Path | None = None
+) -> Plan:
     """What rules alone can decide: order, cuts, the length, the profile's inserts and cards. It claims no more than that.
     ``whole``: with speech, everything usable, whatever length is wanted (what a model chooses from)."""
     plan = Plan(order=[u["n"] for u in units])
@@ -123,7 +125,7 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", *, who
     by_n = {u["n"]: u for u in units}
     board.clean_edges(plan, by_n)
     if board.speaks(units) and not whole:
-        fit_length.hold(plan, by_n, fit_length.wanted(prof, speech=True), about)
+        fit_length.hold(plan, by_n, fit_length.wanted(prof, speech=True, take=take), about)
     if units and not board.speaks(units):
         plan.waiting = not about
         _label_looks(look, units, plan)
@@ -470,7 +472,7 @@ class Story:
         return [u for u in self.units if not u.get("again")]
 
     def target(self) -> float:
-        return fit_length.wanted(self.prof, self.speech or not self.units)
+        return fit_length.wanted(self.prof, self.speech or not self.units, self.ctx.take)
 
     def shot_text(self, s: dict) -> str:
         if not self.speech:
@@ -1348,7 +1350,7 @@ class Maker:
             raise RushesError("bad_input", "nothing to build from: no speech, and no picture that can be used",
                               fix="add footage, or a recording somebody speaks in")  # fmt: skip
         story = Story(self.ctx, look, units, self.tell)
-        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words)))
+        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words, take=self.ctx.take)))
         return units, plan, story, self.document(look, units, plan)
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:

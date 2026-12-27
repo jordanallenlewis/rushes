@@ -5,7 +5,7 @@ written here and not taken from the command, because they are read by a model: f
 of the command that is missing here is missing on purpose. ``COVERS`` says per action of the studio which tool does it, or
 why no tool may.
 
-A request in plain words about the storyboard (#1034) belongs in ``rushes_storyboard_edit``, as one more kind of change.
+A request in plain words about the storyboard (#1034) is read by the agent itself, and made with ``rushes_storyboard_edit``.
 
 Invariants:
 - Every action of the studio has a tool or a written reason. Test: tests/test_studio_tools.py::test_every_action_of_the_studio_is_accounted_for
@@ -742,6 +742,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
         "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
         "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
+        "board": "an agent changes the storyboard with rushes_storyboard_edit, which reads it anew for each call",
     },
     "POST /api/takes/{take}/edits": {
         "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",
@@ -754,8 +755,8 @@ FIELDS: dict[str, dict[str, str]] = {
 # rushes_storyboard_edit that do it.
 BOARD: dict[str, tuple[str, ...]] = {
     "keep": ("leave_out", "bring_back"), "start": ("start_at", "whole"), "end": ("end_at", "whole"), "camera": ("camera",),
-    "seen": ("picture", "no_picture", "proposed_picture", "page"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
-    "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
+    "seen": ("picture", "no_picture", "proposed_picture", "page"), "type@": ("large_words",), "order": ("move", "order"), "title": ("title",),
+    "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest", "length", "open_with"), "sound": ("music", "place"),
     "scenes": ("numbers", "no_numbers"), "offers": ("take_offer", "leave_offer"),
 }  # fmt: skip
 
