@@ -435,12 +435,22 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
   /api/going:
+    parameters:
+      - name: update
+        in: query
+        schema: {type: integer, enum: [1]}
+        description: >-
+          Only on this device. Include edits waiting for a storyboard or sign-off in the edit count and busy flag,
+          even across server restarts. Both methods return edits with take, profile, reason (running, storyboard
+          or signoff) and steps (finished stage names in pipeline order). The app checks again with closed set
+          before installing and reopens the server if it is busy.
     get:
       tags: [serve]
       summary: "Everything that stopping this server would end now: {busy, closed, work: [{kind: edit|storyboard|upload|feedback|download|device|other, count}]}. An upload counts for five seconds after it, for the next file"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
     post:
       tags: [serve]
       summary: "closed: true takes no new work (503 to requests that change something) and then answers what still goes on, as GET does; false takes it again, and so do 60 seconds. The desktop app sends it before it stops the engine. Only from the device itself (403)"
@@ -463,6 +473,9 @@ paths:
   /api/updates:
     get:
       tags: [serve]
+      description: >-
+        On this device, if any edits are running or waiting for review, edits lists them as in /api/going?update=1
+        and the installation command is withheld until they finish.
       summary: "Which Rushes runs here and what was last heard about a newer one, offline: {version, build (short commit, empty for a release), system, method: menu|package|installer|pipx|uv|docker|source|pip, how, command, auto, checked (Unix seconds or null), newest, newer, summary, url, notes, why, page (the studio's own script, to notice an old page), here (whether the client is on this device)}. menu: the desktop app updates itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2413,6 +2426,10 @@ paths:
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
+        In Studio ask and change messages, a separate #name (or #"My style") names an installed profile for
+        this request. The profile field still identifies the current run. Unknown styles get an unchanged reply.
+        A whole-project request such as "Use #vlog" can return {confirm_style, next: null, run: null} without
+        recording or applying anything. After confirmation repeat the request with that name in confirm_style.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
         and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
@@ -2427,6 +2444,7 @@ paths:
                 text: {type: string}
                 profile: {type: string}
                 mode: {type: string, enum: [ask, change, undo]}
+                confirm_style: {type: string, description: "The installed style approved for the whole project in change mode."}
                 words: {type: string, minLength: 1, maxLength: 2000}
                 undo: {type: string}
                 at: {type: number}

@@ -255,8 +255,9 @@ export class Client {
   rerun(take: string, profile: string, stage: string): Promise<Run> {
     return this.post<Run>(`api/takes/${enc(take)}/rerun`, { profile, stage });
   }
+  /** Include edits waiting for a person, just as the app does before installing. */
+  going(): Promise<Going> { return this.get<Going>('api/going', { update: '1' }); }
   /** Which version runs and what was last heard about newer ones. Asks nobody. */
-  going(): Promise<Going> { return this.get<Going>('api/going'); }
   engine(): Promise<VersionState> { return this.get<VersionState>('api/updates'); }
   /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
   checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }

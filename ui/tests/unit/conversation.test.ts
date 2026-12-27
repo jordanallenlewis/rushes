@@ -5,6 +5,7 @@ import type { DirectionAnswer, ReviewPack } from '../../src/lib/types';
 describe('Agent conversation', () => {
   it('removes the technical rerun suffix', () => {
     expect(plain('Changed. The re-run starts at audio.')).toBe('Changed.');
+    expect(plain('I used #plain.spoken. Changed captions.size.')).toBe('I used #plain.spoken. Changed captions size.');
   });
   it('sends questions during a run and holds undo', () => {
     const queue: Pending[] = [{ text: 'Why?', point: { at: 17 }, mode: 'ask' }, { text: 'Undo', mode: 'undo', point: null, undo: 'm2' }];

@@ -20,6 +20,7 @@ from starlette.routing import Route
 from .. import newest
 from ..contract import RushesError
 from .going import Going
+from .runs import LIVE, Runs
 
 LOW_ROOM = 5 << 30  # with less than this free, a project's working files and videos may not fit
 
@@ -46,9 +47,16 @@ def routes(
     take_dir: Callable[[str], Path],
     ui_dir: Path | None,
     going: Going,
+    runs: Runs,
 ) -> list[Route]:
-    def answer(request: Request, state: dict[str, Any]) -> Response:
-        return ok("serve updates", state | {"page": page_script(ui_dir), "here": is_here(request)})
+    def live_edits() -> set[tuple[str, str]]:
+        return {(r.take, r.profile) for r in runs.list() if r.state in LIVE}
+
+    async def answer(request: Request, state: dict[str, Any]) -> Response:
+        here = is_here(request)
+        if here:
+            state = newest.for_edits(state, await anyio.to_thread.run_sync(newest.pending_edits, runs.cwd, live_edits()))
+        return ok("serve updates", state | {"page": page_script(ui_dir), "here": here})
 
     def owner(request: Request) -> None:
         if not is_here(request):
@@ -62,7 +70,7 @@ def routes(
             if set(sent) != {"auto"} or not isinstance(sent["auto"], bool):
                 raise RushesError("usage", "say whether to look automatically", fix='send {"auto": true} or {"auto": false}')
             await anyio.to_thread.run_sync(newest.set_auto, sent["auto"])
-        return answer(request, await anyio.to_thread.run_sync(newest.state))
+        return await answer(request, await anyio.to_thread.run_sync(newest.state))
 
     @handle("serve updates check")
     async def check_ep(request: Request) -> Response:
@@ -70,7 +78,7 @@ def routes(
         sent = await body(request)
         if set(sent) - {"auto"} or not isinstance(sent.get("auto", False), bool):
             raise RushesError("usage", "unknown field", fix='send {} or {"auto": true}')
-        return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
+        return await answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
 
     @handle("serve room")
     async def room_ep(request: Request) -> Response:
@@ -80,13 +88,30 @@ def routes(
 
     @handle("serve going")
     async def going_ep(request: Request) -> Response:
-        if request.method == "GET":
-            return ok("serve going", await anyio.to_thread.run_sync(going.view))
-        owner(request)
-        sent = await body(request)
-        if set(sent) != {"closed"} or not isinstance(sent["closed"], bool):
-            raise RushesError("usage", "say whether to take new work", fix='send {"closed": true} or {"closed": false}')
-        return ok("serve going", await anyio.to_thread.run_sync(going.close if sent["closed"] else going.open))
+        update = request.query_params.get("update") == "1"
+        if update or request.method == "POST":
+            owner(request)
+        ask = going.view
+        if request.method == "POST":
+            sent = await body(request)
+            if set(sent) != {"closed"} or not isinstance(sent["closed"], bool):
+                raise RushesError("usage", "say whether to take new work", fix='send {"closed": true} or {"closed": false}')
+            ask = going.close if sent["closed"] else going.open
+        state = await anyio.to_thread.run_sync(ask)
+        if update:
+            # Look *after* closing admission. A run can hand over to a review stop during the release check.
+            # Quitting or switching folders leaves a review intact, so only an update asks about these.
+            live = live_edits()
+            edits = await anyio.to_thread.run_sync(newest.pending_edits, runs.cwd, live)
+            state["edits"] = edits
+            if edits:
+                work = state["work"]
+                if row := next((w for w in work if w["kind"] == "edit"), None):
+                    row["count"] += sum((e["take"], e["profile"]) not in live for e in edits)
+                else:
+                    work.insert(0, {"kind": "edit", "count": len(edits)})
+                state["busy"] = True
+        return ok("serve going", state)
 
     return [
         Route("/api/going", going_ep, methods=["GET", "POST"]),

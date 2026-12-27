@@ -355,7 +355,7 @@ export function plain(text: string) {
   return text.replace(/ The re-run starts at .+$/, '')
     .replace(/\s*\(proposed by the language model.*$/i, '')
     .replace(/\b(?:mcp__\S+|rushes_\w+|\d{8}T\d{6}-(?:[a-f\d]{8}|unknown)|\w+:[a-f\d]{7,}|run[-_]\w{5,})\b/gi, 'the selection')
-    .replace(/\b[a-z_]+\.[a-z_]+\b/g, key => key.split('.').join(' ').replaceAll('_', ' '))
+    .replace(/#\S+|\b[a-z_]+\.[a-z_]+\b/g, key => key.startsWith('#') ? key : key.split('.').join(' ').replaceAll('_', ' '))
     .replace(/\{[\s\S]*\}|\[\s*["{][\s\S]*\]/g, 'See details');
 }
 

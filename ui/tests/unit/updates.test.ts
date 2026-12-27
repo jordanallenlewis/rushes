@@ -11,6 +11,7 @@ const here: VersionState = { version: '0.4.0b2', build: 'abc1234', system: 'Exam
 const told: Told = { phase: 'ready', version: '0.4.0-beta.2', next: '0.5.0', summary: null, done: 0, total: 0, asked: false, during: null, why: null, seconds: 0, checked: 1, auto: true, later: false };
 const w = window as unknown as { __RUSHES_UPDATES__?: string };
 const card = () => notices.list.find((n) => n.key === 'update');
+const edits = [{ take: 'Talk', profile: 'base', reason: 'signoff' as const, steps: ['transcribe', 'bokeh'] }];
 
 describe('words', () => {
   const i = { checking: false, oldPage: false, work: [], ago: () => '5 min ago' };
@@ -38,6 +39,15 @@ describe('words', () => {
   it('a copy the app cannot update says how to do it', () => {
     const s = standing({ ...here, newer: true, newest: '0.5.0', command: '', how: 'Open the .deb.' }, { ...told, phase: 'cannot' }, i);
     expect([s.text, s.link?.label]).toEqual(['Open the .deb.', 'Open the release page']);
+  });
+  it('withholds the manual command during review and explains the risk even on a page left open across an update', () => {
+    const v = { ...here, newer: true, newest: '0.5.0', edits };
+    const s = standing(v, null, i);
+    expect(s.title).toBe('Update after this edit');
+    expect(s.command).toBeUndefined();
+    expect(s.text).toContain('Talk (base) waits for sign-off');
+    expect(standing(v, null, { ...i, oldPage: true }).text).toContain('Transcript, Blur');
+    expect(standing({ ...v, edits: [] }, null, i).command).toBe(here.command);
   });
   it('the version line and what is copied', () => {
     expect(versionLine(here, null, false)).toEqual({ label: 'Rushes 0.4.0b2', short: '0.4.0b2', news: '' });
@@ -84,6 +94,25 @@ describe('with the desktop app', () => {
     hear({ phase: 'soon', seconds: 9, asked: true });
     expect(notices.list.find((n) => n.key === 'update-soon')!.text).toContain('9 s');
   });
+  it('names the project and finished steps in the card and settings until the last sign-off and render', async () => {
+    const going = vi.spyOn(app.client, 'going').mockResolvedValue({ busy: true, closed: false, work: [{ kind: 'edit', count: 1 }], edits });
+    try {
+      u.told = { ...told, summary: 'A new release.' };
+      await u.lookAtWork();
+      u.tell();
+      expect(card()?.main?.label).toBe('Update after this edit');
+      expect(u.standing.act?.label).toBe('Update after this edit');
+      expect(card()?.text).toContain('Talk (base) waits for sign-off');
+      expect(u.standing.text).toContain('Transcript, Blur');
+      notices.answer(card()!.id);
+      expect(asked.at(-1)).toContain('/install?');
+      expect(u.told.phase).toBe('waiting');
+      going.mockResolvedValue({ busy: false, closed: false, work: [], edits: [] });
+      await u.lookAtWork();
+      u.tell();
+      expect(card()?.text).not.toContain('Talk');
+    } finally { going.mockRestore(); }
+  });
   it('Later goes to the app, and the card stays away until it says so', () => {
     hear({});
     notices.dismiss(card()!.id);
@@ -99,6 +128,13 @@ describe('with the desktop app', () => {
     expect(card()).toBeUndefined();
     hear({ phase: 'failed', during: 'download', why: 'GitHub could not be reached.', asked: true });
     expect(card()).toMatchObject({ tone: 'error', text: 'GitHub could not be reached. Rushes works as before.' });
+  });
+  it('also waits when retrying an update during a review', () => {
+    u.here = { ...here, edits };
+    hear({ phase: 'failed', during: 'install', why: 'Not enough space.', asked: true });
+    expect(card()?.text).toContain('Not enough space. Talk (base) waits for sign-off');
+    expect(card()?.main?.label).toBe('Update after this edit');
+    expect(u.standing.act?.label).toBe('Update after this edit');
   });
   it('never installs for ever', () => {
     hear({});
@@ -122,6 +158,23 @@ it('without the app nothing is asked of it', async () => {
   expect(u.go).not.toHaveBeenCalled();
   expect(u.standing.title).toBe('Rushes 0.5.0 is out');
   check.mockRestore();
+});
+
+it('offers the manual instructions again only after the edit finishes', () => {
+  const u = new Updates();
+  const version = { ...here, newer: true, newest: '0.6.0', auto: true };
+  u.here = { ...version, edits };
+  u.tell();
+  expect(card()?.main?.label).toBe('Update after this edit');
+  notices.answer(card()!.id);
+  const back = new Updates();
+  notices.list = [];
+  back.here = { ...version, edits: [{ ...edits[0], reason: 'running' }] };
+  back.tell();
+  expect(card()).toBeUndefined();
+  back.here = version;
+  back.tell();
+  expect(card()?.main?.label).toBe('How to update');
 });
 
 describe('a server that does not tell versions', () => {

@@ -87,7 +87,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
-| **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
+| **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). Type `#` in [Agent](docs/how-to/agent-panel.md#ask-or-request-a-change) to choose a style for one request. |
 | **Your editor** | Finish by hand in [Resolve, Premiere, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Your AI agent** | [Let an agent drive it](docs/agents.md), or connect one [over MCP](docs/how-to/mcp.md) |

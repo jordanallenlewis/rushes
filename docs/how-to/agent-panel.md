@@ -34,6 +34,18 @@ Press **Enter** to send or **Shift+Enter** for a new line. Suggestions fill the 
 your first message. An open question leaves the box free for ordinary conversation. A request like
 “Could you cut the intro?” prompts you to choose whether to make the change or explain it.
 
+Type `#` to list the styles on this computer, including shared styles you added. Type part of a name,
+move with **↑** and **↓**, then press **Enter** or **Tab** to insert it. **Escape** closes the list.
+Names with spaces get quotes, as in `#"My cuts"`. Delete the name or use **Remove style** to take it out.
+
+“Cut the intro in #plain-spoken” uses that style’s opening timing for this edit. “Tighter in #vlog”
+shortens pauses relative to the vlog style. The reply names the style. Your next request uses the
+project’s usual profile with the edits you kept. If a name is missing, Rushes leaves the video alone.
+
+To use a style across the video, send “Use #vlog”. Rushes asks before applying the style because
+it may need to remake many parts. **Apply style** copies the creative settings this project can change.
+Profile locks, services and sign-off stay as they are. **Undo** takes the change back.
+
 Each model request includes the editing skills, your profile rules and your earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.

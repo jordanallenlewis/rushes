@@ -13,7 +13,20 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
+from . import (
+    directions,
+    disclosure,
+    edit_history,
+    edit_log,
+    feedback,
+    job_report,
+    notes,
+    origin,
+    settings,
+    standing,
+    style_mentions,
+    thread,
+)
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -57,10 +70,13 @@ def _choices(run: Path) -> list[dict]:
     return list(rows)
 
 
-def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str | None) -> str:
+def _answer(
+    ctx: Any, text: str, messages: list, at: float | None, selected: str | None, style: style_mentions.Mention | None = None
+) -> str:
     pack_path = ctx.outdir / "work/draft/review.json"
     pack = read_artifact(pack_path, "review_pack") if pack_path.is_file() else {}
-    kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
+    guidance = style.for_request(ctx.profile) if style else ctx.profile
+    kept = standing.standing(ctx.take, ctx.outdir, pack, guidance, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
         return "Choose a service in Settings to ask questions. You can still request simple edits."
@@ -77,6 +93,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         "choices": _choices(ctx.outdir),
         "edit": [r[2] for r in sorted(rows, key=lambda r: r[:2])[:40]],
     }
+    if style:
+        context["style"] = {"name": style.name, "settings": style.settings}
     if selected and selected.startswith("board:") and (ctx.outdir / "work/storyboard/proposal.json").is_file():
         from . import edit_log  # noqa: PLC0415
         from .serve.storyboard import Boards  # noqa: PLC0415
@@ -110,7 +128,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
                 "properties": {"answer": {"type": "string", "minLength": 1, "maxLength": 4000}},
             }
             payload = json.dumps({"context": context, "question": text})
-            return ask_json(provider, system, payload, schema)["answer"]
+            answer = ask_json(provider, system, payload, schema)["answer"]
+            return f"I used #{style.name}. {answer}" if style else answer
         except NoRoom:
             raise
         except LLMError:
@@ -205,7 +224,16 @@ def _undo(ctx: Any, reply: dict) -> None:
 
 
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    *,
+    profile_dirs: list[str] | None = None,
+    confirm_style: str | None = None,
 ) -> dict:
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -230,9 +258,18 @@ def turn(
         }
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
-        if mode == "ask":
+        problem = ""
+        try:
+            style = style_mentions.resolve(text, profile, profile_dirs) if mode != "undo" else None
+        except style_mentions.Unavailable as error:
+            style, problem = None, str(error)
+        if style:
+            text = style.text
+        if problem:
+            reply.update(status="unchanged", text=problem)
+        elif mode == "ask":
             try:
-                reply["text"] = _answer(ctx, text, msgs, at, selected)
+                reply["text"] = _answer(ctx, text, msgs, at, selected, style)
             except NoRoom as error:
                 reply.update(status="noted", text=error.notice)
         elif mode == "undo":
@@ -245,8 +282,21 @@ def turn(
             reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
+        elif style and style.whole and not style.settings:
+            reply.update(status="unchanged", text=f"The project already matches the available settings in #{style.name}.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
+            guidance = style.for_request(profile) if style else profile
+            if style and style.whole:
+                if prompt := style.confirmation(confirm_style):
+                    return prompt
+                parsed = {
+                    "understood": True,
+                    "changes": [{"profile": style.settings, "say": "Apply the style to the whole project"}],
+                }
+            else:
+                if style and style.opening:
+                    at = 0.0
+                parsed = directions.parse_to_run(ctx, guidance, text, at=at, selected=selected)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
@@ -255,12 +305,23 @@ def turn(
             refused = bool(parsed.get("refused"))
             if refused:  # understood, and it would spoil the picture: the answer says what works instead
                 reply.update(status="unchanged", text=parsed["message"])
+            if style and not parsed["understood"] and not refused and notes.intent(text) in notes.STYLE:
+                # Resolve e.g. "tighter" before the feedback log checks for an identical
+                # unstyled note. Save the concrete value so a later apply uses the same baseline.
+                setting = notes.resolve(note, {}, None, guidance.get, feedback._bounds)
+                if setting["key"] not in (profile.get("locks") or []):
+                    change = {"profile": {setting["key"]: setting["value"]}, "say": text}
+                    parsed = {"understood": True, "changes": [change]}
             if not parsed["understood"] and not refused:
-                probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
+                probe = feedback.apply_to_run(ctx, guidance, dry_run=True, direction=thread._merge({}, parsed, note))
+                if style and style.opening and probe["edits_changed"]:
+                    opening = {k: v for k, v in style.settings.items() if k in ("cut.lead_in", "cut.lead_pad", "intro.place")}
+                    if opening:
+                        parsed["changes"].append({"profile": opening, "say": "Use the style’s opening timing"})
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
                         parsed = directions.parse_to_run(
-                            ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
+                            ctx, guidance, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
                         )
                     except NoRoom as error:
                         reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
@@ -282,6 +343,8 @@ def turn(
                     answer = "I can't change that yet. Saved as a note. The video has not changed."
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
+                if style:
+                    answer = f"I used #{style.name}. {answer}" if status == "applied" else f"I tried #{style.name}. {answer}"
                 reply.update(
                     text=answer,
                     status=status,

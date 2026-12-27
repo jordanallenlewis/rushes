@@ -13,8 +13,7 @@ import { notices } from './notices.svelte';
 import { ofBytes } from './noticeModel';
 import { readJsonPref, readPref, writeJsonPref, writePref } from './prefs';
 import { ago } from './runs';
-import { shell } from './shell.svelte';
-import { failure, notesOf, pageScript, plainVersion, standing, versionLine, workWords, type ShellAsk, type Told, type VersionState } from './updateModel';
+import { editWarning, failure, installLabel, notesOf, pageScript, plainVersion, standing, versionLine, workWords, type ShellAsk, type Told, type VersionState } from './updateModel';
 import { whileVisible } from './whileVisible';
 
 const SEEN = 'rushes.version.seen';
@@ -52,7 +51,7 @@ export class Updates {
   get oldPage(): boolean { return !!this.page && !!this.here?.page && this.page !== this.here.page; }
   /** The kinds of work a restart would end, by the engine's one answer. */
   work = $state.raw<readonly string[]>([]);
-  get busy(): boolean { return this.work.length > 0; }
+  get busy(): boolean { return this.work.length > 0 || !!this.here?.edits?.length; }
   get auto(): boolean { return this.byApp ? this.told!.auto : !!this.here?.auto; }
   /** Whether this page can look for updates, or the person has to go to the device or the app. */
   get able(): boolean { return this.byApp || (!!this.here?.here && this.here.method !== 'menu'); }
@@ -94,8 +93,12 @@ export class Updates {
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }
   async lookAtWork(): Promise<void> {
-    let kinds: string[];
-    try { kinds = (await app.client.going()).work.map((w) => w.kind); } catch { return; }
+    let going;
+    try { going = await app.client.going(); } catch { return; }
+    const kinds = going.work.map((w) => w.kind);
+    if (this.here && going.edits && JSON.stringify(going.edits) !== JSON.stringify(this.here.edits)) {
+      this.here = { ...this.here, edits: going.edits };
+    }
     if (kinds.join() !== this.work.join()) this.work = kinds;
   }
   private async lookByItself(): Promise<void> {
@@ -178,47 +181,61 @@ export class Updates {
     const t = this.told; const v = this.here; const work = this.work;
     // the settings page says all of this itself: there it only goes to the list
     const quiet = app.route.view === 'settings' && app.route.section === 'updates';
-    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${v?.auto}`;
+    const warning = editWarning(v?.edits, this.oldPage);
+    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${v?.auto}/${warning}`;
     // going to that page takes the card along into the list, and leaving it brings the card back; nothing new is said
     const moved = once === this.said;
     if (moved && quiet === this.quiet) return;
     this.said = once;
     this.quiet = quiet;
     if (this.oldPage) {
-      notices.post({ key: 'update', weight: 'card', topic: 'updates', title: 'Reload to finish the update', text: `Rushes ${v!.version} runs now. This page is from before it.`, main: { label: 'Reload', run: () => this.reload() }, later: { label: 'Later', run: () => undefined } });
+      notices.post({ key: 'update', weight: 'card', topic: 'updates', title: 'Reload to finish the update', text: `Rushes ${v!.version} runs now. ${warning || 'This page is from before it.'}`, main: { label: 'Reload', run: () => this.reload() }, later: { label: 'Later', run: () => undefined } });
       return;
     }
     if (t && this.byApp) return this.tellByApp(t, work, quiet, moved);
     if (!v?.newer || !v.newest || !v.auto || !v.here) return notices.withdraw('update');
-    const later = readJsonPref<{ version?: string; until?: number }>(LATER, {});
-    if (later.version === v.newest && (later.until ?? 0) > Date.now() / 1000) return;
+    const later = readJsonPref<{ version?: string; until?: number; afterEdit?: boolean }>(LATER, {});
+    if (later.version === v.newest) {
+      if ((later.until ?? 0) > Date.now() / 1000) return;
+      if (later.afterEdit) {
+        if (warning) return notices.withdraw('update');
+        writeJsonPref(LATER, {});
+      }
+    }
+    const afterEdit = () => {
+      writeJsonPref(LATER, { version: v.newest, afterEdit: true });
+      notices.withdraw('update');
+    };
     notices.post({
-      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: v.summary || 'Settings says how to update this installation.',
-      link: { label: "What's new", href: v.url }, main: { label: 'How to update', run: () => app.go({ view: 'settings', section: 'updates' }) }, later: { label: 'Later', run: () => this.later() },
+      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: warning || v.summary || 'Settings says how to update this installation.',
+      link: { label: "What's new", href: v.url },
+      main: warning ? { label: installLabel(work, v.edits), run: afterEdit } : { label: 'How to update', run: () => app.go({ view: 'settings', section: 'updates' }) },
+      later: { label: 'Later', run: () => this.later() },
     });
   }
   private tellByApp(t: Told, work: readonly string[], quiet: boolean, moved: boolean): void {
-    const busy = work.length > 0;
+    const busy = this.busy;
+    const warning = editWarning(this.here?.edits);
     const words = workWords(work);
     const after = `It installs when ${words.when}.`;
     const next = t.next ? plainVersion(t.next) : '';
     const base = { key: 'update', topic: 'updates' as const, quiet };
     const link = next ? { label: "What's new", href: notesOf(next) } : undefined;
-    const main = { label: busy ? `Update when ${words.when}` : 'Update and restart', run: () => this.install() };
+    const main = { label: installLabel(work, this.here?.edits), run: () => this.install() };
     const later = { label: 'Later', run: () => this.later() };
     if (t.phase !== 'soon') notices.withdraw('update-soon');
     switch (t.phase) {
       case 'ready':
         if (t.later) return notices.withdraw('update');
-        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: t.summary ?? (busy ? after : 'Restarting takes a moment.'), link, main, later });
+        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: warning || (t.summary ?? (busy ? after : 'Restarting takes a moment.')), link, main, later });
       case 'available':
         if (t.later || !t.asked) return notices.withdraw('update');
-        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', link, main, later });
+        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: warning || (t.summary ?? 'It downloads, then Rushes restarts.'), link, main, later });
       case 'downloading':
         if (!t.asked) return;
         return void notices.post({ ...base, weight: 'progress', title: `Downloading Rushes ${next}`, text: busy ? after : 'Then Rushes restarts.', progress: { done: t.done, total: t.total, text: ofBytes(t.done, t.total) } });
       case 'waiting':
-        return void notices.post({ ...base, weight: 'progress', title: `The update waits for ${words.it}`, text: 'Then Rushes restarts.', main: { label: 'Do not wait', run: () => this.stop() } });
+        return void notices.post({ ...base, weight: 'progress', title: `The update waits for ${words.it}`, text: warning || 'Then Rushes restarts.', main: { label: 'Do not wait', run: () => this.stop() } });
       case 'soon':
         notices.withdraw('update');
         return void notices.post({ ...base, key: 'update-soon', weight: 'progress', title: 'Everything has finished', text: `Rushes restarts in ${t.seconds} s to update.`, main: { label: 'Not now', run: () => this.stop() } });
@@ -227,8 +244,8 @@ export class Updates {
       case 'failed': {
         if (t.later) return notices.withdraw('update');
         if (!t.asked && t.during !== 'install') return;
-        const again = { label: 'Try again', run: () => (t.during === 'check' ? this.check() : this.install()) };
-        return void notices.post({ ...base, weight: 'card', tone: 'error', ...failure(t), main: again, later, ...(t.during === 'check' ? {} : { link: { label: 'Release page', href: `${REPO_URL}/releases/latest` } }) });
+        const again = t.during !== 'check' && warning ? main : { label: 'Try again', run: () => (t.during === 'check' ? this.check() : this.install()) };
+        return void notices.post({ ...base, weight: 'card', tone: 'error', ...failure(t, warning), main: again, later, ...(t.during === 'check' || warning ? {} : { link: { label: 'Release page', href: `${REPO_URL}/releases/latest` } }) });
       }
       case 'newest':
         notices.withdraw('update');

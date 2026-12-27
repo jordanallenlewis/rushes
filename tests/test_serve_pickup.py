@@ -210,16 +210,31 @@ def test_decisions_that_change_nothing_do_not_wait(root):
     box.finish("matte")
 
 
-def test_a_message_during_a_run_is_picked_up(root):
+@pytest.mark.parametrize("style", ["", " in #vlog"])
+def test_a_message_during_a_run_is_picked_up(root, style):
     box = Box(root, [["render"], []])
     box.start()
-    body = {"mode": "change", "text": "remove this", "id": box.graphic()["id"], "during": True}
+    body = {"mode": "change", "text": "remove this" + style, "id": box.graphic()["id"], "during": True}
     r = box.c.post("/api/takes/take1/thread", json=body)
     assert r.status_code == 202, r.text
     box.until(lambda: len(box.starts()) == 2)
     said = box.c.get("/api/takes/take1/thread").json()["data"]
     assert [m["from"] for m in said["messages"]] == ["you", "rushes"] and said["messages"][1]["status"] == "applied"
+    if style:
+        assert "#vlog" in said["messages"][1]["text"]
     assert said["waiting"][0]["state"] == "applied"
+
+
+def test_whole_style_during_a_run_is_not_queued_without_confirmation(root):
+    box = Box(root, [["render"]])
+    box.start()
+    try:
+        body = {"mode": "change", "text": "Use #vlog", "during": True}
+        response = box.c.post("/api/takes/take1/thread", json=body)
+        assert response.json()["data"]["confirm_style"] == "vlog"
+        assert not box.waiting() and not (box.take / "feedback.json").exists()
+    finally:
+        box.finish("render")
 
 
 @pytest.mark.parametrize(
