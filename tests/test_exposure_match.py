@@ -484,12 +484,12 @@ def test_a_match_stops_where_highlights_would_clip():
         rgb[:, :12, 16:48] = sky
         faces = [dict(t=i / 5, box=[0.35, 0.5, 0.3, 0.45]) for i in range(80)]
         _, _, rec, rows = plan(rgb, faces=faces)
-        assert rec["matched"]
-        return max(max(s["start"][0], s["end"][0]) for s in rec["stretches"])
+        return rec["matched"], max(max(s["start"][0], s["end"][0]) for s in rec["stretches"])
 
-    free, held = stops((90, 90, 90)), stops((140, 190, 238))
+    (_, free), (matched, some), held = stops((90, 90, 90)), stops((140, 180, 222)), stops((140, 190, 238))
     assert free > 0.5
-    assert held <= 0.2
+    assert matched and 0 < some < free
+    assert held == (False, 0)  # its blue would reach the end of the range with a tenth of a stop
 
 
 def dimmed(share, sky=None):
@@ -515,6 +515,134 @@ def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
     path = video(tmp_path, rgb)
     out = pixels(path, f"[0:v]{filters(timeline(p, 'main', pieces, FPS), 0, len(rgb)).lstrip(',')}[v]").astype(int)
     assert abs(out[20] - out[120]).max() <= 4  # light and colour
+
+
+def seen(light, exposure=1.0):
+    """What a camera writes for a surface that gives back this much light."""
+    return np.rint(255 * np.clip(1.099 * np.power(np.array(light) * exposure, 0.45) - 0.099, 0, 1)).astype(np.uint8)
+
+
+WALLS = dict(blue=(0.25, 0.36, 0.46), teal=(0.16, 0.40, 0.42), green=(0.27, 0.40, 0.30), wood=(0.40, 0.25, 0.14))
+SKINS = dict(light=(0.62, 0.45, 0.37), mid=(0.42, 0.25, 0.18), dark=(0.08, 0.04, 0.025))
+
+
+def two_parts(tmp_path, wall, skin, room, person, extra=()):
+    """The first 6 s with less light on the room and the person, then 10 s as they should be. Returns the colour of the wall,
+    the skin and ``extra`` surfaces (at the left edge): recorded, matched, wanted."""
+    import cv2
+
+    def frame(on_room, on_person):
+        rgb = np.empty((36, 64, 3), np.uint8)
+        rgb[:] = seen(wall, on_room)
+        rgb[:8, 40:] = seen((0.05, 0.05, 0.05), on_room)  # a shelf: the view is recognised by it
+        rgb[8:28, 24:40] = seen(skin, on_person)
+        for k, light in enumerate(extra):
+            rgb[12 + 6 * k : 18 + 6 * k, :4] = seen(light, on_room)
+        return rgb
+
+    rgb = np.stack([frame(room, person)] * 60 + [frame(1, 1)] * 100)
+    pieces, p, rec, _ = plan(rgb, faces=[dict(t=i / 5, box=[0.4, 0.25, 0.2, 0.5]) for i in range(80)])
+    assert rec["matched"] and rec["reference_reason"] == "most recorded seconds"
+    path = video(tmp_path, rgb)
+    raw, out = pixels(path), pixels(path, video_graph(pieces, FPS, p, None, None, False))
+    spots = [(20, 14), (18, 32), *((14 + 6 * k, 1) for k in range(len(extra)))]
+    shown = [cv2.cvtColor(f, cv2.COLOR_YUV2RGB_I420) for f in (raw[30], out[30], raw[120])]
+    return [[f[y : y + 2, x : x + 2].reshape(-1, 3).mean(axis=0) for f in shown] for y, x in spots]
+
+
+def cast(colour, want):
+    """How far a colour is off without its brightness (CIE a*, b*), and how much of that is towards blue-green."""
+    from rushes.look.read import lab
+
+    (_, a, b) = np.asarray(lab(np.asarray(colour))).ravel() - np.asarray(lab(np.asarray(want))).ravel()
+    return float(np.hypot(a, b)), float(-a - b) / 2**0.5
+
+
+@pytest.mark.parametrize("skin", list(SKINS))
+@pytest.mark.parametrize("wall", list(WALLS))
+@pytest.mark.parametrize(("room", "person"), [(0.6, 0.6), (0.85, 0.6), (0.6, 0.8)], ids=["both", "person", "room"])
+def test_a_coloured_wall_puts_no_tint_on_a_face(tmp_path, wall, skin, room, person):
+    """#1101: a blue wall in more light is a stronger blue. That difference was taken for a tint of the light and laid over
+    the whole picture, and the face kept its pale colour in the dark: it came out blue-green."""
+    _, (raw, matched, want) = two_parts(tmp_path, WALLS[wall], SKINS[skin], room, person)
+    before, after = cast(raw, want), cast(matched, want)
+    print(f"off in colour {before[0]:.1f} recorded, {after[0]:.1f} matched; towards blue-green {after[1]:.1f}")
+    assert after[0] <= max(3.0, before[0])
+    assert after[1] <= 2.0
+
+
+BRIGHT = dict(sky=(0.60, 0.76, 0.95), yellow=(0.65, 0.55, 0.02), vest=(0.50, 0.68, 0.03), red=(0.45, 0.08, 0.07))
+
+
+@pytest.mark.parametrize(("room", "person"), [(0.7, 0.7), (0.85, 0.7)], ids=["both", "person"])
+@pytest.mark.parametrize("name", list(BRIGHT))
+def test_bright_and_strong_colours_stay_what_they_are(tmp_path, name, room, person):
+    rows = two_parts(tmp_path, (0.42, 0.40, 0.37), SKINS["mid"], room, person, extra=(BRIGHT[name],))
+    raw, matched, want = rows[2]
+    print(f"{name}: off in colour {cast(raw, want)[0]:.1f} recorded, {cast(matched, want)[0]:.1f} matched")
+    assert cast(matched, want)[0] <= max(6.0, cast(raw, want)[0])
+    assert np.ptp(matched) > 0.8 * np.ptp(want)
+
+
+def full_range(tmp_path, rgb):
+    """A recording as phones and webcams make it: full range, and tagged so."""
+    path = tmp_path / "phone.mp4"
+    size = f"{rgb.shape[2]}x{rgb.shape[1]}"
+    raw = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-r", str(FPS), "-i", "-"]
+    look = ["-vf", "scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p", "-color_range", "pc", "-colorspace", "bt709"]
+    look += ["-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-crf", "1"]
+    subprocess.run([*FF, *raw, *look, str(path)], input=rgb.tobytes(), check=True)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("params", "want"),
+    [(None, 60), ((0.0, 1.0, 0, 0, 1.2), 72), ((0.3, 1.0, 0, 0, 1.0), 74), ((-0.3, 1.0, 0, 0, 1.0), 49)],
+    ids=["as recorded", "even", "lift", "darker"],
+)
+def test_a_full_range_recording_keeps_its_grey_and_its_contrast(tmp_path, params, want):
+    from rushes.media import output_colour, probe, video_stream
+
+    path = full_range(tmp_path, np.full((3, 36, 64, 3), 60, np.uint8))
+    colour = output_colour(video_stream(probe(path)))
+    assert colour.src_range == "pc"
+    vf = colour.tag() + (filters([(0, 3, params)], 0, 3) if params else "")
+    vf += ",scale=in_color_matrix=bt709:out_range=pc,format=rgb24"
+    raw = subprocess.check_output([*FF, "-i", str(path), "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-"])
+    rgb = np.frombuffer(raw, np.uint8).reshape(-1, 3)
+    assert np.ptp(rgb, axis=1).max() <= 2
+    assert rgb.mean() == pytest.approx(want, abs=3)
+
+
+def test_a_full_range_camera_card_and_cover_keep_their_grey(tmp_path):
+    from PIL import Image
+
+    from rushes.picture.camoverlay import _decode
+    from rushes.stages.thumbnails import _grab
+
+    rgb, faces = dimmed(0.64)
+    grey = np.repeat(rgb.mean(axis=3, keepdims=True), 3, axis=3).astype(np.uint8)
+    _, _, rec, _ = plan(grey, faces=faces)
+    assert rec["stretches"][0]["start"][4] > 1
+    path = full_range(tmp_path, grey)
+    src = dict(path=str(path), frames=5, f0=0, exposure=rec, matrix="bt709", range="pc")
+    card = next(iter(_decode(src, (0, 0, 64, 36), (64, 36), FPS, "rgb24")))
+    cover = np.asarray(Image.open(_grab(str(path), 1, tmp_path / "cover.png", rec)).convert("RGB"))
+    for shown in (card, cover):
+        assert np.ptp(shown.astype(int), axis=2).max() <= 3
+        assert abs(shown[28:, 50:].astype(int) - grey[120, 28:, 50:]).max() <= 6
+
+
+def test_the_highlight_limit_counts_the_colour_that_grows_with_the_light():
+    from rushes.exposure import clip_table
+    from rushes.exposure_match import _table
+
+    luma_only = clip_table(lambda codes, stops: codes * 2**stops, 1.0)
+    with_colour = clip_table(lambda codes, stops: codes * 2**stops, 1.0, lambda stops: 2**stops)
+    real = np.triu(np.ones((256, 256), bool))  # the brightest channel is never darker than the luma
+    assert (with_colour <= luma_only)[real].all() and with_colour[150, 210] < luma_only[150, 210]
+    assert (np.diag(with_colour) == np.diag(luma_only)).all()  # grey has no colour that grows
+    assert _table()[150, 210] > 0
 
 
 def test_a_person_who_moves_does_not_keep_the_faded_part_dark():

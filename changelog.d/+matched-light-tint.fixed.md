@@ -1,0 +1,1 @@
+Matching the light of darker and brighter parts no longer turns faces blue-green beside a coloured wall. A recording in full range, as many phones and webcams make it, no longer gets a magenta tint there, and with FFmpeg 6.1 it no longer comes out with too much contrast.

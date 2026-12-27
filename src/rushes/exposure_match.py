@@ -7,6 +7,8 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
+- Matching never tints a face: colour goes along with the light, and only a real change of tone is evened out.
+  Test: tests/test_exposure_match.py::test_a_coloured_wall_puts_no_tint_on_a_face
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ TOLERANCE = np.array([12, 13, 6, 6])
 IDENTITY = (0.0, 1.0, 0, 0, 1.0)
 DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
+COLOUR_AT = 150  # 8-bit video code: colour changes as much as the light does here, in the upper half of a lit face
 SAME = float(
     TOLERANCE[0]
 )  # codes: what the planner calls the same light; a person who moves shifts the darkest share by this much
@@ -225,7 +228,7 @@ def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float)
     if not strength:
         return IDENTITY
     y = row[0]
-    dy, db, du, dv = ref[:4] - row[:4]
+    dy, db = ref[:2] - row[:2]
     # Fit subject gain, then tilt the curve slightly if the background moved
     # differently. A delayed background must not undo the subject correction.
     gamma = 1 + strength * float(np.clip((db - dy) / 260, -0.10, 0.10)) if limit else 1.0
@@ -237,6 +240,10 @@ def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float)
             lo = stops
         else:
             hi = stops
+    # The colour of a wall grows with its light. Only what is left without that is another tone of the light (a lamp, a
+    # grade): the rest is no tint, and laid over the picture it would turn a face blue-green beside a blue or green wall.
+    grown = float(np.clip((ref[1] - 16) / max(1.0, row[1] - 16), 0.5, 2.0))
+    du, dv = ref[2:4] - row[2:4] * grown
     return (
         math.copysign(min(limit, round(abs(stops), 2)), stops),
         round(gamma * 200) / 200,
@@ -279,6 +286,12 @@ def _full(params: tuple) -> tuple:
     return (*params, 1.0) if len(params) == 4 else tuple(params)
 
 
+def _colour(params: tuple) -> float:
+    """By how much colour grows with the light. A picture whose light alone changes looks paler or stronger in colour."""
+    stops, _, _, _, even = _full(params)
+    return even * 2**stops if even != 1 else (_level(COLOUR_AT, params) - 16) / (COLOUR_AT - 16)
+
+
 def _level(y: float, params: tuple) -> float:
     stops, gamma, _, _, even = _full(params)
     if 16 < y < 235 and even != 1:
@@ -295,7 +308,8 @@ def _level(y: float, params: tuple) -> float:
 
 @functools.cache
 def _table() -> np.ndarray:
-    return clip_table(lambda codes, stops: np.array([_level(float(c), (stops, 1, 0, 0)) for c in codes]), 1.0)
+    curve = lambda codes, stops: np.array([_level(float(c), (stops, 1, 0, 0)) for c in codes])  # noqa: E731
+    return clip_table(curve, 1.0, lambda stops: _colour((stops, 1, 0, 0)))
 
 
 def _within(params: tuple, room: float) -> tuple:
@@ -308,8 +322,8 @@ def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
     levels = dict(zip(FIELDS, row[: len(FIELDS)], strict=True))
     for key in ("subject", "face", "surround", "background"):
         levels[key] = _level(levels[key], params)
-    levels["u"] = levels["u"] * params[4] + params[2]
-    levels["v"] = levels["v"] * params[4] + params[3]
+    levels["u"] = levels["u"] * _colour(params) + params[2]
+    levels["v"] = levels["v"] * _colour(params) + params[3]
     return {key: round(float(value), 3) for key, value in levels.items()}
 
 
@@ -536,11 +550,12 @@ def _lut(params: tuple) -> str:
     x = f"pow((val-minval)/(maxval-minval),{gamma})"
     # lutyuv supplies the actual format's black and white (including 10-bit).
     # Protect superwhites and cap deep shadow lift at five 8-bit codes.
+    # Round chroma to the nearest code: cut off, every pale colour comes out a little greener.
     if even != 1:
         # One gain for light and colour, so nothing shifts in hue; the range ends where the camera's did.
         even *= gain
         y = f"if(between(val,minval+1,maxval-1),min(maxval,floor(minval+(maxval-minval)*{even}*{x}+0.5)),val)"
-        u, v = (f"clip(8*minval+(val-8*minval)*{even}+({d})*minval/16,minval,maxval)" for d in (u, v))
+        u, v = (f"clip(8*minval+(val-8*minval)*{even}+({d})*minval/16+0.5,minval,maxval)" for d in (u, v))
         return f"lutyuv=y='{y}':u='{u}':v='{v}'"
     headroom = 1 - 0.38 * gain
     shoulder = f"1-{headroom}*pow((1-{x})/0.62,{0.62 * gain / headroom})"
@@ -548,8 +563,11 @@ def _lut(params: tuple) -> str:
     cap = "val+max(5*minval/16,2*(val-2*minval))"
     y = f"if(between(val,minval+1,maxval-1),min(maxval-1,min({cap},floor({curve}+0.5))),val)"
 
+    colour = round(_colour(params), 4)
+
     def chroma(delta: int) -> str:
-        return f"if(between(val,minval,maxval),clip(val+({delta})*minval/16,minval,maxval),val)"
+        moved = f"8*minval+(val-8*minval)*{colour}+({delta})*minval/16+0.5"
+        return f"if(between(val,minval,maxval),clip({moved},minval,maxval),val)"
 
     return f"lutyuv=y='{y}':u='{chroma(u)}':v='{chroma(v)}'"
 
