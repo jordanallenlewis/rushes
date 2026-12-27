@@ -74,7 +74,7 @@ command at every start; it has `--no-cache` in it, so uv makes a new build each 
 
 | Value | What it does |
 |---|---|
-| `auto` (default) | Builds the pages. Without Node.js 22.12 or newer it uses those already in `ui/dist`, or goes on without, with a warning |
+| `auto` (default) | Builds the pages. Without Node.js 22.12 or newer it uses pages that are already built, or goes on without. `rushes doctor` says so; pip and uv show the warning of the build only with `-v` |
 | `skip` | Leaves the pages out, also with Node.js. The fastest build |
 | `require` | Stops when Node.js is missing. For whoever publishes a build |
 
@@ -297,7 +297,7 @@ Installing twice does no harm: what is there stays. The models are downloaded on
    | macOS | `~/Library/Caches/rushes` | `~/Library/Application Support/rushes` | `~/.config/rushes` |
    | Windows | `%LOCALAPPDATA%\rushes\cache` | `%LOCALAPPDATA%\rushes\data` | `%USERPROFILE%\.config\rushes` |
 
-3. Three things are shared with other programs, so look before you delete them: speech models in `~/.cache/huggingface/hub`
+3. Three more things are outside these folders. Look before you delete them, because other programs may use them too: speech models in `~/.cache/huggingface/hub`
    (folders that start with `models--Systran--faster-whisper`), the npm cache of a build from git (`~/.cache/rushes-npm`,
    only Rushes uses it), and agent skills, if you ran `rushes skills install`, in the folder it printed.
 

@@ -209,7 +209,7 @@ def _room(need: int, what: str, root: Path) -> None:
         other = ", or set RUSHES_MODELS to a folder on another disk" if models_dir() in (root, *root.parents) else ""
         raise RushesError(
             "stage_failed",
-            f"There is not enough free space for {what}: it needs {need / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
+            f"There is not enough free space for {what}: it needs {need / 1e6:.0f} MB with some to spare, and {there} has {free / 1e6:.0f} MB.",
             fix=f"free some space{other}, then run the same command again",
         ) from OSError(errno.ENOSPC, "not enough free space")  # the studio goes by the number
 
