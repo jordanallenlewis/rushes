@@ -103,6 +103,7 @@ def test_evaluate_writes_the_same_bytes_twice(tmp_path: Path, monkeypatch: pytes
     out = tmp_path / "out"
     doc = ev.evaluate(c, out, replay="replay")
     first = (out / "eval.json").read_bytes()
+    (out / "eval.json").unlink()  # the second run must write the file again, not leave the first one
     ev.evaluate(c, out, replay="replay")
     assert (out / "eval.json").read_bytes() == first
     assert str(tmp_path) not in first.decode()  # no absolute paths: the same corpus elsewhere writes the same bytes
