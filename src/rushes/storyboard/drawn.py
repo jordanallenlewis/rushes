@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..caption_band import band_of
+from ..profiles import Profile, with_take_values
 from ..scenes import make as M
 from ..scenes import numbers, plan
 from ..scenes import say as Y
@@ -33,8 +34,22 @@ TALL_FLOOR = 0.65
 APART_S = 1e6
 
 
+def visible_captions(profile: Profile, entries: dict) -> Profile | None:
+    """The effective style for captions in the picture, or None when they are hidden."""
+    keys = ("captions.mode", "captions.burn")
+    values = {k: entries[f"profile/{k}"] for k in keys if f"profile/{k}" in entries}
+    profile = with_take_values(profile, values, "edits.json")
+    if (
+        not profile.get("captions.burn", True)
+        or profile.get("captions.mode") == "off"
+        or "captions" in (profile.get("stages.skip") or [])
+    ):
+        return None
+    return profile
+
+
 def scenes_of(
-    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None,
+    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, films: Any = None,
     take: Path | None = None, why: dict[str, str] | None = None,
 ) -> list[dict]:  # fmt: skip
     """``[{part, at, dur, score, film?, entry?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`)
@@ -61,11 +76,12 @@ def scenes_of(
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
     look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
     film = (int(profile.get("render.width") or size[0]), int(profile.get("render.height") or size[1]))
-    band = band_of(profile, *film) if captions else None
+    captions = visible_captions(profile, entries)
+    band = band_of(captions, *film) if captions is not None else None
     strip, text_px = band.y if band else None, float(profile.get("qa.min_text_px") or 30.0)
     rate = float(profile.get("render.fps") or fps)
     alike = abs(film[0] / film[1] - size[0] / size[1]) < 0.01
-    floor = strip if alike else (TALL_FLOOR if tall else FLOOR) if captions else None
+    floor = strip if alike else (TALL_FLOOR if tall else FLOOR) if captions is not None else None
     out: list[dict] = []
     busy = _busy(beats, parts)
     try:

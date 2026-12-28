@@ -924,6 +924,13 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
     return done
 
 
+SUBTITLE_KEYS = {"captions.mode", "captions.burn"}
+
+
+def subtitle_lock(locks: Any) -> str:
+    return "Choose another style to change subtitles." if (SUBTITLE_KEYS | {"captions"}).intersection(locks or ()) else ""
+
+
 def apply(
     pack: dict,
     feedback: dict,
@@ -1054,9 +1061,15 @@ def apply(
         applied.append({**rec, "changes": ch})
         changes += ch
         remember(ch, fp)
-    for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
+    requested = dict(feedback.get("profile") or {})
+    if SUBTITLE_KEYS.intersection(requested) and (why := subtitle_lock(locks)):
+        warnings.append(why)
+        unmapped.append({"id": "subtitles", "reason": why})
+        for k in SUBTITLE_KEYS:
+            requested.pop(k, None)
+    for k in sorted(requested.keys() & locks):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
-    requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+        del requested[k]
     if requested:
         bad = profile_errors(requested)
         if bad:
@@ -1083,35 +1096,24 @@ def apply(
         r["entry"] = fp
         src = f"note@{float(n['t']):g}"
         if r["status"] == "applied":
-            if "choice" in r and (why := notes.subtitle_lock(locks)):
-                r |= {"status": "blocked", "why": why}
-            elif "key" in r and r["key"] in locks and r["scope"] != "always":
+            if "key" in r and r["key"] in locks and r["scope"] != "always":
                 r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
             elif "key" in r and base is None:
                 r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
             elif "key" in r and r["scope"] == "always":
                 always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
-            elif "key" in r or "choice" in r:
-                if "choice" in r:
-                    mode = (ed.get("profile") or {}).get("captions.mode") or (base and base("captions.mode"))
-                    values = notes.subtitle_values(r["choice"], mode)
-                else:
-                    values = {r["key"]: r["value"]}
-                bad = profile_errors(values)
+            elif "key" in r:
+                bad = profile_errors({r["key"]: r["value"]})
                 if bad:
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
-                    prof.update(values)
+                    prof[r["key"]] = r["value"]
                     ed["profile"] = dict(sorted(prof.items()))
-                    ch = [
-                        {"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": src}
-                        for k, v in values.items()
-                    ]
-                    changes += ch
-                    remember(ch, fp)
-                    if "choice" in r:
-                        r["changes"] = ch
+                    changes.append(
+                        {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
+                    )
+                    remember(changes[-1:], fp)
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]

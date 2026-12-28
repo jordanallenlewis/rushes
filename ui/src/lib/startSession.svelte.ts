@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
 import type { ProfileRow, SubtitleChoice, TakeFile } from './types';
 
-type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
+type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about' | 'subtitles'>>;
 const TYPING_MS = 400;
 const AGAIN_MS = [2000, 5000, 10_000];
 const local = { // what is typed survives a closed tab, also before it was sent
@@ -39,13 +39,15 @@ export class StartSession {
   private readonly styleShape = $derived(shapeOf(this.styleRow?.facts));
   fresh = $state(false);
   subtitles = $state<SubtitleChoice | null>(null);
-  readonly subtitlesNow = $derived.by((): SubtitleChoice | null => {
+  private readonly subtitlePick = $derived.by((): SubtitleChoice | null => {
     if (!this.fresh || this.styleRow?.captionLock) return null;
     const upright = this.shapeNow === 'upright';
     if (this.subtitles) return upright && this.subtitles === 'shorts' ? 'on' : this.subtitles;
     if (this.styleRow?.facts?.['captions.mode'] === 'off') return null;
     return upright ? 'on' : 'shorts';
   });
+  readonly subtitlesNow = $derived(!this.fresh ? null : this.subtitlePick ?? (this.styleRow?.facts?.['captions.mode'] === 'off' ? 'off'
+    : this.styleRow?.facts?.['captions.burn'] === false ? 'shorts' : 'on'));
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   private readonly request = $derived(lengthRequest(this.about));
@@ -88,6 +90,7 @@ export class StartSession {
     if (c.name) this.name = c.name;
     if (c.named) this.named = c.named;
     if ('style' in c) this.style = c.style ?? null;
+    if ('subtitles' in c) this.subtitles = c.subtitles ?? null;
     if ('shape' in c) this.shape = c.shape ?? null;
     if ('length' in c) this.length = c.length ?? null;
     if ('about' in c) this.about = c.about ?? '';
@@ -142,15 +145,14 @@ export class StartSession {
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
     const mine = { ...this.unsent };
-    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid, subtitles: this.subtitlesNow }; // a style's own length comes with the style
+    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid, subtitles: this.subtitlePick }; // a style's own length comes with the style
     const likely: NonNullable<StartChoices['likely']> = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
-    const guesses: Partial<StartChoices> = Object.fromEntries(likely.map((k) => [k, now[k]]));
-    if (this.subtitlesNow) {
-      guesses.subtitles = this.subtitlesNow;
-      if (!this.subtitles) likely.push('subtitles');
-    }
+    if (this.subtitlePick && !this.subtitles) likely.push('subtitles');
+    const choices: Some = { ...mine, ...Object.fromEntries(likely.map((k) => [k, now[k]])) };
+    if (this.subtitlePick) choices.subtitles = this.subtitlePick;
+    else delete choices.subtitles;
     try {
-      const there = await app.client.saveStart(this.take, { ...mine, likely, ...guesses });
+      const there = await app.client.saveStart(this.take, { ...choices, likely });
       this.sent(mine, there);
       if (there?.likely) this.show(Object.fromEntries(likely.filter((k) => !there.likely!.includes(k) && there[k] !== null).map((k) => [k, there[k]]))); // picked on another page meanwhile: that holds
     } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }

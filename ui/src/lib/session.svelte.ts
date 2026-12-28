@@ -440,14 +440,16 @@ export class Session {
     // changed again since it was sent: that one is not in the edit yet
     const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
-      if (done.has(c.id) && !newer(c)) continue;
+      if (newer(c)) { left.push(c); continue; }
+      if (done.has(c.id)) continue;
       if (!c.profile) {
         left.push(c);
         continue;
       }
       const remaining = Object.entries(c.profile).filter(([k]) => !keys.has(`profile.${k}`));
       if (remaining.length === Object.keys(c.profile).length) left.push(c);
-      else if (remaining.length) left.push({ ...c, profile: Object.fromEntries(remaining) });
+      // Apply accepts or refuses the whole subtitle choice, and reports only the keys that changed.
+      else if (remaining.length && c.id !== 'profile:captions.burn') left.push({ ...c, profile: Object.fromEntries(remaining) });
     }
     if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
     this.changes = left;
@@ -462,10 +464,6 @@ export class Session {
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
   async written(r: FeedbackApplied): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
-    // Enabling subtitles can set two keys together. Apply reports only the ones that changed.
-    if (!r.warnings?.length && r.changes?.some((c) => c.source === 'profile' && c.path === 'profile.captions.mode')) {
-      for (const c of this.sent ?? []) if (c.profile?.['captions.mode'] === 'running' && 'captions.burn' in c.profile) ids.push(c.id);
-    }
     const before = this.changes;
     await this.dropApplied(ids, r.changes ?? []);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));

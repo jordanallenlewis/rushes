@@ -227,14 +227,11 @@ class Table:
         why: dict[str, str] = {}
         if not any("data" in (v.get("scene") or {}) for k, v in self.entries.items() if k.startswith("scenes/")):
             return []
-        from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+        from ..serve.storyboard import _first  # noqa: PLC0415
         from . import numbers  # noqa: PLC0415
         from .drawn import scenes_of  # noqa: PLC0415
 
-        captions = _captions_on(self.prof.name, [], self.prof)
-        got = scenes_of(
-            self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), captions, take=self.take, why=why
-        )
+        got = scenes_of(self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), take=self.take, why=why)
         self.tabled = numbers.view(self.doc, self.entries, why, self.take)
         return [s for s in got if "entry" in s]
 
@@ -738,11 +735,10 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
             drop = [e for e, _ in numbers.of_part(t.entries, beat) if e != entry]
             scene = None
             if row["keep"]:
-                from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+                from ..serve.storyboard import _first  # noqa: PLC0415
 
                 entries = {k: v for k, v in t.entries.items() if k not in drop} | {entry: value}
-                captions = _captions_on(t.prof.name, [], t.prof)
-                scene = numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
+                scene = numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files))
             return {"entry": entry, "row": value, "drop": drop, "scene": scene, **who}
         except RushesError:
             if n == len(tries) - 1:  # a model's document that cannot be drawn gives way to the rules' one

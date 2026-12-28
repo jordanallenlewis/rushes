@@ -1877,8 +1877,8 @@ def build_app(cfg: Config) -> Starlette:
 
     def drawn_from(paths: dict[str, Path]) -> dict[str, dict]:
         """The few settings a style's card is drawn from, the same as on the page of shared styles."""
+        from ..feedback import subtitle_lock  # noqa: PLC0415
         from ..hub import DRAWN, _facts  # noqa: PLC0415
-        from ..notes import subtitle_lock  # noqa: PLC0415
 
         out = {}
         for name, path in paths.items():

@@ -229,7 +229,7 @@ def drawings(profile: Any, doc: dict, said: dict, entries: dict, files: dict, pa
 
     first = files.get(next((b["at"]["file"] for b in doc["beats"] if parts and b["id"] == parts[0]["id"]), "")) or {}
     start = {p["id"]: p["from"] for p in parts}
-    shown = scenes_of(doc, said, entries, profile, first, True)
+    shown = scenes_of(doc, said, entries, profile, first)
     return [(start[s["part"]] + s["at"], start[s["part"]] + s["at"] + s["dur"]) for s in shown]
 
 

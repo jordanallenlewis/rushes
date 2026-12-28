@@ -126,11 +126,14 @@ test('choices are there after a reload, and the storyboard gets them', async ({ 
   await choose(page, TAKE);
   await page.getByRole('radio', { name: /Vlog/ }).check();
   await page.getByRole('radio', { name: /Upright/ }).check();
+  const off = page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off');
+  await off.check();
   await page.getByLabel('What should this video be?').fill('For my family. Keep the harbour.');
   await expect(page.getByTestId('saved')).toHaveText('Saved');
   await page.reload();
   await expect(page.getByRole('radio', { name: /Vlog/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+  await expect(off).toBeChecked();
   await expect(page.getByLabel('What should this video be?')).toHaveValue('For my family. Keep the harbour.');
   await make(page).click();
   await expect(page).toHaveURL(/\/vlog\/storyboard$/);
@@ -469,10 +472,11 @@ test.describe('a recording that takes long', () => {
     await make(page).click();
     await expect(page.getByText(/It starts by itself when your file is here/)).toBeVisible();
     await page.getByRole('radio', { name: /Vlog/ }).check();
+    await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
     await page.getByLabel('What should this video be?').fill('a 30 second upright video');
     const saved = page.waitForRequest((q) => q.url().endsWith('/start') && q.method() === 'POST' && !!q.postDataJSON().likely?.includes('length') && q.postDataJSON().length === 30, { timeout: 20_000 });
     const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
-    expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
+    expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30, subtitles: 'off' });
     expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
     await expect(page).toHaveURL(/\/vlog\/storyboard$/);
   });
@@ -654,12 +658,14 @@ test('two recordings with identical file details both reach the project', async 
   for (const name of ['Park.mp4', 'Park 2.mp4']) await expect(files.getByText(name, { exact: true })).toBeVisible();
 });
 
-test('subtitles follow the shape until picked and only go with Start', async ({ page }) => {
+test('an explicit subtitle choice survives a change of style and shape', async ({ page }) => {
   await page.goto('');
   await choose(page, TAKE);
   const subs = page.getByRole('group', { name: 'Subtitles' });
   await expect(subs.getByLabel('Only in Shorts')).toBeChecked();
   await subs.getByLabel('Off').check();
+  await page.getByRole('radio', { name: /Vlog/ }).check();
+  await expect(subs.getByLabel('Off')).toBeChecked();
   await page.getByRole('radio', { name: /^Upright/ }).check();
   await expect(subs.getByLabel('Off')).toBeChecked();
   await expect(subs.getByLabel('Only in Shorts')).toHaveCount(0);

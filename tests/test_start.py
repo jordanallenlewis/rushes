@@ -87,11 +87,12 @@ def test_a_project_without_footage_is_listed(beach):
 
 
 def test_choices_are_there_after_a_restart(beach):
-    post(beach.c, f"{beach.url}/start", style="vlog", shape="upright")
+    post(beach.c, f"{beach.url}/start", style="vlog", shape="upright", subtitles="off")
     post(beach.c, f"{beach.url}/start", length=30, about="Our day\nat the beach", name="Summer")
     again = make_client(beach.root).get(f"{beach.url}/start", headers=AUTH).json()["data"]
     want = {
         "name": "Summer",
+        "subtitles": "off",
         "named": "person",
         "style": "vlog",
         "shape": "upright",
@@ -588,4 +589,4 @@ def test_styles_for_start_include_the_caption_lock_and_mode(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     row = next(r for r in rows if r["name"] == "quiet")
     assert row["facts"]["captions.mode"] == "off"
-    assert "captions.burn is locked" in row["captionLock"]
+    assert row["captionLock"] == "Choose another style to change subtitles."

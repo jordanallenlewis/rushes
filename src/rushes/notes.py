@@ -7,7 +7,6 @@ The first phrase that matches names the note's **intent**:
 - **local** intents act on what is at ``t``: cut the sentence there, keep the removed sentence at the cut there, hide
   the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
   ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
-- **subtitles** change the picture for this video and its Shorts only, even for an ``always`` note.
 - **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
   same value): ``video`` writes a per-take value into ``edits.json`` ``profile``; ``always`` writes a locked key with
   provenance into the profile file (``rushes.profile_edit``).
@@ -28,9 +27,6 @@ SCOPES = ("video", "always")
 
 # (intent, pattern): the first match wins, so specific phrases come before general ones.
 PHRASES: tuple[tuple[str, str], ...] = (
-    ("subtitles_off", r"^(?:turn the subtitles off|no subtitles)[.!]?$"),
-    ("subtitles_on", r"^subtitles on[.!]?$"),
-    ("subtitles_shorts", r"^subtitles only in the shorts[.!]?$"),
     ("no_music", r"\b(no|cut|drop|remove|lose|kill|without)( the)? music\b"),
     ("music_quieter", r"\bmusic\b.*\b(too loud|louder than|quieter|down)\b|\b(quieter|lower) music\b"),
     ("music_louder", r"\bmusic\b.*\b(too quiet|too soft|louder|up)\b|\blouder music\b|\bcan'?t hear (the )?music\b"),
@@ -116,20 +112,6 @@ def intent(text: str) -> str | None:
     return next((i for i, p in _COMPILED if p.search(t)), None)
 
 
-def subtitle_lock(locks: Any) -> str:
-    for key in ("captions.mode", "captions.burn"):
-        if any(key == lock or key.startswith(f"{lock}.") for lock in locks or ()):
-            return f"{key} is locked in the profile (locks)"
-    return ""
-
-
-def subtitle_values(choice: str, mode: str) -> dict:
-    """Only the keys this button needs. Keep emphasis when it is already on."""
-    if choice == "off":
-        return {"captions.mode": "off"}
-    return {"captions.burn": choice == "on"} | ({"captions.mode": "running"} if mode == "off" else {})
-
-
 def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float | None, float | None] = (None, None)) -> Any:
     """The new value of ``key`` for a style intent, from the profile's ``base`` value, clamped to ``bounds``."""
     if op == "set":
@@ -209,7 +191,7 @@ def resolve(
     bounds: Callable[[str], tuple[float | None, float | None]] = lambda k: (None, None),
 ) -> dict:
     """What one note does: ``{status, intent, scope, ...}``. ``applied`` notes carry either ``reject`` (a review-pack
-    decision id to reject), ``cut``/``keep`` (sentence ids), ``choice`` (subtitles) or ``key``/``value`` (a style key)."""
+    decision id to reject), ``cut``/``keep`` (sentence ids) or ``key``/``value`` (a style key)."""
     t, scope = float(note["t"]), str(note.get("scope") or "video")
     out: dict = {"t": t, "text": note["text"], "scope": scope}
     i = intent(note["text"])
@@ -218,8 +200,6 @@ def resolve(
     if i == "negated":
         return out | {"status": "needs_pick", "why": "clarify which change to make before applying a negated note"}
     out["intent"] = i
-    if i.startswith("subtitles_"):
-        return out | {"status": "applied", "scope": "video", "choice": i.removeprefix("subtitles_")}
     if i in STYLE:
         key, op, amount = STYLE[i]
         return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}

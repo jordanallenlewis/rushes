@@ -1,1 +1,1 @@
-Choose subtitles for each video in Start or Review. New wide videos show them only in Shorts by default. Upright videos start with subtitles on.
+Choose where subtitles appear for one video in Studio Start or Review. Locked styles keep their settings.

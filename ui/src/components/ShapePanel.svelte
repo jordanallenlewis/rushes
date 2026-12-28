@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte';
   import SubtitleChoice from './SubtitleChoice.svelte';
   import type { NoteMark, SubtitleChoice as Choice } from '../lib/types';
-  import { applies, stageOfKey } from '../lib/changes';
+  import { applies, subtitleChange } from '../lib/changes';
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
@@ -59,8 +59,7 @@
       if (choice === shown(base.mode, base.burn)) return { fb, changes: rest };
       const profile = choice === 'off' ? { 'captions.mode': 'off' }
         : { 'captions.burn': choice === 'on', ...(base.mode === 'off' ? { 'captions.mode': 'running' } : {}) };
-      const label = { on: 'Turn subtitles on', shorts: 'Show subtitles only in Shorts', off: 'Turn subtitles off' }[choice];
-      return { fb, changes: [...rest, { id: 'profile:captions.burn', profile, stage: stageOfKey('captions.burn'), label }] };
+      return { fb, changes: [...rest, subtitleChange(profile)] };
     });
   }
 
@@ -83,21 +82,12 @@
     closeNote();
     shell.talk();
   }
-  async function submit() {
+  function submit() {
     const clean = text.trim();
     if (!clean) return;
     const mark = marking ? (takeMark?.() ?? null) : null;
-    const time = noteAt;
+    s.edit((fb, changes) => ({ fb: addNote(fb, noteAt, clean, mark), changes }));
     closeNote();
-    if (captions && /\bsubtitles\b/i.test(clean)) {
-      const parsed = await app.client.parseDirection(s.take, s.profile, { text: clean }).catch(() => null);
-      const edit = parsed?.changes[0]?.profile;
-      if (edit && ('captions.burn' in edit || 'captions.mode' in edit)) {
-        return chooseSubtitles(shown(edit['captions.mode'], edit['captions.burn']));
-      }
-      if (parsed?.refused && captions?.lock) return app.toast('info', parsed.message);
-    }
-    s.edit((fb, changes) => ({ fb: addNote(fb, time, clean, mark), changes }));
   }
   async function previewLook() {
     if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');

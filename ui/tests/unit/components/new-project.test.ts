@@ -150,3 +150,20 @@ it('leaves the length alone and says why when a clock has no length wording', as
   expect(screen.getByText(/could not tell how long/)).toBeVisible();
   expect(screen.getByRole('radio', { name: /As needed/ })).toBeChecked();
 });
+
+it('saves subtitles immediately and keeps them when changing style', async () => {
+  const save = server([cut], { fresh: true });
+  render(NewProject, { take: 'take' });
+  const off = await screen.findByRole('radio', { name: 'Off' });
+  await fireEvent.click(off);
+  await waitFor(() => expect(save).toHaveBeenCalledWith('take', { subtitles: 'off' }));
+  await fireEvent.click(screen.getByRole('radio', { name: /Vlog/ }));
+  expect(off).toBeChecked();
+});
+
+it('restores a saved subtitle choice without saving a default', async () => {
+  const save = server([cut], { fresh: true, subtitles: 'off' });
+  render(NewProject, { take: 'take' });
+  expect(await screen.findByRole('radio', { name: 'Off' })).toBeChecked();
+  expect(save).not.toHaveBeenCalled();
+});

@@ -25,7 +25,7 @@ it.each([true, false])('reads back the choice, changes both keys together and un
   expect(s.feedbackFile().profile).toEqual({ 'captions.mode': 'running', 'captions.burn': true });
   expect(radio('On')).toBeChecked();
   expect(s.changes[0].stage).toBe('broll');
-  expect(changesFrom(s.feedbackFile()).map((c) => c.stage)).toEqual(['broll', 'broll']);
+  expect(changesFrom(s.feedbackFile()).map((c) => c.stage)).toEqual(['broll']);
   s.undo();
   await tick();
   expect(radio('Off')).toBeChecked();
@@ -51,7 +51,7 @@ it('keeps emphasis and unrelated edits when replacing a pending choice', async (
 });
 
 it('shows the reason and disables every choice for a lock', async () => {
-  const reason = 'captions.burn is locked in the profile (locks)';
+  const reason = 'Choose another style to change subtitles.';
   await look(false, 'running', true, reason);
   expect(screen.getByText(reason)).toBeVisible();
   for (const name of ['On', 'Only in Shorts', 'Off']) expect(radio(name)).toBeDisabled();
@@ -59,27 +59,23 @@ it('shows the reason and disables every choice for a lock', async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-it('clears both keys after Apply when the burn value was already saved', async () => {
+it.each([false, true])('clears the whole choice when burn was already saved (reload %s)', async (reload) => {
   const s = await look(false, 'off', true);
   vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({} as never);
   await fireEvent.click(radio('On'));
+  if (reload) s.changes = changesFrom(s.feedbackFile());
   s.sent = s.changes;
-  await s.written({ applied: [], conflicts: [], warnings: [], edits_changed: true, next: null,
+  await s.written({ applied: [], conflicts: [], warnings: ['An unrelated warning'], edits_changed: true, next: null,
     changes: [{ path: 'profile.captions.mode', op: 'set', value: 'running', source: 'profile' }] });
   expect(s.changes).toEqual([]);
 });
 
-it('a subtitle note alone can be applied, while a longer sentence stays a note', async () => {
-  const s = await look(false);
-  const parse = vi.spyOn(app.client, 'parseDirection').mockResolvedValueOnce({ understood: true, via: 'rules', message: 'Turn subtitles off',
-    changes: [{ profile: { 'captions.mode': 'off' }, stage: 'captions', say: 'Turn subtitles off', t: null }] })
-    .mockResolvedValue({ understood: false, via: null, message: '', changes: [] });
-  for (const text of ['no subtitles', 'no subtitles here']) {
-    await fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
-    await fireEvent.input(screen.getByLabelText('Note at the playhead'), { target: { value: text } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  }
-  expect(parse).toHaveBeenCalledWith('waves', 'talking-head', { text: 'no subtitles' });
-  expect(s.feedbackFile().profile).toEqual({ 'captions.mode': 'off' });
-  expect(s.feedbackFile().notes).toEqual([{ t: 0, text: 'no subtitles here' }]);
+it('keeps the whole choice made while Apply was running', async () => {
+  const s = await look(false, 'off', true);
+  await fireEvent.click(radio('On'));
+  s.sent = s.changes;
+  await fireEvent.click(radio('Only in Shorts'));
+  await s.written({ applied: [], conflicts: [], warnings: [], edits_changed: true, next: null,
+    changes: [{ path: 'profile.captions.mode', op: 'set', value: 'running', source: 'profile' }] });
+  expect(s.feedbackFile().profile).toEqual({ 'captions.mode': 'running', 'captions.burn': false });
 });

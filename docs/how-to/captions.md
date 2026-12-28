@@ -1,7 +1,6 @@
 # Change the captions
 
-Every built-in profile burns one line of captions into the video and lights up the word being spoken. This guide shows
-how to change their look and place, correct a word, turn them off, and find the caption files.
+This guide shows how to change the look and position of captions, correct a word, turn captions off and find the files.
 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile).
@@ -113,15 +112,16 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 
 ## Turn the subtitles on or off
 
-Choose **Subtitles** beside the shape in Start, or open **Look** in Review and press **Apply** after choosing.
-The choice is for this video only. New wide videos start with **Only in Shorts** and upright videos with **On**.
-A style that turns subtitles off or locks either setting keeps its own settings.
+In Studio, choose **Subtitles** in Start or under **Look** in Review. Press **Apply** in Review.
 
 - **On** shows subtitles in the video and its Shorts.
-- **Only in Shorts** leaves the main picture clear and keeps the subtitle files. Available for wide and square videos.
-- **Off** removes subtitles from both and skips the subtitle files.
+- **Only in Shorts** leaves the main video clear. You can choose it for wide and square videos.
+- **Off** hides subtitles in both and skips the subtitle files.
 
-For one run, pick the matching command below (On, Only in Shorts, Off). Saved video settings take precedence over `--set`.
+Studio Start suggests **Only in Shorts** for new wide and square videos and **On** for new upright videos.
+If the style turns subtitles off, they stay off until you change them. A locked style keeps its own settings.
+
+The CLI uses the profile. For one run, use the matching command below. Saved video settings override `--set`.
 
 ```bash
 rushes run my-take --profile talking-head --set captions.burn=true --set captions.mode=running
@@ -133,8 +133,8 @@ Omit `--set captions.mode=running` if the mode is already on. This keeps a style
 
 ## Find the caption files
 
-`my-take/_rushes/talking-head/out/captions.srt` and `captions.vtt` hold the same words with their times in the finished
-video. `rushes publish` sends the `.srt` file to YouTube with the video.
+With **On** or **Only in Shorts**, the style’s `captions.srt` and `captions.vtt` settings control which files Rushes writes.
+Look in `my-take/_rushes/talking-head/out/`. `rushes publish` can send the SRT file to YouTube with the video.
 
 ## Other languages
 

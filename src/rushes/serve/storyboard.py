@@ -415,7 +415,7 @@ def view(
         )
     boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
-    captions = _captions_on(prof, dirs)
+    captions = p is None or drawn.visible_captions(p, entries) is not None
     why: dict[str, str] = {}
     frame = _frame(p, entries, _first(doc, files))
     return {
@@ -432,7 +432,7 @@ def view(
         "captions": edits.captions_of(doc, said, tall=frame["height"] > frame["width"] if frame else _tall(doc, files))
         if captions
         else {},
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why),
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), boards.films.on(take, p), take, why),
         "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
         **({"frame": frame} if frame else {}),
         "files": files,
@@ -492,13 +492,6 @@ def _profile(prof: str, dirs: list[str]) -> Any:
         return load(prof, dirs)
     except ProfileError:
         return None
-
-
-def _captions_on(prof: str, dirs: list[str], p: Any = None) -> bool:
-    p = p or _profile(prof, dirs)
-    if p is None:
-        return True
-    return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 
 
 def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
@@ -668,7 +661,7 @@ def edit(
                     continue
                 for entry, _ in numbers.of_part(entries, beat):
                     if entry in changed:
-                        numbers.drawn(take, doc, said, entries, entry, p, _first(doc, files), _captions_on(prof, [], p))
+                        numbers.drawn(take, doc, said, entries, entry, p, _first(doc, files))
         if table:
             charts = [entries[key]["scene"]["data"] for key in changed if key in entries]
             if not any(d["file"] == table.name and d.get("sha256") == table.sha256 for d in charts):

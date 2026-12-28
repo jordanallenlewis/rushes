@@ -1,10 +1,10 @@
-"""The buttons and whole-sentence directions change only this video's existing caption keys."""
+"""Subtitle choices change only this video's existing caption keys."""
 
 import json
 
 import pytest
 
-from rushes import conversation, directions, feedback, notes, profiles
+from rushes import feedback, profiles
 from rushes.contract import RushesError
 from rushes.pipeline import Ctx
 from rushes.serve import history, start
@@ -86,12 +86,6 @@ def test_either_lock_blocks_the_choice_but_never_the_shape(take, key):
     start.apply(take, style)
     assert own(take)["render.height"] == 1920
     assert not {"captions.burn", "captions.mode"} & own(take).keys()
-    ctx = context(take, style)
-    short_cut(ctx.work, ["Hello"])
-    got = directions.parse_to_run(ctx, style, "no subtitles", llm=True)
-    assert got["refused"] and key in got["message"]
-    result = feedback.apply({}, {"notes": [{"text": "subtitles on", "t": 0}]}, {}, base=style.get, locks={key})
-    assert result["notes"][0]["status"] == "blocked" and not result["changes"]
 
 
 def test_start_makes_no_choice_on_its_own(take):
@@ -127,46 +121,6 @@ def test_opening_an_existing_video_and_running_again_preserves_review(take):
     assert (take / "edits.json").read_bytes() == before
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("Turn the subtitles off.", {"captions.mode": "off"}),
-        ("no subtitles", {"captions.mode": "off"}),
-        ("subtitles on!", {"captions.burn": True, "captions.mode": "running"}),
-        ("Subtitles only in the Shorts", {"captions.burn": False, "captions.mode": "running"}),
-    ],
-)
-def test_chat_and_note_agree(take, text, expected):
-    style = profiles.load("talking-head")
-    style.values["captions.mode"] = "off"
-    ctx = context(take, style)
-    short_cut(ctx.work, ["Hello"])
-    got = directions.parse_to_run(ctx, style, text)
-    assert got["understood"] and got["changes"][0]["profile"] == expected
-    result = feedback.apply({}, {"notes": [{"text": text, "t": 0}]}, {}, base=style.get)
-    assert result["profile_changes"] == expected and not result["always"]
-
-
-@pytest.mark.parametrize("text", ["no subtitles here", "subtitles on?", "subtitles on and remove this", "I said no subtitles"])
-def test_no_partial_matches(text):
-    assert not directions.parse(text, {})["understood"]
-    assert not feedback.apply({}, {"notes": [{"text": text, "t": 0}]}, {})["changes"]
-
-
-def test_readback_and_undo_of_a_two_key_change(take):
-    ctx = context(take)
-    short_cut(ctx.work, ["Hello"])
-    conversation.turn(ctx, "change", "no subtitles", None, None, None)
-    assert own(take) == {"captions.mode": "off"}
-    conversation.turn(context(take), "change", "subtitles only in the Shorts", None, None, None)
-    assert own(take) == {"captions.mode": "running", "captions.burn": False}
-    view = history.show(take, ctx.outdir, ctx.profile.name, [])
-    assert view["captions"]["mode"] == "running" and not view["captions"]["burn"]
-    done = history.step(take, ctx.outdir, ctx.profile.name, [], {"action": "undo", "op": view["undo"]})
-    assert done["edits"]["captions"]["mode"] == "off"
-    assert own(take) == {"captions.mode": "off"}
-
-
 @pytest.mark.parametrize(("shape", "burn"), [("wide", False), ("upright", True)])
 def test_first_start_uses_the_final_shape_for_untouched_subtitles(take, shape, burn):
     start.save(take, {"shape": shape, "subtitles": "shorts", "likely": ["subtitles"]})
@@ -193,21 +147,6 @@ def test_existing_run_without_edits_gets_no_default(take):
     assert not (take / "edits.json").exists()
 
 
-def test_real_note_uses_the_current_mode_and_one_undo(take, tmp_path, monkeypatch):
-    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
-    start.save(take, {"subtitles": "off"})
-    start.apply(take, profiles.load("talking-head"))
-    ctx = context(take)
-    short_cut(ctx.work, ["Hello"])
-    doc = {"schema": "rushes.feedback/1", "notes": [{"t": 0, "text": "subtitles only in the Shorts"}]}
-    result = feedback.apply_to_run(ctx, profiles.load("talking-head"), direction=doc)
-    assert result["edits_changed"]
-    assert own(take) == {"captions.mode": "running", "captions.burn": False}
-    assert not feedback.apply_to_run(context(take), profiles.load("talking-head"), direction=doc)["edits_changed"]
-    history.step(take, ctx.outdir, ctx.profile.name, [], {"action": "undo"})
-    assert own(take) == {"captions.mode": "off"}
-
-
 def test_square_readback_and_lock_reason(take):
     (take / "square.toml").write_text('extends = "talking-head"\nlocks = ["captions.mode"]\n[render]\nwidth = 1080\n')
     style = profiles.load("square", [str(take)])
@@ -215,10 +154,33 @@ def test_square_readback_and_lock_reason(take):
     before = set(take.iterdir())
     view = history.show(take, ctx.outdir, style.name, [str(take)])
     assert not view["captions"]["upright"]
-    assert "captions.mode is locked" in view["captions"]["lock"]
+    assert view["captions"]["lock"] == "Choose another style to change subtitles."
     assert set(take.iterdir()) == before
 
 
-def test_a_lock_on_all_caption_settings_holds_the_choice():
-    assert "locked" in notes.subtitle_lock(["captions"]) and "locked" in notes.subtitle_lock(["captions.burn"])
-    assert notes.subtitle_lock(["captions.size", "cap"]) == ""
+@pytest.mark.parametrize("lock", ["captions", "captions.mode", "captions.burn"])
+@pytest.mark.parametrize("choice", [{"captions.mode": "off"}, {"captions.burn": True, "captions.mode": "running"}])
+def test_review_rechecks_the_whole_choice_and_keeps_other_feedback(lock, choice):
+    other = {"captions.position": 0.75}
+    saved = {"profile": {**choice, **other}}
+    result = feedback.apply({}, saved, {}, locks={lock})
+    assert result["profile_changes"] == other
+    assert result["warnings"] == ["Choose another style to change subtitles."]
+    assert [item["reason"] for item in result["for_agent"]["unmapped"]] == result["warnings"]
+    assert feedback.apply({}, saved, {}, locks={"captions.size"})["profile_changes"] == saved["profile"]
+
+
+def test_a_damaged_start_record_cannot_set_subtitles(take):
+    start._write(take, {**start.read(take), "fresh": "false", "subtitles": "off"})
+    assert not start.view(take)["fresh"]
+    start.apply(take, profiles.load("talking-head"))
+    assert not own(take)
+
+
+@pytest.mark.parametrize("value", [r"C:\Media\clip.mov", "/Volumes/Media/clip.mov"])
+def test_invalid_subtitles_do_not_repeat_the_input(take, value):
+    with pytest.raises(RushesError) as error:
+        start.save(take, {"subtitles": value})
+    assert error.value.message == "Choose On, Only in Shorts or Off."
+    start._write(take, {**start.read(take), "subtitles": value})
+    assert start.view(take)["subtitles"] is None

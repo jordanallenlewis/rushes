@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commands, fuzzy, keyName, search, showKeys, typing, type Command, type Listed } from '../../src/lib/commands.svelte';
 import { cubicBezier, popIn, popOut } from '../../src/lib/motion';
+import * as platform from '../../src/lib/platform';
 import { scale } from '../../src/lib/tokens';
 
 const ev = (key: string, mods: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>> = {}) =>
@@ -162,18 +163,22 @@ describe('registry', () => {
     expect(plain).not.toHaveBeenCalled();
     expect(field).toHaveBeenCalledTimes(1);
   });
-  it('undo works right after a radio button was picked, and Space stays with the button', () => {
-    const undo = vi.fn();
-    const play = vi.fn();
-    register([cmd('undo', { keys: 'Mod+Z', run: undo }), cmd('play', { keys: 'P', run: play })]);
-    const radio = Object.assign(document.createElement('input'), { type: 'radio' });
-    document.body.append(radio);
-    expect(press('z', { ctrlKey: true }, radio).handled).toBe(true);
-    expect(undo).toHaveBeenCalledTimes(1);
-    expect(press('p', {}, radio).handled).toBe(false);
+  it.each(['radio', 'checkbox'])('only undo and redo work in a %s on Windows and macOS', (type) => {
+    register([cmd('review.undo', { keys: 'Mod+Z' }), cmd('review.redo', { keys: 'Mod+Shift+Z / Mod+Y' }),
+      cmd('play', { keys: 'Space' }), cmd('new', { keys: 'Mod+N' })]);
+    const pick = Object.assign(document.createElement('input'), { type });
     const text = document.createElement('input');
-    document.body.append(text);
-    expect(press('z', { ctrlKey: true }, text).handled).toBe(false);
+    for (const mac of [false, true]) {
+      const mock = vi.spyOn(platform, 'isMac', 'get').mockReturnValue(mac);
+      const mod = mac ? { metaKey: true } : { ctrlKey: true };
+      expect(press('z', mod, pick).handled).toBe(true);
+      expect(press('z', { ...mod, shiftKey: true }, pick).handled).toBe(true);
+      expect(press('y', mod, pick).handled).toBe(true);
+      expect(press(' ', {}, pick).handled).toBe(false);
+      expect(press('z', mod, text).handled).toBe(false);
+      expect.soft(press('n', mod, pick).handled).toBe(false);
+      mock.mockRestore();
+    }
   });
   it('while the palette is open only its own keys act', () => {
     const other = vi.fn();
