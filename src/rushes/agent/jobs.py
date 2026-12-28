@@ -162,20 +162,16 @@ class Jobs:
                 raise RushesError(
                     "usage", f"{job_id} is over ({job.state})", fix="read its result with rushes_progress, or start a new run"
                 )
-            if do == "stop":
-                job.state = "stopped"
-                if job.proc is not None:
-                    threading.Thread(target=procs.stop_group, args=(job.proc,), daemon=True).start()
-            elif job.proc is None:
-                raise RushesError("usage", f"{job_id} is just starting", fix="try again in a second")
-            else:
+            if job.proc is not None:
                 try:
-                    done = procs.hold(job.proc, do == "pause")
-                except OSError as e:
-                    raise RushesError("internal", f"{job_id} was not paused: {e}", fix="try again") from e
-                if not done:  # pragma: no cover - Windows
-                    raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept")
-                job.state = "paused" if do == "pause" else "running"
+                    procs.control(job.proc, f"cancel {procs.GRACE_S}" if do == "stop" else do)
+                except ProcessLookupError:
+                    raise RushesError("usage", f"{job_id} has ended", fix="read its result with rushes_progress") from None
+                except NotImplementedError:
+                    raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept") from None
+            elif do != "stop":
+                raise RushesError("usage", f"{job_id} is just starting", fix="try again in a second")
+            job.state = {"pause": "paused", "resume": "running", "stop": "stopped"}[do]
         if do == "stop":
             until = time.monotonic() + STOP_S
             while job.ended is None and time.monotonic() < until:

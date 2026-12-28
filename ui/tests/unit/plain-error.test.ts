@@ -6,6 +6,11 @@ const failed = (kind: string, message: string, fix = '', status = 409) =>
   new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: {}, warnings: [], error: { kind, message, fix } } as never);
 
 describe('plainError', () => {
+  it('helps when the session is gone', () => {
+    const issue = plainError(failed('locked', 'the project is locked and Rushes cannot tell who holds it'));
+    expect(issue.fix).toContain('restart your computer');
+  });
+
   it.each(['holiday', 'my run'])('explains a paused edit without showing the folder or command for %s', (folder) => {
     const error = failed('locked', `a paused edit (pid 4242) holds /takes/${folder}/_rushes/p`, 'kill -9 -- -4242');
     expect(plainError(error)).toEqual({

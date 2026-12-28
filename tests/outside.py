@@ -226,7 +226,7 @@ class Watch:
         if len(words) > 3 and words[:2] == ["nice", "-n"]:
             words = words[3:]
         rushes = words[1:2] == ["-m"] and "".join(words[2:3]).split(".")[0] == "rushes"
-        rushes = rushes or words[1:3] == ["-I", "-S"] and "".join(words[3:4]).endswith(os.path.join("rushes", "paused.py"))
+        rushes = rushes or words[1:3] == ["-I", "-S"] and words[3:4] == [os.path.join(self.root, "src", "rushes", "paused.py")]
         if (
             not words
             or os.path.basename(words[0]) in SEEN_THROUGH

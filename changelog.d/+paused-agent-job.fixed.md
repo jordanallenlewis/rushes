@@ -1,1 +1,1 @@
-If `rushes mcp` is killed, a helper stops its paused jobs and releases their project locks. Finished steps are kept.
+On Linux and macOS, a helper stops paused jobs if `rushes mcp` exits. If the helper dies too, a job may continue.

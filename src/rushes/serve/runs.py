@@ -2,7 +2,7 @@
 
 The server reads the event pipe and stdout continuously (a pipe that is not read blocks the run), keeps the last event
 and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels it (SIGTERM to the run, then SIGKILL to the whole group).
-While a run is paused, a helper process ends it should this server be killed (`rushes.paused`).
+On POSIX the run is a child of its supervisor (`rushes.paused`), which handles signals and group cleanup.
 Windows has no process groups: there a run is in a Job Object of its own (`rushes.procs`), and cancelling ends
 everything in it.
 """
@@ -48,7 +48,7 @@ class Run:
     profile: str
     outdir: Path
     argv: list[str]
-    proc: subprocess.Popen | None = None
+    proc: subprocess.Popen | paused.Watch | None = None
     state: str = "running"
     started: float = field(default_factory=time.time)
     ended: float | None = None
@@ -60,28 +60,16 @@ class Run:
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
     done: threading.Event = field(default_factory=threading.Event)
-    # Signals and state changes happen under ``lock``. ``exited`` is set (under the lock) once the process has exited
-    # but before it is reaped, so its pid and process group cannot have been reused while ``exited`` is false.
     lock: threading.Lock = field(default_factory=threading.Lock)
     exited: bool = False
-    # ``reaped`` is set (under the lock) just before the leader is reaped. Until then the zombie leader keeps its process
-    # group id reserved, so the group may still be signalled: children that outlive the leader are killed on cancel.
-    reaped: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
     left: TimeLeft | None = None
-    watch: paused.Watch | None = None  # while it is paused: ends it should this server be gone
 
     def locked(self, message: str, fix: str) -> RushesError:
         if self.state == "paused":
             message = f"a paused edit (run {self.run_id}) holds {self.outdir}"
             fix = f"POST /api/runs/{self.run_id}/resume or POST /api/runs/{self.run_id}/cancel"
         return RushesError("locked", message, fix=fix)
-
-    def unwatch(self) -> None:
-        """The run goes on, ended or was cancelled; the caller holds ``lock``."""
-        if self.watch is not None:
-            self.watch, watch = None, self.watch
-            watch.over()
 
     def left_s(self) -> float | None:
         """Seconds until this run ends, as the studio estimates it; None while it cannot tell, and when it is not running."""
@@ -99,7 +87,7 @@ class Run:
             "profile": self.profile,
             "outdir": str(self.outdir),
             "argv": self.argv,
-            "pid": self.proc.pid if self.proc else None,
+            "pid": self.proc.pid if self.proc and not self.exited else None,
             "started": round(self.started, 3),
             "ended": None if self.ended is None else round(self.ended, 3),
             "exit_code": self.exit_code,
@@ -278,8 +266,7 @@ class Runs:
             # the run ends no delete or other run can take the folder. Windows cannot hand it on: there it is probed.
             lock: RunLock | None = None
             if os.name == "posix":
-                lock = RunLock(outdir)
-                lock.__enter__()  # RushesError("locked") when another process holds it
+                lock = RunLock(outdir).reserve()  # RushesError("locked") when another process holds it
             else:
                 err = _locked(outdir)
                 if err:
@@ -298,30 +285,25 @@ class Runs:
                         target, startup = _handed_on(w_fd)
                         cmd += ["--events", target]
                 env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
+                options = dict(cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=run.log, env=env)
                 if lock is not None:
-                    env[INHERITED_LOCK_ENV] = str(lock.transfer())
-                run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
-                    cmd,
-                    cwd=self.cwd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=run.log,
-                    pass_fds=tuple(fd for fd in (w_fd, lock and lock.transfer()) if fd is not None) if startup is None else (),
-                    startupinfo=startup,
-                    start_new_session=os.name == "posix",
-                    creationflags=procs.start_flags(),
-                    env=env,
-                )
-                procs.put_in_job(run.proc)  # Windows: the run and all it starts end together, also when this server is killed
-            except BaseException:
+                    fd = lock.transfer()
+                    env[INHERITED_LOCK_ENV] = str(fd)
+                    run.proc = paused.Watch(cmd, lock_fd=fd, pass_fds=(fd, w_fd) if w_fd is not None else (fd,), **options)
+                else:
+                    run.proc = subprocess.Popen(cmd, startupinfo=startup, creationflags=procs.start_flags(), **options)
+                    procs.put_in_job(run.proc)
+            except BaseException as exc:
                 if lock is not None:
-                    lock.__exit__(None, None, None)
+                    lock.disown()
                 for fd in (r_fd, w_fd):
                     if fd is not None:
                         os.close(fd)
+                if isinstance(exc, OSError):
+                    raise RushesError("internal", "the edit could not start", fix="try again") from exc
                 raise
             if lock is not None:
-                lock.disown(run.proc.pid)  # the run's process holds the folder now
+                lock.disown()  # the run's process holds the folder now
             if w_fd is not None:
                 os.close(w_fd)
             self._runs[run.run_id] = run
@@ -368,21 +350,13 @@ class Runs:
                     run.last_event = None
 
     def _wait(self, run: Run, readers: list[threading.Thread], out: list[bytes]) -> None:
-        if hasattr(os, "waitid"):  # wait for the exit without reaping: the pid stays ours until `exited` is set
-            try:
-                os.waitid(os.P_PID, run.proc.pid, os.WEXITED | os.WNOWAIT)
-            except ChildProcessError:
-                pass
-        else:  # Windows, where the process handle keeps the id ours, and a Mac with an older Python
-            run.proc.wait()
+        rc = run.proc.wait()
         with run.lock:
             run.exited = True
-            run.unwatch()
-            if run.cancelled and os.name == "posix":  # children that ignored SIGTERM die with the run
-                self._signal(run, signal.SIGKILL)
-            run.reaped = True
-            procs.close_job(run.proc)  # Windows: what the run left behind ends here
-        rc = run.proc.wait()
+            if os.name == "posix":
+                run.proc.close()
+            else:
+                procs.close_job(run.proc)
         for t in readers:
             t.join(timeout=10)
         try:
@@ -394,15 +368,11 @@ class Runs:
             run.state = "cancelled" if run.cancelled else ("done" if rc == 0 else "failed")
             run.done.set()
 
-    def _signal(self, run: Run, sig: int, *, whole: bool = True) -> None:
-        """Signal the run's process group, or the run alone; the caller holds ``run.lock``. Never once the leader is reaped (the group id
-        could then be reused)."""
-        if run.reaped:
-            return
+    def _control(self, run: Run, command: str) -> None:
         try:
-            (os.killpg if whole else os.kill)(run.proc.pid, sig)
+            run.proc.control(command)
         except ProcessLookupError:
-            pass
+            raise RushesError("locked", "the edit has ended", fix="start a new run") from None
 
     def _need_live(self, run: Run, action: str) -> None:
         if run.state not in LIVE or run.exited:
@@ -411,21 +381,11 @@ class Runs:
     def cancel(self, run: Run, grace_s: float = KILL_GRACE_S) -> Run:
         with run.lock:
             self._need_live(run, "cancel")
-            run.cancelled = True
             if os.name != "posix":
-                procs.terminate_job(run.proc._rushes_job)  # type: ignore[attr-defined] (the run and all it started)
+                procs.terminate_job(run.proc._rushes_job)  # type: ignore[attr-defined]
             else:
-                self._signal(run, signal.SIGTERM, whole=False)  # the run ends its programs: one that stops first is a failed step
-                if run.state == "paused":
-                    self._signal(run, signal.SIGCONT)  # a stopped process cannot handle SIGTERM
-                    run.unwatch()
-
-                def kill() -> None:
-                    if not run.done.wait(grace_s):
-                        with run.lock:
-                            self._signal(run, signal.SIGKILL)
-
-                threading.Thread(target=kill, daemon=True).start()
+                self._control(run, f"cancel {grace_s}")
+            run.cancelled = True
             run.state = "cancelled"
         return run
 
@@ -433,13 +393,7 @@ class Runs:
         self._posix("pause")
         with run.lock:
             self._need_live(run, "pause")
-            if run.watch is None or run.watch.proc.poll() is not None:
-                run.unwatch()
-                try:
-                    run.watch = paused.Watch(run.proc.pid)
-                except OSError as e:
-                    raise RushesError("internal", f"the run was not paused: {e}", fix="try again") from e
-            self._signal(run, signal.SIGSTOP)
+            self._control(run, "pause")
             run.state = "paused"
         return run
 
@@ -447,8 +401,7 @@ class Runs:
         self._posix("resume")
         with run.lock:
             self._need_live(run, "resume")
-            self._signal(run, signal.SIGCONT)
-            run.unwatch()
+            self._control(run, "resume")
             run.state = "running"
         return run
 

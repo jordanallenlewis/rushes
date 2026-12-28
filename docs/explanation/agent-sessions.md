@@ -164,14 +164,11 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   plugin's process group, and on Linux a plugin also dies with the tool child that started it (`PR_SET_PDEATHSIG`).
 - **Media stays in the take.** During an agent session the ingest stage refuses a media file in the take folder whose
   resolved path is outside it (a symlink out), with `usage` and a fix.
-- **Processes are bounded.** Each tool child runs in its own process group with a timeout
-  (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). The next call waits until a cancelled one is over. On timeout, on a cancelled call or when the server exits or
-  gets SIGTERM, the child gets SIGTERM and ends its own programs; its group gets SIGKILL once the leader has exited or after a 4 s grace, whichever comes
-  first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
-  so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
-  adapter's 10 s grace. If `rushes mcp` is killed, a helper ends each paused job on Linux and macOS.
-  On Linux, running jobs use `PR_SET_PDEATHSIG` to stop their whole group. On macOS they can run to completion.
-  On Windows, each tool child runs in a Job Object. Killing `rushes mcp` ends every process in the job.
+- **Stopping a job.** Background jobs time out after 24 hours, including time spent paused. Foreground
+  commands use `RUSHES_AGENT_TOOL_TIMEOUT` (in seconds, default 7200). On Linux and macOS, a helper
+  asks the tool to stop, then ends its process group when the tool exits or the grace period runs
+  out. The helper also stops paused and running jobs if `rushes mcp` dies. If the helper itself
+  dies, a job can continue. On Windows, each tool runs in a Job Object that closes with the server.
 
 Why a child process per call: **parity**. An agent session and a headless run take the same code path, so they write
 the same files; a test drives the sample take through the MCP tools with the fake adapter and compares every file in
@@ -313,6 +310,5 @@ README presents it as a supported way to use a consumer plan.
 
 - `rushes agent` runs one-shot sessions only (`claude -p`, `codex exec`). For a conversation, add the server to your
   agent program.
-- The server stops background jobs when the connection closes. If the server is killed on macOS,
-  unpaused jobs can continue. Windows cannot pause a job.
+- Job controls work only in the connection that started the job. Windows cannot pause a job.
 - A wish in plain words works for the finished cut (`rushes_say`). On the storyboard an agent sends exact changes.
