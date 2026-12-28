@@ -57,7 +57,6 @@ KEPT_OUT_S = 30.0  # ... sooner to one that could not reach this device, which t
 RETRY_S = (10.0, 30.0, 60.0)  # pauses after a device did not answer
 KEEP_NOTICE_S = 90 * 86400.0  # a removal that never reached the other device
 LINK_RE = re.compile(r"^[0-9a-f]{24}$")
-PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 NOT_SHARED = "its owner has not switched on Others may use this device"
 
 

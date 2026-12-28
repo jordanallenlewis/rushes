@@ -79,7 +79,6 @@ def keep_previous(work: Path) -> Path | None:
 
 TERMINAL = ("done", "error", "held")
 IN_STAGE = ("progress", "preview", "gate", "frame", "device", "notice", "considering", "decided")
-NOTICE_KINDS = ("warning", "notice")
 MODES = ("serial", "dag")
 LIVE_DIR = "live"  # work/live/<stage>.jpg: the latest live frame of each stage
 LIVE_WIDTH = 480

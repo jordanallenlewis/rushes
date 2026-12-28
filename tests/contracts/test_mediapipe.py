@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from rushes import contracts, models, sync_probe
+from rushes import compute, contracts, models, sync_probe
 from rushes.engines import face, matte_mediapipe
 from rushes.engines.matte import MatteReq
 from rushes.engines.ports import EngineCtx
@@ -60,6 +60,15 @@ def test_matte_segmenter(vision, tmp_path, monkeypatch, model):
     ctx = EngineCtx("cpu", tmp_path, {"mediapipe_model": model}, log=lambda s: None)
     matte_mediapipe.mediapipe_matte.fn(MatteReq(Path("clip"), 0, 1, 25), ctx)
     check_options(vision.ImageSegmenter, "segmenter", model={"model_asset_path": matte_mediapipe.MODELS[model]})
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_matte_segmenter_count(vision, tmp_path, monkeypatch, count):
+    monkeypatch.setattr(compute, "available_cores", lambda: 9)
+    monkeypatch.setattr(matte_mediapipe, "run_matte", lambda req, ctx, model, **kw: model.parallel)
+    ctx = EngineCtx("cpu", tmp_path, {}, log=lambda s: None, threads=3 * count)
+    assert matte_mediapipe.mediapipe_matte.fn(MatteReq(Path("clip"), 0, 1, 25), ctx) == count
+    assert vision.ImageSegmenter.create_from_options.call_count == count
 
 
 def test_bare_skin_segmenter(vision, monkeypatch):

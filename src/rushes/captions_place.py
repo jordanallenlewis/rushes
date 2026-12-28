@@ -27,8 +27,6 @@ from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 
-import numpy as np
-
 from .fonts import BOLD, BUNDLED, REGULAR, cell, covering_font, supports
 
 CHAR_W = 0.58  # average glyph advance as a share of the font size (a wide sans)
@@ -457,35 +455,3 @@ def place_cues(
             d["warning"] = warning
         out.append(d)
     return out
-
-
-# ------------------------------------------------------------------------------------------------ picture probe
-def region_stats(gray: np.ndarray, box: Box) -> dict:
-    """``busy`` (share of strong-edge pixels, the busy-UI measure) and ``luma`` (mean, 0..255) of a box in a gray frame."""
-    h, w = gray.shape
-    x0, x1 = int(box[0] * w), max(int(box[0] * w) + 1, int(np.ceil((box[0] + box[2]) * w)))
-    y0, y1 = int(box[1] * h), max(int(box[1] * h) + 1, int(np.ceil((box[1] + box[3]) * h)))
-    reg = gray[y0:y1, x0:x1].astype(np.int16)
-    if reg.size == 0:
-        return {"busy": 0.0, "luma": None}
-    gx = np.abs(np.diff(reg, axis=1))[:-1] if reg.shape[0] > 1 and reg.shape[1] > 1 else np.zeros((1, 1))
-    gy = np.abs(np.diff(reg, axis=0))[:, :-1] if reg.shape[0] > 1 and reg.shape[1] > 1 else np.zeros((1, 1))
-    busy = float(((gx + gy) > EDGE_STRONG).mean())
-    return {"busy": busy, "luma": float(reg.mean())}
-
-
-def frame_activity(frames: dict[int, np.ndarray], fps: float, to_frame: Callable[[float], float | None]) -> Callable:
-    """An ``activity`` callable over pre-decoded gray frames ``{sample index: frame}`` sampled at ``fps`` from the rush;
-    ``to_frame(t_out)`` gives the rush time of an output instant (None when cut). The frame at the cue's middle is used."""
-
-    def activity(t0: float, t1: float, box: Box) -> dict:
-        t = to_frame((t0 + t1) / 2)
-        if t is None:
-            return {}
-        i = int(round(t * fps))
-        g = frames.get(i)
-        if g is None and frames:
-            g = frames[min(frames, key=lambda k: abs(k - i))]
-        return region_stats(g, box) if g is not None else {}
-
-    return activity

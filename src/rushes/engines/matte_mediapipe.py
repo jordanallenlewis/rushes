@@ -25,7 +25,6 @@ from .ports import EngineCtx, EngineError
 MODELS = {"multiclass": "mediapipe-selfie-multiclass", "selfie": "mediapipe-selfie-segmenter"}
 _SHA = {"multiclass": "c6748b1253a9", "selfie": "191ac9529ae5"}
 INFER_WIDTH = 640  # frames are downscaled to this before the segmenter (it works at 256 px internally)
-SEGMENTERS = 3  # compatibility floor; run-time sizing uses the host CPU budget
 # Confidence levels: the multiclass segmenter leaves about 0.08 "person" on plain background everywhere (measured on
 # the benchmark clip) and about 0.98 inside the subject, so its confidence is stretched from [LO, HI] to [0, 1];
 # otherwise every composite keeps 8 % of the old background.

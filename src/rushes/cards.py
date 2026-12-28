@@ -130,7 +130,6 @@ _RUSHES_DISABLED_BROWSER_FEATURES = (
     "SpeculationRulesPrefetchWithSubresources",
 )
 _DISABLED_BROWSER_FEATURES = tuple(dict.fromkeys(_PLAYWRIGHT_DISABLED_BROWSER_FEATURES + _RUSHES_DISABLED_BROWSER_FEATURES))
-_DISABLED_SPECULATIVE_FEATURES = _DISABLED_BROWSER_FEATURES
 _RESOURCE_HINT_RELS = frozenset(("preconnect", "dns-prefetch", "prefetch", "prerender", "modulepreload"))
 _LINK_TAG_RE = re.compile(rb"<link\b(?:[^\"'>]|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _REL_ATTRIBUTE_RE = re.compile(

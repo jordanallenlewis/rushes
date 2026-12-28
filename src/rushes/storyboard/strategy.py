@@ -32,7 +32,6 @@ from .promise import _REAL_SUPER, leans, stems
 
 GUIDED_MOST = 2
 SHORT_S = 20.0  # a video this short is not asked to be shorter
-LEVELS = ("hands-off", "guided", "hands-on")
 ABOUT = {"point": "What it is for", "title": "Title", "opening": "Opening", "out": "What to leave out", "order": "Order",
          "length": "Length", "look": "Camera", "sound": "Sound"}  # fmt: skip
 HABITS = {"look": "moves", "sound": "sound"}  # the decisions a profile can settle for good, and their section of it

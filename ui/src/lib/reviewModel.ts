@@ -22,11 +22,6 @@ export interface Decision {
   votable: boolean;
 }
 
-export const KIND_COLOR: Record<DecisionKind, string> = {
-  cut: 'var(--c-muted)', removed: 'var(--c-faint)', chapter: 'var(--c-muted)', graphic: 'var(--c-muted)',
-  overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)', picture: 'var(--c-muted)', sound: 'var(--c-muted)',
-};
-
 const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8 };
 
 const SOUND: Record<string, string> = { music: 'Music', ambience: 'Room sound', sfx: 'Sound effect' };

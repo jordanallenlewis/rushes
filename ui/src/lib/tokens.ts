@@ -6,7 +6,6 @@
 
 export type Mode = 'dark' | 'light';
 export type Contrast = 'normal' | 'more';
-export type ThemeName = Mode;
 
 /** The three inputs. The accent is the text colour: Rushes is black, white and grey, so the main button is an inverse fill. */
 export const INPUTS = { hue: 270, chroma: 0.006, accent: 'text' } as const;

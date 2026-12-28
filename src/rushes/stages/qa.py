@@ -2819,9 +2819,6 @@ def cold_open_gate(r: QARun) -> None:
     r.info["cold_open"] = {"sids": r.edl["cold_open"]["sids"], "errors": errs[:20]}
 
 
-DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
-
-
 def disfluency_family(r: QARun) -> None:
     """``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: what the profile's word-level trims remove
     (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``) is gone, by the same rules as the cut

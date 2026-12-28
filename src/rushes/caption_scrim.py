@@ -65,7 +65,7 @@ def crop(gray: np.ndarray, box: Box) -> np.ndarray:
 
 
 def busy_share(reg: np.ndarray) -> float:
-    """Share of strong-edge pixels (the busy-UI measure of ``captions_place.region_stats``)."""
+    """Share of pixels with a strong edge."""
     r = np.asarray(reg, dtype=np.float32)
     if r.ndim != 2 or r.shape[0] < 2 or r.shape[1] < 2:
         return 0.0

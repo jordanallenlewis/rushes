@@ -27,7 +27,6 @@ SIZE_PX = 30  # default font size at 1080 lines: the floor of qa's overlay_text_
 Z = 30  # above the cards (20) and the chapter label (25); captions are burned last, over everything
 FONT = REGULAR
 PLACES = ("top", "bottom")
-WHENS = ("always", "with_source")
 DEFAULTS = {"text": "", "place": "bottom", "size": SIZE_PX, "when": "with_source", "main": False, "found": False}
 
 Interval = tuple[float, float, tuple[str, ...]]  # out0, out1, the credited sources shown (insert names, "main")

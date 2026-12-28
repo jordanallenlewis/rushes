@@ -161,7 +161,7 @@ def _mode_of_an_upload() -> int:
 
 def test_upload_happy_path_and_duplicate(root):
     c = make_client(root)
-    data = os.urandom(3 * serve_app.UPLOAD_CHUNK // 2)
+    data = os.urandom(1536 * 1024)
     r = put(c, "take1", "clip 2.mov", data, {"Content-Type": "video/quicktime"})
     assert r.status_code == 201, r.text
     assert r.json()["command"] == "serve upload"
@@ -672,7 +672,7 @@ def test_uploads_reserve_free_space_together(root, monkeypatch):
             yield b"a" * 5
             started.set()
             await gate.wait()
-            yield b"a" * 5
+            yield b"b" * 5
 
         first = asyncio.create_task(_asgi_put(app, "take1", "a.mp4", slow(), 10))
         await asyncio.wait_for(started.wait(), 10)
@@ -683,6 +683,7 @@ def test_uploads_reserve_free_space_together(root, monkeypatch):
         return done, second, third
 
     assert asyncio.run(main()) == (201, 507, 201)
+    assert (root / "take1" / "a.mp4").read_bytes() == b"aaaaabbbbb"
     assert not (root / "take1" / "b.mp4").exists()
     no_temps(root)
 

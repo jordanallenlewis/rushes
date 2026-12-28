@@ -45,7 +45,6 @@ from ..util import log
 STILL_FPS = 25.0
 CHOKE_PX_AT_2160P = 1.5  # a one-to-two-pixel erosion at 4K, scaled down with the still
 FEATHER_PX_AT_2160P = 0.7
-OPAQUE = 0.97  # alpha at or above this is solid subject: never recoloured
 CORE_BAND_AT_1080P = 24  # px inside the solid core used as the fringe's replacement colour
 MIN_COVERAGE = 0.01  # a matte with less subject than this is "no subject"
 THUMB_SKIN_MAX = 0.20  # thumbnails stay far below the skin stage's already-conservative 0.8 maximum

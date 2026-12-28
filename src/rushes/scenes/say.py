@@ -58,7 +58,6 @@ _STOP = frozenset(  # words that are rarely the thing a sentence is about, thoug
     "world model paper cell cost price class study order report shape space free hot cold high low small big new old good bad play copy stack step steps cross link note notes log plug image stamp path mask seal "
     "percent upload download exam pulse exit record records question warning touch lead".split()
 )
-_STOP_OK_COUNTED = frozenset("days hours minutes weeks months years".split())
 _LEAD = frozenset(
     "a an the this that these those my your our their his her its every each one two three some any many most few all no another "
     "of to in on at for with from by about into over under through between and or than as per inside onto across".split()

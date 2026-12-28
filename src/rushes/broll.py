@@ -118,8 +118,6 @@ PLACES = (
 )  # fmt: skip
 KINDS = ("data", "footage")
 WINDOWS = ("auto", "start", "end")
-PLAYBACK = ("restart", "continue")
-OVERRUN = ("hold", "slow", "loop")
 LAYOUTS = ("screen+cam", "screen")
 
 
@@ -969,7 +967,6 @@ STATIC_MOTION = 10.0  # broll.static_motion default: mean luma change over 1 s u
 PUSH_IN = 1.06  # broll.push_in default: a still insert's slow push-in ends at this scale
 PUSH_RATE = 0.02  # the push-in never runs faster than this much scale per second (a short insert pushes less)
 MAX_STATIC_S = 3.0  # broll.max_static_s default: qa fails a still B-roll picture (no push) on screen longer than this
-FITS = ("auto", "cover", "blur", "contain")
 
 
 def bar_shares(frames) -> dict[str, float]:  # noqa: ANN001 - (n, h, w) uint8 / float array
