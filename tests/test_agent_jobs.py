@@ -171,3 +171,37 @@ def test_a_paused_job_never_outlives_its_server(tmp_path, then):
             os.killpg(pid, signal.SIGKILL)
         s.kill()
         s.wait()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot pause a process")
+def test_failed_helper_leaves_job_running(jobs, monkeypatch):
+    it = jobs("import time; time.sleep(30)")
+    it.start("rushes_run", dict(RUN))
+    until(lambda: it._get("job-1").proc is not None)
+
+    def fail(pid):
+        assert not procs._LOCK.locked()
+        raise OSError("helper failed")
+
+    monkeypatch.setattr(paused, "Watch", fail)
+    with pytest.raises(RushesError, match="was not paused"):
+        it.control("job-1", "pause")
+    assert it.progress("job-1")[0]["state"] == "running"
+    assert not paused.stopped(it._get("job-1").proc.pid)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot pause a process")
+def test_repeat_pause_replaces_dead_helper(jobs):
+    it = jobs("import time; time.sleep(30)")
+    it.start("rushes_run", dict(RUN))
+    until(lambda: it._get("job-1").proc is not None)
+    p = it._get("job-1").proc
+    it.control("job-1", "pause")
+    helper = procs._WATCHED[p].proc
+    helper.terminate()
+    with pytest.raises(subprocess.TimeoutExpired):
+        helper.wait(0.2)
+    helper.kill()
+    helper.wait()
+    it.control("job-1", "pause")
+    assert helper.stdin.closed and procs._WATCHED[p].proc.poll() is None

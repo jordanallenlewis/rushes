@@ -25,12 +25,14 @@ Invariants:
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import sys
 import time
 
 GRACE_S = 5.0  # as Cancel in the studio
+START_S = 2.0  # wait only for the helper to start, never time the pause
 SOON_S = 2.0  # the studio may be gone in the moment between starting the helper and stopping the run
 READY = b"r"
 COLUMNS = ("-o", "pid=", "-o", "pgid=", "-o", "state=", "-o", "lstart=")  # one each: macOS reads "a=,b=" as one heading
@@ -71,15 +73,21 @@ def look(pid: int) -> tuple[int, str, str] | None:
     return (int(rows[0][1]), rows[0][2][:1], rows[0][3]) if rows and len(rows[0]) == 4 else None
 
 
+def _stopped(row: tuple[int, str, str]) -> bool:
+    group, state, _ = row
+    # During vfork the leader can be waiting in D for its stopped child. D alone can just mean slow I/O.
+    return state == "T" or (state == "D" and any(g == group and s == "T" for g, s, _ in table().values()))
+
+
 def stopped(pid: int) -> bool:
     """Whether ``pid`` is a paused process. False where that cannot be told."""
     if os.name != "posix":
         return False
     try:
         row = look(pid)
+        return row is not None and _stopped(row)
     except (OSError, ValueError, IndexError):
         return False
-    return row is not None and row[1] == "T"
 
 
 def _send(pid: int, started: str, sig: int) -> None:
@@ -122,10 +130,13 @@ def main(argv: list[str]) -> int:
     if os.read(0, 1):
         return 0  # the studio is there and says it is over
     until = time.monotonic() + SOON_S
-    while (row := look(pid)) and row[2] == started and row[1] not in "TZ" and time.monotonic() < until:
+    while (row := look(pid)) and row[2] == started and row[1] != "Z":
+        if _stopped(row):
+            end(pid, started)
+            break
+        if time.monotonic() >= until:
+            break
         time.sleep(0.05)
-    if row and row[2] == started and row[1] == "T":
-        end(pid, started)
     return 0
 
 
@@ -146,10 +157,15 @@ class Watch:
             start_new_session=True,  # what ends the studio's group (Ctrl-C) does not end the helper first
             cwd="/",
         )
-        with self.proc.stdout:  # type: ignore[union-attr]
-            if self.proc.stdout.read(1) != READY:  # type: ignore[union-attr]
-                self.over()
-                raise OSError("the helper for a paused run did not start")
+        try:
+            with self.proc.stdout as pipe, selectors.DefaultSelector() as ready:  # type: ignore[union-attr]
+                ready.register(pipe, selectors.EVENT_READ)
+                if not ready.select(START_S) or pipe.read(1) != READY:
+                    raise OSError("the helper for a paused run did not start")
+        except OSError:
+            self.proc.kill()
+            self.over()
+            raise
 
     def over(self) -> None:
         """The run goes on, ended or was cancelled: the helper ends, and nothing else does."""
@@ -166,4 +182,5 @@ class Watch:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # stay until the pipe tells us what happened to the server
     raise SystemExit(main(sys.argv[1:]))

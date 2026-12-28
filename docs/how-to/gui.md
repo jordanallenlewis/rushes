@@ -69,8 +69,10 @@ To use the studio without a terminal, install the [desktop app](../desktop.md): 
 ## Follow the edit
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video
-names the current step and gives an estimate when one is available. **Pause** stops the edit. If the studio
-crashes or is killed while an edit is paused, the edit is cancelled and its finished steps are kept. To pause just the preview, press Space. Scrub the timeline under the video and press L to follow the newest frame again.
+names the current step and gives an estimate when one is available. On Linux and macOS, **Pause** stops
+the edit. If the studio crashes during a pause, a helper cancels the edit. Finished steps are kept.
+To pause just the preview, press Space. Scrub the timeline under the video and press L to follow the
+newest frame again.
 
 Open a phase to see its steps and times, or press G to toggle details. Only work needed for this edit counts
 toward progress. For example, a highlights edit can choose moments without transcribing speech. If the editor

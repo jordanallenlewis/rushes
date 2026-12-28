@@ -572,3 +572,24 @@ def test_signoff_field_turns_the_render_gate_on(root, fake, monkeypatch):
         r = c.post("/api/takes/take1/run", json=body, headers=AUTH)
         assert r.status_code == 400, body
     assert c.post("/api/takes/take1/run", json={"set": ["review.signoff=true"]}, headers=AUTH).status_code == 400
+
+
+def test_pause_runs_off_the_event_loop(root, monkeypatch):
+    import asyncio
+
+    c = make_client(root)
+    runs = c.app.state.runs
+    runs._runs["r"] = Run("r", "take1", "p", root, [])
+
+    on_loop = []
+
+    def pause(run):
+        try:
+            on_loop.append(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
+        run.state = "paused"
+
+    monkeypatch.setattr(runs, "pause", pause)
+    assert c.post("/api/runs/r/pause", headers=AUTH).json()["data"]["state"] == "paused"
+    assert not on_loop

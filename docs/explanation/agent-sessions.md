@@ -169,10 +169,9 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   gets SIGTERM, the child gets SIGTERM and ends its own programs; its group gets SIGKILL once the leader has exited or after a 4 s grace, whichever comes
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
-  adapter's 10 s grace. If `rushes mcp` itself is SIGKILLed, on Linux each tool child has armed `PR_SET_PDEATHSIG`
-  and takes its whole group down; on macOS such a child runs until its command ends. Windows has no process groups or
-  SIGTERM: each tool child is in a Job Object there, which ends everything in it at once, also when `rushes mcp` is
-  killed.
+  adapter's 10 s grace. If `rushes mcp` is killed, a helper ends each paused job on Linux and macOS.
+  On Linux, running jobs use `PR_SET_PDEATHSIG` to stop their whole group. On macOS they can run to completion.
+  On Windows, each tool child runs in a Job Object. Killing `rushes mcp` ends every process in the job.
 
 Why a child process per call: **parity**. An agent session and a headless run take the same code path, so they write
 the same files; a test drives the sample take through the MCP tools with the fake adapter and compares every file in
@@ -314,5 +313,6 @@ README presents it as a supported way to use a consumer plan.
 
 - `rushes agent` runs one-shot sessions only (`claude -p`, `codex exec`). For a conversation, add the server to your
   agent program.
-- A background run ends with the connection, also when it is paused, and cannot be paused on Windows.
+- The server stops background jobs when the connection closes. If the server is killed on macOS,
+  unpaused jobs can continue. Windows cannot pause a job.
 - A wish in plain words works for the finished cut (`rushes_say`). On the storyboard an agent sends exact changes.

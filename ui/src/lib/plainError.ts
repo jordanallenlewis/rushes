@@ -14,6 +14,7 @@ export function plainError(e: unknown): Plain {
   if (e.status === 0) return { text: 'Rushes is not reachable', fix: 'Check that Rushes is still running, then try again.' };
   const { message, kind } = e;
   if (kind === 'locked') {
+    if (message.startsWith('a paused edit')) return { text: 'a paused edit is using this project', fix: 'Resume or cancel the edit where you paused it, then try again.' };
     if (/being deleted/.test(message)) return { text: 'this project is being deleted', fix: 'Wait a moment, then try again.' };
     if (/being applied/.test(message)) return { text: 'your changes are being applied', fix: 'Wait a moment, then try again.' };
     if (/\brun\b|\brunning\b/.test(message)) return { text: 'a run is using this project', fix: 'Wait until it ends, or stop it, then try again.' };

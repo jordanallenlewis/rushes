@@ -461,9 +461,14 @@ class RunLock:
             raise RuntimeError("RunLock.transfer before __enter__")
         return self._fd
 
-    def disown(self) -> None:
+    def disown(self, pid: int | None = None) -> None:
         """Close this process's copy of a transferred lock without unlocking: the child's copy keeps it locked."""
         if self._fd is not None:
+            if pid is not None:  # the child can be paused before it adopts the lock. Leave its file offset alone.
+                with contextlib.suppress(OSError):
+                    data = str(pid).encode()
+                    os.pwrite(self._fd, data, 1)
+                    os.ftruncate(self._fd, 1 + len(data))
             os.close(self._fd)
             self._fd = None
 
@@ -480,11 +485,15 @@ class RunLock:
 
         holder = self._holder()
         if holder.isdigit() and stopped(int(holder)):  # it does not finish by itself
+            target = holder
+            with contextlib.suppress(OSError):
+                if os.getpgid(int(holder)) == int(holder):
+                    target = f"-{holder}"
             return RushesError(
                 "locked",
                 f"a paused edit (pid {holder}) holds {self.path.parent}",
-                fix="resume or cancel it where it was paused; if that studio is no longer open, end it with: "
-                f"kill -9 -- -{holder} (the finished steps are kept)",
+                fix="resume or cancel it in the studio, or resume or stop it with rushes_job. "
+                f"If neither is available, run kill -9 -- {target}",
             )
         return RushesError(
             "locked",

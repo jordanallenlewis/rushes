@@ -1195,7 +1195,7 @@ def build_app(cfg: Config) -> Starlette:
         @handle(f"serve {action}")
         async def ep(request: Request) -> Response:
             run = _run_of(request)
-            getattr(runs, action)(run)
+            await anyio.to_thread.run_sync(getattr(runs, action), run)
             return _ok(f"serve {action}", run.view())
 
         return ep

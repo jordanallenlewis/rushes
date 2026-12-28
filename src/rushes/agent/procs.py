@@ -99,9 +99,18 @@ def hold(p: subprocess.Popen, on: bool) -> bool:
         return False
     if on:
         with _LOCK:
-            if p in _LIVE and p not in _WATCHED:  # else it is over, or paused already
-                _WATCHED[p] = paused.Watch(p.pid)
-        _signal(p, signal.SIGSTOP)
+            watch = _WATCHED.get(p)
+            if p not in _LIVE or (watch and watch.proc.poll() is None):
+                return True
+        if watch:
+            _unwatch(p)
+        watch = paused.Watch(p.pid)  # the job lock serializes controls, leave stop_all free to run
+        with _LOCK:
+            if p in _LIVE:
+                _WATCHED[p] = watch
+                _signal(p, signal.SIGSTOP)
+                return True
+        watch.over()  # the job ended during startup
     else:
         _signal(p, signal.SIGCONT)
         _unwatch(p)

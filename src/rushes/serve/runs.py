@@ -71,6 +71,12 @@ class Run:
     left: TimeLeft | None = None
     watch: paused.Watch | None = None  # while it is paused: ends it should this server be gone
 
+    def locked(self, message: str, fix: str) -> RushesError:
+        if self.state == "paused":
+            message = f"a paused edit (run {self.run_id}) holds {self.outdir}"
+            fix = f"POST /api/runs/{self.run_id}/resume or POST /api/runs/{self.run_id}/cancel"
+        return RushesError("locked", message, fix=fix)
+
     def unwatch(self) -> None:
         """The run goes on, ended or was cancelled; the caller holds ``lock``."""
         if self.watch is not None:
@@ -214,8 +220,7 @@ class Runs:
         with self._lock:
             mine = next((r for r in self._runs.values() if r.take == take and r.state in LIVE and not r.exited), None)
             if mine:
-                raise RushesError(
-                    "locked",
+                raise mine.locked(
                     f"run {mine.run_id} of this server ({take}, {mine.profile}) is using the take's edits.json",
                     fix=f"wait, or POST /api/runs/{mine.run_id}/cancel",
                 )
@@ -242,8 +247,7 @@ class Runs:
         with self._lock:
             for od in outdirs:
                 if mine := self._live_in(od):
-                    raise RushesError(
-                        "locked",
+                    raise mine.locked(
                         f"{mine.take}/{mine.profile} is running (run {mine.run_id} of this server); it cannot be changed until it stops",
                         fix=f"wait for it, or POST /api/runs/{mine.run_id}/cancel, then try again",
                     )
@@ -262,8 +266,7 @@ class Runs:
         """Start ``rushes <argv> --json --events fd:N``. ``locked`` when this server or any process holds the folder."""
         with self._lock:
             if mine := self._live_in(outdir):
-                raise RushesError(
-                    "locked",
+                raise mine.locked(
                     f"run {mine.run_id} of this server holds {outdir}",
                     fix=f"wait, or POST /api/runs/{mine.run_id}/cancel",
                 )
@@ -318,7 +321,7 @@ class Runs:
                         os.close(fd)
                 raise
             if lock is not None:
-                lock.disown()  # the run's process holds the folder now; it frees when that process exits
+                lock.disown(run.proc.pid)  # the run's process holds the folder now
             if w_fd is not None:
                 os.close(w_fd)
             self._runs[run.run_id] = run
@@ -430,7 +433,8 @@ class Runs:
         self._posix("pause")
         with run.lock:
             self._need_live(run, "pause")
-            if run.watch is None:  # before the run stops: from then on it could not free its folder by itself
+            if run.watch is None or run.watch.proc.poll() is not None:
+                run.unwatch()
                 try:
                     run.watch = paused.Watch(run.proc.pid)
                 except OSError as e:

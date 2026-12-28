@@ -6,10 +6,12 @@ import signal
 import subprocess
 import sys
 import time
+from unittest.mock import Mock, call
 
 import pytest
 
 from rushes import paused
+from rushes.agent import procs
 from rushes.cache import RunLock
 from rushes.contract import RushesError
 
@@ -156,7 +158,12 @@ def test_no_helper_is_left(studio):
     assert not s.helpers()
     s.pause(folder, pid)
     s.pause(folder, pid)  # twice is still one helper
-    assert len(s.helpers()) == 1
+    helper = s.helpers()[pid]
+    assert os.getsid(helper) == helper
+    os.kill(helper, signal.SIGKILL)
+    until(lambda: not there(helper))
+    s.pause(folder, pid)
+    assert len(s.helpers()) == 1 and s.helpers()[pid] != helper
     assert s.tell(f"resume {folder}") == "ok"
     assert not s.helpers() and there(pid) and not paused.stopped(pid)
     s.pause(folder, pid)
@@ -265,11 +272,114 @@ def test_the_refusal_says_that_a_paused_edit_holds_the_project(studio):
     until(lambda: free(folder))
 
 
-@pytest.mark.skipif(os.name == "posix", reason="Windows only")
-def test_windows_cannot_pause_so_nothing_changes(tmp_path):
+def test_windows_cannot_pause_so_nothing_changes(tmp_path, monkeypatch):
     from rushes.serve.runs import Run, Runs
 
+    monkeypatch.delattr(signal, "SIGSTOP", raising=False)
+    monkeypatch.setattr(paused, "os", Mock())
+    paused.os.name = "nt"
+    monkeypatch.setattr(paused, "look", lambda pid: pytest.fail("Windows has no stopped state"))
+    assert not procs.hold(Mock(), True)
     run = Run("r", "take", "talking-head", tmp_path, [])
     with pytest.raises(NotImplementedError):
         Runs(tmp_path).pause(run)
     assert run.watch is None and run.state == "running" and paused.stopped(os.getpid()) is False
+
+
+@posix
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("group, state, expected", [(10, "T", True), (20, "T", False), (10, "S", False)])
+def test_pause_during_vfork(monkeypatch, platform, group, state, expected):
+    """The leader waits in D for a child. Only a stopped member of its own group confirms a pause."""
+    monkeypatch.setattr(paused, "sys", Mock(platform=platform))
+    monkeypatch.setattr(paused, "os", Mock())
+    paused.os.name = "posix"
+    paused.os.read.return_value = b""
+    paused.os.listdir.return_value = ["10", "11"]
+    rows = {10: (10, "D", "start"), 11: (group, state, "child")}
+    monkeypatch.setattr(paused, "_proc", rows.get)
+    ps = f" 10 10 D+ start\n 11 {group} {state}+ child\n"
+
+    def run(cmd, **kwargs):
+        return Mock(stdout=ps.splitlines()[1] if cmd[1:3] == ["-p", "11"] else ps)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(paused, "SOON_S", 0)
+    monkeypatch.setattr(paused, "GRACE_S", 0)
+
+    detected = paused.stopped(10)
+    paused.main(["10", "start"])
+    assert (detected, paused.os.kill.called) == (expected, expected)
+    if expected:
+        assert paused.os.kill.call_args_list == [
+            call(10, signal.SIGTERM),
+            call(10, signal.SIGCONT),
+            call(11, signal.SIGCONT),
+            call(10, signal.SIGKILL),
+            call(11, signal.SIGKILL),
+        ]
+
+
+@posix
+def test_helper_waits_for_stop_and_checks_start_time(monkeypatch):
+    monkeypatch.setattr(paused, "os", Mock())
+    paused.os.read.return_value = b""
+    monkeypatch.setattr(paused, "end", Mock())
+    monkeypatch.setattr(paused, "look", Mock(side_effect=[(10, "S", "old"), (10, "T", "old")]))
+    paused.main(["10", "old"])
+    paused.end.assert_called_once_with(10, "old")
+    monkeypatch.setattr(paused, "look", lambda pid: (10, "T", "new"))
+    paused.main(["10", "old"])
+    paused.end.assert_called_once()
+    paused._send(10, "old", signal.SIGTERM)
+    paused.os.kill.assert_not_called()
+
+
+@posix
+def test_slow_helper_is_killed_before_pause(tmp_path, monkeypatch):
+    script = tmp_path / "slow.py"
+    script.write_text("import time; time.sleep(1); print('r', flush=True)")
+    monkeypatch.setattr(paused, "__file__", str(script))
+    monkeypatch.setattr(paused, "START_S", 0.1, raising=False)
+    watch = paused.Watch.__new__(paused.Watch)
+    with pytest.raises(OSError, match="did not start"):
+        watch.__init__(os.getpid())
+    assert watch.proc.returncode == -signal.SIGKILL
+
+
+@posix
+def test_script_lock_advises_ending_only_the_edit(tmp_path, monkeypatch):
+    lock = RunLock(tmp_path)
+    monkeypatch.setattr(lock, "_holder", lambda: "42")
+    monkeypatch.setattr(paused, "look", lambda pid: (20, "T", "start"))
+    monkeypatch.setattr(os, "getpgid", lambda pid: 20)
+    fix = lock._refused().fix
+    assert "kill -9 -- 42" in fix and "rushes_job" in fix
+
+
+@posix
+def test_pause_before_child_adopts_lock(tmp_path):
+    from rushes.serve.runs import Runs
+
+    runs = Runs(tmp_path)
+    runs.prefix = [sys.executable, "-c", "import time; time.sleep(30)"]
+    run = runs.start("take", "p", tmp_path, [], events=False)
+    try:
+        runs.pause(run)
+        until(lambda: paused.stopped(run.proc.pid))
+        with pytest.raises(RushesError, match="a paused edit"), RunLock(tmp_path):
+            pass
+    finally:
+        runs.cancel(run)
+        assert run.done.wait(10)
+
+
+def test_paused_run_refuses_changes_with_a_way_out(tmp_path):
+    from rushes.serve.runs import Run, Runs
+
+    runs = Runs(tmp_path)
+    runs._runs["r"] = Run("r", "take", "p", tmp_path, [], state="paused")
+    for hold in (runs.hold("take"), runs.hold_folders([tmp_path]), contextlib.nullcontext()):
+        with pytest.raises(RushesError, match="a paused edit") as err, hold:
+            runs.start("take", "p", tmp_path, [])
+        assert "/r/resume" in err.value.fix and "/r/cancel" in err.value.fix
