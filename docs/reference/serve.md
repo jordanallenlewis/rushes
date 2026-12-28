@@ -99,6 +99,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?}` | use `none`, `local`, an API provider, `cli:claude-code` or `cli:codex` on this computer from now on (`llm.*` in `settings.toml`); never a key |
 | `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
+| `POST /api/studio/choices {store, values?, migrate?}` | Read or save project devices and co-pilot levels (`devices`) or profile drafts (`profiles`). Migration fills missing names only. The studio keeps unsent changes in browser storage and retries them on the next visit to the same address and port. |
 | `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
 | `GET /api/telemetry`, `POST /api/telemetry {enabled?, seen?, reset?}` | `rushes telemetry status`, `on`, `off`, `reset`: the [usage reports](telemetry.md), which are not collected yet |
 | `GET /api/telemetry/report` | `rushes telemetry show`: the exact text of a report |

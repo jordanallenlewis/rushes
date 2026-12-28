@@ -2721,6 +2721,8 @@ def _salience_reasons(ctx: Ctx) -> list[dict | str]:
         return []
     if isinstance(doc, list):
         return doc
+    if not isinstance(doc, dict):
+        return []
     for key in ("sentences", "reasons", "terms", "items", "salience"):
         if isinstance(doc.get(key), list):
             return doc[key]

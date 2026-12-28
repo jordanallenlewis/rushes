@@ -412,6 +412,39 @@ def _leftovers(folder: Path) -> list[Path]:
     return sorted(folder.rglob(".*.old"))
 
 
+@pytest.fixture(params=["mezzanine", "bokeh", "showcase"])
+def publish(request):
+    from rushes import mezzanine, showcase
+    from rushes.stages import bokeh
+
+    return {"mezzanine": mezzanine._link, "bokeh": bokeh._link, "showcase": showcase._copy_file}[request.param]
+
+
+def test_repeated_cache_hit_leaves_no_temporary_link(two, publish, monkeypatch):
+    dst, src = two
+    publish(src, dst)
+    # On macOS and other POSIX systems replacing a link to the same file is a successful no-op.
+    monkeypatch.setattr(os, "replace", lambda a, b: None)
+    publish(src, dst)
+    assert dst.samefile(src) and set(dst.parent.iterdir()) == {src, dst}
+
+
+def test_cache_copy_cleans_up_when_windows_refuses_replacement(two, publish, monkeypatch):
+    dst, src = two
+
+    def across_volumes(*args):
+        raise OSError("different volumes")
+
+    monkeypatch.setattr(os, "link", across_volumes)
+    win = Windows(monkeypatch, dst)
+    with pytest.raises(PermissionError):
+        publish(src, dst)
+    assert dst.read_bytes() == b"old" and set(dst.parent.iterdir()) == {src, dst}
+    win.held.clear()
+    publish(src, dst)
+    assert dst.read_bytes() == b"new" and not dst.samefile(src)
+
+
 def test_a_shared_file_is_kept_until_the_new_one_stands(two, monkeypatch):
     old, new = two
     win, there = Windows(monkeypatch, shared=(old,)), []

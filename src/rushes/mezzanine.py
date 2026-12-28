@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .media import count_frames, fps_of, fps_rational, probe, video_stream
-from .util import put_in_place
+from .util import link_into_place as _link
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -51,17 +51,6 @@ def piece_name(k: int) -> str:
 def piece_path(ctx: "Ctx", k: int) -> Path:
     """work/mezz/<piece>.mkv for piece index ``k`` of the EDL: exactly f1 - f0 frames at the output rate."""
     return ctx.w(DIR) / f"{piece_name(k)}.mkv"
-
-
-def _link(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    put_in_place(tmp, dst)
 
 
 def _cache(ctx: "Ctx"):  # noqa: ANN202
