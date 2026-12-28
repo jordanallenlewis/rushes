@@ -365,22 +365,39 @@ def test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls(root, mon
 def test_failed_thread_start_releases_the_worker(root, monkeypatch):
     changes = pickup.PickUp(pickup.Runs(root))
     run = pickup.Run("r", "take1", "p", root, [])
+    run.done.set()
+    rejected, accepted = MagicMock(return_value={}), MagicMock(return_value={})
     monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError))
     with pytest.raises(RuntimeError):
-        changes.add(run, "review", "1", set(), lambda: {})
+        changes.add(run, "chat", "1", set(), rejected)
     assert changes.count_going() == 0
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    changes.add(run, "chat", "2", set(), accepted)
+    workers.pop().run()
+    accepted.assert_called_once()
+    rejected.assert_not_called()
 
 
-def test_pickup_does_not_write_after_the_deadline(root, monkeypatch):
+@pytest.mark.parametrize("during_batch", [False, True])
+def test_pickup_does_not_write_after_the_deadline(root, monkeypatch, during_batch):
     from rushes import paused
 
     changes = pickup.PickUp(pickup.Runs(root))
     run = pickup.Run("r", "take1", "p", root, [], state="cancelled", cancelled=True)
     workers, apply = [], MagicMock(return_value={})
     monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
-    changes.add(run, "review", "1", set(), apply)
     monkeypatch.setattr(paused, "ANSWER_S", 0)
-    changes.runs.shutdown()
+
+    def first():
+        changes.runs.shutdown()
+        return {}
+
+    if during_batch:
+        changes.add(run, "review", "1", set(), first)
+    changes.add(run, "review", "2", set(), apply)
+    if not during_batch:
+        changes.runs.shutdown()
     run.done.set()
     workers.pop().run()
     apply.assert_not_called()

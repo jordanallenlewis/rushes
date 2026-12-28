@@ -244,11 +244,11 @@ machine, or inside your LAN when you ask for it.
   (only `true`; it sets `review.signoff=true`), and `"no_signoff": true` renders without it.
 - **Processes.** Runs are `rushes run` with an argument list built from validated fields: stage names from the
   stage list, `--set=KEY=VALUE` and `--note=<text>` as single arguments (a value starting with `-` stays a value).
-  No shell is ever used. Pause, resume and cancel check for exit under the run's lock.
-  On POSIX each run has a supervisor, a small process of its own that sends these signals and collects the run last,
+  No shell is ever used. On POSIX each run has a supervisor, a small process that sends signals and collects the run last,
   so the group ID stays reserved until what the run left behind has been ended. A signal the system refuses is an
-  error, except when only ended processes are left (macOS refuses it then). On shutdown the server
-  stops accepting runs and gives queued changes a limited time to finish. Saved decisions remain in
+  error, except when only ended processes are left (macOS refuses it then). On shutdown the server sends Cancel
+  to each supervisor without waiting for Pause or Resume replies. It stops accepting runs and gives queued changes
+  a limited time to finish. Saved decisions remain in
   `feedback.json`. Queued chat messages can be lost. Ended runs past the last 50 are dropped and their logs closed
   (the stderr tail is kept). The open-folder endpoint runs `xdg-open`, `open`
   or `explorer` with the path as one argument, and only for a client on the same machine (loopback).

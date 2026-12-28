@@ -9,6 +9,7 @@ SIGCONT to the newly orphaned stopped group. A program that ignores SIGHUP can c
 Invariants:
 - Losing Studio while paused ends the edit. Test: tests/test_paused.py::test_a_killed_studio_frees_the_project
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
+- Shutdown can send Cancel while a control awaits its reply. Test: tests/test_serve_runs.py::test_shutdown_sends_cancel_before_a_control_reply
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
 - A refused signal is an error unless nothing is left to end. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
 - macOS must show the group stopped before Pause succeeds. Test: tests/test_paused.py::test_mac_pause_needs_evidence_before_the_deadline
@@ -27,6 +28,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from sys import executable
 from typing import Any, BinaryIO
@@ -190,10 +192,11 @@ def main(argv: list[str]) -> int:
 
 
 class Watch:
-    """Server end of the private channel, protected by the run lock. The PID is for display only."""
+    """The run lock protects replies. Shutdown only sends. The PID is for display only."""
 
     def __init__(self, argv: list[str], *, lock_fd: int | None = None, pass_fds=(), **kw: Any):
         self._channel, child = socket.socketpair()
+        self._writing = threading.Lock()
         self._owed: list[str] = []
         self._state, self._line = "running", b""
         with child:
@@ -234,11 +237,15 @@ class Watch:
                 self._state = "paused" if command == "pause" else "running"
         return line
 
+    def send(self, command: str) -> None:
+        with self._writing:
+            self._channel.sendall(f"{command}\n".encode())
+
     def control(self, command: str) -> None:
         """TimeoutError: the supervisor does not answer. It still does what it was told once it goes on."""
         try:
             self._channel.settimeout(ANSWER_S)
-            self._channel.sendall(f"{command}\n".encode())
+            self.send(command)
             self._owed.append(command)
             while self._owed:  # answers that came too late for earlier commands go first
                 said = self._answer(ANSWER_S)

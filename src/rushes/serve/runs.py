@@ -171,8 +171,8 @@ class Runs:
     Lock order (every path that starts, deletes or rewrites a run folder follows it, so none can slip between
     another's check and its action): first this registry (``_lock``, and the holds it records: ``hold`` for a take,
     ``hold_folders`` for run folders), then the folders' run locks (``RunLock``), several in sorted path order. ``start``
-    takes the registry, refuses a held or registered folder, takes the folder's run lock and hands it to the run's
-    process (no gap until the run ends); the API delete holds the folders in the registry for the whole delete, and the
+    takes the registry and refuses a held or registered folder. It passes the folder's run lock to the run on POSIX
+    and only checks the lock on Windows. The API delete holds the folders in the registry for the whole delete, and the
     CLI delete (``projects.delete``) then takes their run locks."""
 
     def __init__(self, cwd: Path):
@@ -398,10 +398,16 @@ class Runs:
             raise RushesError("internal", f"could not {what} the edit", fix="try again") from None
 
     def _need_live(self, run: Run, action: str) -> None:
-        if run.state not in LIVE or run.exited:
+        if run.state not in LIVE or run.exited or run.cancelled:
             raise RushesError("locked", f"run {run.run_id} already ended ({run.state}); cannot {action}", fix="start a new run")
 
     def cancel(self, run: Run, grace_s: float = KILL_GRACE_S) -> Run:
+        if self.deadline is not None and os.name == "posix":
+            # A pause or resume can hold the run lock until Studio exits. Only queue the stop.
+            self._need_live(run, "cancel")
+            run.cancelled = True
+            run.proc.send(f"cancel {grace_s}")
+            return run
         with run.lock:
             self._need_live(run, "cancel")
             if os.name != "posix":

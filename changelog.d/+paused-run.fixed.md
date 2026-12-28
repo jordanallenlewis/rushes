@@ -1,1 +1,1 @@
-Studio can close while an edit is unresponsive. On Linux and macOS, a helper can finish cancelling the edit after Studio closes. Co-pilot keeps the project locked from draft through the full edit.
+On Linux and macOS, Co-pilot keeps the project locked from draft through the full edit. On both systems, a helper can finish cancelling an unresponsive edit after Studio closes.

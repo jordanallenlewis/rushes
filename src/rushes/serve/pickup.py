@@ -11,6 +11,8 @@ Invariants:
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - Shutdown leaves saved feedback in the project. Test: tests/test_serve_pickup.py::test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls
 - A failed restart frees the worker. Test: tests/test_serve_pickup.py::test_restart_failure_releases_the_worker
+- A change whose worker could not start never runs. Test: tests/test_serve_pickup.py::test_failed_thread_start_releases_the_worker
+- No change starts after the shutdown deadline. Test: tests/test_serve_pickup.py::test_pickup_does_not_write_after_the_deadline
 - During the session a waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
@@ -88,10 +90,10 @@ class PickUp:
             settled = [c for c in rows if c["state"] != "waiting"]
             for c in settled[:-KEEP]:
                 rows.remove(c)
-            rows.append(item)
             if run.take not in self._working:
                 threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
                 self._working.add(run.take)
+            rows.append(item)
         return {k: item[k] for k in ("id", "kind", "say", "state")}
 
     def _waiting(self, take: str) -> list[dict]:
@@ -170,6 +172,8 @@ class PickUp:
         return run
 
     def _apply(self, c: dict) -> bool:
+        if self.runs.deadline is not None and time.monotonic() >= self.runs.deadline:
+            return False
         try:
             result = c["apply"]()
         except RushesError as e:

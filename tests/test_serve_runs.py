@@ -171,14 +171,19 @@ def test_a_refused_control_is_told_and_changes_nothing(root, action, state):
     assert run.state == state and not run.done.is_set()
 
 
-def test_windows_cancel_ends_the_job(root, monkeypatch):
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_windows_cancel_ends_the_job(root, monkeypatch, shutdown):
     runs = Runs(root)
     job = object()
     run = Run("stub", "take1", "talking-head", root, [], proc=Mock(_rushes_job=job))
     monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="nt"))
     api = Mock()
     monkeypatch.setattr("rushes.procs._WIN", api)
-    runs.cancel(run)
+    if shutdown:
+        runs._runs[run.run_id] = run
+        runs.shutdown()
+    else:
+        runs.cancel(run)
     runs._wait(run, [], [])
     api.terminate.assert_called_once_with(job)
     api.close.assert_called_once_with(job)
@@ -655,6 +660,38 @@ def test_control_lost_at_exit_has_a_reason_code(root):
     assert r.status_code == 409 and r.json()["data"] == {"code": "run_ended"}
 
 
+@pytest.mark.parametrize("action", ["pause", "resume"])
+def test_shutdown_sends_cancel_before_a_control_reply(root, monkeypatch, action):
+    import socket
+    import threading
+
+    from rushes import paused
+
+    runs = Runs(root)
+    server, helper = socket.socketpair()
+    with server, helper, helper.makefile("rb") as commands:
+        helper.settimeout(1)
+        helper.sendall(b"42\n")
+        monkeypatch.setattr(socket, "socketpair", lambda: (server, helper.dup()))
+        monkeypatch.setattr(subprocess, "Popen", Mock())
+        watch = paused.Watch([])
+        run = runs._runs["r"] = Run("r", "take", "p", root, [], proc=watch)
+        if action == "resume":
+            run.state = "paused"
+        monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="posix"))
+        monkeypatch.setattr("rushes.serve.runs.signal", SimpleNamespace(SIGSTOP=1))
+        request = threading.Thread(target=getattr(runs, action), args=(run,))
+        request.start()
+        try:
+            assert commands.readline() == f"{action}\n".encode()
+            runs.deadline = time.monotonic() + 0.1
+            runs.shutdown()
+            assert commands.readline() == b"cancel 2.0\n"
+        finally:
+            helper.sendall(b"ok\nok\n")
+            request.join(5)
+
+
 @pytest.mark.parametrize("system", ["posix", "nt"])
 def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system):
     import threading
@@ -667,7 +704,7 @@ def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system)
     monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name=system, path=os.path))
     for n in range(6):
         proc = Mock()
-        proc.control.side_effect = lambda command: release.wait(2)
+        proc.send.side_effect = lambda command: release.wait(2)
         runs._runs[str(n)] = Run(str(n), "take", str(n), root / str(n), [], proc=proc)
     monkeypatch.setattr("rushes.procs.terminate_job", lambda job: release.wait(2))
     started = time.monotonic()
