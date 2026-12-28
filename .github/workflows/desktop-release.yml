@@ -229,6 +229,11 @@ jobs:
             "$($file.Name): $($signature.Status)"
             if ($signature.Status -ne 'Valid') { exit 1 }
           }
+      - name: The AppImage finds what plays video (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          desktop/scripts/check-appimage-video.sh desktop/target/release/bundle/appimage/*.AppImage
       - name: Install it as people do
         run: |
           set -euo pipefail

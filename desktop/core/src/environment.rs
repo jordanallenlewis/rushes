@@ -97,8 +97,12 @@ pub fn not_installed(os: Os, program: &Path, is_link: impl Fn(&Path) -> bool) ->
     folder.parent() == Some(Path::new("/Volumes")) && is_link(&folder.join("Applications"))
 }
 
-/// What to change in the variables an AppImage's start script set, given its mount folder: entries inside the image go,
-/// and a variable with nothing else left is removed (`None`).
+/// The end of the folder in which the AppImage's start script links the computer's own libraries, for the window only
+/// (desktop/src-tauri/linux/system-libraries.sh).
+const WINDOW_LIBRARIES: &str = "/cloud.rushes.desktop/system-libraries";
+
+/// What to change in the variables an AppImage's start script set, given its mount folder: entries inside the image and
+/// the window's libraries go, and a variable with nothing else left is removed (`None`).
 pub fn without_appimage<I>(vars: I, appdir: &str) -> Vec<(String, Option<String>)>
 where
     I: IntoIterator<Item = (String, String)>,
@@ -113,7 +117,9 @@ where
         }
         let kept: Vec<&str> = value
             .split(':')
-            .filter(|part| !part.is_empty() && !part.starts_with(appdir))
+            .filter(|part| {
+                !part.is_empty() && !part.starts_with(appdir) && !part.ends_with(WINDOW_LIBRARIES)
+            })
             .collect();
         changes.push((
             key,
@@ -222,7 +228,10 @@ mod tests {
     #[test]
     fn an_appimages_own_paths_do_not_reach_the_engine() {
         let vars = [
-            ("LD_LIBRARY_PATH", "/tmp/.mount_r/usr/lib:/opt/cuda/lib"),
+            (
+                "LD_LIBRARY_PATH",
+                "/home/a/.cache/cloud.rushes.desktop/system-libraries:/tmp/.mount_r/usr/lib:/opt/cuda/lib",
+            ),
             ("GTK_PATH", "/tmp/.mount_r/usr/lib/gtk-3.0"),
             ("APPDIR", "/tmp/.mount_r"),
             ("LANG", "C.UTF-8"),

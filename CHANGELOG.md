@@ -214,10 +214,11 @@ Or [get the desktop app](https://github.com/jordanallenlewis/rushes/blob/main/do
 - An agent cannot change how much you are asked, finish a video that waits for your sign-off, or replace one you signed.
 - Agents get the exact form of reply Rushes needs. Privacy checks no longer block a request or reply because a number in a project looks like a phone or card number.
 
-#### Several computers and Windows
+#### Several computers, Windows and Linux
 - Hardware says when a firewall keeps a device out, which update is needed and what to do. On Linux, switching sharing off closes the port at once.
 - On Windows, stopping a run stops every program it started and leaves no folder behind.
 - On Windows, accented names, long videos and files in use no longer stop an edit.
+- The Linux AppImage plays video. Before, the preview stayed black and the window could stop. It uses the media plugins of your computer.
 
 #### Documentation
 - The guides and the pages on privacy say what is true now, and what a hosted AI service can get.
