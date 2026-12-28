@@ -49,6 +49,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.runplan",
         "rushes.wake",
         "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
+        "rushes.cut_events",  # what the cut tells the agent panel, from what it wrote
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )
@@ -215,11 +216,14 @@ def stage_key(
     tool_fp: str | None,
     profile_subset: dict,
     input_fps: list[str],
+    *,
+    code: str | None = None,
 ) -> str:
+    """``code`` lets the runner verify an existing result against the build that made it during review."""
     blob = {
         "stage": name,
         "version": version,
-        "code": code_fingerprint(module),
+        "code": code if code is not None else code_fingerprint(module),
         "engine": engine_fp,
         "tool": tool_fp,
         "profile": profile_subset,

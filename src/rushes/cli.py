@@ -33,6 +33,7 @@
   rushes mcp [--list]                               the Rushes tools over MCP on stdio (rushes[agent])
   rushes agent --prompt ... [--adapter claude-code] run your own logged-in agent CLI with the Rushes tools (spike)
   rushes serve [--root DIR] [--open]                local API + web UI on 127.0.0.1 (token; extra rushes[serve])
+  rushes update [--root DIR]                        check for an update and show how to install it after edits finish
 
 Every command takes --json: one envelope object on stdout, logs on stderr (see docs/agents.md).
 """
@@ -156,6 +157,36 @@ def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = Fa
     if any(a and s for a, s in zip(asked, said)):
         agent_rights.hand_over(outdir)
     signoff.settle_request(take, outdir, prof, no_signoff=no_signoff)
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    """The app or package manager owns installation. Never suggest replacing a build during an edit."""
+    from . import newest  # noqa: PLC0415
+
+    root = Path(args.root).expanduser().resolve()
+    if not root.is_dir():
+        raise RushesError("usage", f"--root is not a folder: {root}", fix="pass the projects folder or a take")
+    edits = newest.pending_edits(root)
+    state = newest.state() if edits else newest.check()
+    # Checking the release can take a while. A run may have started in the meantime.
+    state = newest.for_edits(state, edits or newest.pending_edits(root))
+    if state.get("edits"):
+        lines = [state["how"]]
+        for edit in state["edits"]:
+            steps = ", ".join(edit["steps"])
+            risk = f" Updating now could repeat {steps}." if steps else ""
+            lines.append(f"{edit['name']} ({edit['profile']}) is still in progress.{risk}")
+        lines.append("Run this command again when the edit finishes.")
+    elif state["method"] == "menu":
+        lines = ["Open Settings, Updates in the Rushes app."]
+    elif state["why"]:
+        lines = [state["why"]]
+    elif state["newer"]:
+        lines = [f"Rushes {state['newest']} is available.", state["how"], state["command"] or state["url"]]
+    else:
+        lines = [f"Rushes {state['version']} is up to date."]
+    _out(args, state, "\n".join(lines))
+    return 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -2436,7 +2467,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     prof = _load(args)
     if args.frames < 1:
         raise RushesError("usage", f"--frames must be at least 1, got {args.frames}", fix="rushes review <take> --frames 8")
-    ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames)
+    ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames, take=take)
     verdict = {True: "pass", False: "FAIL", None: "not run"}[ix["pass"]]
     _out(args, ix, f"review pack: {ix['dir']} ({len(ix['cuts'])} cut strips, qa {verdict})")
     return 0
@@ -2922,7 +2953,7 @@ def cmd_keep(args: argparse.Namespace) -> int:
 
 
 def cmd_review_pack(args: argparse.Namespace) -> int:
-    from . import review_pack  # noqa: PLC0415
+    from . import review_pack, why_cut  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -2940,7 +2971,10 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     if missing:
         p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
-    _out(args, p, f"review pack: {p['path']} ({counts})", warnings=p["warnings"])
+    lines = [f"review pack: {p['path']} ({counts})"]
+    off = float(p.get("master_offset_s") or 0.0)  # as the finished video plays it
+    lines += [f"  {why_cut.clock(g['out0'] + off)}  {g['src1'] - g['src0']:5.1f} s  {why_cut.line(g, off)}" for g in p["gaps"]]
+    _out(args, p, "\n".join(lines), warnings=p["warnings"])
     return 0
 
 
@@ -3233,7 +3267,10 @@ def cmd_edits(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     if args.action == "list":
         shown = edit_history.view(edit_log.load(take))
-        lines = [f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}" for c in shown["changes"]]
+        lines = [
+            f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}{' (' + c['cut'] + ')' if 'cut' in c else ''}"
+            for c in shown["changes"]
+        ]
         lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
         _out(args, shown, "\n".join(lines) or "no edits yet")
         return 0
@@ -4153,6 +4190,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="errors as a JSON envelope (the ready line is always JSON)")
     p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("update", help="check for an update and show how to install it after edits finish")
+    p.add_argument("--root", default=".", help="projects folder or take to check (default: the current folder)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_update)
 
     p = sub.add_parser("contract", help="the JSON contract: commands, flags, error kinds, exit codes")
     p.add_argument("--json", action="store_true")

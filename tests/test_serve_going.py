@@ -1,5 +1,6 @@
 """What stopping the engine would end (/api/going): each kind of work, and that nothing new begins once it is closed."""
 
+import json
 import sys
 import threading
 import time
@@ -69,9 +70,72 @@ def test_an_edit_also_when_it_is_paused(c):
     r = c.post("/api/takes/take1/run", json={"profile": "talking-head"}, headers=AUTH)
     assert r.status_code == 202, r.text
     assert work(c) == {"edit": 1}
+    assert c.get("/api/going?update=1", headers=AUTH).json()["data"]["work"] == [{"kind": "edit", "count": 1}]
     if sys.platform != "win32":
         c.post(f"/api/runs/{r.json()['data']['run_id']}/pause", headers=AUTH)
         assert work(c) == {"edit": 1}
+
+
+@pytest.mark.parametrize(
+    "folder, parent",
+    [
+        ("take1/_rushes/base", False),
+        ("take1/_rushes/base", True),
+        ("Exports/_rushes/base", False),
+        ("Other output", True),
+        ("take1/_rushes", False),
+        ("take1/_rushes/Exports/First", True),
+    ],
+)
+def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root, folder, parent):  # noqa: F811
+    if parent:
+        (root / "_rushes").mkdir()
+    out = root / folder
+    out.mkdir(parents=True)
+    stages = {
+        "transcribe": {"status": "done", "key": "words"},
+        "skin": {"status": "skipped"},
+        "bokeh": {"status": "done", "key": "blur"},
+        "render": {"status": "held", "error": "review.signoff is on"},
+    }
+    state = out / "state.json"
+    data = {"stages": stages}
+    if folder != "take1/_rushes/base":
+        data.update(schema="rushes.state/2", take=str(root / "take1"), profile="base")
+    state.write_text(json.dumps(data))
+    client = make_client(root)
+    path = "/api/going?update=1"
+    edits = [{"take": "take1", "name": "take1", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
+    assert work(client) == {}  # ordinary Quit leaves the project intact
+    assert client.get(path, headers=AUTH).json()["data"] == {
+        "busy": True,
+        "closed": False,
+        "work": [{"kind": "edit", "count": 1}],
+        "edits": edits,
+    }
+    instructions = client.get("/api/updates", headers=AUTH).json()["data"]
+    assert instructions["edits"] == edits and instructions["command"] == ""
+    closing = client.post(path, headers=AUTH, json={"closed": True}).json()["data"]
+    assert closing["busy"] and closing["closed"] and closing["edits"] == edits
+    close(client, False)  # the app opens it again so signing off can proceed
+    stages["render"] = {"status": "done", "key": "master"}
+    state.write_text(json.dumps(data))
+    assert not client.post(path, headers=AUTH, json={"closed": True}).json()["data"]["busy"]
+
+
+def test_updates_wait_for_an_unapproved_storyboard_and_do_not_expose_names_to_other_devices(root):  # noqa: F811
+    out = root / "take1" / "_rushes" / "base"
+    board = out / "work" / "storyboard" / "proposal.json"
+    board.parent.mkdir(parents=True)
+    board.write_text("{}")
+    far = make_client(root, client=("192.0.2.7", 50000))
+    path = "/api/going?update=1"
+    assert far.get(path, headers=AUTH).status_code == 403
+    assert "edits" not in far.get("/api/updates", headers=AUTH).json()["data"]
+    client = make_client(root)
+    assert client.get(path, headers=AUTH).json()["data"]["edits"][0]["reason"] == "storyboard"
+    (out / "storyboard.json").write_text("{}")
+    assert not client.get(path, headers=AUTH).json()["data"]["busy"]
 
 
 def test_a_storyboard_that_is_made(c):

@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Cut decisions never quote speech before the scan. Test: tests/test_why_cut.py::test_cut_decisions_never_quote_speech_before_the_scan
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
@@ -45,6 +46,7 @@ import numpy as np
 
 from .. import (
     cold_open,
+    cut_events,
     damage,
     decisions,
     highlights,
@@ -55,6 +57,7 @@ from .. import (
     single_words,
     split_edits,
     sync_probe,
+    why_cut,
     word_over_scene,
 )
 from .. import cut_spans as spanlib
@@ -1497,12 +1500,14 @@ def word_trims(
     E: dict,
     approved: set[int] | None = None,
     back: set[int] | frozenset[int] = frozenset(),
+    keep_sentences: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
 ) -> tuple[list[dict], set[int], str, list[str]]:
     """Fillers, repeats and false starts inside kept sentences (``rushes.trims``) -> (candidates, indices of the words
     the active ones remove, word timing, edits.json ``keep_trims`` entries that name no trim). Every candidate is listed; only the kinds the profile removes, not vetoed in
     edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut. ``approved``: words the approved storyboard
     plays; none of them is removed, and a broken-off start it does not show goes also when the profile keeps those.
-    ``back``: words of sentences a person brought back, of which the storyboard says nothing."""
+    ``back``: words of sentences a person brought back, of which the storyboard says nothing.
+    ``keep_sentences``: a trim may shorten a sentence the person kept but cannot take the whole sentence away."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
     pf5_notice(ctx.profile)
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
@@ -1540,6 +1545,13 @@ def word_trims(
             t["action"], t["why"] = "keep", "approved"
         elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
             t["action"], t["why"] = "cut", None
+    if keep_sentences:
+        by_word = {i: t for t in found if t["action"] == "cut" for i in range(t["w0"], t["w1"] + 1)}
+        for first, last in keep_sentences:
+            span = range(first, last + 1)
+            if all(i in by_word for i in span):
+                for i in span:
+                    by_word[i].update(action="keep", why="veto")
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -1658,7 +1670,10 @@ def write_trims(
         "cut1",
         "moved",
     )
-    items = [{k: t[k] for k in keys if k in t} for t in found]
+    items = []
+    for t in found:
+        t = {**t, "why": why_cut.trim_kind(t)} if t["action"] == "cut" and not t.get("why") else t
+        items.append({**{k: t[k] for k in keys if k in t}, "says": why_cut.trim(t)})
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {
         "timing": timing,
@@ -1989,9 +2004,10 @@ def _copy_in_front(
         return pieces, None, {}, f"no cold open: sentence {ids[0]} has no clean cut around it ({rej[0]})"
     out = place(copies + [dict(p) for p in pieces], out_fps)
     cold = cold_open.record(ids, why, source, sents, [p for p in out if p.get("cold_open")], out_fps)
-    text = cold["text"]
-    decisions.record(ctx.work, {"id": cold["id"], "stage": "cut", "kind": "cold_open", "reason": why, "sids": ids, "text": text})
-    ctx.events.decided("cold open", why, chosen=text, decision_id=cold["id"], rejected=["open on the first line"], confidence=1.0)
+    decisions.record(ctx.work, {"id": cold["id"], "stage": "cut", "kind": "cold_open", "reason": why, "sids": ids})
+    ctx.events.decided(
+        "cold open", why, chosen="a later line", decision_id=cold["id"], rejected=["open on the first line"], confidence=1.0
+    )
     keys = ("onset", "scene_start", "first_word_t0", "inpoint_clean", "inpoint_reason", "needs_fade_in")
     return out, cold, {k: head[k] for k in keys if k in head}, None
 
@@ -2329,8 +2345,9 @@ def build_edl(
                 warn_edges.append(
                     f"{CUT_REPAIR}limited '{w['w']}' from {w['t1']:.2f}s to the recording end at {ing['duration']:.2f}s"
                 )
+    keep_sentences = {(s["w0"], s["w1"]) for s in sents if s["id"] in keep_ids}
     found, removed, timing, unmatched = (
-        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set())
+        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set(), keep_sentences)
         if eng == "words"
         else ([], set(), "none", [])
     )
@@ -2433,12 +2450,14 @@ def build_edl(
             kind = b.get("kind", "breath")
             if kind == "breath":
                 what, chosen = "short breath", b["breath_s"]
+                reason = "Only a short pause fits before the next phrase"
                 why = (
                     f"after '{b['word']}' at {b['t']:.2f}s only {b['breath_s']:.2f}s of the {b['wanted_s']:.2f}s breath "
                     "fits before the next phrase (discarded speech or a scene cut fills the rest); kept the adjacent phrase"
                 )
             elif kind == "untrim":
-                what, chosen = "kept trim", b["kept"]
+                what, chosen = "kept trim", "keep the words"
+                reason = "Taking these words out would cut off the previous word"
                 why = (
                     f"the release of '{b['word']}' at {b['t']:.2f}s has no room before the removed '{b['kept']}': "
                     "kept those words so the ending stays whole"
@@ -2448,9 +2467,11 @@ def build_edl(
                         t["action"], t["why"] = "keep", "tight"
             elif b["release_s"] < 0:
                 what, chosen = "overlapping speech", b["release_s"]
+                reason = "The next sound starts before the word ends"
                 why = f"cut {-chosen:.3f}s before the aligned end of '{b['word']}' at {b['t']:.2f}s"
             else:
                 what, chosen = "short release", b["release_s"]
+                reason = "There is little room after the word ends"
                 why = f"the release of '{b['word']}' at {b['t']:.2f}s keeps {b['release_s']:.2f}s of {b['wanted_s']:.2f}s"
                 why += (
                     "; the next piece starts later to make room for the word's ending"
@@ -2458,7 +2479,7 @@ def build_edl(
                     else " (discarded speech or a scene cut follows)"
                 )
             warn_edges.append(f"{what} {why}")
-            ctx.events.decided(what, why, chosen=chosen, rejected=["fail the cut"], confidence=1.0)
+            ctx.events.decided(what, f"{reason} at {b['t']:.2f} s", chosen=chosen, rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     if choice is not None and pieces:
         kept_moments = [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids]
@@ -2715,8 +2736,10 @@ def build_edl(
         for e in held_ends:
             warn.append(f"{CUT_REPAIR}{e['why']}")
             did = decision_key("split", ["word", ms(e["t"])])
-            decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "word_end", "reason": e["why"], **e})
-            ctx.events.decided("word end", e["why"], chosen=e["how"], decision_id=did, rejected=["end on the scene cut"])
+            reason = f"The word continues for {e['over_s']:.2f} s after the picture changes at {e['t']:.2f} s"
+            end_info = {k: e[k] for k in ("piece", "t", "over_s", "frames", "said", "how")}
+            decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "word_end", "reason": reason, **end_info})
+            ctx.events.decided("word end", reason, chosen=e["how"], decision_id=did, rejected=["end on the scene cut"])
     split_rows: list[dict] = []
     split_mode = str(ctx.p("cut.split_edits", "off"))
     if split_mode != "off" and eng == "words" and env is not None:
@@ -2888,22 +2911,19 @@ def build_edl(
     for t in found:  # what the cut left in and a person took out is out
         got = next((d for d in taken if "cut0" in d and set(range(t["w0"], t["w1"] + 1)) <= set(d["out"])), None)
         if got and t["action"] == "keep":
-            t |= {"action": "cut", "why": None, "cut0": got["cut0"], "cut1": got["cut1"]}
+            t |= {"action": "cut", "why": "hand", "cut0": got["cut0"], "cut1": got["cut1"]}
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans)
     share = aligned_share(words)
     playing = [i for i, sid in sent_of.items() if sid in kept and i not in removed]
     tight = wordlib.run_together(env, edgelib.HOP, words, playing) if env is not None else []
     hand = hand_rows(by_word, taken, words)
     write_trims(ctx, found, timing, joins, unmatched, share, hand=hand, no_word=no_word, tight=tight)
-    for t in found:
-        if t["action"] == "cut" and "explanation" in t:
-            ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
     log(
         f"cut ({eng}): {len(pieces)} pieces, {ing['duration']:.1f}s -> {total:.1f}s, {len(cut)} sentences cut, "
         f"{len(chs)} chapters"
         + (f", {sum(t['action'] == 'cut' for t in found)} of {len(found)} word-level trims cut ({joins} joins)" if found else "")
         + (f", {share:.0%} of words aligned" if share is not None else "")
-        + (f"; warnings: {warn}" if warn else "")
+        + (f"; see Review for {len(warn)} warning{'s' if len(warn) != 1 else ''}" if warn else "")
     )
     bad = {int(x) for r_ in rej for x in PARTLY_KEPT.findall(r_)}
     if bad and eng == "words" and env is not None and len(_degraded) < 5:
@@ -2960,6 +2980,9 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
     else:  # with the means to look at a mouth more joins may be split
         values = {**values, "mouth": sync_probe.no_mouth() is None}
+    # since 0.4.0-beta.2 a trim leaves a sentence in that a person kept: only an edit where that can happen is cut again
+    if ctx.edits().get("keep") and any(values.get(f"cut.{key}", "keep") == "remove" for _, key in TRIM_KEYS):
+        values = {**values, "keeps_sentences": True}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
@@ -3064,3 +3087,4 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""
     build_edl(ctx)
+    cut_events.say(ctx)

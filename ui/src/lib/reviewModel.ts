@@ -1,7 +1,7 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
-import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
+import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup, Stays } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
-import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
+import { overlayName, plainOverlay } from './decisionText';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
 
@@ -15,6 +15,9 @@ export interface Decision {
   label: string;
   text: string;
   reason?: string;
+  /** Why it was cut, in the sentence every place shows; for a repeat or a false start, the words that stayed. */
+  says?: string;
+  stays?: Stays;
   /** A piece or a removed stretch without words: its place in the recording (seconds), for its picture. */
   shot?: { t0: number; t1: number };
   stale: boolean;
@@ -47,7 +50,7 @@ export function decisions(pack: ReviewPack): Decision[] {
     // Where it was cut out: the output start of the first kept piece after it (the end of the video otherwise).
     const after = cuts.find((c) => c.src0 >= r.src1 - 1e-6);
     const t = after ? after.out0 : pack.runtime;
-    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: [trim(r.text) || 'A part without words', r.reasons.length ? plainReasons(r.reasons) : ''].filter(Boolean).join(' · '), ...silent(r, r.text ? [1] : []), stale: r.stale, votable: true });
+    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: trim(r.text) || 'A part without words', says: r.says, stays: r.stays, ...silent(r, r.text ? [1] : []), stale: r.stale, votable: true });
   }
   // Trims are in take time: placed where that source time plays in the output (a cut trim, at its junction).
   const outAt = (src: number): number => {
@@ -57,7 +60,7 @@ export function decisions(pack: ReviewPack): Decision[] {
   for (const tr of Array.isArray(pack.trims) ? pack.trims : []) {
     if (typeof tr?.src0 !== 'number') continue;
     const t = outAt(tr.src0);
-    out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: 'Trim', text: trim(plainTrim(tr)), stale: !!tr.stale, votable: false });
+    out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: tr.action === 'cut' ? 'Words cut' : 'Words kept', text: `“${trim(tr.text).replace(/[\s,.;:]+$/, '')}”`, says: tr.says, stays: tr.stays, stale: !!tr.stale, votable: false });
   }
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
     if (typeof m?.out0 !== 'number') continue;

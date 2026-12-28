@@ -427,7 +427,7 @@
       {#if open.includes(item.key)}
         <div class="folded">
           {#each item.items as d (d.id)}{@render said(d)}{/each}
-          {#if !readOnly && !item.same}<div class="acts"><button class="btn sm ghost" onclick={() => (confirmReject = { id: item.group.id, name: item.group.name, count: item.items.length })}>Reject all</button></div>{/if}
+          {#if !readOnly && !item.same && item.group.id !== 'cuts'}<div class="acts"><button class="btn sm ghost" onclick={() => (confirmReject = { id: item.group.id, name: item.group.name, count: item.items.length })}>Reject all</button></div>{/if}
         </div>
       {/if}
     </div>

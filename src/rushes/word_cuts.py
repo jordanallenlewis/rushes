@@ -30,7 +30,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 
 import numpy as np
 
-from . import edges
+from . import edges, why_cut
 from .decision_id import ms
 from .trims import DIP_DB, VETO_SLACK, norm
 
@@ -38,7 +38,7 @@ FIELD = "cut_words"
 PATTERN = re.compile(r"^word:([A-Za-z0-9_-]+):(\d+)-(\d+)$")
 _TRIM = re.compile(r"^trim:([A-Za-z0-9_-]+):(\d+)-(\d+)$")
 
-WORDS_GONE = "you took all of its words out"  # why a sentence is out of the edit
+WORDS_GONE = why_cut.CUT["words_gone"]  # why a sentence is out of the edit
 STEP = 0.005  # s between the places looked at
 WIDE = 0.03  # s of sound on each side of a place that say how much it changes there
 QUIET_GAP = 0.1  # s of quiet left beside a kept word, where there is that much
@@ -143,6 +143,8 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
         row = {"ref": name(rush, w["t0"], w["t1"]), "text": str(w["w"]), "src0": round(w["t0"], 3), "src1": round(w["t1"], 3)}
         if i in by_hand:
             row |= {"out": "hand", "entry": by_hand[i]["ref"]}
+            if i in by_trim and by_trim[i].get("why") == "hand":
+                row["trim"] = by_trim[i]["anchor"]
             if by_hand[i].get("join") in ("close", "silent"):
                 row["join"] = by_hand[i]["join"]
         elif plays is None or i in trimmed:

@@ -40,6 +40,22 @@ the model gets only your side of the conversation and decision references, actio
 If the essentials cannot fit, the question stays in the thread or the change request is saved as a note.
 The video stays as it was.
 
+### Why this cut?
+
+Select a cut in Review, or move the playhead to one, and ask “Why this cut?”. The answer starts with the reason that was
+written down when the cut was made, in the same sentence Review shows. When the words that stayed are clear, the answer
+names them and gives their time. A connected service or a model on your computer can add an explanation.
+
+The answer can offer one change, such as putting the words back. **Do it** makes the change like any other, with **Undo**.
+**Leave it** keeps the edit as it is, and the same change is not offered again. Nothing changes before you choose.
+If a suggestion names one sentence at a cut, only that sentence comes back. If the same words appear twice there,
+select the sentence you mean. A suggestion can also name a word and its time, like “Put back the um at 0:01”.
+The time can also point to a word that made up a whole sentence. If two copies fit equally well or the time points to
+a different cut from the one you selected, the panel offers no change.
+
+Before the privacy scan, the panel describes cuts without quoting the recording. If the scan removes a sentence,
+the panel gives the reason without offering to restore it.
+
 In Review, selecting an item takes priority over an open question. Check **About** above the box
 for the item and time. Remove the reference to stop pointing at that item.
 

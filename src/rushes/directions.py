@@ -66,6 +66,7 @@ _PLACE = r"(?P<where>top|middle|centre|center|bottom)"
 _QUOTED = r"(?:the |a |one )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
 _BARE = r"(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
 _AT = r" (?:at|around|near) (?P<when>\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?))"
+WORD_TIME = re.compile(_AT + "$", re.I)
 WORD_NEAR_S = 1.5  # s: a word said to be at 1:44 may be this far from it
 _CAPTION = re.compile(
     r"""(?:please )?(?:change|correct|fix) (?:this|the|that) caption(?: ["“](?P<old>.+?)["”])? to ["“](?P<new>.+?)["”][.!]?""",
@@ -323,12 +324,16 @@ def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> 
 
 
 def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
-    """One word of a kept piece to take out, or to put back, by what it says and about where it is."""
+    """One word to take out or put back, by what it says and about where it is."""
     said, when = m.groupdict().get("word") or m.groupdict().get("named") or "", m.groupdict().get("when")
     if when:
         mins, _, secs = when.rpartition(":")
         at = int(mins or 0) * 60 + float(re.match(r"[\d.]+", secs)[0])  # type: ignore[index]
     whole = 1.0 if when and "." not in when else 0.0  # 1:44 is all of that second
+
+    def distance(t: float) -> float:
+        return max(at - t, t - at - whole, 0.0) if at is not None else 0.0
+
     back = bool(m.groupdict().get("back"))
     rows = [(e, w) for e in pack.get("cuts") or [] for w in e.get("words") or []]
     found, rests = [], []
@@ -338,12 +343,20 @@ def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
         if not same(k) or bool(w.get("out")) != back and not rest:
             continue
         t = min(max(float(w["src0"]), float(e["src0"])), float(e["src1"])) - float(e["src0"]) + float(e["out0"])
-        row = (max(at - t, t - at - whole, 0.0) if at is not None else 0.0, t, e, w)
+        row = (distance(t), t, e, w)
         if not back and same(k - 1) and rows[k - 1][1].get("rest"):
             continue  # "in, in" with the first one cut: what is left of that one is meant, not the word that stays
         twice = same(k + 1) and not rows[k + 1][1].get("out")
         (rests if rest and not twice else found).append(row)
     found = found or rests
+    if back and when:
+        # A whole sentence has no word in a kept piece. Its time is the join that took it out.
+        times = {key: g["out0"] for g in pack.get("gaps") or [] for key in g["of"]}
+        for e in pack.get("removed") or []:
+            text = e.get("text", "")
+            if e["id"] in times and "scan" not in e.get("reasons", []) and len(text.split()) == 1 and norm(text) == norm(said):
+                t = times[e["id"]]
+                found.append((distance(t), t, e, None))
     if when:
         found = [f for f in found if f[0] <= WORD_NEAR_S]
     elif selected and (own := [f for f in found if f[2]["id"] == selected]):
@@ -356,7 +369,17 @@ def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
     if at is None and len(found) > 1:
         places = ", ".join(_fmt(f[1]) for f in found[:6])
         return f"“{said}” {state} {len(found)} times ({places}): say which, as in “take out “{said}” at {_fmt(found[0][1])}”"
-    _, t, e, w = min(found, key=lambda f: f[0])
+    nearest, t, e, w = min(found, key=lambda f: f[0])
+    if back and when:
+        ties = {word["ref"] if word else item["id"] for d, _, item, word in found if math.isclose(d, nearest, abs_tol=1e-6)}
+        if len(ties) > 1:
+            return f"More than one “{said}” was taken out at that time, so nothing changed."
+        if selected and selected.startswith(("removed:", "trim:")):
+            target = e["id"] if w is None else next((r["id"] for r in pack.get("trims") or [] if r["ref"] == w.get("trim")), None)
+            if selected != target:
+                return f"“{said}” at that time is outside the selected cut, so nothing changed."
+    if w is None:
+        return [_put_back(e, t)]
     entry = {"id": e["id"], "rev": e["rev"], "action": "change", "words": {"back" if back else "out": [w["ref"]]}}
     return [_change(entry, "cuts", f"{'Put back' if back else 'Take out'} “{w['text']}” at {_fmt(t)}", t, e)]
 
@@ -397,9 +420,12 @@ def _back(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
             return f"no sentence was left out at the cut nearest {_fmt(at)}"
     else:
         return "select the removed sentence, or move the playhead to the cut where it was"
-    return [
-        _change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back {name('removed', r)}") for r in found
-    ]
+    return [_put_back(r) for r in found]
+
+
+def _put_back(r: dict, t: float | None = None) -> dict:
+    when = f" at {_fmt(t)}" if t is not None else ""
+    return _change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back {name('removed', r)}{when}", t)
 
 
 def _camera(m: re.Match, *_: Any) -> list[dict]:

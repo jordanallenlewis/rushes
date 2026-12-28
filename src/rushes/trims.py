@@ -368,7 +368,10 @@ def detect(
                 k = e + 1
             else:
                 k += 1
-    found.sort(key=lambda t: t["w0"])
+    # words that go for a reason of their own are not the items of a list as well
+    goes = [t for t in found if t.get("why") != "parallel_list" and t["reason"] != "filler"]
+    listed = lambda t: t.get("why") == "parallel_list" and any(g["w0"] <= t["w0"] and t["w1"] <= g["w1"] for g in goes)  # noqa: E731
+    found = sorted((t for t in found if not listed(t)), key=lambda t: t["w0"])
     return found
 
 
@@ -661,14 +664,6 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
 
 # Why an active trim stayed in the edit although the profile removes its kind: no room, too short, no aligned times.
 NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
-
-# The same, for a reader (the QA notice).
-WHY_KEPT = {
-    "tight": "there is no room for a clean cut: it runs into the words around it, and a cut would clip one that stays",
-    "unaligned": "its exact place in the sound is not known, so a cut could land inside a word that stays",
-    "min_trim": "the cut would be shorter than cut.min_trim",
-    "min_piece": "the cut would leave a piece shorter than cut.min_piece",
-}
 
 
 def caption_only(

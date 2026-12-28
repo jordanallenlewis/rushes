@@ -18,6 +18,7 @@ import re
 from dataclasses import replace
 from typing import Any
 
+from .. import why_cut
 from ..direct.select import Redundant, Requires, Section, solve
 from ..direct.select.signals import sections
 from ..salience import rules_salience
@@ -25,7 +26,7 @@ from ..selector import windowed
 from . import board
 from .board import Plan
 
-WHY = "left out for the length you chose"
+WHY = why_cut.CUT["wanted_length"]
 BAND = 0.15  # a storyboard this close to the wanted length has it
 DENSITY = 0.015  # the price of a second (``cut.selector_density`` as shipped): the window decides how many there are
 STEPS = 300  # the search counts the wanted length in at most this many steps, so a long talk takes no longer
@@ -134,9 +135,7 @@ def hold(plan: Plan, by_n: dict[int, dict], target: float, about: str = "") -> b
             plan.problem = "Rushes kept the parts you asked to skip because nothing else would be left."
             return False
         if out:
-            plan.drop.update(
-                {n: "you asked to leave this out" for r, u in zip(rows, base.units) if u.id in out for n in r["parts"]}
-            )
+            plan.drop.update({n: why_cut.CUT["asked_out"] for r, u in zip(rows, base.units) if u.id in out for n in r["parts"]})
             removed = True
         if not target or seconds(plan, by_n) <= (1 + BAND) * target:
             return removed

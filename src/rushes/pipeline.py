@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import lease, overlays, procs
+from . import cache, lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
@@ -317,7 +317,7 @@ class Stage:
     inputs: Callable[["Ctx"], list[Path]] | list[str]
     outputs: list[str]
     summary: str
-    version: int = 1
+    version: int = 1  # bump when a previous result cannot be used to finish an edit already under review
     module_file: str = ""
     module: str = ""
     tool: str | None = None  # external program whose version is part of the key (e.g. "ffmpeg")
@@ -691,13 +691,36 @@ def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
         return None
 
 
+@functools.cache
+def _legacy_review_code() -> dict[str, tuple[str, ...]]:
+    """Distinct cache.code_fingerprint(stage.module) values on main from 0.4 beta 1 through 651c06a50.
+    Those builds saved only the combined key. Later builds record the code in state.json."""
+    table = jload(Path(__file__).with_name("data") / "review-code.json")
+    return {name: tuple(codes) for name, codes in table.items()}
+
+
 def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     """The recorded key of a finished stage while its result still stands, else None. The devices in front decide
     ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
-    code, inputs, settings. Asks no worker anything."""
+    code, inputs, settings. For work already in place at a review stop, verify against the code that made it.
+    The stage version, engine, tool and all inputs must still match. Never use that code to key new work."""
+    if record.get("status") != "done" or not record.get("key"):
+        return None
+    codes: tuple[str, ...] = ()
+    if ctx._shared.get("review_keys", {}).get(st.name) == record["key"]:
+        codes = (record["code"],) if "code" in record else _legacy_review_code().get(st.name, ())
     chosen = record.get("chosen")
-    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
+    if not chosen:
+        if not codes:
+            return None
+        key_for = _key_for_code(ctx, st)
+        for code in codes:
+            key = key_for(code=code)
+            if key == record["key"] or (key == record.get("planned_key") and _planned_worker_busy(ctx, st)):
+                return record["key"]
+        return None
+    if not engine_in_use(ctx, st):
         return None
     from .engines import builtin_ports  # noqa: PLC0415
     from .engines.ports import material_fingerprint, port  # noqa: PLC0415
@@ -712,7 +735,11 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
     view = ctx.for_stage(st.name)
     view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+    key_for = _key_for_code(view, st, fp)
+    for code in codes or (None,):
+        if key_for(code=code) == record["key"]:
+            return record["key"]
+    return None
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -974,9 +1001,24 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+def cache_key(
+    ctx: Ctx,
+    st: Stage,
+    engine_fp: str | None = None,
+    *,
+    frames_on: str | None = None,
+    asked: bool = False,
+    code: str | None = None,
+) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
     every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
+    return _key_for_code(ctx, st, engine_fp, frames_on=frames_on, asked=asked)(code=code)
+
+
+def _key_for_code(
+    ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False
+) -> functools.partial[str]:
+    """Read inputs and resolve the engine once, even when checking several older builds."""
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
@@ -992,7 +1034,8 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
-    return stage_key(
+    return functools.partial(
+        stage_key,
         st.name,
         st.version,
         st.module or "rushes.pipeline",
@@ -1139,6 +1182,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "frames_on",
             "notices",
             "chosen",
+            "code",
+            "waits_for",
             "mesh",
             "before",
             "asked_key",
@@ -1356,12 +1401,13 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     info = {**ctx.state["stages"].get(st.name, {}), **info}  # engine, backend, fallbacks recorded by ctx.engines
     if ok:
         # post-run key: a stage may rewrite an input (scan -> edl)
-        key = cache_key(ctx, st)
+        info["code"] = cache.code_fingerprint(st.module or "rushes.pipeline")
+        key = cache_key(ctx, st, code=info["code"])
         ran = _ran_engine_fp(ctx, st, info)
         frames_on = info.get("frames_on")
         if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
-            key = cache_key(ctx, st, ran, frames_on=frames_on)
+            key = cache_key(ctx, st, ran, frames_on=frames_on, code=info["code"])
         elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
@@ -1426,7 +1472,7 @@ def finished_record(record: dict | None) -> dict:
     record = record or {}
     if record.get("status") == "held":
         record = record.get("before") or {}
-    return record if record.get("status") == "done" else {}
+    return record if isinstance(record, dict) and record.get("status") == "done" else {}
 
 
 def _unhold(ctx: Ctx, name: str) -> None:
@@ -1455,6 +1501,33 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
+def _under_review(ctx: Ctx, records: dict[str, dict]) -> bool:
+    """Whether a person is in the middle of approving this edit: a step waits for them, or they approved the storyboard or
+    signed a part and the edit is not finished, also when a step failed or the run was stopped since. An ordinary build
+    of a finished edit follows the current source again."""
+    now_at = {n: records[n].get("status") for n in STAGE_NAMES if n in records}
+    if "held" in now_at.values():
+        return True
+    # a run that ended with the render left no record of the steps after it: they are still to come
+    after = STAGE_NAMES[STAGE_NAMES.index("render") :]
+    if all(n in now_at for n in after) and all(s in ("done", "skipped") for s in now_at.values()):
+        return False
+    if (ctx.outdir / importlib.import_module("rushes.storyboard.approve").FILE).is_file():
+        return True
+    try:
+        return bool(importlib.import_module(".signoff", __package__).load(ctx.outdir)["signoffs"])
+    except (OSError, ValueError, RushesError):  # the gate says what is wrong with it
+        return False
+
+
+def keep_reviewed(ctx: Ctx) -> None:
+    """Before a run or a draft: what is in place of an edit under review is checked against the build that made it
+    (``finished_key``), as long as ``ctx`` runs."""
+    records = load_state(ctx)["stages"]
+    if _under_review(ctx, records):
+        ctx._shared["review_keys"] = {n: finished_record(r).get("key") for n, r in records.items()}
+
+
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     """Whether ``name`` may start: a light step always, every other one once the storyboard is settled
     (``rushes.storyboard.approve``)."""
@@ -1462,7 +1535,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     if gate is not None and (err := gate.hold(ctx, name)) is not None:
         old = load_state(ctx)["stages"].get(name, {})
         before = old if old.get("status") == "done" else old.get("before")
-        mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
+        mark(ctx, name, "held", waits_for="storyboard", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
         ctx.events.held("storyboard", err.message, err.fix)
         return False
@@ -1491,7 +1564,7 @@ def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
     err = signoff.gate(ctx, stage=st.name)
     if err is None:
         return True
-    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix)
+    mark(ctx, st.name, "held", waits_for="signoff", error=err.message, kind=err.kind, fix=err.fix)
     log(f"{st.name}: held: {err.message}")
     ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name)[0]["group"])
     return False
@@ -1514,6 +1587,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
+            # A sign-off starts a new process. Snapshot before planning or lifting the storyboard hold.
+            keep_reviewed(ctx)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
             if ok:
@@ -1546,6 +1621,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
+        ctx._shared.pop("review_keys", None)
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it

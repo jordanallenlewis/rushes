@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import broll, clip_time, edit_log, job_report, loud_moments
+from .. import broll, clip_time, edit_log, job_report, loud_moments, why_cut
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..llm import ask_tiers, halves
@@ -115,7 +115,7 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", *, who
     """What rules alone can decide: order, cuts, the length, the profile's inserts and cards. It claims no more than that.
     ``whole``: with speech, everything usable, whatever length is wanted (what a model chooses from)."""
     plan = Plan(order=[u["n"] for u in units])
-    plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
+    plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], why_cut.CUT["unusable"]) for u in units if u["flag"]}
     if units and not board.speaks(units):
         _pick_looks(units, plan, prof)
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
@@ -157,7 +157,7 @@ def _pick_looks(units: list[dict], plan: Plan, prof: Any) -> None:
     for u in free:
         if u["n"] not in taken:
             too_long = chosen and u["shot"] not in per_shot
-            plan.drop[u["n"]] = fit_length.WHY if too_long else "another moment of the same shot is in"
+            plan.drop[u["n"]] = fit_length.WHY if too_long else why_cut.CUT["other_moment"]
 
 
 def library(ctx: Any) -> list[dict]:
@@ -710,7 +710,7 @@ class Story:
         for c in got["cut"]:
             why = no_numbers(" ".join(c["why"].split()).rstrip("."))
             if self.unconfirmed(why):
-                why = "left out of this sequence"
+                why = why_cut.CUT["sequence"]
             span = [n for n in range(c["first"], c["last"] + 1) if n in self.by_n and n not in opening and not self.loud(n)]
             left = sum(u["s"] for u in self.recorded if u["n"] not in new.drop and u["n"] not in span)
             if not span or c["first"] > c["last"]:
@@ -719,7 +719,7 @@ class Story:
                 self.refuse(f"leaving out {c['first']} to {c['last']}: too little would be left")
             else:
                 for n in span:
-                    new.drop.setdefault(n, why or "the video is clearer without it")
+                    new.drop.setdefault(n, why or why_cut.CUT["clearer"])
         if got["ending"] not in self.by_n:
             self.refuse(f"there is no such part: {got['ending']}")
         elif self.by_n[got["ending"]]["flag"] is None and got["ending"] >= max(opening, default=0):
@@ -819,7 +819,7 @@ class Story:
             taken[shot] = taken.get(shot, 0) + 1
             if taken[shot] > most:
                 row.remove(n)
-                plan.drop[n] = "another moment of the same shot is in"
+                plan.drop[n] = why_cut.CUT["other_moment"]
         if sum(self.by_n[n]["s"] for n in row) < 0.3 * min(wanted, 60.0):
             self.refuse(f"an order of {len(row)} shots: too little would be left")
             return
@@ -827,7 +827,7 @@ class Story:
             if u["n"] in row:
                 plan.drop.pop(u["n"], None)
             else:
-                plan.drop.setdefault(u["n"], "left out of this sequence")
+                plan.drop.setdefault(u["n"], why_cut.CUT["sequence"])
         plan.order = [*row, *(n for n in plan.order if n not in row)]
 
     def set_title(self, plan: Plan, start: int, title: str, source: str) -> None:
@@ -861,7 +861,7 @@ class Story:
         after = [n for n in kept[kept.index(last) + 1 :] if not self.loud(n)]
         spare = sum(self.by_n[n]["s"] for n in kept) - self.least(total, target)
         if after and sum(self.by_n[n]["s"] for n in after) <= min(spare, 0.2 * total):
-            plan.drop.update(dict.fromkeys(after, "the ending is stronger one line earlier"))
+            plan.drop.update(dict.fromkeys(after, why_cut.CUT["better_end"]))
 
     @staticmethod
     def least(total: float, target: float) -> float:

@@ -21,6 +21,7 @@
     picture,
     onseek,
     onvote,
+    onstay,
   }: {
     list: Decision[];
     /** Index in `list` of the decision under the playhead; -1 for none. */
@@ -35,6 +36,8 @@
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
+    /** Goes to the words that stayed; only where there is no panel beside the list that does. */
+    onstay?: (t: number) => void;
   } = $props();
 
   const visible = $derived(filterDecisions(list, filter, agent, worth));
@@ -87,7 +90,7 @@
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
-          <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
+          <button class="body" class:told={!!d.says} title={d.says ? `${d.text}\n${d.says}` : d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
@@ -97,7 +100,12 @@
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
             <span class="text">{d.text}</span>
+            {#if d.says}<span class="says">{d.says}</span>{/if}
           </button>
+          {#if d.stays && onstay && d.id === currentId}
+            {@const stays = d.stays}
+            <button class="btn sm stays" onclick={() => onstay(stays.out0)}><Icon name="play" size={12} /><span>What stays: “{stays.text}”</span><span class="num">{fmtTime(stays.out0)}</span></button>
+          {/if}
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
               <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
@@ -131,6 +139,12 @@
   .dec.current { background: var(--c-hover); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); padding: 0 var(--s-5) 0 var(--s-6); border: 0; background: none; color: inherit; text-align: left; }
   .body:focus-visible { outline-offset: -2px; }
+  /* the line under the selected row, where no panel beside the list has it */
+  .dec:has(.stays) { flex-wrap: wrap; }
+  .dec:has(.stays) .body { flex-basis: 60%; }
+  .stays { position: relative; z-index: 1; order: 1; background: var(--c-surface); flex: 0 1 100%; height: auto; min-height: var(--h-xs); margin: 0 var(--s-5) var(--s-4) var(--s-6); padding-block: var(--s-2); justify-content: flex-start; text-align: left; white-space: normal; }
+  @media (pointer: coarse) { .stays { min-height: var(--h-touch); } }
+  .body.told { padding-block: var(--s-3); }
   .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
   .still + .body { padding-left: var(--s-4); }
   .top { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
@@ -141,7 +155,9 @@
   .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
   .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
   /* large text: what is decided wraps instead of being cut */
-  @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text { overflow-wrap: anywhere; white-space: normal; } }
+  @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text, .says { overflow-wrap: anywhere; white-space: normal; } }
+  /* why it was cut: a second quiet line, whole on a narrow pane */
+  .says { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }
   /* keep and reject: on the row you point at, the row you are on, and a row that has an answer */
   .acts { position: absolute; top: 0; right: var(--s-4); bottom: 0; display: flex; align-items: center; gap: var(--s-2); padding-left: var(--s-6); opacity: 0; background: linear-gradient(to right, transparent, var(--c-raised) var(--s-6)); transition: opacity var(--m-fast) var(--ease); }

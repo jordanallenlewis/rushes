@@ -10,7 +10,6 @@
 //! app answers by calling one function of the page with data. Without such a page (the start page, an older engine) the
 //! app asks in a dialog of its own.
 
-use rushes_desktop_core::background::Work;
 use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Still, Told};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -21,7 +20,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::shared::{lock, Shared};
-use crate::window::{self, ask, may_stop_runs, say};
+use crate::window::{self, ask, say};
 
 const FIRST_LOOK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -314,11 +313,7 @@ fn install_when_idle(app: &AppHandle) {
                 continue; // `wait_until_idle` says so and ends this
             }
             // from here on the engine takes nothing new. Something that began a moment ago is waited for
-            if app
-                .state::<Shared>()
-                .close_to_work()
-                .is_some_and(Work::is_none)
-            {
+            if app.state::<Shared>().close_for_update() {
                 install_found(app);
                 break;
             }
@@ -346,7 +341,7 @@ fn wait_until_idle(app: &AppHandle) -> bool {
         if stopped() {
             return false;
         }
-        if shared.is_idle() {
+        if shared.idle_for_update() {
             if !waited {
                 return true;
             }
@@ -361,7 +356,7 @@ fn wait_until_idle(app: &AppHandle) -> bool {
                 if stopped() {
                     return false;
                 }
-                free = shared.is_idle();
+                free = shared.idle_for_update();
                 if !free {
                     break;
                 }
@@ -421,9 +416,17 @@ fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, Str
     Ok(updates::still((version, signature), now))
 }
 
-/// For the app's own dialogs: nothing goes on and nothing can begin, or the user agreed to stop it.
+/// The app's own dialogs must not offer to interrupt an edit either.
 fn may_restart(app: &AppHandle) -> bool {
-    may_stop_runs(app, "Stop it and update", "Updating stops it.")
+    let shared = app.state::<Shared>();
+    if shared.close_for_update() {
+        return true;
+    }
+    let text = shared.update_warning().unwrap_or_else(|| {
+        "Rushes could not confirm that everything has finished. Check again after the edit.".into()
+    });
+    say(app, "Update after this edit", &text);
+    false
 }
 
 fn install_found(app: &AppHandle) {
@@ -546,6 +549,13 @@ pub fn by_hand(app: &AppHandle) {
             }
             return;
         }
+        let shared = app.state::<Shared>();
+        // Updating from the start page can repair an engine that could not launch at all.
+        let recovery = shared.ready().is_none();
+        if let Some(text) = shared.update_warning() {
+            say(&app, "Update after this edit", &text);
+            return;
+        }
         if let Some(why) = cannot(&app) {
             if ask(
                 &app,
@@ -574,7 +584,12 @@ pub fn by_hand(app: &AppHandle) {
                     if ask(&app, "Update Rushes", &text, "Update and restart", "Later") {
                         let result = download(&update).and_then(|file| {
                             match recheck(&app, &update.version, &update.signature)? {
-                                Still::There if may_restart(&app) => install(&app, &update, file),
+                                Still::There
+                                    if (recovery && shared.ready().is_none())
+                                        || may_restart(&app) =>
+                                {
+                                    install(&app, &update, file)
+                                }
                                 Still::There => Ok(()), // the work goes on
                                 Still::Gone => Err(called_back(&update.version)),
                                 Still::Other => {
@@ -692,7 +707,9 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
     if *told == version {
         return;
     }
-    while !shared.is_idle() || window::is_away(app) {
+    // without an engine nothing goes on, and an update may be what repairs one that cannot start
+    let no_engine = || shared.ready().is_none();
+    while !(no_engine() || shared.idle_for_update()) || window::is_away(app) {
         if page_shows_updates(app) {
             return;
         }
@@ -702,11 +719,12 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
         return;
     }
     *told = version.clone();
+    let recovery = no_engine();
     let text = format!("Rushes {version} is downloaded. Restarting takes a moment.");
     if ask(app, "Update Rushes", &text, "Restart now", "Later") {
         let _one = lock(&updates.working);
         match still_offered(app) {
-            Still::There if may_restart(app) => install_found(app),
+            Still::There if (recovery && no_engine()) || may_restart(app) => install_found(app),
             Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
             Still::Gone => {}
         }

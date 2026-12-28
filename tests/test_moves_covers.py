@@ -242,7 +242,7 @@ def test_rejecting_a_cover_vetoes_exactly_it(tmp_path):
 def test_a_cut_after_a_retake_is_always_covered_whatever_the_density():
     """The retake cover is a cut cover, not a move: min_gap_s and the per-minute cap never drop it."""
     pieces = make_pieces([3.0] * 6)
-    flags = {"90": ["retake"], "91": ["retake"]}
+    flags = {"90": ["retake"], "91": ["other_take", "retake"]}
     sents = [*sentences_for(pieces), {"id": 90, "t0": pieces[1]["src0"] - 0.8, "t1": pieces[1]["src0"] - 0.1},
              {"id": 91, "t0": pieces[3]["src0"] - 0.8, "t1": pieces[3]["src0"] - 0.1}]  # fmt: skip
     p = M.plan(pieces, words_for(pieces), track(pieces, [box()] * 6), FPS, cfg(min_gap_s=60, max_per_min=1), chapters=[],
@@ -252,7 +252,8 @@ def test_a_cut_after_a_retake_is_always_covered_whatever_the_density():
         c = cut[pieces[k]["f0"]]
         assert c["exempt"] is None, c
     covers = [m for m in p.moves if m["kind"] == "cut-cover"] + p.dissolves
-    assert len(covers) == 2 and all("retake" in x["reason"] for x in covers)
+    assert len(covers) == 2 and all("; Cut: says it again later" in x["reason"] for x in covers)
+    assert not any(word in x["reason"] for x in covers for word in ("retake", "other_take"))
     assert all(M.gates(p.doc())[0].values())
 
 

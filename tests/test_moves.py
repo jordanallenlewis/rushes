@@ -153,7 +153,7 @@ def test_a_visible_cut_after_a_retake_is_covered_even_with_nothing_salient_said(
                  cut_sids=[9], salience=salience_for(pieces, [0, 0, 0]))  # fmt: skip
     assert not [m for m in plan.moves if m["kind"] == "punch-in"]  # not a move: a cut cover (quiet, always placed)
     (c,) = [*plan.dissolves, *(m for m in plan.moves if m["kind"] == "cut-cover")]
-    assert "retake" in c["reason"] and c["id"].startswith("cover:")
+    assert "; Cut: says it again later" in c["reason"] and c["id"].startswith("cover:")
 
 
 def test_push_in_on_long_wide_piece_toward_the_face():

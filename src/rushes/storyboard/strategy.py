@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log
+from .. import edit_log, why_cut
 from ..decision_id import rev_of
 from . import edits
 from .board import FLAG_WHY, clock_text
@@ -407,7 +407,7 @@ def _out(s: Sheet, held: set[str]) -> dict | None:
         c.option(
             f"drop:{k}", f"Leave out “{s.name(k)}”", why, {f"beats/{k}/keep": {"keep": False}}, now=choice == f"drop:{k}", show=k
         )
-    flags = set(FLAG_WHY.values())
+    flags = {*FLAG_WHY.values(), *why_cut.WAS}  # also on a storyboard an older version made
     gone = [r for r in base.rows if not r["keep"] and not s.touched_by_hand(r["id"]) and s.beats[r["id"]].get("why") not in flags]
     gone = [r for r in gone if r["s"] >= 1.5 and not s.beats[r["id"]].get("again")]
     if s.speech:

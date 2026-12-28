@@ -263,6 +263,7 @@ def test_qa_reports_what_the_cut_refused_and_fails_what_it_missed(tmp_path):
     assert r.gates["edit_no_repeats"] is True
     assert r.info["disfluency"]["kept"] == [{"t": 0.5, "words": "here's the plan,", "reason": "false_start", "why": "tight"}]
     assert len(r.notices) == 1 and "no room for a clean cut" in r.notices[0] and "remove" not in r.notices[0]
+    assert "tight" not in r.notices[0]
 
     for k, items in enumerate(([], [{"action": "cut", "why": None}])):  # never seen; or cut on paper and still heard
         r = disfluency(tmp_path / f"missed{k}", items)

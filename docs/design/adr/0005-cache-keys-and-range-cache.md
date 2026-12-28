@@ -21,6 +21,15 @@ input files made of size plus the first and last MiB. Three gaps appear once pic
   imports* (computed once per process from the import graph); the resolved **Engine** manifest id, version and weights
   hash (ADR 0004); the external tool fingerprint the engine reports (for example `ffmpeg -version` first line); the
   profile subset it declared; the input fingerprints.
+- **Resuming review** (#1045). A finished step records the source fingerprint used in its key. While a person is
+  approving an edit (a step waits for the storyboard or a sign-off, or one of them is given and the edit is not finished,
+  also after a step failed or the run was stopped), the next run or draft checks the results already in place with their
+  original source fingerprints. Their stage versions, engines, tools, settings and inputs must still match, and the
+  usual output checks still apply. Bump the stage `version` when a new build makes another result that an edit under
+  review must have: the step then runs again, and so does everything made from it. New work always uses the current
+  source. For older records without a separate source fingerprint, `data/review-code.json` lists the distinct values
+  of `cache.code_fingerprint(stage.module)` for each step on the first-parent history of `main` from `v0.4.0-beta.1`
+  through `651c06a50`, newest first. Rushes keeps a result only if the full key matches.
 - **Input fingerprint**: Rushes in the **Take** are hashed in full once with BLAKE2b (stdlib) and memoised in
   `<run folder>/../hashes.json` by (path, size, mtime_ns, inode); intermediate artifacts keep the cheap
   size + head/tail fingerprint because Rushes wrote them and they change only through a stage.
