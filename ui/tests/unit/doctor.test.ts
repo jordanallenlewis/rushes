@@ -25,13 +25,18 @@ const bad: DoctorAnswer = {
 describe('first-run doctor', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it.each(['sudo apt install ffmpeg', 'brew install ffmpeg-full', 'winget install Gyan.FFmpeg'])('shows %s verbatim', (fix) => {
+    const rows = doctorRows({ ...bad, error: { ...bad.error!, fix } });
+    expect(rows.find((row) => row.id === 'ffmpeg')).toMatchObject({ detail: bad.error!.message, fix });
+  });
+
   it('gives every failure a fix text', () => {
     for (const a of [good, bad, { ok: false, error: null, warnings: [], report: null }]) {
       for (const row of doctorRows(a)) if (!row.ok) expect(row.fix, row.id).not.toBe('');
     }
     const rows = doctorRows(bad);
     expect(rows.filter((r) => !r.ok).map((r) => [r.id, r.fix])).toEqual([
-      ['ffmpeg', 'Install ffmpeg 6+ and put it on PATH.'],
+      ['ffmpeg', bad.error!.fix],
       ['encoder', 'Install ffmpeg 6 or newer and put it on PATH, then check again.'],
       ['models', 'Get them on the Hardware page.'],
     ]);

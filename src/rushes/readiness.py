@@ -692,7 +692,7 @@ class Preparation:
                     if isinstance(e, Full):
                         need = e.need
                     elif disk_full(e):
-                        need = self._lacking() or self._left() or self.job["total"]
+                        need = self._lacking() or self._left()
                     elif isinstance(e, Busy) and waits:
                         need = 0
                     elif isinstance(e, RushesError) and e.kind == "locked" and waits:

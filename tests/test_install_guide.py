@@ -14,8 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "docs" / "how-to" / "install.md").read_text(encoding="utf-8")
 HEADINGS = {re.sub(r"[^\w\- ]", "", h).strip().lower().replace(" ", "-") for h in re.findall(r"^#+ (.+)$", PAGE, re.M)}
 
-# Every fault that belongs to a system or an installation, as we know it from reports, the workflows and the walk
-# (scripts/ci/install_walk.py): its heading, and words that must be there.
 KNOWN = {
     "rushes-command-not-found": ("ensurepath", "is not recognized"),
     "pipx-command-not-found": ("py -m pipx",),
@@ -27,12 +25,10 @@ KNOWN = {
     "ffmpeg-is-too-old": ("Debian 12", "Ubuntu 22.04"),
     "ffmpeg-cannot-draw-captions": ("libass", "ffmpeg-full"),
     "fedora-unknown-encoder-libx264": ("RPM Fusion",),
-    "ffmpeg-made-no-progress-and-was-stopped": ("9.1",),
-    "the-disk-is-full": ("RUSHES_MODELS", "TMPDIR", "rushes cache info", "range cache"),
-    "a-slow-connection-or-one-that-breaks": ("goes on where it stopped",),
+    "the-disk-is-full": ("TMPDIR", "TEMP"),
+    "a-slow-connection-or-one-that-breaks": ("UV_HTTP_TIMEOUT",),
     "the-certificate-is-not-trusted": ("Install Certificates.command", "SSL_CERT_FILE"),
-    "no-permission-to-use-a-folder": ("Controlled folder access", "chown"),
-    "a-file-is-open-in-another-program": ("Windows",),
+    "no-permission-to-use-a-folder": ("Controlled folder access",),
     "dll-load-failed": ("VCRedist",),
     "libglso1-or-libgthread-20so0-is-missing": ("libgl1",),
     "windows-or-linux-on-arm": ("MediaPipe",),
@@ -130,7 +126,7 @@ def test_the_page_says_what_the_container_has():
     """The image has the studio's pages but not the part that serves them, so it is no way to get the studio."""
     extras = re.search(r'^ARG EXTRAS="(.+)"$', (ROOT / "Dockerfile").read_text(encoding="utf-8"), re.M)
     assert extras and "serve" not in extras[1].split(",")
-    assert "The studio and the parts for a graphics card are not in it" in _section("the-container")
+    assert "Use pipx for the studio or GPU support" in _section("the-container")
     assert "container" not in _section("from-git-without-node")
 
 
@@ -138,3 +134,5 @@ def test_install_steps_and_doctor_verdicts():
     assert 'uvx --from "rushes[serve]" rushes serve' in _section("add-a-part-update")
     assert "Almost ready" in _section("healthy-output") and "127" in _section("healthy-output")
     assert "RUSHES_SETTINGS" in _section("uninstall")
+    assert 'uvx --from "rushes[agent]" rushes mcp' in _section("add-a-part-update")
+    assert "rushes models fetch" not in _section("a-slow-connection-or-one-that-breaks")

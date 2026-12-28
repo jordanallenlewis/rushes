@@ -30,10 +30,11 @@ export function doctorRows(a: DoctorAnswer): DoctorRow[] {
   const tools = obj(obj(r.caps).tools);
   const rows: DoctorRow[] = [];
   const ffmpeg = !!tools.ffmpeg && !!tools.ffprobe;
+  const missingTool = a.error?.kind === 'missing_tool' ? a.error : null;
   rows.push({
     id: 'ffmpeg', title: 'ffmpeg and ffprobe', ok: ffmpeg, needed: true,
-    detail: ffmpeg ? 'Found.' : !tools.ffmpeg ? 'ffmpeg is not on PATH.' : 'ffprobe is not on PATH.',
-    fix: ffmpeg ? '' : (a.error?.kind === 'missing_tool' && a.error.fix ? `${a.error.fix[0].toUpperCase()}${a.error.fix.slice(1)}.` : FFMPEG_FIX),
+    detail: ffmpeg ? 'Found.' : missingTool?.message || (!tools.ffmpeg ? 'ffmpeg is not on PATH.' : 'ffprobe is not on PATH.'),
+    fix: ffmpeg ? '' : missingTool?.fix || FFMPEG_FIX,
   });
   const encode = String(obj(r.plan)['render/shorts encode'] ?? '');
   rows.push({

@@ -165,7 +165,7 @@ def test_without_node_the_wheel_is_built_without_the_studio_and_says_so(tmp_path
     said = capsys.readouterr().err
     assert "WARNING" in said and "without the studio" in said and "Node.js 22.12 or newer" in said
     assert "rushes doctor" in said and "cached" in said and "then this again" not in said  # the same again brings this build back
-    assert "everything else works" in said
+    assert "everything else works" not in said and "npm" in said
 
 
 def test_without_node_pages_that_are_already_built_are_shipped(tmp_path, monkeypatch, capsys):

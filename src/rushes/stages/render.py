@@ -40,7 +40,6 @@ from ..media import (
     output_colour,
     probe,
     read_from_the_start,
-    sound_writer,
     source_frame,
     video_stream,
 )
@@ -168,10 +167,10 @@ def fill_tail(audio: Path, dst: Path) -> Path:
     air[:ramp] *= np.linspace(0, 1, ramp)[:, None]
     dst.parent.mkdir(parents=True, exist_ok=True)
     with sf.SoundFile(audio) as f:  # r+ refuses WAVs with a LIST (string) header; copied in blocks: two hours are 3 GB
-        with sound_writer(dst, sr, f.channels, info.subtype, format=info.format) as write:
+        with sf.SoundFile(dst, "w", sr, f.channels, info.subtype, format=info.format) as out:
             for block in f.blocks(20 * sr, frames=start + first, dtype="float32", always_2d=True):
-                write(block)
-            write(tail[first:] + air)
+                out.write(block)
+            out.write(tail[first:] + air)
     return dst
 
 

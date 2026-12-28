@@ -89,7 +89,7 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
             raise RuntimeError("Missing ui/package.json (RUSHES_UI_BUILD=require)")
         return None
     if mode == "skip":
-        _warn("installed without the studio (RUSHES_UI_BUILD=skip); everything else works.")
+        _warn("Skipping the studio pages (RUSHES_UI_BUILD=skip).")
         return None
     if not prebuilt:
         if not npm:
@@ -98,11 +98,11 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
                     f"the studio's pages (ui/) need {NEED} with npm, and it was not found (RUSHES_UI_BUILD=require)"
                 )
             if (dist / "index.html").is_file():
-                _warn(f"{NEED} was not found: the studio's pages that were already built in ui/dist are used as they are.")
+                _warn(f"Using the studio pages already built in ui/dist. Building them requires {NEED} and npm.")
                 return dist
             _warn(
-                f"{NEED} was not found: installed without the studio (`rushes serve`); everything else works.\n"
-                "  Run `rushes doctor` for the guide to rebuilding the studio without the cached copy."
+                f"Installing without the studio pages. Building them requires {NEED} and npm.\n"
+                "  Run `rushes doctor` for help rebuilding without the cached copy."
             )
             return None
         cache = npm_cache_dir()

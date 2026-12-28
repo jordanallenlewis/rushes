@@ -22,7 +22,7 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--open` | off | open the default browser on the URL with the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
 | `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
-| `--runner COMMAND` | - | what an edit starts instead of `rushes`, with the same arguments (`run <take> --profile ... --json --events fd:N`), for example to queue it on another computer. It writes the events to that descriptor (`handle:N` on Windows: an inherited handle) and the answer to standard output, as `rushes run` does. An argument list, never a shell; only this command line sets it, no request can |
+| `--runner COMMAND` | - | what an edit starts instead of `rushes`, with the same arguments (`run <take> --profile ... --json --events fd:N`), for example to queue it on another computer. It writes the events to that descriptor and the answer to standard output, as `rushes run` does. An argument list, never a shell; only this command line sets it, no request can |
 | `--no-account` | off | nobody signs in to shared styles, rates or publishes in this studio (see [Behind a proxy](#behind-a-proxy)) |
 | `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |
 | `--json` | off | errors as a v1 envelope |
@@ -133,7 +133,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `GET /api/takes/{take}/files` | the take's video and audio files, with the content mark of each unchanged upload, and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
 | `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart. `?mark=` (8 to 64 of 0-9, a-f) tells one file from another of the same name: each has a partial of its own, `.<name>~<mark>.resume`, so two are never joined, and `GET` with it also answers `there`: the name under which this very file was sent before. Partials expire after seven days without writes. Studio checks at startup, hourly and when uploads start or resume |
-| `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg); 429 while another check runs |
+| `GET /api/doctor` | First-run checks return `{ok, report, error, warnings}`. The report includes tool availability, encoder choice and missing core models. Only FFmpeg warnings are included. Returns 429 while another check runs |
 | `POST /api/takes/example {}` | copy the bundled CC0 sample take to `<root>/sample-take` (501 when the install has none) |
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |

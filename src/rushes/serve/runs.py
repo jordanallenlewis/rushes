@@ -389,7 +389,7 @@ class Runs:
             return
         try:
             (os.killpg if whole else os.kill)(run.proc.pid, sig)
-        except (ProcessLookupError, PermissionError):  # macOS says the second for a group whose processes have ended
+        except ProcessLookupError:
             pass
 
     def _need_live(self, run: Run, action: str) -> None:

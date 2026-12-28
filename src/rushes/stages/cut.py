@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import os
 import re
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
@@ -47,6 +48,7 @@ from .. import (
     cold_open,
     damage,
     decisions,
+    firstaid,
     highlights,
     loud_moments,
     pauses,
@@ -700,9 +702,11 @@ def _end(fit: onbeat.Fit, times: np.ndarray) -> float:
 def auto_editor_pieces(src: Path, ctx: Ctx, E: dict, db: float) -> list[dict]:
     if not which("auto-editor"):
         raise StageFailed(
-            'cut engine auto-editor: install it (pip install "rushes[cut]")',
+            "The auto-editor cutting tool is missing.",
             kind="missing_tool",
-            fix='pip install "rushes[cut]"',
+            fix='Choose the silence cutting engine (cut.engine = "silence").'
+            if os.getenv("RUSHES_DESKTOP")
+            else firstaid.add_extra("cut"),
             detail="The selected cutting tool is missing.",
         )
     thr = round(10 ** (db / 20), 4)

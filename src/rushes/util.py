@@ -94,9 +94,6 @@ def find_deep_filter() -> str | None:
 
 def log(*a: Any) -> None:
     if not QUIET:
-        from .firstaid import in_log  # noqa: PLC0415 - it needs this module
-
-        a = tuple(in_log(x) if isinstance(x, str) else x for x in a)
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
 
 
@@ -167,25 +164,6 @@ def ffmpeg_major(version_line: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def last_words(code: int, said: bytes) -> bytes:
-    """What ffmpeg ``said`` as it ended with ``code``. Its messages go to a file, and where the disk is full they found no
-    room either: its exit code (-ENOSPC, in a byte or in Windows' 32 bits) still tells."""
-    if code in (228, 2**32 - 28) and b"No space left on device" not in said:
-        return said + b"No space left on device"
-    return said
-
-
-def ffmpeg_version() -> str:
-    """The first line of ``ffmpeg -version``; empty when it does not run."""
-    try:
-        said = subprocess.run(
-            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return said.splitlines()[0] if said else ""
-
-
 @lru_cache(maxsize=1)
 def filter_script_flag() -> str:
     """The ffmpeg option that reads a ``-filter_complex`` graph from a file.
@@ -193,7 +171,13 @@ def filter_script_flag() -> str:
     FFmpeg 7 added ``-/filter_complex <file>`` and FFmpeg 8 removed ``-filter_complex_script``; 6.x (Ubuntu 24.04)
     only has the old one. Git snapshots and unparsable versions are new builds, so they get the new form.
     """
-    major = ffmpeg_major(ffmpeg_version())
+    try:
+        first = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "-/filter_complex"
+    major = ffmpeg_major(first.splitlines()[0] if first else "")
     return "-filter_complex_script" if major is not None and major < 7 else "-/filter_complex"
 
 

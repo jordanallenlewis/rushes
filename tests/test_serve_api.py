@@ -818,3 +818,47 @@ def test_the_studio_says_that_it_drew(root):
     assert client.post(url, headers=AUTH, json={"shown": False}).status_code == 400
     assert client.post(url, headers=AUTH, json={}).json()["data"] == {"shown": True}
     assert client.get(url, headers=AUTH).json()["data"] == {"shown": True}
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_local_cut_help_reaches_the_studio(desktop, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    from rushes import firstaid
+    from rushes.contract import RushesError
+    from rushes.serve import app
+    from rushes.stages import cut
+
+    monkeypatch.setenv("RUSHES_DESKTOP", "external" if desktop else "")
+    monkeypatch.setattr(cut, "which", lambda name: None)
+    with pytest.raises(RushesError) as caught:
+        cut.auto_editor_pieces(tmp_path, None, {}, 0)
+    error = caught.value.as_dict()
+    data = json.loads(app._ok("run", error).body)["data"]
+    assert "pip install" not in str(data)
+    assert "silence" in data["fix"] if desktop else data["fix"] == firstaid.add_extra("cut")
+    path = tmp_path / "events.ndjson"
+    path.write_text(json.dumps(error) + "\n")
+    ws = Mock(send_text=AsyncMock(side_effect=EOFError))
+    with pytest.raises(EOFError):
+        app._follow(ws, path.resolve()).send(None)
+    assert json.loads(ws.send_text.await_args.args[0]) == data
+
+
+def test_studio_doctor_keeps_paths_and_proxy_private(root, monkeypatch):
+    from rushes import cli
+
+    report = {
+        "caps": {
+            "tools": {"ffmpeg": r"D:\private-bin\ffmpeg.exe", "ffprobe": "/Volumes/private-bin/ffprobe"},
+            "ffmpeg": {"present": True, "filters": {"ass": False}},
+        },
+        "remote": {"reason": "private-proxy"},
+        "skills": {"path": "/private-data"},
+    }
+    answer = {"ok": True, "data": report, "warnings": ["private-proxy"], "error": None}
+    monkeypatch.setattr(cli, "call", lambda argv: (answer, 0))
+    response = make_client(root).get("/api/doctor", headers=AUTH)
+    assert response.status_code == 200 and "private-" not in response.text
+    assert response.json()["data"]["report"]["caps"]["tools"] == {"ffmpeg": True, "ffprobe": True}
+    assert "libass" in str(response.json()["data"]["warnings"])

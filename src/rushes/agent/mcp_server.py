@@ -1,4 +1,4 @@
-"""`rushes mcp`: the Rushes tools over MCP on stdio (needs the optional extra: pip install "rushes[agent]").
+"""`rushes mcp`: the Rushes tools over MCP on stdio (needs the agent extra).
 
 stdio only: the server opens no port and serves exactly the agent process that started it. Each CLI tool runs its
 `rushes ... --json` command line in a worker thread (``tools.call_tool``) and returns the envelope as JSON text and as
@@ -32,7 +32,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, skill_guides, util
+from .. import __version__, firstaid, skill_guides, util
 from ..contract import RushesError, envelope
 from . import gate, next_step, procs, standing, studio_tools, tool_words, tools
 from .jobs import Jobs
@@ -74,7 +74,7 @@ def _sdk() -> Any:
         from mcp.server.stdio import stdio_server  # noqa: PLC0415
     except ImportError as e:
         raise RushesError(
-            "missing_tool", f"rushes mcp needs the MCP SDK ({e.name} is not installed)", fix='pip install "rushes[agent]"'
+            "missing_tool", f"rushes mcp needs the MCP SDK ({e.name} is not installed)", fix=firstaid.add_extra("agent")
         ) from None
     return anyio, types, Server, stdio_server
 

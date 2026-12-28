@@ -22,7 +22,7 @@ from threading import Event
 
 from . import procs
 from .events import piece_open, piece_scratch, tick
-from .util import fitting_command, last_words
+from .util import fitting_command
 
 POLL_S = 0.25  # how often a running command's -progress file is read
 
@@ -101,7 +101,7 @@ def _run(
         n = frames_done(prog) if report else 0
         if n:
             tick(n, force=True)
-        so, se = out.read_bytes(), last_words(rc, err.read_bytes())
+        so, se = out.read_bytes(), err.read_bytes()
     if stalled:
         note = f"\nrushes: ffmpeg made no progress for {stall_s:g} s and was stopped\n".encode()
         if text:

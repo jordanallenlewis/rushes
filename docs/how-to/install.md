@@ -7,16 +7,10 @@ tutorial and the use cases link here.
 
 - **Python 3.11 or newer.** If an extra has no package for your newest Python yet, use Python 3.13.
 - **FFmpeg 6 or newer** with the libass subtitle renderer (for burned-in captions).
-- **Free disk space:** 0.5 GB for the plain install, 1.5 GB for your own footage (with the models), and a few times the size
-  of a recording while Rushes works on it.
-- **No graphics card.** One makes the picture steps faster ([Hardware](../hardware.md)).
-- **No Node.js.** Only the studio of an install [from git](#from-git-without-node) and motion graphics use it.
+- A graphics card is optional. See [Hardware](../hardware.md).
+- Building the studio [from Git](#from-git-without-node) needs Node.js and npm.
 
-For common errors, look for a line starting with `fix:` for the next step.
-[Troubleshooting](#troubleshooting) has the rest.
-
-This page describes the newest Rushes. The release before it (0.3) does not print all of these lines yet;
-`rushes --version` says which one you have.
+Run `rushes doctor` to check your setup. Look for `fix:` or see [Troubleshooting](#troubleshooting).
 
 ## Pick your install
 
@@ -62,9 +56,9 @@ To try a branch or a change that is not released:
 pipx install "rushes[serve] @ git+https://github.com/jordanallenlewis/rushes@main"
 ```
 
-This works without Node.js. The command line is complete, but the pages of the studio (`rushes serve`) are made with
-Node.js 22.12 or newer. Without it, or with an older one, the studio shows one page that says how to get them. Installs
-from PyPI, the nightly and the desktop app have the studio inside.
+The command line works without Node.js. Building the studio pages needs Node.js 22.12 or newer and npm.
+If the pages are missing, `rushes serve` shows a link to the build instructions.
+The PyPI and nightly wheels include the pages. To run the server, add the `serve` extra.
 
 To build the pages later, install Node.js 22.12 or newer with npm. Open a new terminal and stop the old server.
 Use the same Git address and revision as before in place of `GIT_URL` below, including the `git+` prefix.
@@ -84,8 +78,8 @@ For a source checkout, follow [the studio build steps](gui.md#if-the-page-says-t
 
 | Value | What it does |
 |---|---|
-| `auto` (default) | Builds the pages. Without Node.js 22.12 or newer it uses pages that are already built, or goes on without. `rushes doctor` says so; pip and uv show the warning of the build only with `-v` |
-| `skip` | Leaves the pages out, also with Node.js. The fastest build |
+| `auto` (default) | Builds the pages if Node.js and npm are available. Otherwise uses an existing build or skips the pages |
+| `skip` | Leaves the pages out |
 | `require` | Requires the UI source and a finished build. Needs Node.js and npm unless the pages are prebuilt |
 
 ## The container
@@ -100,8 +94,8 @@ docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
   ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
 ```
 
-It runs as uid 1000. If it says that it has no permission to use a folder, add `--user "$(id -u):$(id -g)"` after
-`docker run`. The studio and the parts for a graphics card are not in it: use pipx for those.
+It runs as uid 1000. If you see `Permission denied`, add `--user "$(id -u):$(id -g)"` after
+`docker run`. Use pipx for the studio or GPU support.
 
 ## Linux
 
@@ -216,9 +210,9 @@ suggested hardware profile: apple  (rushes run ... --hardware apple)
 Ready.
 ```
 
-`Ready` means you can try the sample. The last line also says if you need a transcript.
-`Almost ready` warns about an old FFmpeg, missing caption support or no usable H.264 encoder.
-Both return exit status 0. `Not ready` means FFmpeg or ffprobe is missing and returns 127.
+`Ready` means you can try the sample. If Rushes finds no speech engine with the required files,
+it asks for a recording with a transcript. `Almost ready` warns about an old FFmpeg, missing caption support
+or a missing H.264 encoder. Both return exit status 0. `Not ready` means FFmpeg or ffprobe is missing and returns 127.
 
 ## Lines you can ignore
 
@@ -291,8 +285,8 @@ For Git installs, use [the Git instructions](#from-git-without-node).
 | Container | Use a Python installation for other extras | `docker pull ghcr.io/jordanallenlewis/rushes` |
 | Desktop | Use Hardware for supported add-ons | [Desktop guide](../desktop.md) |
 
-With uvx, repeat your original command after `rushes` each time. For example, to check speech support,
-run `uvx --from "rushes[asr]" rushes doctor`.
+With uvx, include the extra each time. For example, start the MCP server with
+`uvx --from "rushes[agent]" rushes mcp`. In the desktop app, if auto-editor is missing, choose the silence cutting engine.
 
 For browser captures, add the `cards` extra, then install Chromium.
 
@@ -302,34 +296,24 @@ For browser captures, add the `cards` extra, then install Chromium.
 - With uvx or uv tool, use `uvx --from "rushes[cards]" playwright install chromium` with the same Rushes version.
 - In a source checkout, run `uv run --extra cards playwright install chromium`.
 
-Installs that use the same models folder can share downloaded models.
-
 ## Uninstall
 
 Run `rushes doctor` before uninstalling to see the locations in use.
 
 1. Remove Rushes with `pipx uninstall rushes`, `uv tool uninstall rushes`, or `python -m pip uninstall rushes`
    in its environment. For the container, use `docker rmi ghcr.io/jordanallenlewis/rushes`.
-2. To remove saved data, check the default folders below first. Keep models used by other installations.
-   In shared or custom locations, remove only Rushes files. `RUSHES_SETTINGS` names one file. Leave its parent folder alone.
-   `RUSHES_CACHE`, `RUSHES_DATA` and `RUSHES_MODELS` can each point to a shared folder.
+2. Check the folders below before removing saved data. In shared or custom locations, remove only Rushes files.
+   `RUSHES_SETTINGS` names one file. Leave its parent folder alone.
 
-   | | Models and cache | Programs it fetched, notes | Settings and your own profiles |
+   | | Cache | Data | Settings and profiles |
    |---|---|---|---|
    | Linux | `~/.cache/rushes` | `~/.local/share/rushes` | `~/.config/rushes` |
    | macOS | `~/Library/Caches/rushes` | `~/Library/Application Support/rushes` | `~/.config/rushes` |
    | Windows | `%LOCALAPPDATA%\rushes\cache` | `%LOCALAPPDATA%\rushes\data` | `%USERPROFILE%\.config\rushes` |
 
-3. Three more things are outside these folders. Look before you delete them, because other programs may use them too: speech models in `~/.cache/huggingface/hub`
-   (folders that start with `models--Systran--faster-whisper`), the npm cache of a build from git (`~/.cache/rushes-npm`,
-   only Rushes uses it), and agent skills, if you ran `rushes skills install`, in the folder it printed.
-
-Your recordings are never touched. The finished videos are in `_rushes` beside each recording: delete that folder if you do
-not want them.
+Keep the `_rushes` folder beside each recording if you want to keep your edits and finished videos.
 
 ## Troubleshooting
-
-`rushes doctor` ends with what to do next. These are the faults we know, by what you see.
 
 ### rushes: command not found
 
@@ -409,53 +393,33 @@ as [above](#ffmpeg-not-found).
 Fedora's own `ffmpeg-free` cannot write H.264. Switch on [RPM Fusion](https://rpmfusion.org/Configuration), then
 `sudo dnf swap ffmpeg-free ffmpeg --allowerasing`.
 
-### ffmpeg made no progress and was stopped
-
-FFmpeg 9.1 from Homebrew and Chocolatey can stand still while it writes sound. Rushes stops it and tries again in another
-way by itself. If a run still ends with this line, run it again: the finished steps stay.
-
 ### The disk is full
 
-Check the range cache with `rushes cache info`. If it is large, `rushes cache gc --max-gb 1` trims that cache to
-about 1 GB. Downloaded models stay. To store new models on another disk, set `RUSHES_MODELS` to a folder there
-before running `rushes models fetch --core`. Once you have space, retry the command.
-
-If the install itself stops with `No space left on device`, `pip` may have run out of room in the folder for temporary
-files: set `TMPDIR` (Windows: `TEMP`) to a folder on a bigger disk and try again.
+If pip runs out of space during installation, set `TMPDIR` (Windows `TEMP`) to a folder on a larger disk and try again.
 
 ### A slow connection, or one that breaks
 
-Run the same command again. `rushes models fetch --core` goes on where it stopped if the server supports it.
-Otherwise it downloads the file again. If the last step failed while saving a verified file, Rushes checks it again
-and can finish without another download.
-
-If the install itself times out, give it more time: `pipx install --pip-args="--timeout 120 --retries 10" rushes`,
+If installation times out, try `pipx install --pip-args="--timeout 120 --retries 10" rushes`
 or `UV_HTTP_TIMEOUT=600 uv tool install rushes`.
 
 ### The certificate is not trusted
 
-`does not trust the certificate`, or `CERTIFICATE_VERIFY_FAILED`. (When it says that a certificate `has expired`, look at the
-date and the time of your computer first.)
+If you see `CERTIFICATE_VERIFY_FAILED`, check the date and time on your computer.
 
 - **macOS** with Python from python.org: open the folder Python 3.x in Applications and run `Install Certificates.command`.
 - **Behind a company network:** ask for its certificate file and set `SSL_CERT_FILE` to it.
 
 ### no permission to use a folder
 
-- **Linux and macOS:** the folder belongs to another user, often after `sudo`. `sudo chown -R "$USER" <folder>` gives it back.
+- **Linux and macOS:** choose a folder you can read and write to.
 - **Container:** see [The container](#the-container).
 - **Windows:** "Controlled folder access" protects Documents and Videos. Use another folder, or allow Python in Windows
   Security, Virus and threat protection, Ransomware protection.
 
-### a file is open in another program
-
-Windows does not let a program replace a file that another one has open. Close the video player or the editor that shows the
-file, then run the same command again. Rushes waits for a virus scanner by itself.
-
 ### DLL load failed
 
-On Windows, `DLL load failed while importing` (`cv2`, `onnxruntime` or `ctranslate2`) means that the Microsoft runtime is
-missing: `winget install Microsoft.VCRedist.2015+.x64`, then open a new PowerShell. On Windows N, also add the Media Feature
+On Windows, `DLL load failed while importing` (`cv2`, `onnxruntime` or `ctranslate2`) can mean the Microsoft runtime is
+missing. Try `winget install Microsoft.VCRedist.2015+.x64`, then open a new PowerShell. On Windows N, also add the Media Feature
 Pack in Settings, Optional features.
 
 ### libGL.so.1 or libgthread-2.0.so.0 is missing
@@ -464,8 +428,7 @@ A slim Linux image without the desktop libraries: `sudo apt install libgl1 libgl
 
 ### Windows or Linux on ARM
 
-MediaPipe has no package for these. Faces are still found; the parts that need MediaPipe are reported as missing. Windows on
-ARM can use the x64 Python, which has every part.
+MediaPipe has no package for these. Faces are still found; the parts that need MediaPipe are reported as missing. On Windows on ARM, try x64 Python if an extra is missing.
 
 ### npm failed while installing from git
 
@@ -474,5 +437,5 @@ Install without the pages of the studio: `RUSHES_UI_BUILD=skip` before the comma
 
 ### Something else
 
-A message that starts with `Something went wrong inside Rushes` is our fault, not yours. Send it with the lines above it to
-[the issues](https://github.com/jordanallenlewis/rushes/issues).
+If you [report an issue](https://github.com/jordanallenlewis/rushes/issues), include the Rushes version and the error.
+Remove private paths and network details first.

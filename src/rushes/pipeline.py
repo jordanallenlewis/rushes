@@ -47,7 +47,6 @@ from .artifacts import read_artifact, stale_reason, validation_on, write_artifac
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
-from .firstaid import disk_full, explain, full_disk_error, no_captions, why
 from .profiles import Profile
 from .skill_guides import one_look
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
@@ -218,7 +217,7 @@ def _utilization_call(ctx: "Ctx", recorder: Any, method: str, *args: Any) -> tup
             warn = not ctx._shared.get("utilization_warning")
             ctx._shared["utilization_warning"] = True
         if warn:
-            log(f"WARNING: utilization recording disabled after {method} failed ({why(e)})")
+            log(f"WARNING: utilization recording disabled after {method} failed ({type(e).__name__}: {e})")
         if ctx._shared.get("utilization_recorder") is recorder:
             ctx._shared.pop("utilization_recorder", None)
         try:
@@ -1328,26 +1327,21 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
-        if disk_full(e):  # ffmpeg's own words for it are in the message
-            e = full_disk_error()
-        elif "No such filter: 'ass'" in str(e):
-            e = no_captions()
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
-        if plain := explain(e):  # a full disk, a missing ffmpeg, a folder that is not theirs: nothing to report
-            ok, err = False, plain.message
-            info = {"kind": plain.kind, "fix": plain.fix, **failure_fields(st.name, plain.kind, plain)}
-        else:
-            ok, err = False, f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}"
-            info = {
+        ok, err, info = (
+            False,
+            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
+            {
                 "kind": "internal",
                 "fix": "read the traceback in state.json, then report a bug",
                 **failure_fields(st.name, "internal"),
-            }
+            },
+        )
     finally:
         RUN.reset(run_token)
         heartbeat_stop.set()
@@ -2106,9 +2100,7 @@ class Schedule:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
                 tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
-            if not self.ctx._shared.get("schedule_unwritten"):  # it is written after every step: say it once
-                self.ctx._shared["schedule_unwritten"] = True
-                log(f"schedule: cannot write work/{SCHEDULE_FILE} ({why(e)})")
+            log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
 
 
 def load_schedule(outdir: Path) -> dict:
@@ -2147,7 +2139,7 @@ def write_features(ctx: Ctx) -> None:
         rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section)
         doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")), rows)
     except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
-        log(f"WARNING: out/features.json not written ({why(e)})")
+        log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
         return
     for name in (doc.get("expect") or {}).get("missing", []):
         log(f"features: WARNING: {features.message(name)}")
@@ -2271,7 +2263,7 @@ def _run(
                 recorder = None
         except Exception as e:  # noqa: BLE001 - diagnostics must never fail production work
             if not ctx._shared.get("utilization_warning"):
-                log(f"WARNING: utilization recording disabled during setup ({why(e)})")
+                log(f"WARNING: utilization recording disabled during setup ({type(e).__name__}: {e})")
                 ctx._shared["utilization_warning"] = True
             recorder = None
     else:
@@ -2293,7 +2285,7 @@ def _run(
             try:
                 plan.on_state(n, state)
             except Exception as e:  # noqa: BLE001 - the plan is a help, never a reason to stop
-                log(f"schedule: {why(e)}")
+                log(f"schedule: {type(e).__name__}: {e}")
 
     def one(n: str, pl: Any) -> bool:
         sctx = ctx if mode == "serial" else ctx.for_stage(n)
@@ -2418,7 +2410,7 @@ def _run(
                     ctx._shared["utilization"] = report
                 except Exception as e:  # noqa: BLE001 - diagnostics must never fail production work
                     if not ctx._shared.get("utilization_warning"):
-                        log(f"WARNING: utilization report disabled while writing ({why(e)})")
+                        log(f"WARNING: utilization report disabled while writing ({type(e).__name__}: {e})")
                         ctx._shared["utilization_warning"] = True
             ctx._shared.pop("utilization_recorder", None)
         ctx.events.end_run(ok, ctx.failed)

@@ -1,1 +1,1 @@
-Rushes suggests fixes for common disk, network, permission and FFmpeg errors. The studio links to the install guide and leaves worker instructions unchanged.
+The studio shows FFmpeg commands as written. Missing MCP and auto-editor tools link to the install guide. The desktop app suggests cutting on silence when auto-editor is missing.

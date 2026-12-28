@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
 import math
@@ -10,8 +9,7 @@ import os
 import re
 import struct
 import subprocess
-import tempfile
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -548,50 +546,6 @@ def output_colour(stream: dict | None, height: int | None = None) -> Colour:
     tagged_p, tagged_t = vs.get("color_primaries"), vs.get("color_transfer")
     ok = lambda v: bool(v) and v not in ("unknown", "reserved", "unspecified")  # noqa: E731
     return Colour(space, tagged_p if ok(tagged_p) else prim, tagged_t if ok(tagged_t) else trc, rng)
-
-
-@contextlib.contextmanager
-def sound_reason(path: str | Path) -> Generator[None]:
-    """Diagnose a failed sound write with a disposable file in the same folder."""
-    import soundfile as sf  # noqa: PLC0415
-
-    try:
-        yield
-    except sf.LibsndfileError:
-        try:
-            with tempfile.TemporaryFile(dir=Path(path).parent) as f:
-                f.write(bytes(1 << 16))
-        except OSError as e:
-            e.filename = str(path)
-            raise
-        raise
-
-
-@contextlib.contextmanager
-def sound_writer(path: Path, *args: Any, **kwargs: Any) -> Generator[Callable[[Any], None]]:
-    """Diagnose opening, writing and closing the output, leaving input errors alone."""
-    import soundfile as sf  # noqa: PLC0415
-
-    with sound_reason(path):
-        out = sf.SoundFile(path, "w", *args, **kwargs)
-
-    def write(data: Any) -> None:
-        with sound_reason(path):
-            out.write(data)
-
-    try:
-        yield write
-    finally:
-        with sound_reason(path):
-            out.close()
-
-
-def write_sound(path: str | Path, data: Any, rate: int, **how: Any) -> None:
-    """``soundfile.write`` that says why it could not (`sound_reason`)."""
-    import soundfile as sf  # noqa: PLC0415
-
-    with sound_reason(path):
-        sf.write(str(path), data, rate, **how)
 
 
 NOTHING_DBFS = -60.0  # dBFS sample peak: a track that never gets over it has nothing on it (no microphone, only its hiss)

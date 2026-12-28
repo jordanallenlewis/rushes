@@ -401,7 +401,7 @@ def test_a_model_left_idle_is_woken_again(sleeper, monkeypatch):
     cfg = {"provider": "openai-compatible", "base_url": server.url, "timeout": 0.3, "detect_timeout": 5}
     wake.start(cfg)
     assert wake.settle(server.url, 30) == "ready"
-    monkeypatch.setattr(wake, "IDLE_S", -1.0)  # below nothing: a clock of Windows stands still for 16 ms
+    monkeypatch.setattr(wake, "IDLE_S", 0.0)
     server.loaded.clear()
     ans = llm.ask_tiers(cfg, "s", "u", ONE)
     assert ans.data is None and "still loading" in ans.why

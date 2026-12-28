@@ -2974,9 +2974,7 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve doctor")
     async def doctor_ep(request: Request) -> Response:
-        """`rushes doctor --json` for the first run (#44): ffmpeg, the encoder the render uses, the models and the
-        tools, each failure with its fix. Answered whole even when doctor fails (no ffmpeg): ``ok``, ``report`` (its
-        data), ``error`` and ``warnings``."""
+        """First-run checks only. The full CLI report contains local paths and network details."""
         from ..cli import call  # noqa: PLC0415
 
         if not doctoring.acquire(blocking=False):
@@ -2985,7 +2983,20 @@ def build_app(cfg: Config) -> Starlette:
             env, _rc = await anyio.to_thread.run_sync(call, ["doctor"])
         finally:
             doctoring.release()
-        data = {"ok": env["ok"], "report": env["data"], "error": env["error"], "warnings": env["warnings"]}
+        local = env["data"]
+        caps = local.get("caps", {})
+        tools = caps.get("tools", {})
+        report = {
+            "caps": {"tools": {name: True if tools.get(name) else None for name in ("ffmpeg", "ffprobe")}},
+            "plan": {"render/shorts encode": local.get("plan", {}).get("render/shorts encode")},
+            "core_models": local.get("core_models", {}),
+            "best_tools": local.get("best_tools", {}),
+        }
+        error = env["error"]
+        if error and error["kind"] != "missing_tool":
+            error = RushesError(error["kind"], "The check failed.", fix="Run rushes doctor on the server").as_dict()
+        warnings = firstaid.ffmpeg_warnings(caps.get("ffmpeg", {}))
+        data = {"ok": env["ok"], "report": report, "error": error, "warnings": warnings}
         return _ok("serve doctor", data)
 
     # -------------------------------------------------------------------------------- UI

@@ -59,7 +59,7 @@ def test_an_edit_starts_the_owners_command(tmp_path):
         while run["state"] == "running" and time.monotonic() < until:
             time.sleep(0.1)
             run = _ask(ready, "GET", f"/api/runs/{run['run_id']}")
-        assert (run["state"], run["events_run"]) == ("done", "elsewhere"), run
+        assert (run["state"], run["events_run"]) == ("done", "elsewhere")
         assert run["envelope"]["data"]["argv"][:2] == ["run", str((root / "one").resolve())]
     finally:
         p.kill()
