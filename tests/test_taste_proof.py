@@ -924,7 +924,7 @@ def test_kept_answers_and_results_belong_to_what_made_them(tmp_path, monkeypatch
         (tmp_path / "own" / "take.mp4").write_bytes(content)
         (tmp_path / "settings.toml").write_text(settings_text)
         versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)
-        assert len((tmp_path / "w/made/started.txt").read_text().split()) == times
+        assert len(list((tmp_path / "w/made/started").iterdir())) == times
 
 
 # ------------------------------------------------------------------------------------------------------------ odd results

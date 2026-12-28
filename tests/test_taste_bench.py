@@ -150,8 +150,9 @@ if a[0] == "storyboard":
     out = run / "work" / "storyboard" / "proposal.json"
     out.parent.mkdir(parents=True)
     out.write_text(json.dumps({"beats": beats, "left_out": [], "title": "SECRET", "made": {"by": "rules"}}))
-with open(pathlib.Path(a[a.index("--out") + 1]).parents[2] / "started.txt", "a") as f:
-    f.write("once\\n")
+started = pathlib.Path(a[a.index("--out") + 1]).parents[2] / "started"
+started.mkdir(exist_ok=True)
+(started / uuid.uuid4().hex).touch()  # one file each: two processes that append to one file lose a line on Windows
 """
 
 
@@ -212,7 +213,7 @@ def test_a_version_works_alone_and_is_asked_once(tmp_path, monkeypatch, take):
             for _ in range(2)]  # fmt: skip
     [t.start() for t in runs], [t.join() for t in runs]
     assert got[0] == got[1] and got[0]["ok"] and len(list((tmp_path / "w" / "made").glob("*/made.json"))) == 1
-    assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"]
+    assert len(list((tmp_path / "w" / "made" / "started").iterdir())) == 1
     assert not (tmp_path / "own" / "_rushes").exists()
 
 
@@ -665,11 +666,11 @@ def test_what_was_made_without_the_connected_model_is_made_again_and_never_mixed
     (tmp_path / "own" / "take.mp4").write_bytes(b"x")
     for model in (False, False, True, True):
         versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1, model)
-    assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"] * 3
+    assert len(list((tmp_path / "w" / "made" / "started").iterdir())) == 3
     for kept in (tmp_path / "w" / "made").glob("*/made.json"):  # and so is what was made without it in part
         kept.write_text(kept.read_text().replace('"by": "rules"', '"by": "a model, rules"'))
     versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1, True)
-    assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"] * 4
+    assert len(list((tmp_path / "w" / "made" / "started").iterdir())) == 4
     one, two = made_by(tmp_path / "a", "rules"), made_by(tmp_path / "b", "some model", GOOD[1:])
     assert settled(tmp_path, one, two)["outcome"] is None and "without the model" in settled(tmp_path, one, two)["why"]
     assert settled(tmp_path, two, made_by(tmp_path / "c", "some model"))["settled"] is None
@@ -994,7 +995,7 @@ def test_one_version_twice_is_made_twice(tmp_path, monkeypatch, take):
     assert bench.main([*cmd, "--only", "r0"]) == 0
     doc = json.loads((tmp_path / "out" / "result.json").read_text())
     assert "made exactly the same for 1 recording:" in doc["summary"]
-    assert doc["result"]["ties"] == 1 and len((tmp_path / "w" / "made" / "started.txt").read_text().split()) == 2
+    assert doc["result"]["ties"] == 1 and len(list((tmp_path / "w" / "made" / "started").iterdir())) == 2
 
 
 def test_results_that_cannot_be_read_are_not_counted(tmp_path):
