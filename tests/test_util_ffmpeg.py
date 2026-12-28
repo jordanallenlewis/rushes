@@ -10,18 +10,18 @@ from rushes import util
 
 
 @pytest.mark.parametrize(
-    ("line", "version"),
+    ("line", "major"),
     [
-        ("ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers", (6, 1)),
-        ("ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers", (7, 1)),
-        ("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers", (9, 1)),
-        ("ffmpeg version n8.0 Copyright (c) 2000-2025 the FFmpeg developers", (8, 0)),
+        ("ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers", 6),
+        ("ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers", 7),
+        ("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers", 9),
+        ("ffmpeg version n8.0 Copyright (c) 2000-2025 the FFmpeg developers", 8),
         ("ffmpeg version N-118000-g1234abcd Copyright (c) 2000-2026 the FFmpeg developers", None),
         ("", None),
     ],
 )
-def test_ffmpeg_version(line, version):
-    assert util.ffmpeg_version(line) == version
+def test_ffmpeg_major(line, major):
+    assert util.ffmpeg_major(line) == major
 
 
 @pytest.mark.parametrize(

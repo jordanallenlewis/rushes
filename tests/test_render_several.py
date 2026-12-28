@@ -187,18 +187,19 @@ def test_a_large_camera_beside_a_small_screen_counts_by_its_own_size(ctx):
 @pytest.mark.parametrize(
     ("version", "height", "files", "threads", "took"),
     [
-        ((8, 0), 720, 8, 2, 408),
-        ((8, 0), 2160, 8, 4, 3285),
-        ((8, 1), 1080, 1, 1, 142),
-        ((8, 1), 2160, 8, 2, 1601),
-        ((9, 1), 720, 8, 2, 230),
-        ((9, 1), 720, 8, 1, 142),
-        ((9, 1), 1080, 20, 2, 535),
-        (None, 2160, 8, 4, 3285),  # it does not say: the careful figures
+        ("8.0.1-3ubuntu2", 720, 8, 2, 408),
+        ("8.0.1-3ubuntu2", 2160, 8, 4, 3285),
+        ("n8.1.4-49-gaa9f7a5289-20261227", 1080, 1, 1, 142),
+        ("n8.1.4-49-gaa9f7a5289-20261227", 2160, 8, 2, 1601),
+        ("9.1", 720, 8, 2, 230),
+        ("10.0", 720, 8, 2, 230),
+        ("9.1", 720, 8, 1, 142),
+        ("9.1", 1080, 20, 2, 535),
+        ("N-118000-g1234abcd", 2160, 8, 4, 3285),  # it does not say: the careful figures
     ],
 )
 def test_the_reckoning_follows_the_installed_ffmpeg(monkeypatch, version, height, files, threads, took):
-    monkeypatch.setattr(several, "installed_ffmpeg", lambda: version)
+    monkeypatch.setattr(several, "ffmpeg_version", lambda: f"ffmpeg version {version} Copyright")
     several._takes.cache_clear()
     try:
         width = height * 16 // 9

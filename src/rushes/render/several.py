@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 from .. import procs
 from ..hardware import EncoderChoice, free_memory_bytes, gpu_memory_mib, rss_mb, total_ram_gb
-from ..util import installed_ffmpeg, log
+from ..util import ffmpeg_version, log
 from .compose import WindowSources, compose_window
 from .windows import Window
 
@@ -77,7 +77,8 @@ def picture_mb(width: int, height: int, pix_fmt: str) -> float:
 @lru_cache(maxsize=1)
 def _takes() -> tuple[float, float, float, float]:
     """The four figures above for the installed ffmpeg. One that does not say its version counts as an older one."""
-    leaner = (installed_ffmpeg() or (0, 0)) >= LEANER
+    version = re.match(r"\s*ffmpeg version n?(\d+)\.(\d+)", ffmpeg_version())
+    leaner = version is not None and (int(version[1]), int(version[2])) >= LEANER
     return LEANER_TAKES if leaner else (PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES)
 
 
