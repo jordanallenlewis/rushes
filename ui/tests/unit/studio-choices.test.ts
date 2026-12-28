@@ -26,15 +26,11 @@ async function launch(client: Client) {
 function server() {
   const data: Record<string, Record<string, unknown>> = { devices: {}, profiles: {} };
   const client = new Client({ base: location.href });
-  const state = { client, data, startup: Promise.resolve(), fail: false, writes: 0 };
+  const state = { client, data, startup: Promise.resolve() };
   vi.spyOn(client, 'post').mockImplementation(async (path, body: any) => {
     expect(path).toBe('api/studio/choices');
     const { store, values, migrate } = body;
     if (migrate) await state.startup;
-    else {
-      state.writes++;
-      if (state.fail) throw new Error('offline');
-    }
     data[store] = migrate ? { ...values, ...data[store] } : { ...data[store], ...values };
     return data[store];
   });
@@ -55,7 +51,7 @@ it.each([
   expect(profileStore.fresh).toEqual(expected);
 });
 
-it('keeps changes made while startup is waiting, including Auto and a new profile', async () => {
+it('keeps changes made while startup is waiting, including a new profile', async () => {
   const s = server();
   s.data.devices.take = { render: 'gpu', matte: 'gpu', copilot: 'advise' };
   s.data.profiles.old = draft;
@@ -64,36 +60,13 @@ it('keeps changes made while startup is waiting, including Auto and a new profil
   const page = await openPage();
   const ready = page.connect(s.client);
   page.stageDevices.set('take', 'render', 'cpu');
-  page.stageDevices.set('take', 'matte', 'auto');
   page.profileStore.saved('new:1', 'wide', draft);
   resume();
   await ready;
-  expect(page.stageDevices.chosen.take).toEqual({ render: 'cpu', copilot: 'advise' });
+  expect(page.stageDevices.chosen.take).toEqual({ render: 'cpu', matte: 'gpu', copilot: 'advise' });
   expect(page.profileStore.made).toEqual({ old: draft, wide: draft });
-  expect(s.data).toEqual({ devices: page.stageDevices.chosen, profiles: page.profileStore.made });
-});
-
-it('retries failed saves until accepted without replaying stale browser choices', async () => {
-  const s = server();
-  s.data.devices = { take: { render: 'gpu' }, other: { skin: 'gpu' } };
-  s.data.profiles.wide = { answers: {}, set: {} };
-  const first = await launch(s.client);
-  s.fail = true;
-  first.stageDevices.set('take', 'render', 'auto');
-  first.profileStore.saved('wide', 'wide', draft);
-  await vi.waitFor(() => expect(s.writes).toBe(2));
-  s.data.devices.other = { skin: 'cpu' };
-  const offline = await launch(s.client);
-  expect(s.writes).toBe(4);
-  expect(offline.stageDevices.chosen.take).toEqual({});
-  expect(offline.profileStore.made.wide).toEqual(draft);
-  s.fail = false;
-  const next = await launch(s.client);
-  expect(next.stageDevices.chosen).toEqual({ take: {}, other: { skin: 'cpu' } });
-  expect(next.profileStore.made.wide).toEqual(draft);
-  expect(s.data).toEqual({ devices: next.stageDevices.chosen, profiles: next.profileStore.made });
-  s.data.devices.take = { render: 'gpu' };
-  expect((await launch(s.client)).stageDevices.get('take', 'render')).toBe('gpu');
+  await vi.waitFor(() => expect(s.data).toEqual({ devices: page.stageDevices.chosen, profiles: page.profileStore.made }));
+  expect(localStorage.getItem(deviceKey)).toBeNull();
 });
 
 it('moves both legacy stores once and keeps subsequent changes on another port', async () => {

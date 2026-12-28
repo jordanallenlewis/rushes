@@ -18,9 +18,9 @@ type DeviceStage = typeof DEVICE_STAGES[number];
 type RunChoices = Partial<Record<DeviceStage, DeviceChoice>> & { copilot?: CopilotLevel };
 const KEY = 'rushes.stageDevices';
 
-function load(key: string): Record<string, RunChoices> {
+function load(): Record<string, RunChoices> {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
@@ -28,18 +28,13 @@ function load(key: string): Record<string, RunChoices> {
   }
 }
 
-function merge(saved: RunChoices | undefined, change: RunChoices): RunChoices {
-  const mine = { ...saved, ...change };
-  for (const stage of DEVICE_STAGES) if (mine[stage] === 'auto') delete mine[stage];
-  return mine;
-}
-
 class StageDevices {
-  private choices = new NamedChoices<RunChoices>(KEY, 'devices', load, merge);
-  chosen = $state(this.choices.load());
+  chosen = $state<Record<string, RunChoices>>(load());
 
-  connect(client: Client): Promise<void> {
-    return this.choices.connect(client, (saved) => { this.chosen = saved; });
+  private choices = new NamedChoices<RunChoices>(KEY, 'devices');
+
+  async connect(client: Client): Promise<void> {
+    this.chosen = await this.choices.connect(client, this.chosen);
   }
 
   get(take: string | null, stage: string): DeviceChoice {
@@ -47,17 +42,19 @@ class StageDevices {
   }
 
   set(take: string, stage: string, choice: DeviceChoice): void {
-    this.save(take, { [stage]: choice });
+    this.save(take, stage, choice === 'auto' ? undefined : choice);
   }
 
   setCopilot(take: string, level: CopilotLevel) {
-    this.save(take, { copilot: level });
+    this.save(take, 'copilot', level);
   }
 
-  private save(take: string, change: RunChoices) {
-    const mine = merge(this.chosen[take], change);
+  private save(take: string, stage: string, choice?: DeviceChoice | CopilotLevel) {
+    const mine: Record<string, DeviceChoice | CopilotLevel> = { ...this.chosen[take] };
+    if (!choice) delete mine[stage];
+    else mine[stage] = choice;
     this.chosen = { ...this.chosen, [take]: mine };
-    this.choices.save(take, mine, change);
+    this.choices.save(take, this.chosen);
   }
 }
 

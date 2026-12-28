@@ -13,7 +13,7 @@ const FRESH = 'rushes.profiles.fresh';
 function read<T>(key: string, fallback: T, store: () => Storage = () => localStorage): T {
   try {
     const raw = store().getItem(key);
-    return raw === null ? fallback : JSON.parse(raw) ?? fallback;
+    return raw === null ? fallback : ((JSON.parse(raw) as T | null) ?? fallback);
   } catch {
     return fallback;
   }
@@ -31,9 +31,8 @@ const drafts = (key: string, store?: () => Storage): Record<string, ProfileDraft
 const isDraft = (d: unknown): d is ProfileDraft => !!d && typeof d === 'object' && typeof (d as ProfileDraft).answers === 'object' && typeof (d as ProfileDraft).set === 'object';
 
 class ProfileStore {
-  private choices = new NamedChoices<ProfileDraft>(MADE, 'profiles', drafts);
   /** By saved name: the choices a profile was saved with from this studio. */
-  made = $state(this.choices.load());
+  made = $state<Record<string, ProfileDraft>>(drafts(MADE));
   /** By list id (a saved name, or `new:<n>`): choices that differ from what is saved, or were never saved. */
   edits = $state<Record<string, ProfileDraft>>(drafts(EDITS, session));
   /** By `new:<n>`: what a profile that was never saved started as. */
@@ -42,9 +41,10 @@ class ProfileStore {
   showKeys = $state(readJsonPref<boolean>(KEYS, false));
   keyNames = $state(readJsonPref<boolean>(`${KEYS}.names`, true));
   private n = Math.max(0, ...Object.keys(this.fresh).map((id) => Number(id.slice(4)) || 0));
+  private choices = new NamedChoices<ProfileDraft>(MADE, 'profiles');
 
-  connect(client: Client): Promise<void> {
-    return this.choices.connect(client, (saved) => { this.made = saved; });
+  async connect(client: Client): Promise<void> {
+    this.made = await this.choices.connect(client, this.made);
   }
 
   private keep(): void {
@@ -73,7 +73,7 @@ class ProfileStore {
   /** `draft` was saved as `name` from the list entry `id`. */
   saved(id: string, name: string, draft: ProfileDraft): void {
     this.made = { ...this.made, [name]: draft };
-    this.choices.save(name, draft);
+    this.choices.save(name, this.made);
     this.drop(id);
     if (id !== name) this.drop(name);
   }
@@ -81,7 +81,7 @@ class ProfileStore {
   wrote(name: string, values: Record<string, unknown>): void {
     if (this.made[name]) {
       this.made = { ...this.made, [name]: withWritten(this.made[name], values) };
-      this.choices.save(name, this.made[name]);
+      this.choices.save(name, this.made);
     }
     if (this.edits[name]) this.edit(name, withWritten(this.edits[name], values));
   }

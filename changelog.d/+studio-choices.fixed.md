@@ -1,1 +1,1 @@
-The studio opens even if the browser stored `null` for profile drafts. Choices you make while it loads take priority. If a save fails, the studio retries when you reopen it in the same browser on the same port.
+The studio opens even if the browser stored `null` for profile drafts. A choice you make while the studio is still loading is kept.
