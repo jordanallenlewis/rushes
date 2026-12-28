@@ -47,7 +47,7 @@ the free text are listed for the agent driving Rushes (``for_agent``), each note
 time (a note drawn on the frame first the ones it marks, with its ``mark`` and a ``still`` of that frame, #601). ``propose`` (only on request, ``--propose``) asks the LLM port
 for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
 validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
-(ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. A note's ``t``
+(ADR 0002). The applied log keeps relative notes from taking another step on a retry. A note's ``t``
 belongs to the edit it was written on: a note whose time found no single target keeps that answer in the log
 (``unresolved``) and is not looked up again on the recut video, where ``t`` shows something else. ``apply`` is
 pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.json`` (``rushes.feedback_log/1``).
@@ -181,14 +181,29 @@ def note_fp(note: dict) -> str:
     return "note:" + digest({"t": float(note["t"]), "text": note["text"], "scope": note.get("scope") or "video"})[:16]
 
 
+def _note_keys(doc: dict, prior: tuple | list = ()) -> list[str]:
+    """Count identical relative notes in order. A scoped chat turn follows the notes already saved."""
+    counts: dict[str, int] = {}
+    for note in prior:
+        fp = note_fp(note)
+        counts[fp] = counts.get(fp, 0) + 1
+    keys = []
+    for note in doc.get("notes") or []:
+        fp = note_fp(note)
+        count = counts.get(fp, 0)
+        counts[fp] = count + 1
+        keys.append(f"{fp}:{count}" if count and notes.relative(note) else fp)
+    return keys
+
+
 def setting_fp(key: str, value: object) -> str:
     """The author key of a per-take profile value (the same value of the same key, the same author)."""
     return f"profile.{key}:" + digest(value)[:16]
 
 
-def _entry_keys(doc: dict) -> set[str]:
+def _entry_keys(doc: dict, prior: tuple | list = ()) -> set[str]:
     """The author key of every entry of a feedback file."""
-    out = {entry_fp(d) for d in doc.get("decisions") or []} | {note_fp(n) for n in doc.get("notes") or []}
+    out = {entry_fp(d) for d in doc.get("decisions") or []} | set(_note_keys(doc, prior))
     return out | {setting_fp(k, v) for k, v in (doc.get("profile") or {}).items()}
 
 
@@ -953,6 +968,7 @@ def apply(
     locks: set[str] | frozenset[str] = frozenset(),
     scoped: bool = False,
     by: dict[str, str] | None = None,
+    prior_notes: tuple | list = (),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -1071,7 +1087,14 @@ def apply(
         applied.append({**rec, "changes": ch})
         changes += ch
         remember(ch, fp)
+    note_keys = _note_keys(feedback, prior_notes)
     requested = dict(feedback.get("profile") or {})
+    # Replaying the starting setting would undo the relative note that followed it.
+    for fp in note_keys:
+        for path, start in done.get(fp, {}).get("previous", {}).items():
+            key = path.removeprefix("profile.")
+            if key in requested and requested[key] == start:
+                del requested[key]
     if SUBTITLE_KEYS.intersection(requested) and (why := subtitle_lock(locks)):
         warnings.append(why)
         unmapped.append({"id": "subtitles", "reason": why})
@@ -1092,8 +1115,14 @@ def apply(
                 remember(changes[-1:], setting_fp(k, v))
         ed["profile"] = dict(sorted(prof.items()))
     note_report, always, unresolved = [], [], []
-    for n in feedback.get("notes") or []:
-        fp = note_fp(n)
+
+    def current(key: str) -> Any:
+        profile = ed.get("profile") or {}
+        if key in profile:
+            return profile[key]
+        return base(key) if base else None
+
+    for n, fp in zip(feedback.get("notes") or [], note_keys, strict=True):
         cleanup = notes.cleanup(n["text"])
         if fp in done:
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
@@ -1101,7 +1130,8 @@ def apply(
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
-        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        value = base if n.get("scope") == "always" and base else current
+        r = notes.resolve(n, pack, sentences, value, bounds or (lambda k: (None, None)))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
@@ -1133,6 +1163,10 @@ def apply(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
                     )
                     remember(changes[-1:], fp)
+                    if notes.relative(n):
+                        r["changes"] = changes[-1:]
+                        if r["key"] in requested:
+                            r["previous"] = {changes[-1]["path"]: requested[r["key"]]}
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]
@@ -1390,6 +1424,7 @@ def apply_to_run(
     decisions: list[dict] | None = None,
     copilot_action: str | None = None,
     direction: dict | None = None,
+    prior_notes: tuple | list = (),
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
 ) -> dict:
@@ -1418,7 +1453,7 @@ def apply_to_run(
         _check("feedback", doc, "feedback.json")
         # a direction belongs to whoever acts; what the co-pilot or its critic suggested is the model's, whoever applies it
         model = origin.AGENT if origin.guarded() else origin.MODEL
-        by = dict.fromkeys(_entry_keys(doc), origin.who() if direction is not None else model)
+        by = dict.fromkeys(_entry_keys(doc, prior_notes), origin.who() if direction is not None else model)
     else:
         by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
@@ -1452,6 +1487,19 @@ def apply_to_run(
         # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
         undone = edit_history.undone(take)
         every = log.get("applied") or []
+        # An interrupted apply left its next log here. Trust it only if the new edits reached history.
+        pending = run / "feedback_pending.json"
+        if pending.exists():
+            candidate = read_artifact(pending, "feedback_log")
+            added = {r["edit"] for r in candidate["applied"] if "edit" in r} - {r.get("edit") for r in every}
+            recorded = {r["op"] for r in edit_log._update(take, read_only=True)[1]["operations"]}
+            if added and added <= recorded:
+                log = candidate
+                every = log["applied"]
+                if not dry_run:
+                    write_artifact(lp, "feedback_log", log)
+            if not dry_run:
+                pending.unlink()
         log["applied"] = [r for r in every if r.get("edit") not in undone]
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
@@ -1482,7 +1530,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by,
+            by=by, prior_notes=prior_notes,
         )  # fmt: skip
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.
@@ -1547,6 +1595,7 @@ def apply_to_run(
             {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
             | {"changes": n.get("changes") or [], "at": now()}
             | ({"by": by[n["entry"]]} if n["entry"] in by else {})
+            | ({"previous": n["previous"]} if "previous" in n else {})
             | in_history(n.get("changes") or [])
             for n in res["notes"]
             if n["status"] == "applied"
@@ -1559,14 +1608,12 @@ def apply_to_run(
             written = res["always"]
             if not dry_run:
                 written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
-                if changed:
-                    edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
-                    build()  # the run's review.json follows the edits just written, so a second apply changes nothing
+                new_log = None
                 if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone:
                     gone = [r for r in every if r.get("edit") in undone]
                     kept = [r for r in every if r in gone or r in log["applied"]]
                     kept += [r for r in log["applied"] if r not in kept]  # a suggestion put back
-                    new_log: dict[str, Any] = {"applied": [*kept, *recs]}
+                    new_log = {"applied": [*kept, *recs]}
                     if rows := [*(log.get("settings") or []), *({**s, "at": now()} for s in res["settings"])]:
                         new_log["settings"] = rows
                     missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
@@ -1574,7 +1621,15 @@ def apply_to_run(
                         new_log["unresolved"] = missed
                     if log.get("undone"):
                         new_log["undone"] = log["undone"]
+                if changed:
+                    # Save the receipt before a relative note can change its own starting value.
+                    if new_log and any(n.get("key") and n.get("changes") for n in res["notes"]):
+                        write_artifact(pending, "feedback_log", new_log)
+                    edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
+                    build()  # the run's review.json follows the edits just written, so a second apply changes nothing
+                if new_log:
                     write_artifact(lp, "feedback_log", new_log)
+                    pending.unlink(missing_ok=True)
                 if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)
                     write_artifact(np_, "notes_log", nlog_new)

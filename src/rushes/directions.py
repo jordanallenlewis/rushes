@@ -334,6 +334,8 @@ def parse(
     if match := _CAPTION.fullmatch(" ".join(text.split())):
         got = _caption_text(match, pack, at, selected)
         return no(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
+    if offer := notes.timed_style(text):
+        return {**asks(offer["why"]), "options": offer["options"]}
     if selected and (
         match := re.fullmatch(r"remove (zoom|camera move|dissolve|all music|background sound)(?: at [0-9]+:[0-5][0-9])?", s)
     ):
@@ -766,6 +768,8 @@ def parse_to_run(
         sentences=list(read_artifact(sp, "sentences")) if sp.exists() else None,
         meant=meant,
     )
+    if r.get("options"):  # The question already says how far the setting reaches.
+        return {**r, "via": "rules", "text": text}
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":

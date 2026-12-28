@@ -8,9 +8,8 @@ Check the whole note for a sentence cut first. Otherwise the first matching phra
   is that one wherever ``t`` is: `rushes.sentence_ref`), keep the removed sentence at the cut there, hide
   the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
   ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
-- **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
-  same value): ``video`` writes a per-take value into ``edits.json`` ``profile``; ``always`` writes a locked key with
-  provenance into the profile file (``rushes.profile_edit``).
+- **style** intents change one profile key from its current value: ``video`` writes a per-take value into ``edits.json``
+  ``profile``; ``always`` writes a locked key with provenance into the profile file (``rushes.profile_edit``).
 
 ``resolve`` is pure. A note no phrase matches is ``not_understood``; one that matches but finds nothing at ``t``
 is ``no_target``; one with several candidates is ``needs_pick`` (with the options). Both are listed in the report.
@@ -48,7 +47,7 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("hold_shorter", r"\b(hold|keep|leave|show|stay)s?\b.*\bshorter\b"),
     ("keep_this", r"\b(put|bring) (this|that|it) back\b|\bkeep (this|that|it)\b|\brestore\b|\bdon'?t cut\b"),
     ("tighter", r"\btoo slow\b|\bpauses? (are |is )?too long\b|\btighter\b|\bspeed (it |this )?up\b|\bdrags\b"),
-    ("looser", r"\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
+    ("looser", r"\blooser\b|\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
     (
         "cut_this",
         r"^(cut|remove|drop|lose|delete)\b|\b(cut|remove|drop|lose|delete) (this|that|it|the (sentence|line|bit|part))\b"
@@ -129,6 +128,48 @@ def intent(text: str) -> str | None:
             return "no_zoom"
         return "negated" if any(p.search(t) for _, p in _COMPILED) else None
     return next((i for i, p in _COMPILED if p.search(t)), None)
+
+
+# Only a time written in the request limits a setting. Every note has a playhead time.
+_TIME = re.compile(
+    r"\b(?:(?:from|to|at|around|near|after|before|until|for|during|between|and|in) )?"
+    r"(?:(?:the )?(?:first|last) )?"
+    r"(?:\d+:\d\d(?::\d\d)?(?:\.\d+)?|(?:\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r" ?(?:s|secs?|seconds?|mins?|minutes?)|from \d+(?:\.\d+)? to \d+(?:\.\d+)?)\b"
+)
+_WHOLE = {
+    "captions_bigger": "make the captions bigger",
+    "captions_smaller": "make the captions smaller",
+    "captions_higher": "move the captions higher",
+    "captions_lower": "move the captions lower",
+    "music_louder": "make the music louder",
+    "music_quieter": "make the music quieter",
+    "no_music": "remove the music",
+    "no_sfx": "remove the sound effects",
+    "fewer_sfx": "use fewer sound effects",
+    "fewer_zooms": "use fewer zooms",
+    "tighter": "make the pacing tighter",
+    "looser": "make the pacing looser",
+    "remove_fillers": "remove filler words",
+}
+
+
+def timed_style(text: str) -> dict | None:
+    """Offer a setting without the requested time. The option is an ordinary video note."""
+    rest, times = _TIME.subn(" ", normal(text))
+    if not times:
+        return None
+    i = intent(rest.strip(" ,.-–—"))
+    if i not in STYLE:
+        return None
+    proposal = _WHOLE[i]
+    why = f"Rushes can {proposal} for the whole video only. Do that?"
+    return {"intent": i, "status": "needs_pick", "why": why, "options": [{"text": proposal}]}
+
+
+def relative(note: dict) -> bool:
+    i = intent(note["text"])
+    return note.get("scope") != "always" and i in STYLE and STYLE[i][1] != "set"
 
 
 def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float | None, float | None] = (None, None)) -> Any:
@@ -218,6 +259,8 @@ def resolve(
     i = intent(note["text"])
     named = sentence_ref.find(note["text"], pack, sentences, at=t)
     if named is None:
+        if offer := timed_style(note["text"]):
+            return out | offer
         if sentence_ref.points_here(note["text"]):
             i = "cut_this"
         elif sentence_ref.asks_to_cut(note["text"]) and not re.fullmatch(

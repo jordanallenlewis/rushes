@@ -126,3 +126,16 @@ def test_a_word_is_taken_out_and_put_back_by_asking(tmp_path, capsys):
     assert read_artifact(take / "edits.json", "edits")["cut_words"] == [word["ref"]]
     rc, env = _cli(capsys, "edits", "undo", str(take), "--out", str(run))
     assert rc == 0 and "cut_words" not in read_artifact(take / "edits.json", "edits"), env
+
+
+def test_confirm_whole_video_twice_without_applying_other_feedback(tmp_path, capsys):
+    take, run, _ = _synthetic_run(tmp_path)
+    pending = {"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 1, "text": "no music"}]}
+    (take / "feedback.json").write_text(json.dumps(pending))
+    argv = ["thread", "say", str(take), "--out", str(run), "--text"]
+    for size in (0.0897, 0.1032):
+        _, env = _cli(capsys, *argv, "Bigger captions from 0:01 to 0:02")
+        assert "whole video" in env["data"]["reply"]["text"]
+        _, env = _cli(capsys, *argv, "yes")
+        assert env["data"]["reply"]["status"] == "applied"
+        assert read_artifact(take / "edits.json", "edits")["profile"] == {"captions.size": size}

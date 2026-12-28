@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import directions, origin
+from . import directions, notes, origin
 from . import feedback as fb
 
 FILE = "thread.json"
@@ -44,6 +44,22 @@ def load(take: Path) -> dict:
     return read_artifact(p, "thread")
 
 
+def answer_offer(text: str, messages: list[dict], profile: str) -> dict | None:
+    """A yes answers only the immediately preceding whole-video offer."""
+    answer = notes.normal(text).rstrip(".!")
+    if len(messages) < 2 or answer not in ("yes", "yes please", "yes, please", "no", "no thanks", "no, thanks"):
+        return None
+    request, reply = messages[-2:]
+    if request.get("profile") != profile or reply.get("reply_to") != request["id"] or reply.get("status") != "unchanged":
+        return None
+    offer = notes.timed_style(request["text"])
+    if offer and reply["text"] == offer["why"]:
+        if answer.startswith("no"):
+            return {"understood": False, "refused": True, "message": "Nothing changed."}
+        return {"understood": False, "note": offer["options"][0]["text"]}
+    return None
+
+
 def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
     when nothing read it, the note (once)."""
@@ -59,10 +75,10 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     if profile:
         doc["profile"] = profile
     if note is not None:
-        notes = list(doc.get("notes") or [])
-        if not any(n.get("t") == note["t"] and n.get("text") == note["text"] for n in notes):
-            notes.append(note)
-        doc["notes"] = notes
+        saved = list(doc.get("notes") or [])
+        if notes.relative(note) or not any(n.get("t") == note["t"] and n.get("text") == note["text"] for n in saved):
+            saved.append(note)
+        doc["notes"] = saved
     return doc
 
 
@@ -71,9 +87,10 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
-    mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
+    mine = next((n for n in reversed(res["notes"]) if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
+        changes = [] if "key" in mine else mine.get("changes") or []
+        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in changes)
         said = [f"Applied the note: {what}" if what else "Applied the note"]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
@@ -113,18 +130,24 @@ def say(
     with file_lock(take / LOCK):
         thread = load(take)
         said_before = thread["messages"]
-        parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
+        parsed = answer_offer(clean, said_before, base_profile.name) or directions.parse_to_run(
+            ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before
+        )
         note = (
             None
             if parsed.get("understood") or parsed.get("refused")
-            else {"t": float(at or 0.0), "text": clean, "scope": "video"}
+            else {"t": float(at or 0.0), "text": parsed.get("note", clean), "scope": "video"}
         )
         if parsed.get("refused"):  # asking for clarification must not apply earlier notes
             res = fb.apply_to_run(ctx, base_profile, decisions=[], dry_run=True)
         else:
             with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-                fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-            res = fb.apply_to_run(ctx, base_profile)
+                before = fb.read_doc(take)
+                fb.save(take, run, _merge(before, parsed, note), base_profile)
+            if parsed.get("note"):
+                res = fb.apply_to_run(ctx, base_profile, direction=_merge({}, parsed, note), prior_notes=before.get("notes", []))
+            else:
+                res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0

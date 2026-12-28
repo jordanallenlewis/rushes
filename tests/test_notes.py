@@ -121,7 +121,7 @@ def test_a_style_note_for_this_video_is_a_take_value_and_twice_is_once():
     once = _apply(p, ga, note)
     assert once["edits"]["profile"] == {"captions.size": 0.0425}  # 0.05 * 0.85, from the profile's value
     assert once["notes"][0]["scope"] == "video" and once["always"] == []
-    twice = _apply(p, ga, note, edits=once["edits"])
+    twice = _apply(p, ga, note, edits=once["edits"], log={"applied": once["notes"]})
     assert twice["edits"] == once["edits"]
 
 
@@ -506,3 +506,65 @@ def test_pause_note_reports_the_clamped_limit_or_names_the_missing_setting():
     assert row["why"] == "Rushes will use a 0.1-second pause limit."
     missing = fb.apply({}, doc, {})["notes"][0]
     assert missing["status"] == "no_target" and "cut.max_pause" in missing["why"]
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "start", "first", "second"),
+    [
+        ("bigger captions", "captions.size", 0.12, 0.138, 0.1587),
+        ("smaller captions", "captions.size", 0.06, 0.051, 0.0433),
+        ("captions higher", "captions.position", 0.7, 0.67, 0.64),
+        ("captions lower", "captions.position", 0.94, 0.97, 0.98),
+        ("louder music", "sound.music_under_db", 16.0, 13.0, 12),
+        ("quieter music", "sound.music_under_db", 32.0, 35.0, 38.0),
+        ("tighter", "cut.max_pause", 0.5, 0.4, 0.32),
+        ("looser", "cut.max_pause", 0.4, 0.5, 0.625),
+        ("fewer zooms", "moves.max_per_min", 10.0, 5.0, 2.0),
+        ("fewer sound effects", "sound.sfx_max_per_min", 12, 6, 3),
+    ],
+)
+def test_relative_notes_use_each_current_video_value(text, key, start, first, second):
+    base = profiles.load("talking-head").get
+    assert base(key) != start
+    doc = _doc(notes=[_n(text), _n(text)])
+    got = fb.apply({}, doc, {"profile": {key: start}}, base=base, bounds=fb._bounds)
+    assert [r["value"] for r in got["notes"]] == [first, second]
+    assert got["edits"]["profile"][key] == second
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "bigger captions",
+        "smaller captions",
+        "Move the captions higher",
+        "captions lower",
+        "louder music",
+        "quieter music",
+        "no music",
+        "tighter",
+        "too rushed",
+        "fewer zooms",
+        "fewer sound effects",
+        "no sound effects",
+        "remove filler words",
+        "cut the dead air",
+    ],
+)
+def test_timed_setting_offers_only_a_whole_video_note(text):
+    note = _n(f"{text} from 0:01 to 0:02")
+    got = fb.apply({}, _doc(notes=[note]), {}, base=profiles.load("talking-head").get)
+    assert not got["changes"] and not got["always"] and not got["edits"]
+    row = got["notes"][0]
+    assert row["status"] == "needs_pick" and "whole video" in row["why"]
+    proposal = row["options"][0]["text"]
+    assert notes.intent(proposal) == notes.intent(text)
+    accepted = fb.apply({}, _doc(notes=[_n(proposal)]), {}, base=profiles.load("talking-head").get)
+    assert accepted["notes"][0]["status"] in ("applied", "already")
+
+
+def test_retry_keeps_the_step_taken_after_an_explicit_setting():
+    doc = _doc(profile={"captions.size": 0.12}, notes=[_n("bigger captions")])
+    first = fb.apply({}, doc, {}, base=BASE.get)
+    again = fb.apply({}, doc, first["edits"], base=BASE.get, log={"applied": first["notes"], "settings": first["settings"]})
+    assert again["edits"] == first["edits"] and not again["changes"]
