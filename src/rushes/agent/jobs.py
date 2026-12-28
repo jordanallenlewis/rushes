@@ -167,6 +167,9 @@ class Jobs:
                     procs.control(job.proc, f"cancel {procs.GRACE_S}" if do == "stop" else do)
                 except ProcessLookupError:
                     raise RushesError("usage", f"{job_id} has ended", fix="read its result with rushes_progress") from None
+                except TimeoutError:
+                    if do != "stop":  # a stop is done as soon as the supervisor goes on
+                        raise RushesError("internal", f"{job_id} does not answer", fix="try again, or stop it") from None
                 except PermissionError:
                     raise RushesError(
                         "internal", f"the system refused to {do} {job_id}; it goes on as it was", fix="try again"

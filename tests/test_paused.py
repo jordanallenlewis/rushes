@@ -483,7 +483,7 @@ def test_child_is_never_reaped_before_group_cleanup(monkeypatch, platform):
     fake = MagicMock()
     monkeypatch.setattr(paused, "select", fake)
     if platform == "darwin":
-        queue = fake.kqueue.return_value.__enter__.return_value
+        queue = fake.kqueue.return_value = Mock(spec=["control", "fileno", "close"])  # all a kqueue has: no ``with``
         fake.select.return_value = ([queue], [], [])
     else:
         del fake.kqueue
@@ -496,6 +496,7 @@ def test_child_is_never_reaped_before_group_cleanup(monkeypatch, platform):
         paused._serve(child, pipe, False)
     assert events == ["group", "reaped"]
     if platform == "darwin":
+        queue.close.assert_called()
         fake.kevent.assert_called_once_with(42, filter=fake.KQ_FILTER_PROC, flags=fake.KQ_EV_ADD, fflags=fake.KQ_NOTE_EXIT)
 
 
@@ -591,13 +592,17 @@ def test_a_refused_signal_is_an_error_while_anything_lives(group, monkeypatch):
     has_ended(alone)
     has_ended(leader)
     refuse(monkeypatch)
-    assert paused._signal(alone.pid, signal.SIGKILL) is False  # what macOS says of an ended edit
+    monkeypatch.setattr(paused, "MAC", True)
+    paused._end(alone.pid, signal.SIGKILL)  # what macOS says of an ended edit
     for child in (leader, alive):
         with pytest.raises(PermissionError):
-            paused._signal(child.pid, signal.SIGKILL, 0.1)
-    monkeypatch.setattr(paused.subprocess, "run", Mock(side_effect=FileNotFoundError))  # nobody can say what lives
+            paused._end(child.pid, signal.SIGKILL)
+    with monkeypatch.context() as m, pytest.raises(PermissionError):  # nobody can say what lives
+        m.setattr(paused.subprocess, "run", Mock(side_effect=FileNotFoundError))
+        paused._end(alone.pid, signal.SIGKILL)
+    monkeypatch.setattr(paused, "MAC", False)  # no other system does that
     with pytest.raises(PermissionError):
-        paused._signal(alone.pid, signal.SIGKILL)
+        paused._end(alone.pid, signal.SIGKILL)
 
 
 @posix
@@ -607,6 +612,7 @@ def test_the_exit_code_is_collected_when_the_last_signal_is_refused(group, monke
 
     child = group(code)
     refuse(monkeypatch)
+    monkeypatch.setattr(paused, "MAC", True)
     server, helper = socket.socketpair()
     with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
         if code == LEADER:
@@ -666,5 +672,155 @@ def test_macos_refuses_a_signal_to_a_group_that_has_ended(group):
     until(lambda: not there(child.pid))
     with pytest.raises(PermissionError):
         os.killpg(child.pid, signal.SIGKILL)
-    assert paused._signal(child.pid, signal.SIGKILL) is False
+    paused._end(child.pid, signal.SIGKILL)
     os.kill(child.pid, signal.SIGTERM)  # to the ended process alone it is no error
+
+
+# ---------------------------------------------------------------------------------- a busy server, a helper that hangs
+@posix
+def test_a_server_with_very_many_open_files_can_start_an_edit():
+    """``select`` takes no descriptor above 1023, and the helper inherits the server's number for its channel."""
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 1200:
+        pytest.skip("this system allows no 1200 open files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1200), hard))
+    many = []
+    try:
+        while not many or many[-1] < 1030:
+            many.append(os.open(os.devnull, os.O_RDONLY))
+        watch = paused.Watch([sys.executable, "-c", "raise SystemExit(7)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert watch.wait(20) == 7
+        watch.close()
+    finally:
+        for fd in many:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+@posix
+def test_a_helper_that_hangs_holds_up_nothing_else(tmp_path, monkeypatch):
+    from rushes.serve.runs import Runs
+
+    monkeypatch.setattr(paused, "ANSWER_S", 0.5, raising=False)
+    runs = Runs(tmp_path)
+    runs.prefix = [sys.executable, "-c", "import time; time.sleep(60)"]
+    first, second = (runs.start("take", p, tmp_path / p, [], events=False) for p in ("a", "b"))
+    for run in (first, second):
+        run.proc.control("resume")
+    for hangs, other in ((second, first),):  # shutdown asks the newest first
+        os.kill(hangs.proc.proc.pid, signal.SIGSTOP)
+        try:
+            with pytest.raises(RushesError, match="does not answer"):
+                runs.pause(hangs)
+            assert hangs.state == "running"
+            begun = time.monotonic()
+            runs.shutdown()
+            assert time.monotonic() - begun < 10 and other.done.wait(10)
+            assert not hangs.done.is_set()
+        finally:
+            os.kill(hangs.proc.proc.pid, signal.SIGCONT)
+        assert hangs.done.wait(10) and hangs.state == "cancelled"  # it reads the stop as soon as it goes on
+
+
+@posix
+def test_a_late_answer_is_not_taken_for_the_next_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(paused, "ANSWER_S", 0.5, raising=False)
+    watch = paused.Watch([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL)
+    try:
+        os.kill(watch.proc.pid, signal.SIGSTOP)
+        with pytest.raises(TimeoutError):
+            watch.control("pause")
+        os.kill(watch.proc.pid, signal.SIGCONT)
+        monkeypatch.setattr(paused, "ANSWER_S", 20.0)
+        watch.control("resume")
+        assert not stopped(watch.pid)
+        watch.control("pause")
+        assert stopped(watch.pid)
+    finally:
+        os.kill(watch.proc.pid, signal.SIGCONT)
+        watch.control("cancel 5")
+        assert watch.wait(20) == -signal.SIGTERM
+        watch.close()
+
+
+@posix
+def test_a_helper_that_never_starts_is_given_up(tmp_path, monkeypatch):
+    stub = tmp_path / "stub"
+    stub.write_text("#!/bin/sh\nexec sleep 5\n")
+    stub.chmod(0o755)
+    monkeypatch.setattr(paused, "executable", str(stub))
+    monkeypatch.setattr(paused, "START_S", 0.3, raising=False)
+    begun = time.monotonic()
+    with pytest.raises(OSError, match="could not start"):
+        paused.Watch(["true"])
+    assert time.monotonic() - begun < 4
+
+
+def test_what_a_tool_leaves_behind_does_not_hold_its_answer(tmp_path):
+    """On every system. On Windows the job ends with its first process, else a program that has the output open holds it."""
+    leaves = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print('done')"
+    p = procs.popen([sys.executable, "-c", leaves], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.communicate(timeout=20)[0].strip() == "done"
+    finally:
+        procs.stop_group(p)
+
+
+@pytest.mark.parametrize("start", ["direct", "studio"])
+def test_a_linked_lock_is_never_written_through(tmp_path, start):
+    from rushes.serve.runs import Runs
+
+    other, folder = tmp_path / "other.txt", tmp_path / "out"
+    other.write_text("something of the person")
+    folder.mkdir()
+    try:
+        (folder / ".lock").symlink_to(other)
+    except OSError:
+        pytest.skip("no links here")
+    with pytest.raises(RushesError, match="is not a plain file"):
+        if start == "direct":
+            RunLock(folder).__enter__()
+        else:
+            runs = Runs(tmp_path)
+            runs.prefix = [sys.executable, "-c", "pass"]
+            run = runs.start("take", "p", folder, [], events=False)
+            run.done.wait(20)
+    assert other.read_text() == "something of the person"
+
+
+@posix
+def test_a_paused_edit_is_ended_when_it_cannot_go_on(group, monkeypatch):
+    """The stop signal waits in a paused process. SIGKILL does not."""
+    import socket
+    import threading
+
+    child, codes = group("import time; time.sleep(60)"), []
+    refuse(monkeypatch, signal.SIGCONT)
+    server, helper = socket.socketpair()
+    with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
+        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe, False)))
+        t.start()
+        server.settimeout(20)
+        assert server.recv(99)
+        for command in (b"pause\n", b"cancel 0.5\n"):
+            server.sendall(command)
+            assert server.recv(99) == b"ok\n"
+        t.join(20)
+    assert codes == [-signal.SIGKILL]
+
+
+@posix
+def test_a_run_whose_helper_somebody_else_collected_ends_too(tmp_path):
+    """With SIGCHLD ignored the system collects it at once, and nobody can ask for its exit code."""
+    from rushes.serve.runs import Runs
+
+    was = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        runs = Runs(tmp_path)
+        runs.prefix = [sys.executable, "-c", "raise SystemExit(3)"]
+        run = runs.start("take", "p", tmp_path, [], events=False)
+        assert run.done.wait(20) and run.ended and free(tmp_path)
+    finally:
+        signal.signal(signal.SIGCHLD, was)

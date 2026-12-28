@@ -74,6 +74,26 @@ def test_an_edit_also_when_it_is_paused(c):
         assert work(c) == {"edit": 1}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends an edit at once")
+def test_a_cancelled_edit_counts_until_it_has_ended(c, tmp_path):
+    """An update replaces the program: it waits for this too."""
+    ready = tmp_path / "ready"
+    ignores = (
+        f"import pathlib, signal, time; signal.signal(15, signal.SIG_IGN); pathlib.Path({str(ready)!r}).touch(); time.sleep(60)"
+    )
+    runs = c.app.state.runs
+    runs.prefix = [sys.executable, "-c", ignores]
+    r = c.post("/api/takes/take1/run", json={"profile": "talking-head"}, headers=AUTH)
+    run = runs.get(r.json()["data"]["run_id"])
+    for _ in range(400):
+        if ready.exists():
+            break
+        time.sleep(0.05)
+    runs.cancel(run, grace_s=1.5)
+    assert run.state == "cancelled" and work(c) == {"edit": 1}
+    assert run.done.wait(20) and work(c) == {}
+
+
 def test_a_storyboard_that_is_made(c):
     c.app.state.makers.prefix = [sys.executable, "-c", SLEEP]
     r = c.post("/api/takes/take1/storyboard/make", json={"profile": "talking-head"}, headers=AUTH)

@@ -603,7 +603,7 @@ def _run_child(
             p.communicate()
             err = RushesError(
                 "stage_failed",
-                f"`rushes {' '.join(argv)}` did not finish within {limit:g} s and was stopped",
+                f"`rushes {argv[0]}` did not finish within {limit:g} s and was stopped",
                 fix="start it with background, which has no such limit, or run fewer stages per call (from, to, only)",
             )
             return envelope(argv[0], False, {}, err)
@@ -620,7 +620,7 @@ def _run_child(
         pass
     err = RushesError(
         "internal",
-        f"`rushes {' '.join(argv)}` exited {p.returncode} without a JSON envelope",
+        f"`rushes {argv[0]}` exited {p.returncode} without a JSON envelope",
         fix="try it once more; if it stays, tell the person",
     )
     return envelope(argv[0], False, {}, err)

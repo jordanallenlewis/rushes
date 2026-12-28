@@ -332,39 +332,6 @@ def _pipes(kwargs: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def ended(proc: subprocess.Popen, soon_s: float = 1.0) -> bool:
-    """Check for exit within ``soon_s`` from the parent that started ``proc``.
-
-    Where available, waitid leaves the child unreaped so its group ID stays reserved.
-    """
-    until = time.monotonic() + soon_s
-    while proc.returncode is None:
-        try:
-            if not hasattr(os, "waitid"):  # Windows, and a Mac with a Python before 3.13
-                if proc.poll() is not None:
-                    return True
-            elif os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                return True
-        except ChildProcessError:
-            return proc.returncode is not None
-        if time.monotonic() >= until:
-            return False
-        time.sleep(0.01)
-    return True
-
-
-def signal_group(proc: subprocess.Popen, sig: int) -> None:
-    """Signal a child's group. macOS answers EPERM when only the zombie leader remains: for a signal that ends the run that
-    means it is gone. A refused pause or resume is raised at once."""
-    try:
-        os.killpg(proc.pid, sig)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        if sig in (signal.SIGSTOP, signal.SIGCONT) or not ended(proc):
-            raise
-
-
 def _kill_group(proc: subprocess.Popen) -> None:
     if os.name != "posix":
         job = getattr(proc, "_rushes_job", None)

@@ -56,7 +56,7 @@ from . import start as start_mod
 from . import storyboard as story_mod
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
-from .runs import LIVE, Runs
+from .runs import Runs
 from .tokens import TokenReader
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mts"}
@@ -3153,7 +3153,7 @@ def build_app(cfg: Config) -> Starlette:
         return sum(p.snapshot().get("state") == "downloading" for p in there)
 
     going.sources += [
-        ("edit", lambda: sum(r.state in LIVE and not r.done.is_set() for r in runs.list())),
+        ("edit", lambda: sum(not r.done.is_set() for r in runs.list())),
         ("storyboard", makers.count_going),
         ("download", downloads),
         ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),

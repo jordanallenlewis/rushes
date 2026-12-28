@@ -11,6 +11,10 @@ describe('plainError', () => {
     expect(issue.fix).toContain('restart your computer');
   });
 
+  it('does not call an ended edit a running one', () => {
+    expect(plainError(failed('locked', 'run 20261223T101112Z-7b16629f already ended (done); cannot pause')).text).toBe('this edit has ended');
+  });
+
   it.each(['holiday', 'my run'])('explains a paused edit without showing the folder or command for %s', (folder) => {
     const error = failed('locked', `a paused edit (pid 4242) holds /takes/${folder}/_rushes/p`, 'kill -9 -- -4242');
     expect(plainError(error)).toEqual({

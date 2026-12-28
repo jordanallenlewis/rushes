@@ -67,7 +67,7 @@ class Run:
 
     def locked(self, message: str, fix: str) -> RushesError:
         if self.state == "paused":
-            message = f"a paused edit (run {self.run_id}) holds {self.outdir}"
+            message = f"a paused edit (run {self.run_id}) holds this project"
             fix = f"POST /api/runs/{self.run_id}/resume or POST /api/runs/{self.run_id}/cancel"
         return RushesError("locked", message, fix=fix)
 
@@ -373,6 +373,9 @@ class Runs:
             run.proc.control(command)
         except ProcessLookupError:
             raise RushesError("locked", "the edit has ended", fix="start a new run") from None
+        except TimeoutError:
+            if not command.startswith("cancel"):  # a stop is done as soon as the supervisor goes on
+                raise RushesError("internal", "the edit does not answer", fix="try again, or cancel it") from None
         except PermissionError:
             what = command.split()[0]
             raise RushesError(
@@ -417,9 +420,16 @@ class Runs:
 
     def shutdown(self) -> None:
         """Server exit: cancel every live run so no orphan keeps the folder locked."""
-        for r in self.list():
-            if r.state in LIVE:
-                try:
-                    self.cancel(r, grace_s=2.0)
-                except Exception as e:  # noqa: BLE001 (one run that cannot be cancelled must not keep others alive)
-                    print(f"rushes serve: could not cancel run {r.run_id}: {e}", file=sys.stderr)
+
+        def stop(r: Run) -> None:
+            try:
+                self.cancel(r, grace_s=2.0)
+            except Exception as e:  # noqa: BLE001 (one run that cannot be cancelled must not keep others alive)
+                print(f"rushes serve: could not cancel run {r.run_id}: {e}", file=sys.stderr)
+
+        # side by side: one that does not answer holds up no other
+        stops = [threading.Thread(target=stop, args=(r,), daemon=True) for r in self.list() if r.state in LIVE]
+        for t in stops:
+            t.start()
+        for t in stops:
+            t.join(paused.ANSWER_S * 2)

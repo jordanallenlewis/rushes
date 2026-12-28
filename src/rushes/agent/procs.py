@@ -32,6 +32,8 @@ def popen(argv: list[str], **kw: Any) -> Process:
         jobs.put_in_job(p)
     with _LOCK:
         _LIVE.add(p)
+    if os.name != "posix":  # the job ends with its first process: one that has the output open would hold the answer
+        threading.Thread(target=lambda: (p.wait(), forget(p)), daemon=True).start()
     return p
 
 
@@ -59,7 +61,7 @@ def control(p: Process, command: str) -> None:
 
 def stop_group(p: Process, grace: float = GRACE_S, *, whole: bool = False) -> None:
     """Ask the child to stop first, or the whole group for a program that is not ours."""
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, TimeoutError):  # a late helper still does it
         control(p, f"{'whole' if whole else 'cancel'} {grace}")
     p.wait()
     forget(p)

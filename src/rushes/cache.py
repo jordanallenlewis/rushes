@@ -9,6 +9,7 @@ import importlib.util
 import json
 import locale
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -480,7 +481,14 @@ class RunLock:
     def reserve(self) -> RunLock:
         """Take the lock for transfer. The supervisor publishes its number before starting the edit."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._take(os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644))
+        plain = not os.path.islink(self.path)
+        if plain:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o644)
+            if not (plain := stat.S_ISREG(os.fstat(fd).st_mode)):
+                os.close(fd)
+        if not plain:  # its text would be written into whatever is there
+            raise RushesError("locked", f"{self.path} is not a plain file", fix=f"remove {self.path}, then try again")
+        self._take(fd)
         return self
 
     def _take(self, fd: int) -> None:
