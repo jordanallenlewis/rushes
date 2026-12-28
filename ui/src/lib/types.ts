@@ -33,6 +33,7 @@ export interface Capabilities {
   edits?: boolean;
   /** GET/POST /api/takes/{take}/shorts: choose the Shorts by their first and last sentence (#1074). */
   shorts?: boolean;
+  thumbnail?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */

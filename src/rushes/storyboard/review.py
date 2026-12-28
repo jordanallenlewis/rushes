@@ -1,17 +1,12 @@
-"""Rushes looks at its own storyboard: one concrete fault at a time, fixed, compared, and only a better one kept.
+"""Compare whole ideas, then review the best one again after each winning change.
 
-First the faults code can see (``faults``): a line that leans on something cut away, a beat gone before it is heard, two
-beats that say the same, a view that never changes. Then a second look by the model, which gets the words and the
-storyboard but not the reasons the first pass gave. It names one fault from ``CHECKS`` and one repair; code carries the
-repair out and checks it, and then the old and the new are compared twice, in both orders, without saying which is new.
-What cannot be repaired becomes at most two questions to the person.
-
-A model's opinion of its own work is no measure of quality, so no score is ever written down.
+A viewer sees only the finished sequence. The editor, fact checker and (with permission)
+picture reviewer work independently. Code checks repairs before a blind vote in both orders.
 
 Invariants:
 - A repair that code refuses, or that the comparison does not prefer, leaves the storyboard as it was. Test: tests/test_storyboard_review.py::test_a_worse_board_is_not_kept
 - The second look never sees the reasons of the first. Test: tests/test_storyboard_review.py::test_the_second_look_does_not_see_the_reasons
-- It ends: after ``MISSES`` looks in a row without a gain, or ``ROUNDS`` looks. Test: tests/test_storyboard_review.py::test_it_stops_when_nothing_gets_better
+- A clean round must cover the version handed over. Test: tests/test_storyboard_ideas.py::test_last_win_needs_another_round
 - A title and an opening that do not fit are mended as a pair, and the title never becomes raw speech. Test: tests/test_storyboard_review.py::test_a_title_that_does_not_fit_gets_another_title
 - The same fault is written down once. Test: tests/test_storyboard_review.py::test_the_same_fault_is_noted_once
 - At most two questions are asked. Test: tests/test_storyboard_review.py::test_at_most_two_questions
@@ -21,18 +16,16 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from .. import broll
-from ..cold_open import points_back
 from ..phrases import is_function
-from ..util import log
-from . import board, fit_length, promise
+from . import board, eyes, fit_length, ideas, promise
 from .board import Plan
 from .propose import NEEDS_MOST, Story, _obj, _text, mend, no_numbers, sentence_case, unsupported
 
-ROUNDS, MISSES, QUESTIONS_MOST = 12, 4, 2
+QUESTIONS_MOST = 2
 FACELESS_S = 20.0  # somebody who tells something should be seen at least this often
 SAME_VIEW_S = 25.0  # one unchanged picture for longer than this is a fault
 FLASH_S = 1.6  # a spoken beat shorter than this is gone before it is heard
@@ -87,11 +80,16 @@ def faults(story: Story, plan: Plan) -> list[dict]:
     if text[0]:
         line = board._opening(text[0], board.no_starts([by_n[n] for n in groups[0]]))[0]
         first = by_n[groups[0][0]]
-        toks = [t for t in (broll.norm(w) for w in line.split()) if t]
         if not first["first"] and not promise.stands(by_n, first.get("again") or first["n"]):
             add("opening", 1, "the first line begins in the middle of a sentence", 2.0)
-        if why := points_back(toks[:12], line):
+        if why := promise.leans(line):
             add("opening", 1, f"the first line needs something before it: it {why}", 0.8)
+    if eyes.INTRO.search(text[0][:100]):
+        add("opening", 1, "a greeting or sound check delays the point")
+    if eyes.OUTRO.search(text[-1]):
+        add("ending", len(groups), "the closing words trail on after the story has ended")
+    if by_n[groups[-1][-1]].get("no_end"):
+        add("ending", len(groups), board.NO_END)
     if not by_n[groups[-1][-1]]["last"]:
         add("ending", len(groups), "the last line stops in the middle of a sentence", 3.0)
     where: dict[Any, tuple[int, int]] = {}  # sentence -> (beat, unit) of its last part so far
@@ -447,14 +445,8 @@ def board_text(story: Story, plan: Plan) -> str:
     return "\n".join(rows)
 
 
-LOOK_TASK = """You did not make this storyboard. Read it as somebody with little time who may stop watching at any \
-second, and who also knows everything that was recorded. Check it against this list:
-{checks}
-
-Name the ONE fault that hurts the video most and one repair for it. Faults must be concrete: which words or which \
-picture, and why that is wrong here. Do not name a fault for the sake of it: if nothing would make the video clearly \
-better, answer fix "none". Do not repeat these, they were tried and did not help:
-{tried}
+FIX_TASK = """Repair this concrete fault in the finished video: {fault}
+Use rebuild to replace the point or change several passages. Do not repeat a failed repair: {tried}.
 
 The repairs, and what they need (fill the rest with 0 and ""):
 - drop: leave out parts first..last.   - restore: bring back parts first..last from the parts left out.
@@ -466,170 +458,344 @@ The repairs, and what they need (fill the rest with 0 and ""):
 film; from_word = the word it starts on.
 - ask: something is missing that is nowhere in the recordings and only the maker knows or has: say = one short question to him \
 or her with a question mark, using "you", never "he" or "she".
-"what" says the fault in at most 20 plain words."""
+"""
 
 
-def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) -> dict | None:
-    """``closed``: points of the list whose last repair did not help; they come back once something else got better."""
-    ids = [u["n"] for u in story.recorded]
+def _fix(story: Story, plan: Plan, fault: dict, tried: list[str]) -> dict | None:
+    """Only the repairer sees earlier attempts. Reviewers start from the video every time."""
     options = story.options()
-    n = {"type": "integer", "minimum": 0, "maximum": ids[-1]}
-    count = len(board.group(story.by_n, plan))
-    beat = {"type": "integer", "minimum": 0, "maximum": count}
+    n = {"type": "integer", "minimum": 0, "maximum": story.recorded[-1]["n"]}
+    beat = {"type": "integer", "minimum": 0, "maximum": len(board.group(story.by_n, plan))}
     schema = _obj(
-        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES if story.speech else LOOK_FIXES)}, first=n, last=n, after=beat,
-        picture={"enum": ["", "filmed", "missing", *options]}, from_word=_text(30), say=_text(160),
-    )  # fmt: skip
-    other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
-    checks = "\n".join(f"- {k}: {v}" for k, v in CHECKS.items() if k not in closed)
-    out = [u for u in story.recorded if u["n"] in plan.drop]
-    openers = better_openings(story, plan) if story.speech else ids
-    user = (
-        f"{story.brief()}\n\nEverything that was recorded, in numbered parts:\n{story.parts_text(story.units)}\n\n"
-        f"Other pictures there are:\n{other}\n\nThe point it should make: {plan.point or 'not decided'}\n\n"
-        f"The storyboard:\n{board_text(story, plan)}\n\nParts left out: {', '.join(str(u['n']) for u in out) or 'none'}\n\n"
-        + LOOK_TASK.format(
-            checks=checks,
-            openers=", ".join(map(str, openers)) or "none",
-            tried="\n".join(f"- {t}" for t in tried[-8:]) or "- nothing yet",
-        )
+        fix={"enum": ["rebuild", *(FIXES if story.speech else LOOK_FIXES)]},
+        first=n,
+        last=n,
+        after=beat,
+        picture={"enum": ["", "filmed", "missing", *options]},
+        from_word=_text(30),
+        say=_text(160),
     )
-    return story.ask("second look", user, schema, most=400)
+    other = "\n".join(f"{k}: {v['says']}" for k, v in options.items())
+    openers = better_openings(story, plan) if story.speech else list(story.by_n)
+    request = f"beat {fault['beat']}, {fault['what']}"
+    task = FIX_TASK.format(fault=request, openers=", ".join(map(str, openers)) or "none", tried=", ".join(tried[-4:]) or "none")
+    material = "" if story.small else story.material()
+    user = f"{material}\n{board_text(story, plan)}\nOther pictures:\n{other}\n{task}"
+    return story.ask("repair", user, schema, most=200)
 
 
 def prefers(story: Story, old: Plan, new: Plan) -> bool | None:
-    """Whether the new storyboard is the better one: asked twice, each shown first once, never told which is new.
-    None when the two answers disagree or none came."""
-    votes = []
-    lines = {id(p): board_text(story, p).split("\n") for p in (old, new)}
-    bare = {k: {x.split(". ", 1)[-1] for x in v} for k, v in lines.items()}  # a beat that only got another number is the same
-    only = {id(p): [x for x in lines[id(p)] if x.split(". ", 1)[-1] not in bare[id(q)]] for p, q in ((old, new), (new, old))}
-    for flip in (False, True):
-        a, b = (new, old) if flip else (old, new)
-        user = (
-            f"{story.brief()}\n\nEverything that was recorded:\n{story.parts_text(story.units)}\n\nTwo storyboards for the same "
-            f"video.\n\nSTORYBOARD A\n{board_text(story, a)}\n\nSTORYBOARD B\n{board_text(story, b)}\n\nOnly in A:\n"
-            + ("\n".join(only[id(a)]) or "(nothing; the order or the parts left out differ)")
-            + "\n\nOnly in B:\n"
-            + ("\n".join(only[id(b)]) or "(nothing; the order or the parts left out differ)")
-            + "\n\nSHOT NEEDED is a shot the maker is asked for: judge as if he had it. Think of somebody who sees only the finished video and never this page. Where A and B differ: which one "
-            "would he rather go on watching, understand better, and be told the truth by? First one short sentence about what "
-            'the difference does to him, then decide: "A", "B", or "same" when he would not notice.'
-        )
-        got = story.ask("comparison", user, _obj(difference=_text(160), better={"enum": ["A", "B", "same"]}), most=150)
-        if got is None or got["better"] == "same":
-            votes.append(None)
-        else:
-            votes.append((got["better"] == "A") == flip)
-        if got:
-            log(
-                f"storyboard: {'the new one' if votes[-1] else 'no gain' if votes[-1] is None else 'the old one'}: {got['difference']}"
+    return eyes.compare(story, *(board.lay_out(story.look, story.units, p, story.prof) for p in (old, new)), True)
+
+
+def _safe(story: Story, old: Plan, new: Plan) -> bool:
+    """No vote can overrule the recording, protected moments or the requested length."""
+    if not board.group(story.by_n, new) or fit_length.leaves(old, new, story.by_n, story.target()):
+        return False
+    if any(story.loud(n) for n in new.drop.keys() - old.drop.keys()) or story.mend(new.copy()):
+        return False
+    if any(f["check"] in ("truth", "order", "joins and cards") for f in faults(story, new)):
+        return False
+    return weight(story, new) <= weight(story, old) + 1
+
+
+def _keeps_opening(story: Story, old: dict, new: dict) -> bool:
+    """The rules can rank two openings, but cannot tell whether moving the first point changes its meaning."""
+
+    def first_point(doc: dict) -> int | None:
+        return next((n for b in doc["beats"] for n in b["units"] if not eyes.greeting(story.by_n[n]["text"])), None)
+
+    if first_point(old) == first_point(new):
+        return True
+    reason = "The opening stayed because moving it could change the meaning."
+    if reason not in story.refused:
+        story.refuse(reason)
+    return False
+
+
+def choose(story: Story, sketch: Plan, first: Plan, document: Callable[..., dict], maker: Any, current: dict) -> dict:
+    """Round robin. Even the winner must have beaten the board already on the page."""
+    restarting = bool(current["made"].get("source"))
+    maker.tell("reviewing", doing="Trying different openings and storylines")
+    plans = ideas.drafts(story, sketch, first, model=bool(story.who or story.no_room))
+    model = bool(story.who)
+    count = len(plans)
+    incumbent = ideas.resume(story, current) if restarting else sketch
+    if restarting and not model and incumbent.by == "model":
+        # Losing a connection cannot silently replace a reviewed film with a rules pass.
+        weak = [*current["made"].get("weak", []), "No model answered. The previous version is still here."]
+        current["made"].update(ready=False, weak=list(dict.fromkeys(weak)))
+        return current
+    docs = [document(p) for p in plans]
+    held = next((i for i, d in enumerate(docs) if eyes.playback(d) == eyes.playback(current)), len(plans))
+    if held == len(plans):
+        plans.append(incumbent)
+        docs.append(current)
+    elif restarting:
+        plans[held], docs[held] = incumbent, current
+    for i, d in enumerate(docs):
+        if i != held:
+            maker.remember(d)
+    maker.write(docs[held])
+    maker.tell("reviewing", doing="Comparing the stories in both orders")
+    wins = [set() for _ in plans]
+    for i in range(len(plans)):
+        for j in range(i):
+            vote = eyes.compare(story, docs[j], docs[i], model)
+            if vote is not None:
+                winner, loser = (i, j) if vote else (j, i)
+                wins[winner].add(loser)
+    eligible = [
+        i
+        for i, p in enumerate(plans)
+        if (model or _keeps_opening(story, docs[held], docs[i])) and held in wins[i] and _safe(story, incumbent, p)
+    ]
+    best = max([held, *eligible], key=lambda i: len(wins[i]))
+    plan = plans[best]
+    if best != held:
+        maker.remember(docs[held])
+        maker.tell("story", board=maker.write(docs[best]))
+    return improve(
+        story,
+        plan,
+        document,
+        maker,
+        model=model,
+        alternatives=[p for p in plans if p is not plan],
+        sketch=sketch,
+        count=count,
+        current=docs[best] if restarting and best == held else None,
+    )
+
+
+def _rules(story: Story, plan: Plan) -> tuple[Plan | None, dict]:
+    """Try a whole trailing sign-off or a flash. Even these must win the comparison."""
+    new = plan.copy()
+    groups = board.group(story.by_n, new)
+    ending = fit_length._sentences(new, story.by_n)
+    for k, row in enumerate(ending):
+        if (
+            k
+            and eyes.signoff(row["text"])
+            and all(
+                eyes.signoff(r["text"]) or re.fullmatch(r"(?:ok(?:ay)?|yeah|um)[.! ]*", r["text"], re.I) for r in ending[k + 1 :]
             )
-        if votes[0] is False:  # the old one won already: a second vote cannot make the new one the clear winner
-            return False
-    return votes[0] if votes[0] == votes[1] else None
+        ):
+            last = ending[k - 1]["parts"][-1]
+            if story.by_n[last]["text"].endswith("?"):
+                continue
+            story._close(new, last, fit_length.seconds(new, story.by_n), story.target())
+            if new.drop != plan.drop:
+                story.settle(new)
+                return new, dict(
+                    check="ending",
+                    beat=len(groups),
+                    what="the sign-off goes on after the last point",
+                    did="ended on the last point",
+                    by="rules",
+                )
+    done = tidy(story, new)
+    return (new, done[-1]) if done else (None, {})
 
 
-# --------------------------------------------------------------------------------------------------------- the loop
-def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any) -> dict:
-    """Look, repair, compare, keep the better one; every kept repair is an event with the new document."""
+def _repairs(
+    story: Story,
+    plan: Plan,
+    pending: list[dict],
+    tried: list[str],
+    asks: list[str],
+    base: Plan,
+    alternatives: list[Plan],
+    model: bool,
+) -> Iterator[tuple[Plan | None, dict]]:
+    """One loss should not hide the other readers' findings."""
+    new, row = _rules(story, plan)
+    if new and row["did"] not in tried:
+        yield new, row
+    if not model:
+        return
+    rebuild = None
+    for fault in pending:
+        if story.expired:
+            return
+        row = {**fault, "by": "model", "eye": fault["by"], "kept": False}
+        if fault["check"] == "promise":
+            new = plan.copy()
+            promise.name(story, new, {"what": plan.promise or plan.point})
+            if new.title and new.title != plan.title and not promise.mismatch(story, new):
+                yield new, {**row, "did": f'called "{new.title}"'}
+                continue
+        got = _fix(story, plan, fault, tried)
+        if not got or got["fix"] == "none":
+            continue
+        row["fix"] = got["fix"]
+        if got["fix"] == "ask":
+            ask = " ".join(got["say"].split())
+            if (
+                ask.endswith("?")
+                and len(ask) > 12
+                and not re.search(r"\b(he|she|his|her|him|the speaker)\b", ask, re.I)
+                and not unsupported(ask, story.source())
+            ):
+                asks.append(ask)
+            continue
+        if got["fix"] == "rebuild":
+            rebuild = fault
+            break
+        new, row["did"] = repair(story, plan, {**fault, **got})
+        yield new, row
+
+    # If none of the local fixes won, try a different story before handing a fault to the maker.
+    if pending and not story.expired and (rebuild or (alternatives and not asks)):
+        fault = rebuild or pending[0]
+        ids = ideas.passages(story, base)
+        other = "\n".join(f"{p.point}: {[n for n in p.order if n in ids and n not in p.drop]}" for p in alternatives)
+        task = f"Rebuild the story to fix {fault['what']}. You can borrow from these outlines:\n{other}"
+        outline = ideas.outline(story, base, task)
+        new = ideas.build(story, base, outline) if outline else None
+        if new:
+            yield new, {**fault, "by": "model", "eye": fault["by"], "fix": "rebuild", "did": "rebuilt the story"}
+
+
+def improve(
+    story: Story,
+    plan: Plan,
+    document: Callable[..., dict],
+    maker: Any,
+    *,
+    model: bool = True,
+    alternatives: list[Plan] | None = None,
+    sketch: Plan | None = None,
+    count: int = 1,
+    current: dict | None = None,
+) -> dict:
+    """Review the same board with every reader before acting on any one finding."""
     if plan.waiting:
         return document(plan)
     started = time.monotonic()
-    found = tidy(story, plan)
+    found: list[dict] = []
     asks: list[str] = []
     tried: list[str] = []
-
-    def doc() -> dict:
-        return document(plan, review=found, questions=questions(story, plan, asks))
-
-    if found:
-        maker.tell("improved", fault=found[-1], board=maker.write(doc()))
-    plan = _reasons(story, plan)
-    misses, closed = 0, set()
-    turned_down: set[tuple] = set()
-    for _ in range(ROUNDS):
-        if misses >= MISSES:
-            break
-        got = second_look(story, plan, tried, closed)
-        if got is None or got["fix"] == "none":
-            break
-        row = {"check": got["check"], "beat": got["beat"], "what": got["what"], "fix": got["fix"], "kept": False, "by": "model"}
-        if got["fix"] == "ask":
-            ask = " ".join(got["say"].split())
-            about_you = not re.search(r"\b(he|she|his|her|him|the speaker)\b", ask, re.I)
-            if ask.endswith("?") and len(ask) > 12 and about_you and not unsupported(ask, story.source()):
-                asks.append(ask)
-                row["did"] = "asks you"
-            else:
-                row["did"] = "the question was not one you could answer"
-            misses += 1
-            closed.add(got["check"])
-            tried.append(f"{got['what']} (the maker is asked)")
-            found.append(row)
-            continue
-        same = tuple(got[k] for k in ("fix", "beat", "first", "last", "after", "picture"))
-        new, did = (None, "that was tried already") if same in turned_down else repair(story, plan, got)
-        row["did"] = did
-        if new is not None:
-            tidy(story, new)
-            a, b = weight(story, plan), weight(story, new)
-            if fit_length.leaves(plan, new, story.by_n, story.target()):
-                row["did"] = f"{did}: not kept, the video would no longer be as long as wanted"
-            elif b > a + 1.0:
-                row["did"] = f"{did}: not kept, it makes a new fault ({faults(story, new)[0]['what']})"
-            else:
-                row["kept"] = prefers(story, plan, new) is True
-                if not row["kept"]:
-                    row["did"] = f"{did}: not kept, it was no better"
-        found.append(row)
-        tried.append(f"{got['fix']} at beat {got['beat']} ({got['what']}): {row['did']}")
-        if row["kept"]:
-            plan, misses = new, 0
-            closed.clear()
-            row["at"] = round(time.monotonic() - maker.reader.started, 2)
-            maker.tell("improved", fault=row, board=maker.write(doc()))
+    if model:
+        plan = _reasons(story, plan)
+    rounds = 0
+    gaps: list[str] = []
+    pending: list[dict] = []
+    clean = False
+    doc = current or document(plan)
+    visited = {eyes.playback(doc)}
+    while not story.expired:
+        rounds += 1
+        maker.tell("reviewing", doing="Checking the opening, order and facts")
+        pending = [dict(f, by="rules") for f in faults(story, plan) if "give no reason" not in f["what"]]
+        if model:
+            if sketch is not None and not plan.title:
+                pending.append(dict(check="promise", what="the opening needs a matching title", beat=1, by="rules"))
+            if not plan.point and sketch is not None:
+                pending.append(dict(check="one point", what="the main point is unclear", beat=1, by="rules"))
+            seen, gaps = eyes.read(story, doc)
+            pending = [*seen, *pending]
         else:
-            misses += 1
-            turned_down.add(same)
-            closed.add(got["check"])
-            maker.tell("checked", fault=row)
-    plan = _reasons(story, _reasons(story, story.apply_house(plan)))  # what is still bare gets one more try
-    plan = _pair(story, plan, found)
-    found += [dict(f, kept=False, by="rules", did="still open") for f in faults(story, plan)]
+            gaps = ["No model answered. Only the built-in checks ran."]
+        if story.expired:
+            break
+        before = len(tried)
+        for new, row in _repairs(story, plan, pending, tried, asks, sketch or plan, alternatives or [], model):
+            row["kept"] = False
+            found.append(row)
+            if new is None or not _safe(story, plan, new):
+                continue
+            maker.tell("reviewing", doing=f"Checking a change to {row['check']}")
+            if model:
+                new.by = "model"
+                new = _reasons(story, new)
+            candidate = document(story.apply_house(new))
+            view = eyes.playback(candidate)
+            if view in visited:
+                continue
+            visited.add(view)
+            if eyes.compare(story, doc, candidate, model) is not True or (
+                not model and not _keeps_opening(story, doc, candidate)
+            ):
+                tried.append(row["did"])
+                continue
+            maker.remember(doc)
+            plan, doc = new, candidate
+            tried.clear()
+            asks.clear()
+            pending = []
+            row.update(kept=True, at=round(time.monotonic() - maker.reader.started, 2))
+            doc["review"] = list(found)
+            maker.tell("improved", fault=row, board=maker.write(doc))
+            break
+        else:
+            # Ask for another approach after a loss. With no new, safe proposal there is nothing to vote on.
+            if model and len(tried) > before:
+                continue
+            clean = not pending and not gaps and not tried
+            break
+
+    if story.expired:
+        gaps.append("Time ran out before a complete clean review.")
+    if story.incomplete:
+        gaps.append("A comparison could not be completed in both orders.")
+    if count < 3 and sketch is not None:
+        gaps.append(
+            "Only one story had a usable opening and order."
+            if count == 1
+            else "Only two distinct stories had usable openings and orders."
+        )
+    if tried and not pending:
+        gaps.append("The proposed repairs did not win in both orders.")
+    if not plan.point and (not model or sketch is None):
+        gaps.append("The main point is still unclear.")
+    if not plan.title and model and sketch is None:
+        gaps.append("The opening still needs a matching title.")
+    gaps.extend(doc["problems"])
+    doc_questions = questions(story, plan, asks)
+    for q in doc_questions:
+        if q["beat"]:
+            gaps.append(f"Beat {q['beat']} is missing a shot.")
+    for f in pending:
+        found.append(dict(f, eye=f["by"], by="rules" if f["by"] == "rules" else "model", kept=False, did="still open"))
+    weak = [f"Beat {f['beat']}: {f['what']}" if f["beat"] else f["what"] for f in pending]
     maker.seconds["improving"] = round(time.monotonic() - started, 2)
-    found[:] = _once(found)
-    return doc()
+    result: dict = document(plan, review=_once(found), questions=doc_questions)
+    # A recovered plan may have been laid out by an older release. Only a vote can change the actual cut.
+    if current is doc:
+        result = {
+            **current,
+            "made": {**current["made"], **result["made"]},
+            "review": result["review"],
+            "questions": doc_questions,
+        }
+    result["made"].update(
+        ideas=count, rounds=rounds, ready=clean and not gaps and not doc_questions, weak=list(dict.fromkeys([*weak, *gaps]))
+    )
+    return result
 
 
 def _once(found: list[dict]) -> list[dict]:
     """Every fault once: what was seen again and again is written down with what came of it last."""
-    last = {(f["check"], f["what"].casefold().rstrip(".")): f for f in sorted(found, key=lambda f: f["kept"])}
+    last = {(f["check"], f["beat"], f["what"].casefold().rstrip(".")): f for f in sorted(found, key=lambda f: f["kept"])}
     return [f for f in found if any(f is x for x in last.values())]
 
 
-def _pair(story: Story, plan: Plan, found: list[dict]) -> Plan:
-    """The title and the opening still do not fit: another title for the video as it is now, if that mends it."""
-    problem = promise.mismatch(story, plan)
-    if not problem:
-        return plan
-    new = plan.copy()
-    promise.name(story, new, {"what": plan.promise or plan.point})
-    better = not promise.mismatch(story, new)
-    found.append({"check": "promise", "beat": 1, "what": problem, "by": "rules", "kept": better,
-                  "did": f'called "{new.title}"' if better else "no other title fits better"})  # fmt: skip
-    return new if better else plan
-
-
-def _reasons(story: Story, plan: Plan) -> Plan:
+def _reasons(story: Story, plan: Plan, numbers: list[int] | None = None) -> Plan:
     """Beats that lost or never had a reason get one, written for the words they hold now."""
     from .propose import plainly, text_problem  # noqa: PLC0415
 
     groups = board.group(story.by_n, plan)
     bare = [i for i, g in enumerate(groups, 1) if not all(plan.notes.get(g[0], {}).get(k) for k in ("why", "title"))]
-    if not bare:
+    if numbers is not None:
+        bare = [i for i in bare if i in numbers]
+    if not bare or story.expired:
         return plan
-    lines = "\n".join(story.beat_line(i, g, plan) for i, g in enumerate(groups, 1))
+    if story.small and len(bare) > 5:
+        for k in range(0, len(bare), 5):
+            plan = _reasons(story, plan, bare[k : k + 5])
+        return plan
+    lines = "\n".join(story.beat_line(i, g, plan) for i, g in enumerate(groups, 1) if not story.small or i in bare)
     starts = {"starts": _text(40)} if story.speech else {}
     rows = _obj(beat={"enum": bare}, **starts, title=_text(44), why=_text(120))
     user = (
@@ -676,4 +842,4 @@ def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
     return out[:QUESTIONS_MOST]
 
 
-__all__ = ["CHECKS", "faults", "improve", "prefers", "repair", "second_look", "tidy"]
+__all__ = ["CHECKS", "faults", "improve", "prefers", "repair", "tidy"]

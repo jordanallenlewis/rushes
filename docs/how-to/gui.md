@@ -66,6 +66,16 @@ system; pick one yourself under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 
+## Watch the storyboard take shape
+
+The line beside the title says what Rushes is checking. Play the best version so far, change any part,
+or choose **Stop and keep**. Once you start editing, the page stays on that version. **Show it** switches
+to a newer one. **History → Storyboard versions** opens earlier cuts. You can undo the switch.
+
+**Ready for you** means a fresh review of this version passed the [storyboard checks](../explanation/storyboard-ideas.md).
+Otherwise open **Still to check** to see which parts need attention and why. You can still use the storyboard.
+Rushes asks at most two questions about what it could not settle.
+
 ## Follow the edit
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video

@@ -1,0 +1,1 @@
+Automatic thumbnail headlines reject sentence fragments and keep numbers with their meaning. Rushes checks the words against the picture and title together and leaves out the speaker when it can’t verify open eyes and a clear expression.

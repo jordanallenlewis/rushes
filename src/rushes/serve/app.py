@@ -1512,6 +1512,24 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(request.path_params["take"], prof)
         return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body, boards))
 
+    @handle("edits thumbnail")
+    async def thumbnail_ep(request: Request) -> Response:
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        async with heavy:
+            result = await anyio.to_thread.run_sync(history_mod.thumbnail, t, body, run, prof, profile_dirs())
+        return _ok("edits thumbnail", result)
+
+    @handle("thumbnail preview")
+    async def thumbnail_preview_ep(request: Request) -> Response:
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        async with heavy:
+            result = await anyio.to_thread.run_sync(history_mod.thumbnail_preview, t, run, prof, profile_dirs(), body)
+        return _ok("thumbnail preview", result)
+
     @handle("edits shorts")
     async def shorts_ep(request: Request) -> Response:
         """The Shorts a person chooses by their first and last sentence. No ``runs.hold``, as for a step."""
@@ -3107,6 +3125,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/numbers", storyboard_numbers_ep, methods=["POST"]),
+        Route("/api/takes/{take}/thumbnail", thumbnail_ep, methods=["POST"]),
+        Route("/api/takes/{take}/thumbnail/preview", thumbnail_preview_ep, methods=["POST"]),
         Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),

@@ -464,6 +464,7 @@ def render_band(
     if accent_index:
         contrast = min(contrast, contrast_ratio(accent_rgb, worst_background))
     metrics: dict[str, Any] = {
+        "text_box": [start_x + left, baseline_y + top, start_x + right, baseline_y + bottom],
         "band_position": side,
         "band_costs": costs,
         "band_rect": list(rect),

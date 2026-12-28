@@ -11,6 +11,7 @@ Invariants:
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - In a single recording even a short line counts as talking, as in the full edit. Test: tests/test_made_up_words.py::test_a_short_countdown_keeps_the_same_launch_with_a_storyboard
+- Loud moments are measured on the same 48 kHz mix as the cut. Test: tests/test_loud_moments.py::test_the_storyboard_measures_the_full_sound_of_the_recording
 - Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
@@ -35,8 +36,10 @@ from typing import Any
 
 import numpy as np
 
+from .. import loud_moments
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
+from ..ffpipe import Pipe
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
     AUDIO_EXT,
@@ -156,40 +159,50 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- sound
-def voice_files(row: dict) -> tuple[Path, Path]:
-    """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
+MIX_RATE = 48000
+RMS_FILE = f"rms{loud_moments.RMS_RATE}.f32"
+
+
+def voice_files(row: dict, *, levels: bool = False) -> tuple[Path, Path]:
+    """(24 kHz mono for playing, 16 kHz mono for the recogniser). With ``levels``, refresh older copies missing the RMS file."""
     folder = Path(row["dir"])
-    play, hear = folder / "voice24.wav", folder / VOICE
-    if not play.is_file() or not hear.is_file():
-        folder.mkdir(parents=True, exist_ok=True)
-        with atomic_write(play) as a, atomic_write(hear) as b:
+    play, hear, rms = folder / "voice24.wav", folder / VOICE, folder / RMS_FILE
+    if not play.is_file() or not hear.is_file() or (levels and not rms.is_file()):
+        with atomic_write(play) as a, atomic_write(hear) as b, atomic_write(rms) as c:
             one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
             # by the same steps as the full edit (``ingest``, then ``transcribe``): several channels mixed at 48 kHz without
             # rounding, then 16 kHz. Mixed in 16 bits they come out 3 dB quieter, and another level is heard differently.
-            mixed = ["-af", "aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"]
+            mixed = ["-af", f"aformat=sample_fmts=flt:sample_rates={MIX_RATE}:channel_layouts=mono"]
             # a broken stream still gives its good part; -xerror would throw that away
-            r = subprocess.run(
+            pipe = Pipe(
                 ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
-                + [*one, *mixed, "-ar", "16000", str(b)],
-                capture_output=True,
-                check=False,
+                + [*one, *mixed, "-ar", "16000", str(b)]
+                + ["-map", "0:a:0", *mixed, "-f", "f32le", "-"],
+                stdout=True,
             )
-            if a.stat().st_size <= 44 if a.is_file() else True:
-                raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
+            assert pipe.stdout is not None
+            try:
+                # Keep the full mix's levels in ten-second blocks. Both lower rates lose high frequencies.
+                with c.open("wb") as f:
+                    while block := pipe.stdout.read(10 * MIX_RATE * 4):
+                        loud_moments.rms(np.frombuffer(block, "<f4"), MIX_RATE).astype("<f4", copy=False).tofile(f)
+            except BaseException:
+                pipe.abort()
+                raise
+            _, error = pipe.finish()
+            if not a.is_file() or a.stat().st_size <= 44:
+                raise OSError(error[-300:] or "no sound came out")
     return play, hear
 
 
 def loud_parts(row: dict, most: float) -> list[dict]:
     """Where something much louder than the voice happens between the words of a file, by the rule the cut keeps it by
     (``loud_moments.moments``): ``{kept, rest}``, in seconds."""
-    import soundfile as sf  # noqa: PLC0415
-
-    from .. import loud_moments  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
     from ..voice_activity import speech_spans, voiced  # noqa: PLC0415
 
-    wav = voice_files(row)[1]
-    y, rate = sf.read(str(wav), dtype="float32")
+    wav = voice_files(row, levels=True)[1]
+    y, rate = np.fromfile(wav.parent / RMS_FILE, "<f4"), loud_moments.RMS_RATE
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
     words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])

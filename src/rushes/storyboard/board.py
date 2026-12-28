@@ -9,6 +9,7 @@ Invariants:
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
+- A loud moment stays in its place even when the words before it have no full stop. Test: tests/test_loud_moments.py::test_a_launch_plays_in_place_even_without_a_full_stop
 - The sketch never opens where the final check would refuse it, nor ends in running speech, when another place is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
 - A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
@@ -26,7 +27,7 @@ from typing import Any
 from .. import broll, loud_moments, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
-from ..edges import SOURCE_ENDS
+from ..edges import SOURCE_ENDS, sentence_complete
 from ..phrases import is_function
 from . import in_time
 
@@ -149,12 +150,23 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             for side in ("starts", "ends")
         )
         edges = [s["t0"] for s in r["shots"][1:]]
-        for s in sents:
-            idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
-            if not idx:
-                continue
+        loud = [m["kept"] for m in r.get("loud") or []]
+        lines = [
+            (s, k, line)
+            for s in sents
+            for k, line in enumerate(_apart(words, [i for i in range(s["w0"], s["w1"] + 1) if i not in gone], loud))
+            if line
+        ]
+        for s, k, idx in lines:
+            sentence = (r["name"], s["id"]) if not k else (r["name"], s["id"], k)
             flag = (flags.get(s["id"]) or [None])[0]
-            if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
+            last = words[idx[-1]]
+            if (
+                idx[-1] == len(words) - 1
+                and not _END.search(last["w"])
+                and not any(a >= last["t1"] for a, _ in loud)
+                and not sentence_complete(sents, -1, words, r["duration"])
+            ):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
@@ -165,7 +177,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                 out.append(
                     {
                         "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": played, "idx": part, "trims": trimmed,
-                        "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
+                        "text": _clean(words, part), "sentence": sentence, "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
                     | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})
@@ -207,9 +219,9 @@ def _loud(r: dict, said: list[dict]) -> list[dict]:
     return out
 
 
-def _apart(words: list[dict], idx: list[int], unclear: list[list[float]]) -> list[list[int]]:
-    """The words of a sentence before and after each stretch nobody understood: it is a part between them, in its place."""
-    middles = [(a + b) / 2 for a, b in unclear]
+def _apart(words: list[dict], idx: list[int], without_words: list[list[float]]) -> list[list[int]]:
+    """Split a sentence around each part without words so that it plays in its place."""
+    middles = [(a + b) / 2 for a, b in without_words]
     out: list[list[int]] = [[]]
     for i in idx:
         if out[-1] and any(words[out[-1][-1]]["t0"] < m < words[i]["t1"] for m in middles):
@@ -342,8 +354,8 @@ def _alone(u: dict) -> bool:
 
 
 def _parted(units: dict[int, dict], a: int, b: int) -> bool:
-    """Speech that nobody understood lies between two parts: they stay two beats, so that it can come back in its place."""
-    return any(units[n]["flag"] == "unclear" for n in range(a + 1, b) if n in units)
+    """A part without words between two beats can come back in its place only if they stay apart."""
+    return any(_alone(units[n]) for n in range(a + 1, b) if n in units)
 
 
 def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
@@ -860,6 +872,11 @@ JOIN_TEXT = {"none": "", "cut": "Cut", "dissolve": "Soft blend", "dip": "Dip to 
              "slide": "Slide", "end": ""}  # fmt: skip
 
 
+def revision(doc: dict) -> str:
+    """The proposal without timing, generation status or history."""
+    return rev_of({k: v for k, v in doc.items() if k != "made"})
+
+
 def show(doc: dict, width: int = 92) -> str:
     """The storyboard as a page to read: per beat what is heard, what is seen and why."""
 
@@ -936,14 +953,15 @@ def show(doc: dict, width: int = 92) -> str:
     asks = [] if doc.get("waiting") else [q["ask"] for q in doc["questions"]]
     from .strategy import told  # noqa: PLC0415 - it is made of storyboards itself
 
-    for head, rows in (
+    for head, messages in (
         ("DECIDED FOR YOU", told(doc)),
         ("QUESTIONS FOR YOU", asks),
+        ("STILL TO CHECK", doc["made"].get("weak", [])),
         ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)]),
     ):
-        if rows:
+        if messages:
             lines.append(head)
-            for r in rows:
+            for r in messages:
                 lines += textwrap.wrap(r, width, initial_indent="  - ", subsequent_indent="    ")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"

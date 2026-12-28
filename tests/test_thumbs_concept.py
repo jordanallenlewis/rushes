@@ -24,7 +24,8 @@ def request_():
         title="Two degrees of warming and what it means",
         transcript_excerpt=(
             "2023 was the year of finding out. We have warmed the planet by over 2 degrees since the 1800s. "
-            "The last ice age was only about 10 degrees colder. Heat waves are already here. It is fine, they say."
+            "The last ice age was only about 10 degrees colder. Heat waves are already here. It is fine, they say. "
+            "Ice melts. Oceans rise. Lakes warmed. Winters shortened. Storms doubled."
         ),
         onscreen_text=["NASA Goddard"],
         frame_notes="",
@@ -40,7 +41,7 @@ def _concept(**changes):
         "scene": "a melting ice cream cone whose scoop is a globe with oceans and clouds, plain hot orange background",
         "before": "",
         "person": "left",
-        "words": "already here",
+        "words": "planet warmed",
     }
     value.update(changes)
     return value
@@ -125,7 +126,7 @@ def _six():
         _concept(scene=f"a huge {hero} against a bright yellow wall", words=words)
         for hero, words in zip(
             ["globe", "bear", "thermometer", "fan", "iceberg", "clock"],
-            ["already here", "heat waves", "10 degrees colder", "ice age", "fine", "finding out"],
+            ["planet warmed", "ice melts", "oceans rise", "lakes warmed", "winters shortened", "storms doubled"],
             strict=True,
         )
     ]
@@ -155,7 +156,9 @@ def test_collects_six_in_order_with_only_the_needed_calls(monkeypatch, request_,
 
 def test_rewording_a_hero_or_reordering_words_cannot_evade_taken_list(monkeypatch, request_):
     first, other = _six()[:2]
-    copies = [dict(other, words="HERE already!"), dict(other, scene="Two tiny blue globes on a desk")]
+    request_.transcript_excerpt += " Ice or heat?"
+    first["words"] = "ice or heat"
+    copies = [dict(other, words="HEAT or ice!"), dict(other, scene="Two tiny blue globes on a desk")]
     prompts = []
 
     def fake(cfg, system, user, schema, **kwargs):
@@ -203,7 +206,7 @@ def test_stopwords_are_not_video_specific_names(request_):
     assert any("names something" in e for e in concept_errors(_concept(scene="a globe near Goddard, orange sky"), request_))
 
 
-@pytest.mark.parametrize("words", ["since the 1800s", "2023 was", "1880 to 2023"])
+@pytest.mark.parametrize("words", ["since the 1800s", "2023 was", "1880 to 2023", "already here", "ice age"])
 def test_concept_words_that_are_fragments_are_rejected(request_, words):
     request_.transcript_excerpt += " From 1880 to 2023."
     assert any("fragment" in error for error in concept_errors(_concept(words=words), request_))

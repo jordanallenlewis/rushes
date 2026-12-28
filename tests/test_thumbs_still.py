@@ -90,6 +90,7 @@ def _run(ctx_factory, tmp_path, monkeypatch, stills):  # noqa: ANN001, ANN202
     from rushes.stages import thumbnails as thumbnail_stage
 
     monkeypatch.setattr(thumbnail_stage, "default_measure", lambda: _measure)
+    monkeypatch.setattr("rushes.thumbs.pick.default_measure", lambda: _measure)
     engine = fake_matte("disc", id="matte/fake-still")
     MATTE.register(engine)
     try:

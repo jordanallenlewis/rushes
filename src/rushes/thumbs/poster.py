@@ -64,7 +64,7 @@ DEFAULT_ACCENT = {"bold": (255, 204, 0), "outline": (255, 120, 20), "thin": (170
 TEXT_WIDTH = {"bold": 0.9, "outline": 0.9, "thin": 0.86}  # of the canvas width the longest line may fill
 # the tallest a line's letters may be, of the canvas height (thin: still over a 9 px glyph on a 168 px tile)
 TEXT_HEIGHT = {"bold": 0.34, "outline": 0.34, "thin": 0.12}
-TRACKING = {"bold": 0.0, "outline": 0.02, "thin": 0.2}  # extra space between letters, of the font size
+TRACKING = {"bold": 0.012, "outline": 0.02, "thin": 0.2}  # extra space between letters, of the font size
 SHADE = {"bold": 0.72, "outline": 0.8, "thin": 0.55}  # how far the picture behind the words is darkened
 EDGE_INSET = 0.07  # of the canvas height between the text block and the top or bottom edge
 DETAIL_ZOOM = 0.6  # crop = detail: the crop's height, of the frame's
@@ -160,10 +160,12 @@ def detail_crop(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[flo
     zoom = max(DETAIL_ZOOM, min(1.0, DETAIL_ZOOM * max(height / full_h, width / (full_h * aspect))))
     crop_h = round(full_h * zoom)
     crop_w = min(width, round(crop_h * aspect))
-    gray = cv2.cvtColor(np.asarray(frame, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    ratio = min(1.0, 320 / width)
+    small = cv2.resize(frame, (round(width * ratio), max(1, round(height * ratio))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY).astype(np.float32)
     energy = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
-    energy = cv2.GaussianBlur(energy, (0, 0), max(4.0, crop_h / 6))
-    cy, cx = np.unravel_index(int(np.argmax(energy)), energy.shape)
+    energy = cv2.GaussianBlur(energy, (0, 0), max(2.0, crop_h * ratio / 6))
+    cy, cx = np.asarray(np.unravel_index(int(np.argmax(energy)), energy.shape)) / ratio
     x0 = int(np.clip(round(cx - crop_w / 2), 0, width - crop_w))
     y0 = int(np.clip(round(cy - crop_h / 2), 0, height - crop_h))
     return x0, y0, crop_w, crop_h
@@ -204,7 +206,12 @@ def _layout(
     font = _fit(font_path, [" ".join(words)], width * TEXT_WIDTH[look], height * TEXT_HEIGHT[look], TRACKING[look])
     if len(words) < 2:
         return one, font
-    best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+    breaks = [
+        k for k in range(1, len(words)) if words[k - 1] not in {"A", "THE", "IN", "OF", "TO"} and not words[k - 1][-1].isdigit()
+    ]
+    if not breaks:
+        return one, font
+    best = min(breaks, key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
     two = [list(range(best)), list(range(best, len(words)))]
     texts = [" ".join(words[i] for i in row) for row in two]
     per_line = TEXT_HEIGHT[look] * (1.0 if look == "thin" else 0.62)  # thin type is small enough for two full lines
@@ -218,10 +225,10 @@ def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, fo
         draw.text(xy, word, font=font, fill=fill, **kw)
         return font.getlength(word)
     x, y = xy
-    for ch in word:
-        draw.text((x, y), ch, font=font, fill=fill, **kw)
-        x += font.getlength(ch) + tracking * font.size
-    return x - xy[0] - tracking * font.size
+    for i, ch in enumerate(word):
+        advance = font.getlength(word[: i + 1]) - font.getlength(ch)
+        draw.text((x + advance + tracking * font.size * i, y), ch, font=font, fill=fill, **kw)
+    return font.getlength(word) + tracking * font.size * (len(word) - 1)
 
 
 def words_reach(words: list[str], font_path: Path, canvas: tuple[int, int], look: str, max_words: int) -> float:
@@ -263,6 +270,7 @@ def render_poster(
     number: str = "",
     crop: str = "frame",
     max_words: int = 3,
+    design: str = "",
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
     text_boxes: list[tuple[float, float, float, float]] | None = None,
@@ -317,6 +325,20 @@ def render_poster(
     tracking = TRACKING[look]
     gap = round(fnt.size * 0.12)
     sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
+    # Give the count its own line, preserving any qualifier before it. A contrast uses two balanced lines.
+    lead = None
+    count_at = 0
+    if beside and len(words) > 1 and design in ("number", "contrast") and not number:
+        if design == "number":
+            count_at = min(accent_index, default=0)
+        rows = [r for r in (list(range(count_at)), [count_at], list(range(count_at + 1, len(words)))) if r]
+        room = room1 - room0
+        texts = [" ".join(words[i] for i in row) for row in rows]
+        body = [text for row, text in zip(rows, texts) if count_at not in row]
+        fnt = _fit(font_path, body if design == "number" else texts, room, height * (0.18 if len(rows) == 3 else 0.25), tracking)
+        lead = _fit(font_path, [words[count_at]], room, height * 0.38, tracking) if design == "number" else fnt
+        gap = round(height * 0.044)
+        sizes = [_line_size(lead if count_at in row else fnt, text, tracking) for row, text in zip(rows, texts)]
     block_h = sum(b - t for _w, t, b in sizes) + gap * (len(rows) - 1)
     inset = round(height * EDGE_INSET)
     rule_room = round(fnt.size * 0.5) if look == "thin" else 0
@@ -354,7 +376,7 @@ def render_poster(
         if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
             return render_poster(
                 frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
-                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes,
+                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes, design=design,
             )  # fmt: skip
         block_top = spots[side]
     block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
@@ -386,8 +408,10 @@ def render_poster(
     draw = ImageDraw.Draw(layer)
     stroke = max(3, round(fnt.size * 0.06))
     y = block_top
-    space = fnt.getlength(" ") + tracking * fnt.size
+    body_font = fnt
     for row, (line_w, top, bottom) in zip(rows, sizes):
+        fnt = lead if lead and count_at in row else body_font
+        space = fnt.getlength(" ") + tracking * fnt.size
         x = (column[0] + column[1] - line_w) / 2
         for i in row:
             colour = accent_rgb if i in accent_index else WHITE
@@ -412,10 +436,7 @@ def render_poster(
             fill=(*accent_rgb, 230),
             width=max(2, height // 360),
         )
-    shadow = layer.filter(ImageFilter.GaussianBlur(max(2, fnt.size // 24)))
-    shadow_alpha = np.asarray(shadow, np.uint8)[..., 3].astype(np.float32) * (0.55 if look != "thin" else 0.3)
-    dark = Image.fromarray(np.dstack([np.zeros((height, width, 3), np.uint8), shadow_alpha.astype(np.uint8)]), "RGBA")
-    composed = Image.alpha_composite(Image.alpha_composite(out.convert("RGBA"), dark), layer)
+    composed = Image.alpha_composite(out.convert("RGBA"), layer)
     if number:
         badge_d = round(height * 0.26)
         bx = round(height * 0.06)  # in the corner away from the words
@@ -438,7 +459,7 @@ def render_poster(
         )
     result = composed.convert("RGB")
 
-    ink_h = max(b - t for _w, t, b in sizes)
+    ink_h = min(b - t for _w, t, b in sizes)
     longest = max(w for w, _t, _b in sizes)
     middle = sum(column) / 2
     inked = (int(middle - longest / 2), block[1], int(middle + longest / 2), block[3])
@@ -449,6 +470,7 @@ def render_poster(
     metrics: dict[str, Any] = {
         "look": look,
         "position": side,
+        "text_box": list(inked),
         "position_costs": costs,
         "lines": len(rows),
         "words": len(words),

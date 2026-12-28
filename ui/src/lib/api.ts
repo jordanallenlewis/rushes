@@ -209,6 +209,7 @@ export class Client {
       thread: caps.thread === true,
       versions: caps.versions === true,
       edits: caps.edits === true,
+      thumbnail: caps.thumbnail === true,
       shorts: caps.shorts === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
@@ -314,6 +315,16 @@ export class Client {
   shorts(take: string, profile: string): Promise<ShortsView> {
     return this.get<ShortsView>(`api/takes/${enc(take)}/shorts`, { profile });
   }
+  /** Preview the displayed fields without saving them in the edit history. */
+  async thumbnailPreview(take: string, profile: string, slot: number, change: Record<string, string | number>, signal?: AbortSignal): Promise<string> {
+    const { jpeg } = await this.request<{ jpeg: string }>('POST', `api/takes/${enc(take)}/thumbnail/preview`, { profile }, { slot, change }, signal);
+    return `data:image/jpeg;base64,${jpeg}`;
+  }
+
+  chooseThumbnail(take: string, profile: string, slot: number, change: Record<string, string | number>): Promise<{ written: boolean }> {
+    return this.post(`api/takes/${enc(take)}/thumbnail`, { slot, change }, { profile });
+  }
+
   /** Choose exactly these Shorts, in this order; none: Rushes picks again. It starts no run. */
   chooseShorts(take: string, profile: string, shorts: { from: number; to: number }[]): Promise<ShortsView> {
     return this.post<ShortsView>(`api/takes/${enc(take)}/shorts`, { shorts }, { profile });

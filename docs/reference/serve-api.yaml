@@ -2017,18 +2017,21 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy, pictures, offers}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, versions, board, words, captions, files, log, approval, strategy, pictures, offers}"
       description: |
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
-        ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
+        ?rev= fetches it. Each entry in versions has a rev and a title for an earlier proposal in
+        work/storyboard/boards/<rev>.json. A completed review adds ideas, rounds, ready and weak to board.made.
+        The state ready means a board can be played. Only board.made.ready means the review passed.
+        words: part id ->
         {words: [[text, t0, t1]], before, after, no_start?, no_end?: [[time, why]] where it has no clean start or end}; captions: part id -> [[t0, t1, text, [when each word starts]]], both in seconds of the recording. type: the words set
         large, when the style has them; scenes: the drawn scenes.
         files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
         /media/{take}/@light/{key}; a found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
-        pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|agent|profile,
+        pictures}], improved, doing?, problems, error}. doing describes the current check. approval: {state: none|approved|changed, seen, at, by: person|agent|profile,
         changes: [{id, n, title, what: changed|added|removed|unsupported, why?}]}; unsupported: the full words of the
         recording do not say what the part says, with why. seen is the version shown, for POST .../approve.
         strategy: {decisions, ask: {hands-off, guided, hands-on: [decision id]}, rest, again, unfit}: what is decided for
@@ -2503,6 +2506,44 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thumbnail:
+    post:
+      tags: [cli]
+      summary: Save one thumbnail change in edit history. An empty change restores its original. The caller starts the thumbnails run.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot, change]
+              properties:
+                slot: {type: integer, minimum: 1, maximum: 12}
+                change:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    idea: {type: string, minLength: 1, maxLength: 200}
+                    frame: {type: number, minimum: 0, maximum: 1000000}
+                    layout: {type: string, enum: [number, contrast, object, detail, frame]}
+                    text: {type: string, maxLength: 60}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thumbnail/preview:
+    post:
+      tags: [cli]
+      summary: Draw a small preview without saving or starting a run
+      description: Supply the displayed words, layout and optional frame in take seconds. The response contains a base64 JPEG in data.jpeg.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        $ref: "#/paths/~1api~1takes~1{take}~1thumbnail/post/requestBody"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/shorts:
     get:
       tags: [cli]

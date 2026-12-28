@@ -107,11 +107,33 @@ rushes run my-take --profile my-show --only thumbnails
 | `band` | one full picture with one band of text; `thumbnails.band.series_text` fixes the words |
 | `poster` | one full picture with one to three big words on it |
 
-When nobody presents the video, `face` uses the band. `face` also needs the `face` and `matte` extras and the models
+When nobody presents the video, `face` uses the poster style. `face` also needs the `face` and `matte` extras and the models
 from `rushes models fetch --core` and `rushes models fetch birefnet-general-lite`. Without them you get plain pictures.
 
 You can get fewer than `count`: Rushes does not repeat a picture or keep one that is far weaker than the best.
 `summary` in `thumbnails.json` and the studio say why.
+
+## Edit one thumbnail
+
+Under **Outputs → Thumbnails**, select a picture. Change the words, pick a layout or try another idea from
+the finished edit. Choose one of the **Suggested frames** or enter a time in seconds from the recording.
+The preview changes as you type or choose a frame. It shows a draft of the frame and words. Rushes checks
+the final composition when you press **Remake thumbnail**.
+
+The other thumbnails stay in place. **Restore original** brings back the automatic choice for that slot.
+Remaking and restoring appear in the edit history. Trying a preview leaves the history alone.
+Changing just the words keeps the band or poster style and reuses the frame measurements.
+If the new words no longer fit an automatic number layout, Preview and Remake both adapt the layout.
+If the finished picture fails a check, your previous edit stays in place.
+The default limit is three words. You can set it with `thumbnails.score.max_words`.
+
+Rushes uses the original recording for a new composition. Choose a moment inside a kept shot, clear of private
+material. If Studio refuses a change, it tells you why and keeps the last saved edit. You can also put
+individual changes in `edits.json` and run `--only thumbnails`. This example changes the second picture alone.
+
+```json
+{"schema":"rushes.edits/2","thumbnail":{"items":{"2":{"frame":12.0,"text":"THE HINGE","layout":"detail"}}}}
+```
 
 ## Choose the frame
 

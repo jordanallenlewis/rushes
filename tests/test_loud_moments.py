@@ -12,6 +12,7 @@ import pytest
 from rushes import edges, loud_moments
 from rushes import feedback as fb
 from rushes import review_pack as rp
+from rushes.artifacts import read_artifact
 from rushes.audiolab import measure
 from rushes.stages.audio import splice_pcm
 from rushes.stages.cut import BY_HAND, build_edl
@@ -31,9 +32,9 @@ COUNT = [
 ]
 
 
-def _noise(parts, duration, voiced=(), voice=0.05):
+def _noise(parts, duration, voiced=(), voice=0.05, rate=RATE):
     """A quiet room, a voice (a tone) at ``voiced`` and loud noise at ``parts`` [(t0, t1)]."""
-    t = np.arange(int(duration * RATE)) / RATE
+    t = np.arange(int(duration * rate)) / rate
     rng = np.random.default_rng(1)
     x = 0.0005 * rng.standard_normal(len(t))
     for a, b in voiced:
@@ -322,33 +323,32 @@ LOUD_CASES = {
 }
 
 
-def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", **settings):
-    """The storyboard by rules of a take of made-up words and sound, through the light read's own measuring."""
+def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", voice=0.05, **settings):
+    """The cut and the storyboard read the same recording at the rate ingest uses."""
     import soundfile as sf
 
     from rushes.storyboard import read
 
-    from .storyboard_look import profile, row, shot
+    from .storyboard_look import row, shot
 
-    folder = tmp_path / "look"
-    folder.mkdir()
-    y = _noise(loud, duration, [(a, b) for _, a, b in spec])
-    for name in ("voice24.wav", "heard16.wav"):
-        sf.write(folder / name, y, RATE)
-    words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(spec)]
-    talk = row("take.mp4", "talk" if spec else "footage", words, [shot(0.0, duration, 0.0)], duration, dir=str(folder), kind=kind)
-    talk["loud"] = read.loud_parts(talk, settings.get("cut.loud_max_s", 8.0))
-    look, prof = {"files": [talk], "library": []}, profile(**settings)
+    ctx = _cut_ctx(tmp_path, spec, [], duration)
+    ctx.profile.values.update(settings)
+    y = _noise(loud, duration, [(a, b) for _, a, b in spec], voice, rate=48000)
+    sf.write(ctx.w("voice.wav"), y, 48000, subtype="FLOAT")
+    words = read_artifact(ctx.w("words.json"), "words")
+    talk = row("take.mp4", "talk" if spec else "footage", words, [shot(0.0, duration, 0.0)], duration, kind=kind)
+    talk |= {"path": str(ctx.w("voice.wav")), "dir": str(tmp_path / "look")}
+    talk["loud"] = read.loud_parts(talk, ctx.p("cut.loud_max_s", 8.0))
+    look, prof = {"files": [talk], "library": []}, ctx.profile
     units = board.units_of(look, prof)
-    return board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+    return ctx, board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
 
 
 @pytest.mark.parametrize("case", list(LOUD_CASES))
 def test_the_storyboard_plays_the_loud_moments_the_cut_keeps(tmp_path, case):
     spec, loud = LOUD_CASES[case]
-    (tmp_path / "cut").mkdir()
-    _, edl = _cut(tmp_path / "cut", loud, spec=spec)
-    doc = _storyboard(tmp_path, spec, loud)
+    ctx, doc = _storyboard(tmp_path, spec, loud)
+    edl = build_edl(ctx)
     silent = [b for b in doc["beats"] if not b["heard"]["text"]]
     kept = [(p["src0"], p["src1"]) for p in _silent(edl)]
     assert len(kept) == len(silent) == (0 if case.startswith("music") else 1)
@@ -365,10 +365,43 @@ def test_the_storyboard_plays_the_loud_moments_the_cut_keeps(tmp_path, case):
     assert order == sorted(order)
 
 
+@pytest.mark.parametrize(
+    "spec",
+    [
+        [*COUNT[:2], ("One", 11.0, 11.6)],
+        [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6)],
+        [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Liftoff!", 51.0, 51.6)],
+        [("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Wow", 51.0, 51.6)],
+        [("Ready.", 1.0, 1.6), ("Three", 10.0, 10.3), ("two", 10.4, 10.7), ("one", 11.0, 11.6), ("Wow", 51.0, 51.6)],
+    ],
+    ids=["last line", "only line", "inside a sentence", "unpunctuated reaction", "after an introduction"],
+)
+def test_a_launch_plays_in_place_even_without_a_full_stop(tmp_path, spec):
+    from rushes.storyboard import approve, bind, edits, pins
+
+    ctx, doc = _storyboard(tmp_path, spec, [(13.0, 49.0)], duration=53.0)
+    plain = build_edl(ctx)
+    (moment,) = [b for b in doc["beats"] if not b["heard"]["text"]]
+    assert any("one" in b["heard"]["text"].lower() for b in doc["beats"])
+    (rest,) = doc["left_out"]
+    assert rest["why"] == loud_moments.MORE and rest["at"]["t0"] == moment["at"]["t1"]
+    assert all(a["at"]["t1"] <= b["at"]["t0"] for a, b in zip(doc["beats"], doc["beats"][1:]))
+
+    words = read_artifact(ctx.w("words.json"), "words")
+    heard = {"take.mp4": words}
+    got = doc, "0" * 16, {}, edits.words_of(doc, heard), heard
+    frozen = approve._frozen(got, None, "talking-head", "person")
+    pins.write(ctx.work, bind.pins_of(frozen, bind.fit(frozen, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+    built = build_edl(ctx)
+    (expected,), (actual,) = _silent(plain), _silent(built)
+    assert actual["loud"] and built["pieces"].index(actual) == plain["pieces"].index(expected)
+    assert [actual[k] for k in ("src0", "src1")] == pytest.approx([expected[k] for k in ("src0", "src1")], abs=1 / 30 + 1e-4)
+
+
 def test_the_rest_of_a_long_moment_can_be_brought_back(tmp_path):
     from rushes.storyboard import edits
 
-    doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])
+    _, doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])
     (rest,) = [b for b in doc["left_out"] if not b["heard"]["text"]]
     assert rest["why"] == loud_moments.MORE and rest["title"] == "The loud moment" and rest["s"] > 10
     said = edits.words_of(doc, {})
@@ -376,22 +409,50 @@ def test_the_rest_of_a_long_moment_can_be_brought_back(tmp_path):
     assert [p["keep"] for p in parts] == [True] * len(parts) and parts[-1]["id"] == rest["id"]
 
 
+def test_the_storyboard_measures_the_full_sound_of_the_recording(tmp_path, monkeypatch):
+    """A broadband roar is 10 dB over the countdown, but only 5 dB over it in the recogniser's 16 kHz copy."""
+    from rushes.storyboard import read
+
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: None)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda wav: None)
+    ctx, doc = _storyboard(tmp_path, COUNT[:3], [(13.0, 49.0)], duration=50.0, voice=0.135)
+    (plain,) = _silent(build_edl(ctx))
+    (moment,) = [b["at"] for b in doc["beats"] if not b["heard"]["text"]]
+    kept = [moment["t0"], moment["t1"]]
+    assert kept == pytest.approx([plain["src0"], plain["src1"]], abs=0.04)
+    monkeypatch.setattr(read, "Pipe", lambda *a, **k: pytest.fail("decoded the recording twice"))
+    row = {"dir": tmp_path / "look", "kind": "sound", "words": read_artifact(ctx.w("words.json"), "words")}
+    assert read.loud_parts(row, 8.0) == [{"kept": kept, "rest": [[moment["t1"], 49.0, loud_moments.MORE]]}]
+
+
 def test_a_recording_of_nothing_but_loud_action_shows_it(tmp_path):
-    doc = _storyboard(tmp_path, [], [(22.0, 27.0)], kind="video", **{"cut.target_s": 6.0})
+    _, doc = _storyboard(tmp_path, [], [(22.0, 27.0)], kind="video", **{"cut.target_s": 6.0})
     assert any(b["at"]["t0"] <= 22.5 and b["at"]["t1"] >= 25.0 for b in doc["beats"])
 
 
 def test_a_loud_moment_between_lines_left_out_is_left_out_with_them():
+    from rushes.storyboard import edits
+
     from .storyboard_look import profile, row, shot
 
     words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(COUNT)]
     talk = row("take.mp4", "talk", words, [shot(0.0, 34.0, 0.0)], 34.0, loud=[{"kept": [17.7, 23.0], "rest": []}])
     look, prof = {"files": [talk], "library": []}, profile()
     units = board.units_of(look, prof)
-    assert [u["flag"] for u in units if u.get("loud")] == [None]
+    (moment,) = [u for u in units if u.get("loud")]
+    assert moment["flag"] is None
     said = [u | {"flag": "retake"} for u in units if u["text"]]
     (gone,) = board._loud(talk, said)
     assert board.FLAG_WHY[gone["flag"]] == loud_moments.AROUND_OUT
+
+    # When only the moment is left out, the two lines must stay apart so it can come back between them.
+    plan = propose.rules_plan(look, units, prof)
+    plan.drop[moment["n"]] = "left out for length"
+    doc = board.lay_out(look, units, plan, prof)
+    (out,) = doc["left_out"]
+    back = {f"beats/{out['id']}/keep": {"keep": True}}
+    parts = edits.resolve(doc, edits.words_of(doc, {"take.mp4": words}), back)["parts"]
+    assert [(p["t0"], p["t1"]) for p in parts if p["keep"]] == [(1.0, 11.6), (17.7, 23.0), (30.0, 31.4)]
 
 
 @pytest.mark.parametrize("prohibit", [None, {2}], ids=["", "next to something private"])
@@ -399,7 +460,6 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     """Its sound counts as loud everywhere after the cut, and a privacy hit beside it takes it out here too."""
     import soundfile as sf
 
-    from rushes.artifacts import read_artifact
     from rushes.storyboard import bind, pins
 
     from .test_storyboard_bind import approved, part
@@ -420,3 +480,15 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
     assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
     assert not edl.get("fade_out_s")
+
+
+@pytest.mark.parametrize("reaction,finished", [("Wow", True), ("and", False)])
+def test_a_reaction_and_the_countdown_end_separately(tmp_path, reaction, finished):
+    spec = [("Three", 10, 10.4), ("two", 10.5, 10.95), ("one", 11, 11.47), (reaction, 50, 50.6)]
+    ctx, doc = _storyboard(tmp_path, spec, [(12, 48)], duration=52)
+    assert doc["beats"][0]["heard"]["text"] == "Three two one"
+    assert (doc["beats"][-1]["heard"]["text"] == reaction) == finished
+    (moment,) = [b for b in doc["beats"] if not b["heard"]["text"]]
+    (plain,) = _silent(build_edl(ctx))
+    assert moment["at"]["t0"] <= plain["src0"] < 12
+    assert moment["at"]["t1"] == pytest.approx(plain["src1"], abs=1 / 30)

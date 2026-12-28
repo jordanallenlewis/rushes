@@ -153,6 +153,23 @@
     "thumbnail": {
       "type": "object",
       "properties": {
+        "items": {
+          "description": "Individual thumbnail changes by slot, applied after the set has been selected.",
+          "type": "object",
+          "patternProperties": {
+            "^([1-9]|1[0-2])$": {
+              "type": "object",
+              "properties": {
+                "idea": {"type": "string", "minLength": 1, "maxLength": 200},
+                "text": {"type": "string", "maxLength": 60},
+                "layout": {"enum": ["number", "contrast", "detail", "object", "frame"]},
+                "frame": {"type": "number", "minimum": 0, "maximum": 1000000}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "text": {
           "type": "string"
         },

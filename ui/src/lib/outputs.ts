@@ -207,7 +207,23 @@ export function generatedNote(text: string | undefined): string {
 }
 
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
-export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+export interface ThumbnailIdea { question: string; words: string; layout: string; at?: number | null }
+export function thumbnailIdeas(text?: string): ThumbnailIdea[] {
+  try {
+    const ideas = JSON.parse(text ?? '{}').ideas;
+    return Array.isArray(ideas) ? ideas : [];
+  } catch { return []; }
+}
+
+/** The measured shortlist is shared by every slot. Older runs have only the time field. */
+export function thumbnailFrames(text?: string): number[] {
+  try {
+    const frames = JSON.parse(text ?? '{}').frames;
+    return Array.isArray(frames) ? [...new Set<number>(frames.filter(t => Number.isFinite(t) && t >= 0 && t <= 1000000))].slice(0, 6) : [];
+  } catch { return []; }
+}
+
+export interface ThumbnailInfo { notices?: string[]; slot?: number; idea?: string; text?: string; design?: string; take_t?: number | null; judged_best?: boolean; sha256?: string; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
 export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
   try {

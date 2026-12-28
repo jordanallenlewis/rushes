@@ -169,7 +169,9 @@ def spectral_residual(tile: np.ndarray) -> np.ndarray:
     spectrum = np.fft.fft2(small)
     log_amplitude = np.log(np.maximum(np.abs(spectrum), 1e-300))
     residual = log_amplitude - cv2.blur(log_amplitude, (3, 3))
-    back = np.abs(np.fft.ifft2(np.exp(residual) * np.exp(1j * np.angle(spectrum))))
+    # A flat background with lettering can have exact spectral zeros. Peak normalisation below cancels
+    # this common scale, and the square stays finite even for a very large residual.
+    back = np.abs(np.fft.ifft2(np.exp(residual - residual.max()) * np.exp(1j * np.angle(spectrum))))
     energy = cv2.GaussianBlur(back, (5, 5), 8) ** 2
     peak = float(energy.max())
     energy = (energy / peak if peak > 0 else energy).astype(np.float32)

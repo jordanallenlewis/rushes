@@ -37,7 +37,7 @@ from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, board, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -84,7 +84,7 @@ class Boards:
             doc = read_artifact(path, "storyboard")
         except (OSError, ValueError, RushesError):
             return None
-        rev = rev_of({k: v for k, v in doc.items() if k != "made"})
+        rev = board.revision(doc)
         if len(self._docs) > 200:
             self._docs.clear()
         self._docs[str(path)] = (ident, doc, rev)
@@ -398,7 +398,9 @@ def view(
     measured = boards.edges_ident(take, new[0], files)
     have = boards.pictures(take, run, p, files)
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables])
+    # Completion can change just the review status, leaving the playable revision alone.
+    status = [new[0]["made"].get(k) for k in ("ready", "weak", "versions")]
+    now_ = rev_of([new[1], status, rev, _log_stamp(take, run), files, painted, measured, style, tables])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -421,11 +423,16 @@ def view(
     return {
         "state": "ready",
         "stamp": rev_of(
-            [new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables]
+            [new[1], status, rev, _log_stamp(take, run), files, painted, measured, style, tables]
         ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
         "newest": newest,
+        "versions": [
+            v
+            for v in new[0]["made"].get("versions", [])
+            if REV.fullmatch(v["rev"]) and (run / "work/storyboard/boards" / f"{v['rev']}.json").is_file()
+        ],
         "board": doc,
         "words": said,
         **({"type": large} if large else {}),
@@ -877,6 +884,7 @@ class Making:
     step: str = "files"
     files: list[dict] = field(default_factory=list)
     improved: int = 0
+    doing: str = ""
     problems: list[str] = field(default_factory=list)
     error: str = ""
     stopped: bool = False
@@ -886,7 +894,7 @@ class Making:
         state = "running" if not self.over else "stopped" if self.stopped else "failed" if self.error else "done"
         return {
             "state": state, "step": self.step, "started": round(self.started, 2), "files": self.files, "improved": self.improved,
-            "problems": self.problems, "error": self.error,
+            "problems": self.problems, "error": self.error, **({"doing": self.doing} if self.doing else {}),
             **({"waits": self.waits} if self.waits else {}), **({"needs": self.needs} if self.needs else {}),
         }  # fmt: skip
 
@@ -903,11 +911,14 @@ class Making:
             row["pictures"] = True
         elif step == "problem":
             self.problems.append(str(ev["message"]))
+        elif step == "reviewing":
+            self.doing = ev["doing"]
         elif step == "improved":
             self.improved += 1
         if step in ("file", "words", "copy", "pictures"):
             self.step = "reading" if self.step == "files" else self.step
         elif step in ("read", "sketch", "story", "done"):
+            self.doing = ""
             self.step = "sketch-pictures" if step == "sketch" and not ev.get("complete") else step
 
 

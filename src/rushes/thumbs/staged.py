@@ -14,7 +14,7 @@ highlights are capped. The cut-out's edge is cleaned first: the crown outline sm
 the old background's colour (a backlit glow) in the edge band replaced with the colour just inside it.
 
 Type is real type (Inter Bold, OFL), at most three words, as large as the free area allows, near the top: white or a
-deep navy by the scene behind it, with a white pill only when neither reads. ``checks`` fails a thumbnail whose text
+deep navy by the scene behind it, with a broad exposure adjustment if needed. ``checks`` fails a thumbnail whose text
 is unreadable at 320 px wide, whose face is covered or burnt out, whose cut-out has a halo, or whose words are over
 the limit.
 """
@@ -27,9 +27,10 @@ from typing import Any
 
 import cv2  # type: ignore[import-not-found]
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
-from .compositor import edge_halo
+from . import integrity
+from .compositor import edge_halo, ground_shadow, in_corner, match_texture
 from .concept import MAX_WORDS, word_count
 from .score import spectral_residual, text_contrast
 
@@ -219,9 +220,13 @@ def _lines(words: str, font_size: int, width: float) -> list[str] | None:
     """The words on one line, else split once at the best place; None when they do not fit ``width``."""
     font = _font(font_size)
     parts = words.split()
-    options = [[words]] + [[" ".join(parts[:i]), " ".join(parts[i:])] for i in range(1, len(parts))]
+    options = [[words]] + [
+        [" ".join(parts[:i]), " ".join(parts[i:])]
+        for i in range(1, len(parts))
+        if not parts[i - 1][-1].isdigit() and parts[i - 1].lower() not in ("a", "the", "of", "to", "in")
+    ]
     fitting = [lines for lines in options if all(_line_width(line, font) <= width for line in lines)]
-    return min(fitting, key=len) if fitting else None
+    return min(fitting, key=lambda lines: (len(lines), max(_line_width(line, font) for line in lines)), default=None)
 
 
 def _set_type(words: str, box: tuple[float, float, float, float]) -> tuple[int, list[str]]:
@@ -247,8 +252,7 @@ def type_layer(
     canvas: np.ndarray, words: str, box: tuple[float, float, float, float], align: str = "left"
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Draw ``words`` into ``box`` = (x, y, width, height) over ``canvas``: returns the new canvas, the glyph mask
-    and the type's metrics. White or deep navy, whichever reads better on the scene; a white pill only when neither
-    reaches 4.5:1 at 320 px wide."""
+    and the type's metrics. White or deep navy, whichever reads better on the scene; shade the picture gradually when neither reads at 320 px."""
     height, width = canvas.shape[:2]
     size, lines = _set_type(words, box)
     font = _font(size)
@@ -267,42 +271,32 @@ def type_layer(
     mask = np.maximum.reduce(line_masks)
     ys, xs = np.nonzero(mask > 0.05)
     ink = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else (0, 0, 1, 1)
-    pill = False
     tile_size = (320, round(height * 320 / width))
     small_masks = [cv2.resize(line_mask, tile_size, interpolation=cv2.INTER_AREA) for line_mask in line_masks]
 
-    def paint(base: np.ndarray, fill: np.ndarray, shadow: bool) -> np.ndarray:
-        out = base.copy()
-        if shadow:  # a soft shadow, at most 28 % dark, a little below the glyphs
-            soft = _shift(cv2.GaussianBlur(mask, (0, 0), max(2.0, size * 0.06)), round(size * 0.03), 0)
-            out *= 1 - 0.28 * soft[..., None]
-        return out * (1 - mask[..., None]) + fill[None, None, :] * mask[..., None]
+    def paint(base: np.ndarray, fill: np.ndarray) -> np.ndarray:
+        return base * (1 - mask[..., None]) + fill[None, None, :] * mask[..., None]
 
     def reads(out: np.ndarray) -> float:
         """The weakest line's contrast at 320 px wide: one line on a calm patch must not carry another on a busy one."""
         tile = cv2.resize(np.uint8(np.clip(out, 0, 1) * 255), tile_size, interpolation=cv2.INTER_AREA)
         return min(float(text_contrast(tile, small) or 0.0) for small in small_masks)
 
-    tries = [paint(canvas, np.ones(3, np.float32), shadow=True), paint(canvas, np.array(INK, np.float32) / 255, False)]
+    tries = [paint(canvas, np.ones(3, np.float32)), paint(canvas, np.array(INK, np.float32) / 255)]
     contrasts = [reads(out) for out in tries]
     best = int(np.argmax(contrasts))
     out, contrast = tries[best], contrasts[best]
-    if contrast < 4.5:  # neither colour reads on this scene: a white pill behind dark type
-        pill = True
-        pad_x, pad_y = size * 0.22, size * 0.16
-        pill_image = Image.new("L", (width, height), 0)
-        ImageDraw.Draw(pill_image).rounded_rectangle(
-            (ink[0] - pad_x, ink[1] - pad_y, ink[2] + pad_x, ink[3] + pad_y), radius=size * 0.14, fill=255
-        )
-        backing = np.asarray(pill_image.filter(ImageFilter.GaussianBlur(1)), np.float32)[..., None] / 255
-        out = canvas * (1 - backing) + backing
-        out = paint(out, np.array(INK, np.float32) / 255, shadow=False)
-        contrast = reads(out)
+    if contrast < 4.5:
+        fade = np.clip((np.arange(height, dtype=np.float32) - ink[3]) / (height * 0.32), 0, 1)
+        shaded = canvas * (0.32 + 0.68 * fade[:, None, None])
+        trial = paint(shaded, np.ones(3, np.float32))
+        if (ratio := reads(trial)) > contrast:
+            out, contrast = trial, ratio
     glyph = min(_x_height(font, line) for line in lines)
     metrics = {
         "font_size": size,
         "lines": lines,
-        "pill": pill,
+        "pill": False,
         "text_px_at_320": round(glyph * 320 / width, 2),
         "text_contrast_320": round(contrast, 2),
         "text_box": list(ink),
@@ -329,7 +323,7 @@ def _face_ellipse(shape: tuple[int, int], box: tuple[float, float, float, float]
 
 def _place(
     person: Person, size: tuple[int, int], side: str, face_top: float = FACE_TOP
-) -> tuple[np.ndarray, np.ndarray, tuple[float, ...], list[str]]:
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float, float], list[str]]:
     """The person scaled and positioned on the canvas: RGB, alpha, the face box on the canvas, notes."""
     width, height = size
     fx, fy, fw, fh = person.face
@@ -392,6 +386,9 @@ def compose_scene(
         near = cv2.dilate((alpha > 0.5).astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & (alpha < 0.05)
         ambient = plate[near].mean(axis=0) if near.any() else plate.reshape(-1, 3).mean(axis=0)
         rgb, moved = match_light(rgb, alpha, face, ambient, direction, key, face_box[2])
+        rgb, texture = match_texture(rgb, plate, alpha, face)
+        metrics.update(texture)
+        ground_shadow(canvas, alpha)
         shadow = cv2.GaussianBlur(alpha, (0, 0), 0.02 * width)
         shadow = _shift(shadow, round(0.025 * height), round(-direction * 0.015 * width))
         canvas = canvas * (1 - 0.35 * shadow[..., None])
@@ -400,7 +397,7 @@ def compose_scene(
         wrap = np.clip(1 - inside / max(2.0, 0.025 * face_box[2]), 0, 1) * alpha * 0.22 * (1 - face)
         rgb = rgb * (1 - wrap[..., None]) + cv2.GaussianBlur(plate, (0, 0), 0.01 * width) * wrap[..., None]
         canvas = canvas * (1 - alpha[..., None]) + rgb * alpha[..., None]
-        masks["subject"], masks["face"] = alpha, (_face_ellipse(alpha.shape, face_box) * (alpha > 0.5))
+        masks["subject"], masks["face"] = alpha, _face_ellipse(alpha.shape, face_box)
         skin = (masks["face"] > 0.5) & (alpha > 0.95)
         metrics.update(
             {
@@ -448,6 +445,7 @@ def _finish(canvas, layout, words, side, masks, metrics, notes) -> Staged:  # no
     face, text = masks.get("face"), masks.get("text")
     if face is not None and text is not None and (face > 0.5).any():
         metrics["face_covered"] = round(float((text[face > 0.5] > 0.3).mean()), 4)
+    metrics["duration_clear"] = not in_corner(text) and not in_corner(face)
     metrics["words"] = word_count(words)
     image = Image.fromarray(np.uint8(np.clip(canvas, 0, 1) * 255 + 0.5), "RGB")
     return Staged(image, layout, words, side, masks, metrics, notes)
@@ -463,6 +461,8 @@ def checks(staged: Staged, limits: dict[str, Any] | None = None) -> dict[str, bo
     )
     lightness = m.get("face_lightness")
     return {
+        "whole_head": "subject" not in staged.masks
+        or ("the head reaches the top edge" not in staged.notes and integrity.whole_head(staged.masks)),
         "text_readable_at_320": bool(readable),
         "face_not_covered": float(m.get("face_covered", 0.0)) <= float(lim["max_face_covered"]),
         "face_not_burnt_out": float(m.get("face_clipped_fraction", 0.0)) <= float(lim["max_face_clipped"])
@@ -473,6 +473,7 @@ def checks(staged: Staged, limits: dict[str, Any] | None = None) -> dict[str, bo
 
 
 REASONS = {
+    "whole_head": "the cut-out loses part of the head",
     "text_readable_at_320": "the words do not read at 320 px wide",
     "face_not_covered": "the words cover the face",
     "face_not_burnt_out": "the face is burnt out",

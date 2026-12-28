@@ -17,6 +17,7 @@ Invariants:
 from __future__ import annotations
 
 import bisect
+import copy
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -285,12 +286,51 @@ def _work_out(
 def choose_shorts(take: Path, shorts: list[dict], by: str) -> bool:
     """Make ``shorts`` the chosen Shorts (none: Rushes picks them again), as one change that can be undone. Whether
     edits.json has it already: while a run reads the file it follows by itself."""
-    take = Path(take)
     say = f"Chose {'a Short' if len(shorts) == 1 else f'{len(shorts)} Shorts'}" if shorts else "Let Rushes pick the Shorts"
+
+    def choose(doc: dict) -> None:
+        if shorts:
+            doc["shorts"] = shorts
+        else:
+            doc.pop("shorts", None)
+
+    return _choose(take, by, say, choose)
+
+
+def thumbnail_item(current: dict, change: dict) -> dict:
+    """Merge the same fields for a preview and a saved change."""
+    item = {} if "idea" in change else dict(current)
+    if change.get("text") and item.get("layout") == "frame":
+        item.pop("layout")
+    return item | change
+
+
+def choose_thumbnail(take: Path, slot: int, change: dict, by: str, check: Callable[[dict], None] | None = None) -> bool:
+    """Only change the selected slot. An empty change restores the automatic choice."""
+
+    def choose(doc: dict) -> None:
+        options = doc.setdefault("thumbnail", {})
+        items = options.setdefault("items", {})
+        if change:
+            items[str(slot)] = thumbnail_item(items.get(str(slot), {}), change)
+            if check:
+                check(items[str(slot)])
+        else:
+            items.pop(str(slot), None)
+        if not items:
+            options.pop("items")
+        if not options:
+            doc.pop("thumbnail")
+
+    return _choose(take, by, f"Changed thumbnail {slot}" if change else f"Restored thumbnail {slot}", choose)
+
+
+def _choose(take: Path, by: str, say: str, update: Callable[[dict], None]) -> bool:
+    take = Path(take)
     for _ in range(20):
         state, history = edit_log._update(take)
-        now_ = edit_log.document(state["entries"])
-        want = {k: v for k, v in now_.items() if k != "shorts"} | ({"shorts": shorts} if shorts else {})
+        want = copy.deepcopy(edit_log.document(state["entries"]))
+        update(want)
         changes = edit_log.difference(edit_log.file_part(state["entries"]), edit_log._entries(want))
         if not changes:
             return edit_log.settle(take)

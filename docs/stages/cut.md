@@ -263,7 +263,9 @@ An edit by words closes every wait. A wait is no wait when an engine lights or a
 
 The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
+It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed).
+
+The storyboard and the cut both measure the 48 kHz mono mix in 50 ms frames and apply the same rule (`loud_moments.moments`). Each loud stretch gets its own part, even when the transcript runs the words before and after it into one sentence. The rest is under "Left out" and can be brought back. An approved storyboard then decides by itself, subject to privacy and damage checks.
 
 ### Pauses the edit keeps on purpose
 

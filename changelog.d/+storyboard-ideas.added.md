@@ -1,0 +1,1 @@
+Rushes tries different stories before asking for approval. It checks each change in both orders, keeps the best cut across restarts and tells you what still needs work. In Studio you can play earlier versions, step in or stop with the best so far.

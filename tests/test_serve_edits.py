@@ -1,5 +1,7 @@
 """rushes serve: undo anything, named versions, and what a change makes again (rushes.serve.history, #850)."""
 
+import base64
+import io
 import json
 
 import pytest
@@ -12,6 +14,7 @@ from rushes.cache import EditsLock
 from rushes.pipeline import STAGE_NAMES, STATE_SCHEMA
 
 from .test_serve_api import AUTH, make_client
+from .test_thumbs import _stage_ctx, ffmpeg_only
 
 URL = "/api/takes/harbour/edits"
 WORDS = {"t": 4, "text": "Hi"}
@@ -421,3 +424,141 @@ def test_short_choice_says_when_the_style_is_off(take, capsys, off):
     _cut(take)
     assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
     assert "Shorts are off" in capsys.readouterr().out
+
+
+def test_remake_one_thumbnail(client, take):
+    url = "/api/takes/harbour/thumbnail"
+    first = {"frame": 3.25, "text": "LESS WATER", "layout": "detail", "idea": "Less water?"}
+    for slot, change in [(1, first), (2, {"text": "FILL HERE"}), (1, {"text": ""})]:
+        reply = client.post(url, json={"slot": slot, "change": change})
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["data"]["written"]
+    assert on_disk(take) == {"cut": [1], "thumbnail": {"items": {"1": dict(first, text=""), "2": {"text": "FILL HERE"}}}}
+    step(client, "undo")
+    assert on_disk(take)["thumbnail"]["items"]["1"] == first
+    for slot, change in [(True, first), (0, first), (2, {"layout": "unknown"}), (1, {"frame": -1}), (1, {"path": "file"})]:
+        assert client.post(url, json={"slot": slot, "change": change}).status_code == 400
+    assert client.post(url, json={"slot": 1, "change": {}}).status_code == 200
+    assert on_disk(take)["thumbnail"]["items"] == {"2": {"text": "FILL HERE"}}
+
+
+def test_preview_one_thumbnail_does_not_save_or_pick(client, take, monkeypatch):
+    from PIL import Image
+
+    from rushes.stages import thumbnails
+    from rushes.thumbs import rounds
+
+    from .thumb_scenes import boat, mountains
+
+    url = "/api/takes/harbour/thumbnail/preview"
+    work = take / "_rushes/talking-head/work"
+    folder = work / "thumbs"
+    folder.mkdir(parents=True)
+    original = folder / "band.png"
+    boat().save(original)
+    card = {"text": "BLUE", "design": "object", "take_t": 1.5, "_photo": {"path": str(original), "faces": [], "writing": []}}
+    (folder / "originals.json").write_text(json.dumps({"cards": [card]}))
+    (work / "edl.json").write_text(json.dumps({"pieces": [{"src0": 1, "src1": 6}]}))
+    (work / "ingest.json").write_text(json.dumps({"main": str(take / "harbour.mov")}))
+    (work / "scan.json").write_text(json.dumps({"prohibited": [[2, 3, "scan"]]}))
+    grabbed = []
+
+    def grab(src, at, path, *_):
+        grabbed.append(at)
+        mountains().save(path)
+        return path
+
+    monkeypatch.setattr(thumbnails, "_grab", grab)
+    monkeypatch.setattr(thumbnails.pick, "clean_frame", lambda _path, at, _track: at != 4.5)
+    monkeypatch.setattr(thumbnails, "_screen_pieces", lambda *_: [])
+
+    def preview(**change):
+        reply = client.post(url, json={"slot": 1, "change": change})
+        assert reply.status_code == 200, reply.text
+        data = base64.b64decode(reply.json()["data"]["jpeg"])
+        assert Image.open(io.BytesIO(data)).width == rounds.PREVIEW
+        return data
+
+    before = on_disk(take)
+    new = preview(text="AT SEA")
+    assert new != preview(text="BLUE")
+    assert new == preview(text="AT SEA", frame=1.5)
+    assert new != preview(text="AT SEA", frame=4.25)
+    for change in ({"frame": 0}, {"frame": 2.5}, {"frame": 4.5}, {"frame": 5.99}, {"file": "unknown"}):
+        assert client.post(url, json={"slot": 1, "change": change}).status_code == 400
+    assert grabbed == [4.25]
+    (work / "scan.json").write_text(json.dumps({"prohibited": [[1, 3, "scan"]]}))
+    assert client.post(url, json={"slot": 1, "change": {"text": "BLUE"}}).status_code == 400
+    monkeypatch.setattr(thumbnails, "_screen_pieces", lambda _, edl, *_a: edl["pieces"])
+    monkeypatch.setattr(thumbnails, "ocr_lines", lambda _: None)
+    assert client.post(url, json={"slot": 1, "change": {"frame": 4.25}}).status_code == 400
+    assert on_disk(take) == before and not (take / edit_log.LOG).exists()
+    assert sorted(p.name for p in folder.iterdir()) == ["band.png", "originals.json"]
+
+
+def test_a_refused_thumbnail_does_not_replace_the_saved_edit(client, take):
+    from .thumb_scenes import boat
+
+    url = "/api/takes/harbour/thumbnail"
+    work = take / "_rushes/talking-head/work"
+    folder = work / "thumbs"
+    folder.mkdir(parents=True)
+    path = folder / "original.png"
+    boat().save(path)
+    card = {
+        "slot": 1,
+        "text": "",
+        "design": "frame",
+        "layout": "poster",
+        "take_t": 1.5,
+        "gates": {},
+        "needs_a_look": False,
+        "needs_a_look_reasons": [],
+        "_photo": {"path": str(path), "faces": [], "writing": []},
+    }
+    (folder / "originals.json").write_text(json.dumps({"cards": [card]}))
+    (work / "edl.json").write_text(json.dumps({"pieces": [{"src0": 1, "src1": 6}]}))
+    assert client.post(url, json={"slot": 1, "change": {"frame": 1.5, "text": "MY BOAT"}}).status_code == 200
+    before = on_disk(take), edit_log.load(take)
+    for change in ({"text": "MY BOAT IS BLUE"}, {"layout": "number"}, {"frame": 0}):
+        for action in ("/preview", ""):
+            reply = client.post(url + action, json={"slot": 1, "change": change})
+            assert reply.status_code == 400, reply.text[:200]
+            assert (on_disk(take), edit_log.load(take)) == before
+
+
+def test_word_limit_also_applies_before_the_first_render(client, take):
+    before = on_disk(take)
+    reply = client.post("/api/takes/harbour/thumbnail", json={"slot": 1, "change": {"text": "MY BOAT IS BLUE"}})
+    assert reply.status_code == 400 and "3 words" in reply.text
+    assert on_disk(take) == before
+
+
+@ffmpeg_only
+def test_a_failed_plain_thumbnail_remake_keeps_the_saved_words(ctx_factory, tmp_path, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import thumbnails
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "thumbnails.score.ocr": "off"})
+    monkeypatch.setattr(thumbnails, "_cutout_engine", lambda _: (None, "no matte"))
+    monkeypatch.setattr("rushes.serve.history.load", lambda *_: ctx.profile)
+    client = make_client(ctx.take.parent)
+    client.headers.update(AUTH)
+
+    def render():
+        thumbnails.thumbnails(ctx)
+        return read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]
+
+    def edit(text, action=""):
+        return client.post(f"/api/takes/take/thumbnail{action}?profile=t", json={"slot": 1, "change": {"text": text}})
+
+    assert render()["layout"] == "plain"
+    assert edit("SIMPLE EDITS").status_code == 200
+    assert render()["text"] == "SIMPLE EDITS"
+    before = on_disk(ctx.take), edit_log.load(ctx.take)
+    for action in ("/preview", ""):
+        refused = edit("BETTER CUTS", action)
+        assert refused.status_code == 400 and "background" in refused.text
+        assert (on_disk(ctx.take), edit_log.load(ctx.take)) == before
+    ctx.profile.values["thumbnails.count"] = 3
+    assert render()["text"] == "SIMPLE EDITS"

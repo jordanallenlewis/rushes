@@ -133,12 +133,16 @@ def _sentence_parts(units: list[dict]) -> list[list[dict]]:
 def leans(text: str) -> str | None:
     """Why a line needs what came before it, once "and" and "so" are gone from its front; None: it stands alone."""
     first = broll.norm(text.split()[0]) if text.split() else ""
-    if first in ("but", "because", "which", "or", "then", "yes", "no", "yeah", "of", "exactly"):
+    if first in ("but", "because", "which", "or", "then", "yes", "no", "yeah", "of", "exactly", "both", "neither"):
         return f'it begins with "{first}"'
     line = board._opening(text)[0]
     toks = [t for t in (broll.norm(w) for w in line.split()) if t]
-    if len(toks) > 1 and toks[0] in ("this", "these", "those") and not is_function(toks[1]) and "'" not in toks[1]:
-        toks = toks[1:]  # "this boat" names what it means
+    # "This boat" names the subject, including in "I bought this boat".
+    toks = [
+        t
+        for i, t in enumerate(toks)
+        if not (t in ("this", "these", "those") and i + 1 < len(toks) and not is_function(toks[i + 1]) and "'" not in toks[i + 1])
+    ]
     if why := points_back(toks, line):
         return f"it {why}"
     if m := _ONE_MORE.search(" ".join(toks[:6])):

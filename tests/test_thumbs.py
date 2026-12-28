@@ -189,7 +189,7 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
     write_artifact(ctx.w("analysis.json"), "analysis", {"fps": 2.0, "width": 320, "rushes": {"main": rush}})
     words = [
         {"w": word, "t0": index * 0.35, "t1": index * 0.35 + 0.25}
-        for index, word in enumerate("A direct thumbnail uses distinct real frames and honest fallback layouts.".split())
+        for index, word in enumerate("A direct thumbnail uses distinct real frames. Layouts save time.".split())
     ]
     write_artifact(ctx.w("words.json"), "words", words)
     if not ctx.o("meta.json").exists():
@@ -199,21 +199,40 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
 
 
 @ffmpeg_only
-def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tmp_path):
+def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tmp_path, monkeypatch):
     from rushes.pipeline import load_stages, run_stage
+    from rushes.thumbs import judge
 
+    from .test_thumbs_rounds import speech
+
+    reviewed = []
+    promise = judge.promise
+
+    def review(card, title, pool):
+        with Image.open(card["file"]) as image:
+            reviewed.append((card["file"], image.size))
+        return promise(card, title, pool)
+
+    # The test pattern has no eyes. Supply the measurements of a qualifying portrait to exercise the matte path.
+    rows = [_picked(1.0, eye_open=0.64), _picked(2.0, expression={"mouth_open": True, "mar": 0.3}), _picked(3.0)]
+    monkeypatch.setattr("rushes.stages.thumbnails.pick_frame_scores", lambda *a, **kw: rows)
+    monkeypatch.setattr(judge, "promise", review)
     engine = fake_matte("disc", id="matte/fake-direct")
     MATTE.register(engine)
     try:
         ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-direct"})
+        script = "The last ice age was only 10 degrees in the other direction. We started from a higher baseline."
+        write_artifact(ctx.w("words.json"), "words", speech(script))
         assert run_stage(ctx, load_stages()["thumbnails"])
     finally:
         MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert cards
-    for index, card in enumerate(cards, 1):
+    assert [card["source_t"] for card in cards] == [3.0]
+    assert reviewed and len(reviewed) == len(set(reviewed))
+    assert cards[0]["text"] == "ONLY 10 DEGREES" and cards[0]["gates"]["one_promise"]
+    for card in cards:
         assert Path(card["file"]).is_file()
-        assert Path(card["brief"]).name == f"brief_{index}.json"
+        assert Path(card["brief"]).is_file() and card["pass"]
         assert card["creative"]["tier"] == "fallback"
         assert card["creative"]["attempts"] == []
         assert card["needs_a_look"] and any("creative tier" in reason for reason in card["needs_a_look_reasons"])
@@ -230,6 +249,7 @@ def test_direct_stage_degrades_without_face_or_matte(ctx_factory, tmp_path):
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards
+    assert all(card["source_t"] is None and card["cutout"] is None for card in cards)
     assert all(card["layout"] == "plain" and card["needs_a_look"] for card in cards)
     assert all(any("no face" in reason for reason in card["needs_a_look_reasons"]) for card in cards)
 
@@ -239,6 +259,7 @@ def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkey
     from rushes.pipeline import load_stages, run_stage
     from rushes.stages import thumbnails as thumbnail_stage
 
+    _portraits(monkeypatch)
     original = thumbnail_stage._distinct_frames
 
     def one_distinct(rows, rush, work, count, minimum, exposure="", work_height=0):  # noqa: ANN001, ANN202
@@ -267,20 +288,21 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
                 "schema": "rushes.thumb-creative/2",
                 "plate_topic": "orbital landscape",
                 "lines": [
-                    {"text": "DIRECT", "emphasis": True, "color": "hot"},
-                    {"text": "THUMBNAIL", "emphasis": False, "color": "white"},
+                    {"text": "LAYOUTS", "emphasis": True, "color": "hot"},
+                    {"text": "SAVE TIME", "emphasis": False, "color": "white"},
                 ],
-                "claim": "direct thumbnail",
+                "claim": "layouts save time",
                 "subject_side": "right",
                 "mood": "cool",
             },
             "fake-server",
         )
 
+    _portraits(monkeypatch)
     monkeypatch.setattr(thumbnail_stage, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(assembler, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_server)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2, "thumbnails.score.ocr": "off"})
     _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
@@ -300,8 +322,10 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
     assert panel_right < face_left or panel_left > face_right
     crop = next(Path(cards[0]["brief"]).parent.rglob("screen-*-panel-crop.png"))
     assert Image.open(crop).size == (960, 600)
-    briefs = [json.loads(Path(card["brief"]).read_text()) for card in cards]
-    assert briefs[0]["panel"]["file"] != briefs[1]["panel"]["file"]
+    # Both proposed panels were distinct. Only one copy of the repeated idea survives the comparison.
+    second = json.loads(ctx.w("thumbs/brief_2.json").read_text())
+    assert brief["panel"]["file"] != second["panel"]["file"]
+    assert cards[0]["design"] != cards[1]["design"] and cards[0]["idea"] != cards[1]["idea"]
 
 
 @ffmpeg_only
@@ -330,20 +354,23 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
                 "schema": "rushes.thumb-creative/2",
                 "plate_topic": "orbital control room",
                 "lines": [
-                    {"text": "DIRECT", "emphasis": True, "color": "hot"},
-                    {"text": "THUMBNAIL", "emphasis": False, "color": "white"},
+                    {"text": "LAYOUTS", "emphasis": True, "color": "hot"},
+                    {"text": "SAVE TIME", "emphasis": False, "color": "white"},
                 ],
-                "claim": "direct thumbnail",
+                "claim": "layouts save time",
                 "subject_side": "right",
                 "mood": "cool",
             },
             "test",
         )
 
+    _portraits(monkeypatch)
     monkeypatch.setattr(util, "QUIET", False)
     monkeypatch.setattr(thumbnail_stage, "generate_image", fake_generate)
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_creative)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True})
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True, "thumbnails.score.ocr": "off"}
+    )
     assert run_stage(ctx, load_stages()["thumbnails"])
     assert prompts == ["orbital control room"]
     assert "thumbnails: plate prompt: orbital control room" in capsys.readouterr().err
@@ -366,6 +393,11 @@ def _picked(t: float, **values) -> dict:  # noqa: ANN003
     return row
 
 
+def _portraits(monkeypatch):  # noqa: ANN001, ANN202
+    """The test pattern has a synthetic face track. Give it matching expression measurements."""
+    monkeypatch.setattr("rushes.stages.thumbnails.pick_frame_scores", lambda *a, **kw: [_picked(t) for t in (2.0, 6.0, 10.0)])
+
+
 def test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame():
     from rushes.stages.thumbnails import flattering_first
 
@@ -373,8 +405,11 @@ def test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame():
     mid_word = _picked(20.0, expression={"mouth_open": True, "mar": 0.3})
     good = [_picked(23.3), _picked(60.8)]
     assert flattering_first([unmeasured, good[0], mid_word, good[1]]) == good
-    # with no measured face at all, the picker's order stays (and the stage flags every card)
-    assert flattering_first([unmeasured, mid_word]) == [unmeasured, mid_word]
+    # An eye-only detector cannot tell a closed mouth from a syllable.
+    eyes_only = _picked(25.0, expression={"mar": None, "mouth_open": False})
+    assert flattering_first([unmeasured, mid_word, eyes_only]) == []
+    shot = {"t": 32.0, "shot": 2}
+    assert flattering_first([unmeasured, shot]) == [shot]
 
 
 @ffmpeg_only
@@ -391,7 +426,7 @@ def test_measured_expressions_of_a_static_camera_count_as_distinct(tmp_path):
     picked = _distinct_frames(rows, still, tmp_path, 3, 10)
     assert [row["t"] for row in picked] == [1.0, 3.5, 6.0]  # one locked-off shot, three measured-apart expressions
     unmeasured = [{"t": 1.0}, {"t": 3.5}]
-    assert len(_distinct_frames(unmeasured, still, tmp_path, 3, 10)) == 1  # unmeasured frames still need a new picture
+    assert not _distinct_frames(unmeasured, still, tmp_path, 3, 10)
 
 
 def _same_picture(monkeypatch):  # noqa: ANN001, ANN202
@@ -453,11 +488,14 @@ def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, 
         return rendered
 
     monkeypatch.setattr(thumbnail_stage, "render_brief", haloed)
+    _portraits(monkeypatch)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
-    assert all(any("halo" in reason for reason in card["needs_a_look_reasons"]) for card in cards)
+    report = json.loads(ctx.o("thumbnails.json").read_text())
+    assert "edge halo" in report["rounds"][0]["faults"]
+    assert cards and all(card["pass"] and card["cutout"] is None for card in cards)
+    assert all(card["layout"] == "poster" for card in cards)
 
 
 # Public NASA take, measured by the face landmarker: (mouthSmile, MAR, jawOpen).
@@ -507,13 +545,13 @@ def test_cards_say_when_the_take_has_no_engaged_expression():
 
 _CONCEPTS = [
     {
-        "idea": "the honest fallback is a polar bear relaxing in front of a fan",
-        "claim": "honest fallback layouts",
+        "idea": "a clock shows the time the layout saves",
+        "claim": "layouts save time",
         "layout": "scene",
-        "scene": "a big blue ball on a plain hot orange background",
+        "scene": "a big blue clock on a plain hot orange background",
         "before": "",
         "person": "left",
-        "words": "honest fallback",
+        "words": "layouts save time",
     },
     {
         "idea": "raw frames become finished thumbnails",
@@ -522,11 +560,11 @@ _CONCEPTS = [
         "scene": "a finished glossy blue vase on a plain orange background",
         "before": "a rough grey clay vase on a plain orange background",
         "person": "none",
-        "words": "real frames",
+        "words": "",
     },
 ]
 
-_CONCEPTS.append({**_CONCEPTS[0], "scene": "a clock on a bright red wall", "words": "distinct layouts"})
+_CONCEPTS.append({**_CONCEPTS[0], "scene": "a stopwatch on a bright red wall", "words": "frames save time"})
 
 
 class _FixedScene:
@@ -601,53 +639,59 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     cards, prompts, requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS)
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
-    assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
-    assert all(card["generated"] for card in cards)
-    assert "distinct real frames" in requests[0]  # the concept step reads the whole video
-    scene, pair = cards[0], cards[1]
-    assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
+    assert len({c["design"] for c in cards}) == len(cards)
+    assert "distinct real frames" in requests[0]
+    generated = {c["layout"]: c for c in cards if c["generated"]}
+    assert set(generated) == {"scene", "before_after"}
+    scene, pair = generated["scene"], generated["before_after"]
+    assert scene["staged"]["side"] == "none" and scene["cutout"] is None  # the pattern has no measured eyes
+    assert scene["staged"]["concept"]["person"] == "none" and scene["source_t"] is None
+    assert scene["gates"]["one_promise"] and scene["text"].lower() == "layouts save time"
     assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
     assert scene["staged"]["scenes"]["scene"]["version"] == "3.0"
     assert scene["staged"]["scenes"]["scene"]["prompt"].endswith("no text, no people")
     assert set(pair["staged"]["scenes"]) == {"before", "scene"} and pair["cutout"] is None
     assert all(prompt.endswith("no text, no people") for prompt in prompts)
     assert all("Safety and composition" in prompt for prompt in prompts)  # generate's no-real-person clause
-    for card in cards:
-        assert Path(card["file"]).is_file()
+    for card in generated.values():
+        assert Path(card["file"]).is_file() and card["pass"]
         assert {"text_readable_at_320", "face_not_covered", "face_not_burnt_out", "no_cutout_halo", "words_within_limit"} <= set(
             card["gates"]
         )
         assert card["score"]["study"]["scheme"] == "rushes.thumb-study/1"
-    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+    assert sorted(card["score"]["rank"] for card in cards) == list(range(1, len(cards) + 1))
 
 
 @ffmpeg_only
 def test_no_concept_keeps_the_frame_and_plate_recipe_and_says_so(ctx_factory, tmp_path, monkeypatch):
+    _portraits(monkeypatch)
     cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, [])
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"] == {"used": False, "reason": "no concept: no model tier answered"}
-    assert not any(card["generated"] for card in cards)  # real frames on a drawn background
-    assert prompts == [] and all(card["layout"] in ("subject", "plain") for card in cards)
+    assert prompts == [] and cards
+    assert all(card["pass"] and card["layout"] == "subject" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
 def test_a_generated_scene_with_a_face_is_never_used(ctx_factory, tmp_path, monkeypatch):
+    _portraits(monkeypatch)
     cards, prompts, _requests, ctx = _staged_run(
         ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1], faces=lambda image: [[0.4, 0.2, 0.2, 0.3, 0.9]]
     )
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert not doc["staged"]["used"] and "shows a face" in doc["staged"]["reason"]
     assert len(prompts) == 2  # two seeds tried, then the recipe
-    assert all(card["layout"] in ("subject", "plain") for card in cards)
+    assert cards and all(card["pass"] and card["layout"] == "subject" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
 def test_a_generated_scene_nothing_can_check_for_faces_is_never_used(ctx_factory, tmp_path, monkeypatch):
+    _portraits(monkeypatch)
     cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, faces=lambda image: None)
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert not doc["staged"]["used"] and "no face detector" in doc["staged"]["reason"]
     assert len(prompts) == 1  # the next scene could not be checked either
-    assert all(card["layout"] in ("subject", "plain") for card in cards)
+    assert cards and all(card["pass"] and card["layout"] == "subject" and not card["generated"] for card in cards)
 
 
 @ffmpeg_only
@@ -681,7 +725,8 @@ def test_temperature_plate_follows_words_and_measured_colour(tmp_path):
 @ffmpeg_only
 @pytest.mark.parametrize("limited", [False, True])
 def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path, monkeypatch, limited):
-    concepts = _CONCEPTS if limited else _CONCEPTS[:1]
+    _portraits(monkeypatch)
+    concepts = [dict(c, person="none") for c in (_CONCEPTS if limited else _CONCEPTS[:1])]
     cards, prompts, asks, _ = _staged_run(
         ctx_factory, tmp_path, monkeypatch, concepts, **{"generate.max_per_run": 1 if limited else 0}
     )
@@ -693,7 +738,7 @@ def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path,
     for card in cards[1:]:
         assert "frame-and-plate" in card["notices"][-1]
         assert ("max_per_run" if limited else "distinct concepts") in card["notices"][-1]
-        assert "duplicate_distance" in card["gate_results"] and Path(card["file"]).exists()
+        assert card["gates"]["different_picture"] and Path(card["file"]).exists()
     assert all(len(card["creative"]["attempts"]) == len(asks) for card in cards)
 
 
@@ -703,13 +748,11 @@ def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path,
         raise ValueError("plate unavailable")
 
     monkeypatch.setattr("rushes.stages.thumbnails._offered_assets", unavailable)
-    cards, prompts, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
-    assert len(cards) == 2 and len(prompts) == 1
-    for card in cards[1:]:
-        assert "repeated the best" in card["notices"][0]
-        assert "plate unavailable" in card["notices"][0]
-        assert card["staged"]["scenes"] == cards[0]["staged"]["scenes"]
-        assert card["source_t"] != cards[0]["source_t"] or "no different presenter frame available" in card["notices"]
+    cards, prompts, _, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
+    assert len(cards) == 1 and len(prompts) == 1
+    assert cards[0]["staged"] and cards[0]["pass"]
+    result = json.loads(ctx.o("thumbnails.json").read_text())
+    assert "plate unavailable" in result["staged"]["reason"] and len(result["missing"]) == 2
 
 
 def test_presenter_exclusive_end():
@@ -738,6 +781,7 @@ def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style
     from rushes.stages import thumbnails
     from rushes.thumbs.concept import ConceptResult
 
+    _portraits(monkeypatch)
     ctx = _stage_ctx(
         ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "thumbnails.style": style, "scan.words": ["private phrase"]}
     )
@@ -761,15 +805,15 @@ def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style
     monkeypatch.setattr(thumbnails, "write_concepts", concepts)
     monkeypatch.setattr(thumbnails, "write_creative", propose)
     thumbnails.thumbnails(ctx)
-    assert seen == ["distinct real frames and honest fallback layouts."] * (2 if style == "face" else 1)
+    assert seen == ["distinct real frames. Layouts save time."] * (2 if style == "face" else 1)
     assert "private phrase" not in read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]["text"].lower()
 
 
 @ffmpeg_only
 def test_staged_headline_is_rechecked_after_selection(ctx_factory, tmp_path, monkeypatch):
-    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^honest fallback$"]})
+    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^layouts save time$"]})
     assert any(card["layout"] == "scene" and not card["text"] for card in cards)
-    assert all(card["text"].lower() != "honest fallback" for card in cards)
+    assert all(card["text"].lower() != "layouts save time" for card in cards)
 
 
 @ffmpeg_only
@@ -809,7 +853,7 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     from rushes.thumbs.creative import CreativeResult
 
     asked, next_text, waited = [], threading.Event(), []
-    texts = [("DIRECT", "THUMBNAIL"), ("THUMBNAIL", "DIRECT")]
+    texts = [("LAYOUTS", "SAVE TIME"), ("SAVE TIME", "LAYOUTS")]
 
     def creative(_cfg, request):  # noqa: ANN001, ANN202
         n = len(request.earlier_candidates)
@@ -817,7 +861,7 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
         if n == 1:
             next_text.set()
         lines = [{"text": text, "emphasis": i == 0, "color": "white"} for i, text in enumerate(texts[n])]
-        brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "direct thumbnail"}
+        brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "layouts save time"}
         return CreativeResult({"schema": "rushes.thumb-creative/2", "subject_side": "right", "mood": "cool", **brief}, "test")
 
     def draw(prompt, size, **kwargs):  # noqa: ANN001, ANN003, ANN202
@@ -830,16 +874,20 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": 2, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
+    _portraits(monkeypatch)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
     _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert waited == [True] * 2 and not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
     assert [len(earlier) for earlier in asked] == [0, 1]
-    assert [[item["headline"] for item in earlier] for earlier in asked] == [[], ["DIRECT THUMBNAIL"]]
-    assert [card["text"] for card in cards] == [" ".join(words) for words in texts]
-    drawn = [next(plate["prompt"] for plate in card["plates"] if plate["id"] == "provider") for card in cards]
-    assert drawn == ["orbital room 0", "orbital room 1"]
+    assert [[item["headline"] for item in earlier] for earlier in asked] == [[], ["LAYOUTS SAVE TIME"]]
+    briefs = [json.loads(ctx.w(f"thumbs/brief_{i}.json").read_text()) for i in (1, 2)]
+    assert [" ".join(w["text"] for w in b["headline"]["lines"]) for b in briefs] == [" ".join(words) for words in texts]
+    assert all("drawn-" in b["plate"]["file"] for b in briefs)
+    # Reversing the words alone does not count as a second idea.
+    assert len(cards) == 2 and len({c["idea"] for c in cards}) == 2
+    assert not all(c["text"] for c in cards)
 
 
 def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: ANN001, ANN202
@@ -862,6 +910,7 @@ def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: 
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": count, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
+    _portraits(monkeypatch)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
     _three_scenes(ctx.take / "take.mp4")
     return ctx, drawn
@@ -871,7 +920,7 @@ def _words(n, text):  # noqa: ANN001, ANN202
     from rushes.thumbs.creative import CreativeResult
 
     lines = [{"text": text, "emphasis": True, "color": "white"}]
-    brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "direct thumbnail"}
+    brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "layouts save time"}
     return CreativeResult({"schema": "rushes.thumb-creative/2", "subject_side": "right", "mood": "cool", **brief}, "test")
 
 
@@ -910,7 +959,7 @@ def test_a_failure_ahead_is_told_as_it_was(ctx_factory, tmp_path, monkeypatch):
 
 @ffmpeg_only
 def test_nothing_more_is_drawn_ahead_for_words_that_were_dropped(ctx_factory, tmp_path, monkeypatch):
-    """A first thumbnail that falls back to the title changes every later request: what was made ahead does not fit any
+    """A first thumbnail that falls back to a line from the edit changes every later request: what was made ahead does not fit any
     more. No further (perhaps paid) picture is drawn for the old words, and never two at once."""
     import threading
     import time
