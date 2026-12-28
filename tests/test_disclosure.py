@@ -244,7 +244,7 @@ def test_only_the_request_check_shortens_known_ids(ctx_factory, sent_prompts, se
     with disclosure.bound(ctx):
         assert feedback.propose(llm.Provider({"provider": service}), pack, {"notes": [note]}) == ([], {}, [])
     assert f"on screen: {own}, {duplicate}" in sent_prompts[0]
-    assert "on screen: trim, trim" in checked[-1] and own not in checked[-1]
+    assert "on screen: trim:, trim:" in checked[-1] and own not in checked[-1]
 
 
 def test_5000_generated_decision_ids_pass_the_request_check(ctx_factory):
@@ -323,6 +323,47 @@ def test_only_decision_references_in_saved_edits_count(ctx_factory):
     write_artifact(ctx.take / "edits.json", "edits", edits)
     for text in ("call:2025550100", "trim:main:0-2025550100"):
         assert "phone" in disclosure.refusal(ctx=ctx, text=text)
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {"profile": {"sound.sfx_mute": ["sfx:4111111111111111"]}},
+        {"keep_trims": ["trim:202-555-0100"]},
+        {"keep_trims": ["trim:8282771666-2025550100"]},
+    ],
+)
+def test_a_saved_reference_needs_the_exact_form_of_an_id(ctx_factory, edits):
+    ctx = _take(ctx_factory, ["clean"])
+    write_artifact(ctx.take / "edits.json", "edits", edits)
+    ref = (edits.get("keep_trims") or edits["profile"]["sound.sfx_mute"])[0]
+    assert "personal data" in disclosure.refusal(ctx=ctx, text=f"shorten {ref}")
+
+
+def test_an_id_its_row_does_not_make_is_no_id(ctx_factory):
+    wrong = "trim:2025550100"
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    pack["trims"][0]["id"] = wrong
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    assert "phone" in disclosure.refusal(ctx=ctx, text=f"Reach me at {wrong}")
+
+
+@pytest.mark.parametrize("kind,rule", [("202-555-0100", "phone"), ("4111-1111-1111-1111", "card")])
+def test_the_kind_inside_an_id_is_still_checked(ctx_factory, kind, rule):
+    from rushes import review_pack
+
+    ctx = _take(ctx_factory, ["clean"])
+    graphic = {"kind": kind, "f0": 0, "f1": 25, "out0": 0, "out1": 1, "anchor": {"t": 1}}
+    pack = review_pack.pack({"fps": 25, "pieces": []}, graphics=[graphic])
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    assert rule in disclosure.refusal(ctx=ctx, text=pack["graphics"][0]["id"])
+
+
+def test_punctuation_after_an_id_is_not_part_of_it(ctx_factory):
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    assert disclosure.refusal(ctx=ctx, text="trim:8282771666: please shorten, or trim:8282771666-2.") is None
 
 
 def test_copilot_decisions_in_the_ballot_and_program_schema(ctx_factory, monkeypatch):

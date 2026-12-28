@@ -175,28 +175,35 @@ def ocr_complete(ctx: Ctx) -> bool:
 
 
 def _request_scan_text(ctx: Ctx, text: str) -> str:
-    """Keep only the kind of each known decision id in the copy the detectors read."""
+    """Leave out the hash of each decision id Rushes made itself, in the copy the detectors read. All else stays."""
     from .contract import RushesError  # noqa: PLC0415
+    from .decision_id import HASH_LEN, digest  # noqa: PLC0415
 
     if ":" not in text:
         return text
-    ids: set[str] = set()
+    kept: dict[str, str] = {}  # id: what the detectors read in its place
     with contextlib.suppress(OSError, RushesError, ValueError, KeyError, TypeError, AttributeError):
         # MCP checks the same result against both the run and its storyboard transcript.
         work = ctx.outdir.parent if ctx.outdir.parts[-2:] == ("work", "storyboard") else ctx.work
         pack = read_artifact(work / "draft/review.json", "review_pack")
         # The pack counts its decision sections. Shorts and their crop holds are added separately.
-        ids.update(row["id"] for section in (*pack["counts"], "shorts") for row in pack.get(section, []))
-        ids.update(crop["id"] for short in pack.get("shorts", []) for crop in short.get("crop", []))
+        rows = [row for section in (*pack["counts"], "shorts") for row in pack.get(section, [])]
+        rows += [crop for short in pack.get("shorts", []) for crop in short.get("crop", [])]
+        for row in rows:
+            m = re.fullmatch(r"(.+:)([0-9a-f]{%d,64})(-\d{1,4})?" % HASH_LEN, row["id"])
+            if m and row.get("key") and digest(row["key"]).startswith(m[2]):  # the row's own content makes this hash
+                kept[row["id"]] = m[1]
     with contextlib.suppress(OSError, RushesError, ValueError):
         edits = read_artifact(ctx.take / "edits.json", "edits")
-        ids.update(ref for ref in edits.get("keep_trims", []) if ref.count(":") == 1)  # exclude take-time anchors
-        for key, kind in (("sound.sfx_mute", "sfx:"), ("cut.straight_joins", "split:")):
-            refs = edits.get("profile", {}).get(key)
-            if isinstance(refs, list):
-                ids.update(ref for ref in refs if isinstance(ref, str) and ref.startswith(kind))
-    # Colons and hyphens stay inside a token. Only exact membership identifies a decision.
-    return re.sub(r"[\w:-]+", lambda m: m[0].partition(":")[0] if m[0] in ids else m[0], text) if ids else text
+        own = edits.get("profile", {})
+        # The row a saved id came from may be gone, so only the exact form of a generated id counts.
+        saved = {"trim:": edits.get("keep_trims"), "sfx:": own.get("sound.sfx_mute"), "split:": own.get("cut.straight_joins")}
+        for kind, refs in saved.items():
+            for ref in refs if isinstance(refs, list) else ():
+                if isinstance(ref, str) and re.fullmatch(kind + r"[0-9a-f]{%d}(-\d{1,4})?" % HASH_LEN, ref):
+                    kept[ref] = kind
+    # Colons and hyphens inside a token belong to it, so a longer name around an id is not that id.
+    return re.sub(r"[\w:-]*\w", lambda m: kept.get(m[0], m[0]), text) if kept else text
 
 
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:

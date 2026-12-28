@@ -91,7 +91,7 @@ off loopback, a WanGP server off loopback and the signed-in CLI tiers are disclo
 session are too, with a rule of their own: [agent sessions](explanation/agent-sessions.md#what-the-agents-model-sees).)
 Before each request, Rushes runs its local text detectors (the scan's secret and personal-data patterns, `scan.words`, gitleaks when installed) over
 the whole transcript, across sentence boundaries too, and over a copy of the outgoing text. In that copy, Rushes
-shortens each whole decision id from the current review pack or `edits.json` to its kind, such as `trim`.
+leaves out the hash of each decision id that it made itself, from the current review pack or `edits.json`. The kind, such as `trim`, stays.
 The request keeps the full ids. Rushes refuses the request before sending it if any of these apply:
 - there is no transcript yet, or gitleaks failed;
 - a detector finds something;
