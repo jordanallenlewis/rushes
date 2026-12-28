@@ -453,8 +453,15 @@ class Runs:
         # A start may still hold the registry lock. It checks the deadline after registering.
         stops = [threading.Thread(target=stop, args=(r,), daemon=True) for r in self._runs.copy().values() if r.state in LIVE]
         stops.extend(threading.Thread(target=fn, daemon=True) for fn in others)
+        direct = []
         for t in stops:
-            t.start()
+            try:
+                t.start()
+            except RuntimeError:  # the system has no thread left
+                direct.append(t)
+        for t in direct:
+            t.run()  # here instead: a cancel that is not sent leaves its edit running
         for t in stops:
-            t.join(max(0, self.deadline - time.monotonic()))
+            if t not in direct:
+                t.join(max(0, self.deadline - time.monotonic()))
         return self.deadline
