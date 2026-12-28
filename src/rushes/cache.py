@@ -50,6 +50,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.wake",
         "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
+        "rushes.paused",  # ends a paused run whose studio is gone, and says why a folder is locked
     }
 )
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
