@@ -123,10 +123,8 @@ def test_run_409_when_locked(root, fake):
     c.post(f"/api/runs/{r.json()['data']['run_id']}/cancel", json={}, headers=AUTH)
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc"), reason="POSIX signals and /proc (Linux)")
+@pytest.mark.skipif(os.name != "posix", reason="Windows cannot pause a run")
 def test_pause_resume_cancel(root, fake):
-    import os
-
     c = make_client(root)
     fake(c)
     run = c.post("/api/takes/take1/run", json={}, headers=AUTH).json()["data"]
@@ -135,14 +133,17 @@ def test_pause_resume_cancel(root, fake):
     assert c.post(f"/api/runs/{rid}/pause", json={}, headers=AUTH).json()["data"]["state"] == "paused"
 
     def state():
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().split(") ")[1][0]
+        return subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1]
 
     t0 = time.time()
     while state() != "T" and time.time() - t0 < 5:  # the stop is delivered asynchronously
         time.sleep(0.02)
     assert state() == "T"
     assert c.post(f"/api/runs/{rid}/resume", json={}, headers=AUTH).json()["data"]["state"] == "running"
+    t0 = time.time()
+    while state() == "T" and time.time() - t0 < 5:
+        time.sleep(0.02)
+    assert state() in ("S", "R")
     c.post(f"/api/runs/{rid}/pause", json={}, headers=AUTH)
     # Control endpoints accept a genuinely empty POST as well as the JSON body used by the browser client.
     r = c.post(f"/api/runs/{rid}/cancel", headers=AUTH)  # a paused run is continued so it can take the SIGTERM
