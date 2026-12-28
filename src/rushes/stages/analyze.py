@@ -44,7 +44,7 @@ import numpy as np
 from .. import damage, ffprogress
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
-from ..contract import RushesError
+from ..contract import RushesError, storage_error
 from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_size, unavailable_reason
 from ..events import relay
 from ..exposure_match import samples
@@ -236,9 +236,10 @@ def _ffmpeg(
         ).stdout
     except subprocess.CalledProcessError as e:
         err = (e.stderr or b"").decode(errors="replace").strip()[-400:]
+        log(f"analyze: ffmpeg could not read the picture: {err}")
         raise StageFailed(
-            f"ffmpeg failed in analyze: {err}",
-            fix="check that the rush plays; re-run ingest",
+            "the picture of the recording is damaged: a part of it cannot be read",
+            fix=DAMAGED_FIX,
             detail="Check that the main recording plays and shows a picture.",
         ) from e
     finally:
@@ -367,6 +368,9 @@ def grey_file(proxy: Path) -> Path:
     return proxy.with_suffix(".gray")
 
 
+DAMAGED_FIX = "copy the recording again from the camera; if it is broken there too, cut the damaged part out with a video program"
+
+
 def validate_proxy(path: Path, *, expected_samples: int | range, fps: float) -> None:
     """Reject a successful FFmpeg run that omitted samples or produced a broken sample timeline. ``expected_samples``: the
     count, or every count a whole decode can give (`sample_range`)."""
@@ -392,16 +396,18 @@ def validate_proxy(path: Path, *, expected_samples: int | range, fps: float) -> 
         )
         pts = [float(line.strip().strip(",")) for line in r.stdout.splitlines() if line.strip().strip(",")]
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        log(f"analyze: the small copy of the picture cannot be read ({e})")
         raise StageFailed(
-            f"ffmpeg produced an invalid analyze proxy ({e})",
-            fix="check that the rush plays; re-run ingest",
+            "the picture of the recording cannot be read",
+            fix=DAMAGED_FIX,
             detail="Check that the main recording plays and shows a picture.",
         ) from e
     if len(pts) not in allowed:
         wanted = " or ".join(map(str, allowed))
+        log(f"analyze: ffmpeg produced {len(pts)} analyze samples; expected {wanted}")
         raise StageFailed(
-            f"ffmpeg produced {len(pts)} analyze samples; expected {wanted}",
-            fix="check the rush for corrupt frames; re-run ingest",
+            "the picture of the recording is damaged: a part of it cannot be read",
+            fix=DAMAGED_FIX,
             detail="Check that the main recording plays and shows a picture.",
         )
     step = 1.0 / fps
@@ -446,10 +452,13 @@ def _proxy(
                 out.unlink(missing_ok=True)
                 grey_file(out).unlink(missing_ok=True)
                 raise _RestartDecode
+        if error := storage_error(subprocess.CalledProcessError(r.returncode, "ffmpeg", stderr=r.stderr), ctx.outdir):
+            raise error
         errors.append(f"{dec}: {(r.stderr or '').strip()[-300:]}")
+    log(f"analyze: ffmpeg could not read the picture: {'; '.join(errors)[-600:]}")
     raise StageFailed(
-        f"ffmpeg failed in analyze: {'; '.join(errors)[-600:]}",
-        fix="check that the rush plays; re-run ingest",
+        "the picture of the recording is damaged: a part of it cannot be read",
+        fix=DAMAGED_FIX,
         detail="Check that the main recording plays and shows a picture.",
     )
 

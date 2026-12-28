@@ -32,7 +32,7 @@ from .. import broll as B
 from .. import broll_focus as F
 from .. import join_style as J
 from .. import made_facts as G
-from .. import overlays, pages
+from .. import overlays, pages, sdr
 from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
@@ -226,6 +226,7 @@ def clip_filter(
     n = int(sp["f1"]) - int(sp["f0"])
     s0 = int(sp.get("clip_f0") or 0)
     src = str(sp["file"])
+    plain = sdr.then(src)  # an HDR or 10-bit clip in ordinary colours
     L = max(1, min(int(clip_frames), int(sp.get("clip_f1") or clip_frames)))  # the window's end (a spoken year)
     g: list[str] = []
     if sp.get("overrun") == "loop" and s0 + n > L:
@@ -238,7 +239,7 @@ def clip_filter(
         for k, ln in enumerate(lens):
             a = s0 if k == 0 else 0
             g.append(
-                f"[{k}:v]{cfr_filter(fps)},trim=start_pts={a}:end_pts={a + ln},setpts=PTS-STARTPTS,{cfr_filter(fps)},format=yuv420p[s{k}]"
+                f"[{k}:v]{cfr_filter(fps)},trim=start_pts={a}:end_pts={a + ln},setpts=PTS-STARTPTS,{cfr_filter(fps)}{plain},format=yuv420p[s{k}]"
             )
         cur, at = "s0", lens[0]
         for k in range(1, len(lens)):
@@ -251,14 +252,14 @@ def clip_filter(
         inputs = [["-i", src]]
         g.append(
             f"[0:v]{cfr_filter(fps)},trim=start_pts={s0}:end_pts={L},setpts=(PTS-STARTPTS)/{sp_:.6f},{cfr_filter(fps)},"
-            f"tpad=stop_mode=clone:stop={n + 2},trim=end_pts={n},setpts=PTS-STARTPTS,{colour_tag}[in]"
+            f"tpad=stop_mode=clone:stop={n + 2},trim=end_pts={n},setpts=PTS-STARTPTS{plain},{colour_tag}[in]"
         )
     else:
         inputs = [["-i", src]]
         pad = max(0, s0 + n - L) + 2
         g.append(
             f"[0:v]{cfr_filter(fps)},trim=end_pts={L},tpad=stop_mode=clone:stop={pad},"
-            f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS,{colour_tag}[in]"
+            f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS{plain},{colour_tag}[in]"
         )
     pic = sp.get("picture") or {}
     how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
@@ -337,7 +338,9 @@ def render_clip(
     """Write one span's clip: exactly its frames, lossless FFV1 at the master size and colour."""
     W, H = size
     n = int(sp["f1"]) - int(sp["f0"])
-    inputs, graph = clip_filter(sp, clip_frames, fps, fit, W, H, colour.tag(), xfade_s)
+    inputs, graph = clip_filter(
+        sp, clip_frames, fps, fit, W, H, colour.setparams() if sdr.filters(sp["file"]) else colour.tag(), xfade_s
+    )
     enc = mezzanine_encoder("ffv1", "yuv420p")
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)

@@ -407,4 +407,5 @@ def test_outside_opening_and_closing_without_sources_are_named(ctx_factory, tmp_
     assert r.info["picture_sources"]["unknown"] == names
     assert not r.info["picture_sources"]["lost"]
     assert all(name in r.notices[0] for name in names)
+    assert str(tmp_path) not in r.notices[0]
     assert r.gates.get("picture_sources", True)

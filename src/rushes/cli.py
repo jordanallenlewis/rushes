@@ -54,7 +54,7 @@ from typing import Any
 
 from . import __version__, firstaid
 from .cache import read_text_shared
-from .contract import EXIT, RushesError, contract, emit, envelope
+from .contract import EXIT, RushesError, contract, emit, envelope, storage_error
 from .folders import FolderInUse
 from .profiles import ProfileError
 
@@ -160,6 +160,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = Fa
 
 def cmd_run(args: argparse.Namespace) -> int:
     from . import signoff  # noqa: PLC0415
+    from .canvas import crop_warning  # noqa: PLC0415
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
@@ -205,6 +206,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .util import log  # noqa: PLC0415
 
     warns = [*profile_warnings(prof), *style_warnings(prof)]
+    if crop := crop_warning(ctx):
+        warns.append(crop)
+        ctx._shared["crop_notice"] = crop
     for w in warns:
         log(f"profile warning: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
@@ -359,6 +363,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
+    from .canvas import crop_warning  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -374,6 +379,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
+    if crop := crop_warning(ctx):
+        log(f"profile warning: {crop}")
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
     except KeyboardInterrupt:
@@ -385,7 +392,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
         raise
     data = {"outdir": str(ctx.outdir), "draft": rec["video"]["file"], **rec}
     v = rec["video"]
-    _out(args, data, f"DRAFT: {v['file']} ({v['width']}x{v['height']}, {rec['seconds']['total']} s; review only, never out/)")
+    text = f"DRAFT: {v['file']} ({v['width']}x{v['height']}, {rec['seconds']['total']} s; review only, never out/)"
+    _out(args, data, text, warnings=[crop] if crop else [])
     return 0
 
 
@@ -4186,12 +4194,17 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(raw)
         return int(args.fn(args) or 0)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-        err = _as_error(e)
+        err = _as_error(e, args)
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
+<<<<<<< HEAD
     if err.kind == "missing_tool" and err.fix == firstaid.ffmpeg_step():
+||||||| d53395119
+=======
+    if err.fix and (err.envelope_kind == "stage_failed" or "read-only disk" in err.message):  # a disk: what to do now
+>>>>>>> origin/cloud/hard-recordings
         print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 
@@ -4216,7 +4229,7 @@ def _read_bounded(name: str, limit: int) -> bytes:
     return raw
 
 
-def _as_error(e: BaseException) -> RushesError:
+def _as_error(e: BaseException, args: argparse.Namespace | None = None) -> RushesError:
     if isinstance(e, ProfileError):
         return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
     if isinstance(e, RushesError):
@@ -4225,10 +4238,19 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+<<<<<<< HEAD
     if missing := firstaid.missing_program(e):
         return missing
     if isinstance(e, PermissionError):
         return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
+||||||| d53395119
+    if isinstance(e, PermissionError):
+        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
+=======
+    place = getattr(args, "out", None) or getattr(args, "take", None)  # where a command writes
+    if (storage := storage_error(e, place if isinstance(place, (str, Path)) else None)) is not None:
+        return storage
+>>>>>>> origin/cloud/hard-recordings
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 
@@ -4248,7 +4270,7 @@ def call(argv: list[str]) -> tuple[dict, int]:
             args = build_parser().parse_args(raw)
             rc = int(args.fn(args) or 0)
         except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e)))
+            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e, args)))
         if not sink:
             rc = emit(envelope(_argv_command(raw), False, {}, RushesError("internal", "the command printed no envelope")))
         return sink[-1], rc

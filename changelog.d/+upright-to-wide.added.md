@@ -1,0 +1,1 @@
+Before the work starts, Rushes says when a style would cut away a quarter of the picture or more, and how to keep it. The start page says it for an upright recording in a wide video, and offers the upright shape with one click.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lengthChoices, lengthInWords, likelyStyle, shapeInWords, shapeOfFiles } from '../../src/lib/start';
+import { cutAway, lengthChoices, lengthInWords, likelyStyle, shapeInWords, shapeOfFiles } from '../../src/lib/start';
 import { Pace, leftText, plainFileName } from '../../src/lib/uploads.svelte';
 
 describe('what somebody writes about the video', () => {
@@ -48,6 +48,17 @@ describe('what a recording looks like', () => {
   it('takes the longest picture for the shape', () => {
     expect(shapeOfFiles([v('a', 1920, 1080, 5), v('b', 1080, 1920, 50)])).toBe('upright');
     expect(shapeOfFiles([{ kind: 'audio', width: null, height: null, duration: 9 }])).toBeNull();
+  });
+  it('says how much of an upright recording a wide video cuts away', () => {
+    const crops = { 'render.width': 1920, 'render.height': 1080, 'picture.fit': 'crop' }, pads = { ...crops, 'picture.fit': 'pad' };
+    const phone = [v('a', 1080, 1920, 50), v('b', 1920, 1080, 5)];
+    expect(cutAway(phone, 'wide', crops)).toBe(68);
+    expect(cutAway(phone, 'upright', crops)).toBe(0);
+    expect(cutAway(phone, 'wide', pads)).toBe(0); // the whole picture stays, with bars
+    expect(cutAway(phone, 'wide', { 'render.width': 1080, 'render.height': 1920, 'picture.fit': 'pad' })).toBe(68); // another shape than the style's is always filled
+    expect(cutAway([v('a', 1920, 1080)], 'wide', crops)).toBe(0);
+    expect(cutAway([], 'wide', crops)).toBe(0);
+    expect(cutAway([v('a', 1080, 1920)], 'wide', undefined)).toBe(0); // the styles are not here yet
   });
   it('knows a recorded screen and a voice alone', () => {
     const all = ['talking-head', 'screen-tutorial', 'voiceover-essay'];

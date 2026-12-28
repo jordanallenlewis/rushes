@@ -1905,7 +1905,13 @@ def build_app(cfg: Config) -> Starlette:
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
                     values = _load_profile(name).values
                     mode, lock = start_mod.subtitles(values)
-                    extra = {"length": start_mod.own_length(values), "captionLock": lock, "captions.mode": mode}
+                    fit = str(values.get("picture.fit") or "pad")
+                    extra = {
+                        "length": start_mod.own_length(values),
+                        "captionLock": lock,
+                        "captions.mode": mode,
+                        "picture.fit": fit,
+                    }
                     kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | extra)
                 out[name] = dict(kept[1])
         return out
@@ -3658,7 +3664,7 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
             ing = jload(ingest)
             for role, key in (("main", "main"), ("cam", "cam"), ("audio", "audio_file")):
                 if ing.get(key):
-                    roles[Path(ing[key]).name] = role
+                    roles[(ing.get("originals") or {}).get(key, Path(ing[key]).name)] = role
             offsets = ing.get("offsets") or {}
             video_delays = ing.get("video_delays") or {}
         except ValueError:

@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
-from .contract import RushesError
+from .contract import RushesError, storage_error
 from .events import Events
 from .profiles import Profile, take_locks
 from .skill_guides import one_look
@@ -1334,13 +1334,14 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             raise
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
-        ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
+        ok, err, info = _said(st.name, storage_error(e, ctx.outdir) or e)
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
-        ok, err, info = (
+        plain = storage_error(e, ctx.outdir) or _program_error(e)
+        ok, err, info = _said(st.name, plain) if plain else (
             False,
             f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
             {
@@ -1348,7 +1349,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
                 "fix": "read the traceback in state.json, then report a bug",
                 **failure_fields(st.name, "internal"),
             },
-        )
+        )  # fmt: skip
     finally:
         RUN.reset(run_token)
         heartbeat_stop.set()
@@ -1386,6 +1387,23 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     else:
         _stage_failure(ctx, st.name, secs, err or "", info)
     return ok
+
+
+def _said(name: str, e: RushesError) -> tuple[bool, str, dict]:
+    return False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(name, e.envelope_kind, e)}
+
+
+def _program_error(e: Exception) -> RushesError | None:
+    """Keep command arguments and program output out of the reportable error and log."""
+    if not isinstance(e, subprocess.CalledProcessError):
+        return None
+    log(f"program failed ({e.returncode})")
+    tool = Path(str(e.cmd[0])).stem.lower() if isinstance(e.cmd, (list, tuple)) and e.cmd else ""
+    return StageFailed(
+        f"{tool if tool in ('ffmpeg', 'ffprobe') else 'a program'} could not finish",
+        fix="check that every recording plays to its end",
+        reportable=True,
+    )
 
 
 def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:
@@ -2118,6 +2136,7 @@ class Schedule:
             },
         }
         self.lock = threading.Lock()
+        self.told = False  # said once that it cannot be written
         self.write()
 
     def update(self, name: str, state: str, pl: Any, waits: list[str]) -> None:
@@ -2150,7 +2169,9 @@ class Schedule:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
                 tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
-            log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            if not self.told:
+                log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            self.told = True
 
 
 def load_schedule(outdir: Path) -> dict:
@@ -2311,6 +2332,9 @@ def _run(
         stage_plan=plans,
         **sched.report,
     )
+    if names and (crop := ctx._shared.pop("crop_notice", None)):
+        stage = "picture" if "picture" in names else names[0]
+        ctx.events.emit("notice", stage, kind="warning", message=crop, fix="--set picture.fit=blur")
     if slow := [n for n in ("skin", "bokeh") if n in now_names and n not in done and _will_run(ctx, stages[n])]:
         importlib.import_module(".engines.frames", __package__).say_before_start(ctx, slow)
     wake = importlib.import_module(".wake", __package__)

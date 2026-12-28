@@ -149,6 +149,15 @@ def test_build_writes_a_narrated_take(tmp_path, fake_voice):
 
 
 @ffmpeg_only
+def test_an_hdr_recording_is_narrated_in_ordinary_colours(tmp_path, fake_voice):
+    from .test_sdr import film, shown, wanted
+
+    rec = film(tmp_path / "rec.mp4", "hlg", 6)
+    V.build(rec, SCRIPT, tmp_path / "take", ctx=CTX, cache_dir=tmp_path / "cache")
+    assert np.abs(shown(tmp_path / "take" / "screen.mkv") - wanted("hlg")).max() < 5
+
+
+@ffmpeg_only
 def test_no_voice_provider_is_an_error_naming_the_fix(tmp_path, fake_voice):
     FakeVoice.enabled = False
     rec = tmp_path / "rec.mp4"

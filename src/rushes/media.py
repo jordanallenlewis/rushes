@@ -9,6 +9,7 @@ import os
 import re
 import struct
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
@@ -38,8 +39,7 @@ def probe_media(p: str | Path) -> dict:
 
 
 def format_duration(pr: dict, p: str | Path) -> float:
-    """The container duration from an ffprobe result, or a ``bad_input`` error naming the file when ffprobe found none
-    (a truncated or still-being-written file has no ``format.duration``)."""
+    """The container duration, or an error naming the file if ffprobe could not read it."""
     raw = (pr.get("format") or {}).get("duration")
     try:
         return float(raw)
@@ -48,12 +48,117 @@ def format_duration(pr: dict, p: str | Path) -> float:
             "bad_input",
             f"{Path(p).name}: ffprobe reports no duration (the file is truncated, still being written, or not a media file)",
             file=str(p),
-            fix="re-export or re-copy the file once it is complete, then run again",
+            fix="copy or export the complete recording and try again",
         ) from None
 
 
 def duration(p: str | Path) -> float:
     return format_duration(probe(p), p)
+
+
+# A recorder can give several packets one timestamp. Leave the repeats unstamped so FFmpeg keeps their samples.
+ON_FILE_CLOCK = "asetpts='if(eq(PTS,PREV_INPTS),NAN,PTS)',aresample=async=1:first_pts=0"
+
+
+def voice_filter() -> str:
+    """Mix to mono in float at 48 kHz before either the edit or the storyboard changes the sample rate."""
+    return f"{ON_FILE_CLOCK},aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"
+
+
+TAIL_LOOK_S = 2.0  # the last packets are looked for from this long before the end a file claims
+
+
+def open_recording(p: str | Path) -> dict:
+    """`probe`, or a ``bad_input`` error that says in plain words why the file does not open."""
+    p = Path(p)
+    if not p.stat().st_size:
+        raise RushesError("bad_input", f"{p.name} is empty (0 bytes)", file=str(p), fix="copy it again from the camera")
+    try:
+        return probe(p)
+    except subprocess.CalledProcessError as e:
+        if "moov atom not found" in (e.stderr or "") and _is_mp4(p):
+            why = f"{p.name} is not complete: the recording or the copy stopped before the end was written"
+            fix = "copy the recording again from the camera"
+        else:
+            why = f"{p.name} is damaged or not a video or sound file"
+            fix = "check that it plays, then copy or export it again"
+        raise RushesError("bad_input", why, file=str(p), fix=fix) from e
+
+
+def one_picture(p: str | Path) -> bool:
+    """Whether a video holds a single picture: a photo with a sound under it, or a recording that stopped at once."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "V:0", "-read_intervals", "%+#2", "-show_entries", "packet=pts"]
+    return len(out([*cmd, "-of", "csv=p=0", p]).split()) == 1
+
+
+def _is_mp4(p: Path) -> bool:
+    with p.open("rb") as f:
+        return f.read(12)[4:8] in (b"ftyp", b"mdat", b"wide", b"free", b"skip")
+
+
+_ENDS_EARLY = (b"partial file", b"File ended prematurely")  # what FFmpeg says of a file that is shorter than it should be
+
+
+def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | None, bool]:
+    """When the last whole packet ends, on the file's own timestamps (read from ``start`` on; None when there is none), and
+    whether the file stops in the middle of one."""
+    part = [] if start is None else ["-read_intervals", f"{max(0.0, start):.3f}%"]
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        *part,
+        "-show_entries",
+        "packet=codec_type,pts_time,dts_time,duration_time,flags",
+        "-of",
+        "csv=p=0",
+        str(p),
+    ]
+    last, half = None, False
+    with tempfile.TemporaryFile() as said:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=said, text=True, encoding="utf-8", errors="replace") as proc:
+            for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
+                kind, *fields = line.strip().split(",")
+                if kind not in ("audio", "video") or len(fields) < 4:
+                    continue
+                at, coded, lasts, flags = fields[:4]
+                half = "C" in flags
+                if half:
+                    continue
+                try:
+                    end = float(at if at not in ("", "N/A") else coded) + (float(lasts) if lasts not in ("", "N/A") else 0.0)
+                except ValueError:
+                    continue
+                last = end if last is None else max(last, end)
+        said.seek(0)
+        text = said.read(1 << 20)
+    return last, half or any(x in text for x in _ENDS_EARLY)
+
+
+def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
+    """``(seconds, cut off)``: how long the file really is. A recorder that crashed or a copy that stopped leaves a
+    file that claims no length, or its old one; then the last packet says it."""
+    fmt = pr.get("format") or {}
+    zero = _seconds(fmt.get("start_time")) or 0.0
+    claimed = _seconds(fmt.get("duration"))
+    start = zero + claimed - TAIL_LOOK_S if claimed else None
+    end, half = _last_packet(p, start)
+    if end is None and start is not None:  # no index, or the claimed end is past the last packet
+        end, half = _last_packet(p)
+    seconds = round(end - zero, 6) if end is not None and end > zero else format_duration(pr, p)
+    if pr.get("streams") and audio_streams(pr) and (picture := picture_end(pr) or picture_end(pr, p)):
+        check_sound_length(seconds, picture, p)
+    return seconds, half or claimed is None
+
+
+def check_sound_length(seconds: float, picture: float, p: str | Path) -> None:
+    """Check timestamps before FFmpeg can fill a damaged track with hours of silence."""
+    if seconds > 2 * picture:
+        raise RushesError(
+            "bad_input",
+            f"{Path(p).name}: the sound would last more than twice as long as the picture",
+            fix="check the sound timing and export the recording again",
+        )
 
 
 def video_stream(pr: dict) -> dict | None:
@@ -500,6 +605,8 @@ _SPACES = {
 # After a conversion to limited range: a frame that keeps a full-range pixel format is read as a full-range one by every filter
 # after it. ``scale`` stretches it a second time, and ``lutyuv`` looks for grey at 0 and turns it magenta.
 NOT_FULL = "noformat=yuvj420p|yuvj422p|yuvj444p|yuvj440p|yuvj411p"
+# the kinds of picture that can hold limited range (ffmpeg takes the one nearest to the source)
+LIMITED_FORMATS = "|".join(f"yuv{c}p{depth}" for depth in ("", "10le", "12le") for c in (420, 422, 444))
 
 
 @dataclass(frozen=True)
@@ -523,6 +630,7 @@ class Colour:
     def tag(self) -> str:
         """Filter fragment for a picture run: tag the frames, convert full range to limited when needed."""
         f = self.setparams(self.src_range)
+        # without these the frames may stay in a full-range kind of picture and only the label changes
         return f + (f",scale=out_range=tv,{NOT_FULL},setparams=range=tv" if self.src_range == "pc" else "")
 
     def to_rgb_overlay(self) -> str:

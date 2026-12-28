@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 LOOK_DIR = ".look"
 VOICE = "heard16.wav"  # the sound the storyboard listens to; "voice16.wav" was mixed quieter, before both heard one sound
-RECIPE = 3  # raise it when anything the light read keeps of a file changes its meaning (``storyboard.read``)
+RECIPE = 5  # raise it when anything the light read keeps of a file changes its meaning (``storyboard.read``)
 RATE = 16000
 SHIFT_MAX_S = 0.2  # a joined file can start a clip this much earlier or later than the clips before it say
 SAME_SOUND = 0.1  # the difference between two copies of one sound, as a share of its level
@@ -151,7 +151,7 @@ def sources(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     if not ctx.w("ingest.json").is_file():
         return []
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
-    if ing.get("clips"):
+    if ing.get("clips") and not ing.get("audio_file"):
         return [(Path(ctx.take) / c["file"], float(c["t0"]), float(c["t1"])) for c in ing["clips"]]
     main = ing.get("audio_file") or ing.get("main")
     return [(Path(main), 0.0, None)] if main else []

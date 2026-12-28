@@ -56,7 +56,7 @@ import numpy as np
 import pysubs2
 
 from .. import credit as CR
-from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
+from .. import exposure_match, made_facts, mezzanine, roles, sdr, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -743,7 +743,7 @@ def _intro_run(ctx: Ctx, edl: dict, f0: int, f1: int) -> tuple[int, Source] | No
     a, b = max(f0, span[0]), min(f1, span[1])
     if b <= a:
         return None
-    return a - f0, Source(str(clip), a - span[0], b - a)
+    return a - f0, Source(str(clip), a - span[0], b - a, plain=sdr.filters(clip))
 
 
 def _fit_redactions(
@@ -838,7 +838,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
             else:
                 graph += f";[out]trim=end_frame={before},setpts=PTS-STARTPTS[before]"
             labels.append("[before]")
-        graph += ";" + run_chain("1:v", src.start, src.frames, fps, "sting_in", colour)
+        graph += ";" + run_chain("1:v", src.start, src.frames, fps, "sting_in", colour, plain=src.plain)
         graph += ";" + fit_chain("pad", W, H).replace("[in]", "[sting_in]").replace("[out]", "[sting]")
         labels.append("[sting]")
         if after:
@@ -907,7 +907,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             x, y = max(at, a), min(at + src.frames, b)
             if y > x:
                 start = src.start if src.hold else src.start + x - at
-                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold)))
+                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold, src.plain)))
     intro = _intro_run(ctx, edl, S0, S1)
     if intro is not None:
         base.append(intro)

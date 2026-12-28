@@ -2,7 +2,9 @@
   // The shape and the length, as pictures: the person's own recording in the frame it would get, and a bar that shows
   // how much of it stays.
   import { SHAPES, type LengthChoice, type Shape } from '../../lib/start';
-  let { still, shape, length, lengths, told, mine, over, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is in the accent. */ mine: { shape: boolean; length: boolean }; /** The words say something else than the pick. */ over: { shape: boolean; length: boolean }; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
+  let { still, shape, length, lengths, told, mine, over, cutAway = 0, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is in the accent. */ mine: { shape: boolean; length: boolean }; /** The words say something else than the pick. */ over: { shape: boolean; length: boolean }; /** The share of an upright recording (in %) that the wide shape loses. */ cutAway?: number; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
+  // the button is gone when it was pressed: the choice it made has the focus then
+  function upright(e: MouseEvent & { currentTarget: HTMLElement }) { e.currentTarget.closest('.two')?.querySelector<HTMLInputElement>('input[value="upright"]')?.focus(); onshape('upright'); }
 </script>
 
 <div class="two">
@@ -14,6 +16,7 @@
       {/each}
     </div>
   </fieldset>
+  {#if cutAway}<p class="cut" role="status" data-testid="cut-away"><span>Your recording is upright. A wide video cuts off about {cutAway}% of the picture, at the top and bottom.</span><button type="button" class="btn sm" onclick={upright}>Make it upright</button></p>{/if}
   <fieldset><legend>Length{#if !told.length && !over.length}<small>about</small>{/if}{#if told.length}<small>from your words</small>{:else if over.length}<small>your pick, not your words</small>{/if}</legend>
     <div class="options lengths">
       {#each lengths as l (l.id)}
@@ -26,6 +29,7 @@
 
 <style>
   .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s-6); }
+  .cut { grid-row: 2; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: calc(var(--s-4) - var(--s-6)) 0 0; }
   fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   legend { display: flex; align-items: baseline; gap: var(--s-4); margin-bottom: var(--s-4); padding: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 600; }
   legend small { color: var(--c-muted); font-size: var(--fs-sm); font-weight: 450; }
@@ -47,5 +51,5 @@
   .bar i { height: 8px; min-width: 4px; background: var(--c-text); }
   .words { display: flex; flex-direction: column; min-width: 0; min-height: calc(var(--lh-md) + 2 * var(--lh-sm)); }
   b { font-weight: 550; } .words small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  @media (max-width: 1099px) { .two { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); } }
+  @media (max-width: 1099px) { .two { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); } .cut { grid-row: auto; margin-top: calc(var(--s-4) - var(--s-7)); } }
 </style>

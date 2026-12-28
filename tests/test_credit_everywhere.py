@@ -900,6 +900,7 @@ def test_the_final_check_sees_a_lost_picture_behind_an_opener_of_the_same_name(t
     r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
     qa.picture_sources_gate(r)
     assert r.gates == {"picture_sources": False} and "walk.mkv" in r.info["picture_sources"]["lost"]
+    assert str(tmp_path) not in str(r.info)
 
 
 @needs_ffmpeg

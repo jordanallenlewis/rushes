@@ -522,6 +522,8 @@ def test_styles_come_with_what_their_cards_are_drawn_from(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     tall = {r["name"]: (r["facts"].get("render.height") or 0) > (r["facts"].get("render.width") or 0) for r in rows}
     assert tall["short-vertical"] and not tall["talking-head"]
+    fits = {r["name"]: r["facts"]["picture.fit"] for r in rows}  # the page warns by it when an upright recording is cut to wide
+    assert (fits["talking-head"], fits["screen-tutorial"], fits["gameplay"]) == ("crop", "pad", "pad")
 
 
 @pytest.mark.e2e

@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, made_facts, privacy, redact
+from .. import decisions, gatehelp, made_facts, privacy, redact, sdr
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
@@ -387,6 +387,8 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
     filters = [f"scale=out_range=tv,{NOT_FULL},setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
         filters.append(f"scale=-2:'min({int(work_height)},ih)'")
+    if plain := sdr.filters(src):  # an extra clip; the main and the camera recording are in ordinary colours already
+        filters.insert(0, plain)
     if filters:
         cmd += ["-vf", ",".join(filters)]
     run([*cmd, str(dst)])
@@ -1989,7 +1991,11 @@ def thumbnails(ctx: Ctx) -> None:
     manual = edit.get("frame")
     if asked:
         idea = asked["at"]
-        own = {rush.name, *(c["file"] for c in (ingest.get("clips") or []) if role == "main")}  # joined from clips
+        own = {
+            rush.name,
+            (ingest.get("originals") or {}).get(role, rush.name),
+            *(c["file"] for c in (ingest.get("clips") or []) if role == "main"),
+        }  # joined from clips
         if manual is not None:
             why_not = "you chose another moment in Review"
         elif idea is None or asked["file"] not in own:

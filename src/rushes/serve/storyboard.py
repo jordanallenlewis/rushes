@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log, hearing, origin, pages, procs, speech_model
+from .. import edit_log, hearing, origin, pages, procs, sdr, speech_model
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -872,6 +872,7 @@ def still(take: Path, key: str, at: float) -> bytes:
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
         scale = f"{crop}scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
+        scale += f"{plain}{sdr.JPEG}" if (plain := sdr.then(src)) else ""
         full = ["ffmpeg", "-v", "error", "-nostdin", "-y", *cmd, "-frames:v", "1", "-vf", scale, "-f", "mjpeg", str(tmp)]
         done = subprocess.run(full, capture_output=True, check=False, timeout=30)
         if done.returncode or not tmp.stat().st_size:

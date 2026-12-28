@@ -98,6 +98,36 @@ test('one page holds the recording, the words, shape, length and style, with one
   expect(await faint(page.locator('main'))).toEqual([]);
 });
 
+test('an upright recording that would be cut to wide says so and offers the upright shape', async ({ page }) => {
+  test.skip(spawnSync('ffmpeg', ['-version']).status !== 0, 'needs ffmpeg');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=90x160:r=5:d=40', '-c:v', 'libvpx', '-threads', '1', '-deadline', 'realtime', join(dir, 'upright talk.webm')]);
+  await page.goto('');
+  await choose(page, join(dir, 'upright talk.webm'));
+  await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+  const says = page.getByTestId('cut-away');
+  await expect(says).toHaveCount(0); // nothing is lost
+  await page.getByRole('radio', { name: /Wide/ }).check();
+  await expect(says).toContainText('Your recording is upright. A wide video cuts off about 68% of the picture, at the top and bottom.');
+  expect(await faint(page.locator('main'))).toEqual([]);
+  const shots = process.env.RUSHES_SHOTS;
+  for (const [w, h] of [[3840, 2160], [390, 844]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await says.scrollIntoViewIfNeeded();
+    expect(await fits(page)).toBe(true);
+    await expect(says.getByRole('button', { name: 'Make it upright' })).toBeVisible();
+    if (shots) await page.screenshot({ path: join(shots, `cut-away-${w}.png`) });
+  }
+  await page.getByRole('radio', { name: /Screen tutorial/i }).check(); // it shows the whole picture, with bars
+  await expect(says).toHaveCount(0);
+  await page.getByRole('radio', { name: /Talking head/ }).check();
+  const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && r.postData()!.includes('upright'));
+  await says.getByRole('button', { name: 'Make it upright' }).click();
+  expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright' });
+  await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /Upright/ })).toBeFocused();
+  await expect(says).toHaveCount(0);
+});
+
 test('the likely choice follows the recording and the words, and a choice of the person stays', async ({ page }) => {
   test.skip(spawnSync('ffmpeg', ['-version']).status !== 0, 'needs ffmpeg');
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=90x160:r=5:d=40', '-c:v', 'libvpx', '-threads', '1', '-deadline', 'realtime', join(dir, 'upright walk.webm')]);

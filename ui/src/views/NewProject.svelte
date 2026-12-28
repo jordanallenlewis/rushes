@@ -205,7 +205,7 @@
             <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
             {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
-            <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
+            <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} cutAway={s.cutAway} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
             {#if s.fresh}
               <SubtitleChoice heading upright={s.shapeNow === 'upright'} value={s.subtitlesNow} lock={s.styleRow?.captionLock} onpick={(subtitles) => s.choose({ subtitles })} />
             {/if}

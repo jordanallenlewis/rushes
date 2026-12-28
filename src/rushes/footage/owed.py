@@ -171,9 +171,14 @@ def _recordings(run: Path, base: str = "", spans: list[tuple[float, float]] | No
         return []
     roles = (base, "audio_file") if base else ("main", "cam", "audio_file")
     files = [Path(str(ing[k])) for k in roles if ing.get(k)]
+    take, joined, clips = Path(run).resolve().parent.parent, ing.get("clip_files"), ing.get("clips")
+    if base in ("", "cam") and (camera := (ing.get("originals") or {}).get("cam")):  # a plain copy is read in its place
+        state = _json(Path(run) / "state.json")
+        if isinstance(state, dict) and state.get("take"):
+            take = Path(state["take"])
+        files.append(take / camera)
     if base == "cam":
         return files
-    take, joined, clips = Path(run).resolve().parent.parent, ing.get("clip_files"), ing.get("clips")
     if isinstance(joined, list) and (spans is None or not clips):
         files += [Path(c) for c in joined if isinstance(c, str)]
     elif isinstance(clips, list):

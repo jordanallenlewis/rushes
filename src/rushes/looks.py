@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from . import sdr
 from .cache import atomic_write
 from .contract import RushesError
 from .decision_id import rev_of
@@ -64,11 +65,12 @@ def _length(src: Path) -> float:
 
 def _frame(src: Path, t: float, folder: Path, still: bool = False) -> Path:
     st = src.stat()
-    dst = folder / f"look-{rev_of([src.name, st.st_size, st.st_mtime_ns, round(t, 3)])}.jpg"
+    dst = folder / f"look-{rev_of([sdr.RECIPE, src.name, st.st_size, st.st_mtime_ns, round(t, 3)])}.jpg"
     if not dst.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         where = [] if still else ["-ss", f"{t:.3f}"]
-        _ffmpeg([*where, "-i", str(src), "-vf", f"scale='min({WIDTH},iw)':-2"], dst)
+        plain = f"{got}{sdr.JPEG}" if (got := sdr.then(src)) else ""
+        _ffmpeg([*where, "-i", str(src), "-vf", f"scale='min({WIDTH},iw)':-2{plain}"], dst)
     return dst
 
 
@@ -92,13 +94,15 @@ def _sheet(src: Path, n: int, folder: Path) -> tuple[Path, list[float]]:
     """``n`` frames spread evenly over the video, row by row, in one picture."""
     length, st = _length(src), src.stat()
     times = [round(length * (k + 0.5) / n, 2) for k in range(n)]
-    dst = folder / f"sheet-{rev_of([src.name, st.st_size, st.st_mtime_ns, n])}.jpg"
+    dst = folder / f"sheet-{rev_of([sdr.RECIPE, src.name, st.st_size, st.st_mtime_ns, n])}.jpg"
     if not dst.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         cols = min(SHEET_COLUMNS, n)
         rows = -(-n // cols)
         inputs = [x for t in times for x in ("-ss", f"{t:.3f}", "-i", str(src))]
-        fit = "scale=480:480:force_original_aspect_ratio=decrease,setsar=1"
+        fit = "scale=480:480:force_original_aspect_ratio=decrease,setsar=1" + (
+            f"{got}{sdr.JPEG}" if (got := sdr.then(src)) else ""
+        )
         scaled = "".join(f"[{k}:v]trim=end_frame=1,{fit}[s{k}];" for k in range(n))
         joined = "".join(f"[s{k}]" for k in range(n))
         _ffmpeg([*inputs, "-filter_complex", f"{scaled}{joined}concat=n={n}:v=1,tile={cols}x{rows}"], dst)

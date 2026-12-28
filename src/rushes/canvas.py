@@ -1,8 +1,8 @@
 """The master's frame size: the profile's ``render.width`` x ``render.height``, capped at the source's size.
 
-A source smaller than the profile's frame in both directions (a 640x360 take under a 1920x1080 profile) is rendered at
-the largest size that does not enlarge it: same aspect as the profile's frame, no side smaller than the source's
-matching side. Upscaling adds encode time and file size, not detail. ``render.upscale = true`` keeps the profile's size.
+A source smaller than the profile's frame in both directions (a 640x360 take under a 1920x1080 profile) reduces the
+frame size while keeping its aspect. Cropping to that aspect can still enlarge the part kept. ``render.upscale = true``
+keeps the profile's size.
 
 The cap is applied to the profile when the run context is made (``Ctx``), so every stage, the QA resolution gate and
 the cache keys see one size, and ``rushes explain`` names where it came from.
@@ -49,9 +49,10 @@ def _display_size(path: Path) -> tuple[int, int]:
     st = path.stat()
     key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
     if key not in _SIZES:
-        from .engines.face import display_size  # noqa: PLC0415 - ffprobe; rotation-aware
+        from .media import probe, video_stream  # noqa: PLC0415
+        from .stages.ingest import _shown_size  # noqa: PLC0415 - turned the right way up, with square pixels
 
-        _SIZES[key] = display_size(path)
+        _SIZES[key] = _shown_size(video_stream(probe(path)) or {})
     return _SIZES[key]
 
 
@@ -76,6 +77,32 @@ def source_size(ctx: Ctx) -> tuple[int, int] | None:
     return (int(w), int(h)) if w and h else None
 
 
+def crop_notice(src: tuple[int, int], frame: tuple[int, int]) -> str | None:
+    """Warn when filling the frame cuts away at least a quarter of the picture, before any camera moves."""
+    sw, sh = src
+    w, h = frame
+    if min(sw, sh, w, h) <= 0:
+        return None
+    # Compare the widths at a common height. One axis fits exactly, so the other accounts for all the loss.
+    source, target = sw * h, w * sh
+    lost = abs(source - target) / max(source, target)
+    if lost < 0.25:
+        return None
+    edges = "top and bottom" if source < target else "left and right"
+    upright = " For an upright video, try --profile short-vertical." if sw < sh and w > h else ""
+    return (
+        f"This style crops about {lost:.0%} of the picture from the {edges} ({sw}x{sh} to {w}x{h}). "
+        f"Use --set picture.fit=blur to keep the whole picture.{upright}"
+    )
+
+
+def crop_warning(ctx: Ctx) -> str | None:
+    """Check the effective fit and frame, including this take's overrides and the source cap."""
+    if ctx.p("picture.fit") != "crop" or not (src := source_size(ctx)):
+        return None
+    return crop_notice(src, (ctx.p("render.width"), ctx.p("render.height")))
+
+
 def with_source_cap(ctx: Ctx) -> Profile:
     """``ctx.profile`` with ``render.width``/``render.height`` capped at the main rush's size (``capped_size``), unless
     ``render.upscale`` is true. Returns the profile unchanged when nothing is capped."""
@@ -94,7 +121,7 @@ def with_source_cap(ctx: Ctx) -> Profile:
         return prof
     from .profiles import Profile  # noqa: PLC0415
 
-    log(f"render: {w}x{h} for the {src[0]}x{src[1]} source (not upscaled to {width}x{height}; render.upscale = true keeps it)")
+    log(f"render: {w}x{h} for the {src[0]}x{src[1]} source (render.upscale = true keeps {width}x{height})")
     values = {**prof.values, "render.width": w, "render.height": h}
     source = {**prof.source, "render.width": SOURCE, "render.height": SOURCE}
     return Profile(prof.name, prof.path, values, source, list(prof.chain), dict(prof.platforms))

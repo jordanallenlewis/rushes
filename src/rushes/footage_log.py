@@ -27,9 +27,10 @@ from pathlib import Path
 
 import numpy as np
 
+from . import sdr
 from .artifacts import read_artifact
 from .ffpipe import Pipe
-from .media import VIDEO_EXT, audio_streams, format_duration, probe, video_stream
+from .media import ON_FILE_CLOCK, VIDEO_EXT, audio_streams, format_duration, probe, video_stream
 from .util import log, norm_words, run
 
 LOG_DIR = Path("_rushes") / "log"
@@ -81,7 +82,7 @@ def transcript(clip: Path, work: Path, prof, has_audio: bool) -> tuple[list[dict
 
     ctx = Ctx(take=work, outdir=work, profile=prof)  # the clip's own folder: no take sidecar, no edits.json
     ctx.stage = "transcribe"
-    run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le"]
+    run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-map", "0:a:0", "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le"]
         + [ctx.w("voice.wav")])  # fmt: skip
     transcribe(ctx)
     rec = read_artifact(ctx.w("transcribe.json"), "transcribe")
@@ -482,8 +483,8 @@ def find_shot(folder: Path, description: str, limit: int = 10, min_score: float 
     seconds is scored, and neighbours that score at least half as much as the best one next to them are one range."""
     score = _shot_scorer(description)
     hits: list[dict] = []
-    vf = f"fps=1/{SHOT_STEP_S}:start_time=0:round=up,scale=224:224,format=rgb24"
     for clip in clips_in(folder):
+        vf = f"fps=1/{SHOT_STEP_S}:start_time=0:round=up,scale=224:224{sdr.then(clip)},format=rgb24"
         duration = format_duration(probe(clip), clip)
         scores: list[float] = []
         frames = _raw_frames(clip, vf, (224, 224, 3))

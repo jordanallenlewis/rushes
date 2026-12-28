@@ -120,12 +120,25 @@ export function lengthChoices(footage: number | null, wanted: number | null): Le
     ...all.map((s) => ({ id: s, label: clock(s), says: footage && s >= footage ? 'All of it' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
 }
 
-/** The shape of what was filmed; null while nothing is known about its picture. */
-export function shapeOfFiles(files: Pick<TakeFile, 'kind' | 'width' | 'height' | 'duration'>[]): Shape | null {
+type Filmed = Pick<TakeFile, 'kind' | 'width' | 'height' | 'duration'>;
+/** The longest recording with a picture: the one the video is made of. */
+function filmed(files: Filmed[]): Filmed | null {
   const seen = files.filter((f) => f.kind === 'video' && f.width && f.height);
-  if (!seen.length) return null;
-  const main = seen.reduce((a, b) => ((b.duration ?? 0) > (a.duration ?? 0) ? b : a));
-  return main.height! > main.width! ? 'upright' : 'wide';
+  return seen.length ? seen.reduce((a, b) => ((b.duration ?? 0) > (a.duration ?? 0) ? b : a)) : null;
+}
+
+/** The shape of what was filmed; null while nothing is known about its picture. */
+export function shapeOfFiles(files: Filmed[]): Shape | null {
+  const main = filmed(files);
+  return main && (main.height! > main.width! ? 'upright' : 'wide');
+}
+
+/** How much of an upright recording (in %) a wide video would cut away; 0: nothing to say. `facts`: of the chosen style. One
+ *  that shows the whole picture with bars cuts nothing, but a video of another shape than its style is always filled. */
+export function cutAway(files: Filmed[], shape: Shape, facts: StyleFacts | undefined): number {
+  const main = filmed(files);
+  if (!main || shape !== 'wide' || main.height! <= main.width! || (shapeOf(facts) === 'wide' && facts?.['picture.fit'] !== 'crop')) return 0;
+  return Math.round(100 * (1 - main.width! / main.height! / (16 / 9)));
 }
 
 /** The style a recording most likely wants, from what it is: only sound, a recorded screen, else somebody talking. */

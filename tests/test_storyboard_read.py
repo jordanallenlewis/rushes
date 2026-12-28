@@ -85,6 +85,7 @@ def test_a_damaged_file_does_not_stop_the_rest(tmp_path, monkeypatch, heard):
     rows = {r["name"]: r for r in look["files"]}
     assert rows["good.mp4"]["words"] and rows["good.mp4"]["shots"]
     assert rows["broken.mp4"]["role"] == "unreadable" and "broken.mp4" in rows["broken.mp4"]["problem"]
+    assert str(ctx.take) not in rows["broken.mp4"]["problem"]
     assert any(k == "problem" and d["file"] == "broken.mp4" for k, d in told)
 
 

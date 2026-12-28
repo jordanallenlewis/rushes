@@ -31,7 +31,7 @@ The whole `[ingest]` and `[rushes]` sections. When B-roll inserts are set it als
 | Key | Default | Meaning |
 |---|---|---|
 | `ingest.main` | `""` | Glob (file name in the take folder) for the main video; the largest match wins. Empty, or no match, means the largest video that is not the camera file. A file whose name starts with `program` (a finished composite) is taken only when no other video is left. |
-| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. Clips with different numbers of audio tracks are refused, and so is a mix of HDR and standard clips. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
+| `ingest.clips` | `""` | Join matching videos in name order (`line2` before `line10`). Rushes copies compatible streams. If the clips differ or need conversion, it fits them to the first picture, pads with black and rounds each length to whole frames. It uses 48 kHz audio and fills silent clips with silence. Clips with audio must have the same number of tracks. The joined picture uses lossless FFV1 unless colour conversion calls for near-lossless H.264. See `clips` in `ingest.json` for the boundaries. Leave `ingest.cam` and `ingest.audio` empty. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
@@ -65,19 +65,31 @@ The choice applies to the file the voice comes from: the main file, or the `inge
 
 The choice and the reason are logged and recorded in `work/ingest.json` under `audio_track`: file, index, title, mode, reason, every candidate with its score, the decision id `track:<10 hex>`, and `override_key: "ingest.audio_track"`. When the file has more than one audio stream, the stage also emits a `considering` / `decided` event pair, so the web UI can show the choice. `ingest.audio_track` is a safe set key, so a take's `edits.json`, an agent or the web UI can override it.
 
+## Recordings that need a plain copy first
+
+Rushes leaves your recordings alone. It can make a working copy in `work/clips/` for these cases.
+
+- **Cut off or missing a duration.** Rushes uses the packets it can read. It skips corrupt packets and may convert PCM sound to FLAC. An MP4 missing its index may not open.
+- **Interlaced or stretched.** Rushes deinterlaces the picture or scales it to square pixels.
+- **HDR, wide colour or more than 8 bits.** Rushes converts the picture to 8-bit BT.709. It uses the recording’s colour tags to interpret HDR.
+
+Picture conversion uses near-lossless H.264 and changes the sound to float PCM. The copy can be larger than the original. The shared cache can keep another copy. In `work/ingest.json`, `originals` names the files behind the copies and `warnings` explains the changes.
+
+Rushes measures length from the first timestamp. The storyboard and the edit use FFmpeg to fill late starts and gaps in the voice. Small gaps can remain uncorrected. Each joined clip’s voice is padded or trimmed to fit its time in the join. Rushes stops if the sound would last more than twice as long as the picture. A recording shorter than half a second is too short to edit.
+
 ## Inputs and outputs
 
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - `work/voice.wav`: the master audio, 48 kHz mono.
-- `work/clips/`: the joined recording, when `ingest.clips` matched more than one file.
+- `work/clips/` holds working copies and joined recordings.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 
 A confidence below 1.5 prints a "weak peak" warning in the log. Check such an offset by ear before trusting it.
 
 ## GPU and hardware
 
-CPU only. Decoding and the correlation are cheap.
+CPU only. Converting a long 4K recording can take longer than playing it.
 
 ## How to drive it
 

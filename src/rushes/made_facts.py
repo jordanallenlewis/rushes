@@ -445,6 +445,12 @@ def of_span(span: dict, take: Path) -> Facts:
     return out
 
 
+def camera_file(ing: dict, take: Path) -> str:
+    """The person's own camera recording: ``ingest`` may have made a plain copy of it, which says nothing of how it was made."""
+    name = (ing.get("originals") or {}).get("cam")
+    return str(Path(take) / name) if name else str(ing.get("cam") or "")
+
+
 def of_recordings(ing: dict, take: Path, pieces: list[dict] | None = None) -> Facts:
     """The person's own recordings: the picture of the main and camera files, and the one file the voice comes from.
     Several clips joined into one count only where the edit keeps something of them."""
@@ -458,7 +464,7 @@ def of_recordings(ing: dict, take: Path, pieces: list[dict] | None = None) -> Fa
     if not clips:
         out += look(str(ing["main"]), take, heard=not sound, filmed=True)
     if ing.get("cam"):
-        out += look(str(ing["cam"]), take, filmed=True)
+        out += look(camera_file(ing, take), take, filmed=True)
     if sound:
         out += look(sound, take, shown=False, heard=True, filmed=True)
     return out
@@ -469,7 +475,7 @@ def pictures_of(ing: dict, take: Path, at: float | None = None) -> Facts:
     joined = [c for c in ing.get("clips") or [] if at is None or float(c["t0"]) <= at <= float(c["t1"])]
     clips = [str(Path(take) / str(c["file"])) for c in joined]
     out = Facts()
-    for f in [*(clips or [str(ing["main"])]), *([str(ing["cam"])] if ing.get("cam") else [])]:
+    for f in [*(clips or [str(ing["main"])]), *([camera_file(ing, take)] if ing.get("cam") else [])]:
         out += look(f, take, filmed=True)
     return out
 

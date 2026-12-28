@@ -77,7 +77,7 @@ rushes run my-take --profile talking-head --from render
 
 For `join_sync` (at a cut the sound or the picture does not change where the edit plans it) use `--from audio`.
 
-If the same check fails again, report it with `out/qa.json`.
+If the same check fails again, report the check name and its measurements from `out/qa.json`. Review any text before sharing it.
 
 ## Let a check warn instead of fail
 
