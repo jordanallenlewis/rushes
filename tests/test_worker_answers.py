@@ -47,7 +47,7 @@ def stuck(monkeypatch, tmp_path):
     monkeypatch.setattr(hardware, "_VULKAN", check)
     real = hardware.which
     monkeypatch.setattr(hardware, "which", lambda name: sys.executable if name == "vulkaninfo" else real(name))
-    yield check
+    yield check, ids
     if soon(ids.exists, 5):  # nothing outlives the test: end what the check would have ended after its limit
         for pid in map(int, ids.read_text().split()):
             if os.name == "nt":
@@ -96,15 +96,19 @@ def test_a_program_that_cannot_start_has_no_answer(tmp_path):
 
 
 def test_the_worker_answers_and_works_while_vulkaninfo_hangs(worker_factory, stuck):  # noqa: F811
+    check, ids = stuck
     w = worker_factory(device_memory=lambda b: 16.0)
     t = time.monotonic()
     client = rm.Client(cfg(w.url))
     h = client.health()
-    assert time.monotonic() - t < 9 and stuck._running is not None  # the check still hangs
+    assert time.monotonic() - t < 9
     assert h["device_memory_gb"]["cuda"] == 16.0 and h["engines"]
     assert rm.checking(h) == ["devices"] and not rm.still_looking(h)
+    # The worker publishes engines before device detection even starts. Time the next request during the hang.
+    assert soon(ids.exists) and check._running is not None
     t = time.monotonic()
     assert rm.Client(cfg(w.url)).live_health()["engines"] and time.monotonic() - t < 1.5
+    assert check._running is not None
 
 
 def slow_look(monkeypatch, w):

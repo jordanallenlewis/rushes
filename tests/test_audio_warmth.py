@@ -313,6 +313,23 @@ def test_boom_match_corrects_leveler_rise_on_voice_bus(tmp_path):
     assert round(after - source, 2) <= BOOM_SOURCE_RISE - 0.1
 
 
+def test_boom_only_during_a_word_is_caught_and_corrected(ctx_factory, tmp_path):
+    from rushes.artifacts import write_artifact
+    from rushes.audio.chain import boom_match
+    from rushes.audiolab import tone_ratios
+
+    t = np.arange(3 * SR) / SR
+    bass = np.sin(2 * np.pi * 100 * t) * ((t >= 1) & (t < 2))
+    source = 0.1 * np.sin(2 * np.pi * 900 * t) + 0.05 * bass
+    voice = source + 0.02 * bass
+    write_artifact(ctx_factory().w("words_out.json"), "words_out", [[1.0, 2.0, "go"]])
+    assert tone_ratios(voice, SR)["sub150_ratio"] < -6.0
+    assert _qa(ctx_factory, tmp_path, voice, source).gates["boom"] is False
+    fixed, info = boom_match(voice, SR, source, words=[(1.0, 2.0)])
+    assert info["shelf_db"] < 0
+    assert _qa(ctx_factory, tmp_path, fixed, source).gates["boom"]
+
+
 def test_boom_match_leaves_a_bassy_source_unchanged():
     from rushes.audio.chain import boom_match
 
@@ -410,9 +427,9 @@ def test_boom_match_warns_when_two_rounds_do_not_reach_the_limit(tmp_path, monke
     monkeypatch.setattr(
         chain,
         "boom_match",
-        lambda x, sr, ref, max_boom=chain.BOOM_MAX: (x, {"shelf_db": -0.1, "limit_db": -6.0, "before_sub150_ratio": -5.0}),
+        lambda x, sr, ref, max_boom, words: (x, {"shelf_db": -0.1, "limit_db": -6.0, "before_sub150_ratio": -5.0}),
     )
-    monkeypatch.setattr(chain, "tone_ratios", lambda x, sr: {"sub150_ratio": -5.0})
+    monkeypatch.setattr(chain, "tone_ratios", lambda x, sr, words=None: {"sub150_ratio": -5.0})
     t = np.arange(3 * SR) / SR
     src = tmp_path / "voice.wav"
     sf.write(src, 0.2 * np.sin(2 * np.pi * 900 * t), SR, subtype="FLOAT")

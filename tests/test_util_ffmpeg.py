@@ -38,18 +38,31 @@ def test_filter_script_flag(monkeypatch, line, flag):
         return subprocess.CompletedProcess(cmd, 0, stdout=line + "\n", stderr="")
 
     monkeypatch.setattr(util.subprocess, "run", fake_run)
-    util.filter_script_flag.cache_clear()
+    util._before_ffmpeg_7.cache_clear()
     try:
         assert util.filter_script_flag() == flag
     finally:
-        util.filter_script_flag.cache_clear()
+        util._before_ffmpeg_7.cache_clear()
+
+
+@pytest.mark.parametrize(("line", "value"), [("ffmpeg version 6.0 Copyright", "-1"), ("ffmpeg version 9.1 Copyright", "demux")])
+def test_input_time_base(monkeypatch, line, value):
+    """FFmpeg 9.1, which the desktop app brings, refuses the number: "Invalid time base: -1"."""
+    monkeypatch.setattr(
+        util.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=line + "\n", stderr="")
+    )
+    util._before_ffmpeg_7.cache_clear()
+    try:
+        assert util.input_time_base() == ["-enc_time_base", value]
+    finally:
+        util._before_ffmpeg_7.cache_clear()
 
 
 def test_filter_script_flag_runs_on_installed_ffmpeg(tmp_path):
     """The chosen option is accepted by the FFmpeg on PATH."""
     if not util.which("ffmpeg"):
         pytest.skip("ffmpeg not installed")
-    util.filter_script_flag.cache_clear()
+    util._before_ffmpeg_7.cache_clear()
     gf = tmp_path / "graph.txt"
     gf.write_text("[0:v]null[v]")
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=16x16:d=0.1", util.filter_script_flag(), str(gf)]

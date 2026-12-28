@@ -21,6 +21,18 @@ def test_format_duration_reads_the_container_duration(tmp_path):
     assert media.format_duration({"format": {"duration": "12.5"}}, tmp_path / "a.mp4") == 12.5
 
 
+@pytest.mark.parametrize("last", ["0.023220", "0.003084"], ids=["full", "already shortened"])
+def test_aac_padding_is_discarded_once(tmp_path, monkeypatch, last):
+    """FFprobe 9.1 marks 888 unused samples on both versions of the last 44.1 kHz packet."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    audio = {"index": 1, "codec_type": "audio", "sample_rate": "44100", "duration": "2.000000"}
+    packet = f"audio,1,1.996916,1.996916,{last},K__,888"
+    monkeypatch.setattr(media.subprocess, "Popen", lambda *a, **kw: nullcontext(SimpleNamespace(stdout=[packet])))
+    assert media.real_duration({"streams": [audio], "format": {"duration": "2"}}, tmp_path / "a.mp4") == (2.0, False)
+
+
 def test_ingest_raises_a_rushes_error_not_a_key_error(tmp_path, monkeypatch, ctx_factory):
     from rushes.stages import ingest as ingest_mod
 
