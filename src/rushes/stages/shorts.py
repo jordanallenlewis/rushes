@@ -308,6 +308,7 @@ def _credited(ctx: Ctx) -> bool:
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
+    values.pop("captions.burn", None)  # only the master uses this
     more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
     if values.get("captions.mode") != "off" and not subtitles.in_shorts(ctx.profile):
         more["captions.subtitles"] = "off"  # captions.burn says it for the wide video only

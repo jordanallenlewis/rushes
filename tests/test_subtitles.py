@@ -15,8 +15,8 @@ from rushes.artifacts import read_artifact
 from rushes.caption_band import band_of
 from rushes.cli import main
 from rushes.contract import RushesError
-from rushes.pipeline import Ctx
-from rushes.profiles import load, with_take_values
+from rushes.pipeline import Ctx, mark
+from rushes.profiles import ProfileError, load, with_take_values
 from rushes.serve import start
 
 from .conftest import SAMPLE_ARGS
@@ -137,6 +137,24 @@ def test_a_lock_on_the_captions_holds_the_choice_too(tmp_path, monkeypatch):
         load(name, dirs, overrides=["captions.subtitles=off"])
 
 
+@pytest.mark.parametrize("setting", ["captions.burn=true", "captions.mode=emphasis"])
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_locked_choice_holds_burn_and_mode(tmp_path, monkeypatch, setting, platform):
+    from types import SimpleNamespace
+
+    from rushes import profiles
+
+    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    style = 'extends = "talking-head"\nlocks = ["captions.subtitles"]\n[captions]\nsubtitles = "off"'
+    with profiles.as_if({tmp_path / "Mine.toml": style}):
+        prof = load("mine", [str(tmp_path)])
+        with pytest.raises(ProfileError, match="blocked_by_lock"):
+            load("mine", [str(tmp_path)], overrides=[setting])
+    key, value = setting.split("=")
+    assert _now(with_take_values(prof, {key: True if value == "true" else value}, "e")) == _now(prof)
+
+
 def test_only_a_choice_that_changes_something_reaches_a_step(tmp_path):
     from rushes.stages.shorts import _key_values
 
@@ -146,9 +164,34 @@ def test_only_a_choice_that_changes_something_reaches_a_step(tmp_path):
     assert seen(wide, "off") == wide.subset(["captions"]) != seen(wide, "on")  # off: only its Shorts change
     assert not any("subtitle" in k for k in seen(wide, "off"))
     keys = lambda c: _key_values(
-        Ctx(take=tmp_path, outdir=tmp_path / "x", profile=with_take_values(wide, {"captions.subtitles": c}, "e")), {}
+        Ctx(take=tmp_path, outdir=tmp_path / "x", profile=with_take_values(wide, {"captions.subtitles": c}, "e")), seen(wide, c)
     )  # noqa: E731, E501
+    assert keys("on") == keys("auto")
+    assert "captions.burn" not in keys("on")
     assert keys("off") == keys("auto") | {"captions.subtitles": "off"}
+
+
+@pytest.mark.parametrize("stage", ["shorts", "thumbnails"])
+def test_identical_caption_and_layout_decisions_keep_their_cache_keys(tmp_path, stage):
+    from rushes.pipeline import _file_id, cache_key, load_stages, load_state
+
+    ctx = Ctx(tmp_path, tmp_path / "run", load("talking-head"))
+    state = load_state(ctx)
+    for name in ("words_out", "captions", "graphics", "screen", "broll"):
+        path = ctx.w(f"{name}.json")
+        path.write_text(json.dumps({"schema": "rushes.broll/1", "spans": [], "dropped": []}) if name == "broll" else "{}")
+        state["files"][f"work/{name}.json"] = {"stage": name, "key": "before", "id": _file_id(path)}
+
+    def key():
+        (ctx.outdir / "state.json").write_text(json.dumps(state))
+        return cache_key(ctx, load_stages()[stage], "test")
+
+    before = key()
+    for rec in state["files"].values():
+        rec["key"] = "after"
+    assert key() == before
+    ctx.w("words_out.json" if stage == "shorts" else "screen.json").write_text('{"changed":true}')
+    assert key() != before
 
 
 # ------------------------------------------------------------------------------------- projects from before the choice
@@ -156,7 +199,7 @@ def _before(tmp_path: Path, **values) -> tuple[Path, Path]:
     take, run = tmp_path / "take", tmp_path / "take/_rushes/talking-head"
     run.mkdir(parents=True)
     was = {"captions.burn": True, "captions.mode": "running", **values}
-    (run / "state.json").write_text(json.dumps({"schema": "rushes.state/3", "profile_values": was, "stages": {}}))
+    (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "profile_values": was, "stages": {}, "history": []}))
     return take, run
 
 
@@ -166,10 +209,53 @@ def test_a_project_from_before_keeps_its_subtitles(tmp_path, folder):
     prof = Ctx(take=take, outdir=run / folder, profile=load("talking-head")).profile
     assert _now(prof) == ("as_set", True, "running", True)
     assert prof.subset(["captions"]) == {k: v for k, v in prof.subset(["captions"]).items() if "subtitle" not in k}
-    # and the run after the next one, when its own record has the new setting
-    (run / "state.json").write_text(json.dumps({"profile_values": prof.values}))
+    mark(Ctx(take=take, outdir=run, profile=prof), "cut", "running")
     assert Ctx(take=take, outdir=run, profile=load("talking-head")).profile.get("captions.burn") is True
     assert Ctx(take=take, outdir=tmp_path / "new", profile=load("talking-head")).profile.get("captions.burn") is False
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows-sharing", "macos-posix"])
+def test_a_run_under_work_reads_its_own_state(tmp_path, monkeypatch, windows):
+    from rushes import cache
+
+    take, run = _before(tmp_path / "work" / "Cafe\u0301")
+    monkeypatch.setattr(cache, "_on_windows", lambda: windows)
+    read = Path.read_text
+    attempts = 0
+
+    def busy_once(path, *args, **kwargs):
+        nonlocal attempts
+        if path == run / "state.json":
+            attempts += 1
+            if windows and attempts == 1:
+                raise PermissionError
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy_once)
+    assert subtitles.keep_as_made(load("talking-head"), run).get("captions.burn")
+    assert attempts == 1 + windows
+
+
+def test_only_a_run_subfolder_can_fall_back_to_parent_state(tmp_path):
+    _, run = _before(tmp_path)
+    assert not subtitles.keep_as_made(load("talking-head"), run / "work" / "other" / "new").get("captions.burn")
+    child = run / "work" / "draft"
+    child.mkdir(parents=True)
+    (child / "state.json").write_text(json.dumps({"profile_values": {"captions.subtitles": "auto"}}))
+    assert not subtitles.keep_as_made(load("talking-head"), child).get("captions.burn")
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_one_run_does_not_change_the_project_default(tmp_path, old):
+    take, run = _before(tmp_path)
+    if not old:
+        (run / "state.json").unlink()
+    setting = "captions.subtitles=off" if old else "captions.mode=emphasis"
+    ctx = Ctx(take=take, outdir=run, profile=load("talking-head", overrides=[setting]))
+    assert ctx.p("captions.burn") is not old
+    mark(ctx, "cut", "running")
+    again = Ctx(take=take, outdir=run, profile=load("talking-head"))
+    assert again.p("captions.burn") is old
 
 
 def test_a_choice_goes_before_what_the_project_had(tmp_path):
@@ -201,6 +287,9 @@ def _said(text: str, prof=None, **kw) -> dict:
     [
         ("Turn the subtitles off", "off"),
         ("hide the captions", "off"),
+        ("disable subtitles", "off"),
+        ("I want subtitles", "on"),
+        ("can you turn the subtitles off", "off"),
         ("turn off the captions, please", "off"),
         ("no subtitles", "off"),
         ("I don't want subtitles.", "off"),
@@ -278,6 +367,73 @@ def test_the_chat_writes_it_for_this_video_without_any_ai(tmp_path, capsys):
     assert thread.load(take)["messages"][-1]["changes"] == ["Put subtitles on from 0:00.0 to 0:01.0"]
 
 
+PART = {"from": 0, "to": 25, "show": True}
+
+
+def test_review_shows_parts_even_when_the_whole_video_is_off(tmp_path, capsys):
+    take, run, _ = _synthetic_run(tmp_path)
+    profile = {subtitles.KEY: "off", subtitles.PARTS: [PART]}
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": profile}))
+    rc, env = _cli(capsys, "review-pack", str(take), "--out", str(run))
+    assert rc == 0 and env["data"]["subtitles"] == "off"
+    assert env["data"]["has_subtitle_parts"]
+
+
+@pytest.mark.parametrize("choice", ["off", "on", "auto"])
+def test_apply_replaces_parts_even_when_the_choice_is_unchanged(tmp_path, capsys, choice):
+    take, run, _ = _synthetic_run(tmp_path)
+    profile = {subtitles.KEY: choice, subtitles.PARTS: [PART | {"show": choice != "on"}]}
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": profile}))
+    doc = {"schema": "rushes.feedback/1", "decisions": [], "profile": {subtitles.KEY: choice}}
+    (take / "feedback.json").write_text(json.dumps(doc))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run))
+    ctx = Ctx(take=take, outdir=run, profile=load("talking-head"))
+    assert not subtitles.parts(ctx.profile)
+    assert rc == 0 and env["data"]["rerun_from"] == "captions"
+    assert env["data"]["profile_changes"][subtitles.KEY] == choice  # Review can retire the pending choice
+    assert ctx.p(subtitles.BURN) is (choice == "on")
+    assert subtitles.in_shorts(ctx.profile) is (choice != "off")
+
+
+def test_a_whole_choice_from_a_note_clears_saved_parts(monkeypatch):
+    from rushes import feedback, notes
+
+    note = {"t": 0.0, "text": "subtitles off"}
+    resolved = note | {"scope": "video", "status": "applied", "key": subtitles.KEY, "value": "off"}
+    monkeypatch.setattr(notes, "resolve", lambda *args: resolved)
+    edits = {"profile": {subtitles.PARTS: [PART]}}
+    result = feedback.apply(_pack(), {"notes": [note]}, edits, base=load("talking-head").get)
+    assert not result["edits"]["profile"].get(subtitles.PARTS)
+
+
+def test_command_line_off_hides_saved_parts_for_one_run(tmp_path):
+    take, run = _before(tmp_path)
+    profile = {subtitles.KEY: "on", subtitles.PARTS: [PART]}
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": profile}))
+    off = Ctx(take, run, load("talking-head", overrides=["captions.subtitles=off"]))
+    assert _now(off.profile) == ("off", False, "running", False) and not subtitles.parts(off.profile)
+    assert subtitles.parts(Ctx(take, run, load("talking-head")).profile) == [PART]
+
+
+def test_a_whole_choice_overrides_inherited_parts(tmp_path):
+    name = _style(tmp_path, '[captions]\nsubtitles="on"\nsubtitle_parts=[{from=0,to=4,show=true}]')
+    prof = load(name, [str(tmp_path)])
+    for off in (
+        load(name, [str(tmp_path)], overrides=["captions.subtitles=off"]),
+        with_take_values(prof, {subtitles.KEY: "off"}, "edits.json"),
+    ):
+        assert not subtitles.parts(off) and not off.get(subtitles.BURN) and not subtitles.in_shorts(off)
+
+
+def test_writing_a_whole_choice_clears_parts_in_the_style(tmp_path):
+    from rushes.profile_edit import set_key
+
+    name = _style(tmp_path, "[captions]\nsubtitle_parts=[{from=0,to=4,show=true}]")
+    set_key(tmp_path / f"{name}.toml", subtitles.KEY, "off", provenance="style note")
+    off = load(name, [str(tmp_path)])
+    assert not subtitles.parts(off) and not off.get(subtitles.BURN)
+
+
 def test_a_later_mode_goes_before_an_older_choice(tmp_path, capsys):
     take, run, _ = _synthetic_run(tmp_path)
     (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": {"captions.subtitles": "off"}}))
@@ -292,11 +448,25 @@ def test_a_later_mode_goes_before_an_older_choice(tmp_path, capsys):
 def test_the_start_page_hands_the_choice_on():
     prof = load("talking-head")
     assert start.settings_of({"subtitles": "on"}, prof) == {"captions.subtitles": "on"}
-    assert start.settings_of({"subtitles": "auto"}, prof) == start.settings_of({}, prof) == {}
+    assert start.settings_of({"subtitles": "auto"}, prof) == {subtitles.KEY: "auto"}
+    assert start.settings_of({}, prof) == {}
     assert start.settings_of({"subtitles": "auto"}, load("talking-head", overrides=["captions.burn=true"]))
     assert "subtitles" not in start._chosen({"shape": "wide"})  # a record from before stays handed on
     with pytest.raises(RushesError):
         start._checked("subtitles", "sometimes")
+
+
+@pytest.mark.parametrize("choice", ["auto", "off"])
+def test_start_choice_clears_parts_only_when_picked(tmp_path, choice):
+    take, run = _before(tmp_path)
+    prof = load("talking-head")
+    for _ in range(2):
+        profile = {subtitles.PARTS: [PART]}
+        (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": profile}))
+        start.save(take, {"subtitles": choice})
+        start.apply(take, prof)
+        ctx = Ctx(take=take, outdir=run, profile=prof)
+        assert ctx.p(subtitles.KEY) == choice and not ctx.p(subtitles.BURN) and not subtitles.parts(ctx.profile)
 
 
 # ------------------------------------------------------------------------------------------------------ real pictures
@@ -354,6 +524,12 @@ def test_one_clip_gives_a_wide_video_without_and_a_short_with_subtitles(sample_r
     keep.write_bytes(short.read_bytes())
 
     before = {k: v["key"] for k, v in json.loads((out / "state.json").read_text())["stages"].items() if v.get("key")}
+    stamps = {p: p.stat().st_mtime_ns for p in [short, *out.glob("out/thumbnail_*.jpg")]}
+    _run(take, out, capsys, "on", *SHORTS)
+    on = json.loads((out / "state.json").read_text())["stages"]
+    assert on["shorts"]["key"] == before["shorts"]
+    assert on["thumbnails"]["key"] == before["thumbnails"]
+    assert {p: p.stat().st_mtime_ns for p in stamps} == stamps
     _run(take, out, capsys, "off", *SHORTS)
     after = {k: v["key"] for k, v in json.loads((out / "state.json").read_text())["stages"].items() if v.get("key")}
     changed = {k for k in after if after[k] != before.get(k)}
@@ -383,9 +559,9 @@ def test_turned_off_later_and_on_for_one_part(sample_run, capsys):
     ctx = Ctx(take=take, outdir=out, profile=load("talking-head", overrides=["captions.subtitles=off"]))
     parsed = D.parse_to_run(ctx, ctx.profile, f"put subtitles on from 0:00 to {end:.2f}")
     assert parsed["via"] == "rules"
-    values = parsed["changes"][0]["profile"]
+    values = {subtitles.KEY: "off", **parsed["changes"][0]["profile"]}
     (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": values}))
-    _run(take, out, capsys, "off")
+    _run(take, out, capsys, None)
     doc = read_artifact(out / "work/captions.json", "captions")
     assert doc["hidden"] == list(range(1, len(cues))) and len(doc["placement"]["cues"]) == 1
     assert (out / "out/captions.srt").read_text() == whole
@@ -396,3 +572,7 @@ def test_turned_off_later_and_on_for_one_part(sample_run, capsys):
     qa = json.loads((out / "out/qa.json").read_text())
     assert qa["pass"], [k for k, v in qa["gates"].items() if v is False]
     assert qa["gates"]["caption_alignment"] is True
+
+    _run(take, out, capsys, "off")
+    assert not read_artifact(out / "out/master.json", "master")["captions_burned"]
+    assert not _differ(master, without, first)

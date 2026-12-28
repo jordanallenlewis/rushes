@@ -213,7 +213,10 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")
-    optional = [ctx.w(name) for name in ("graphics.json", "broll.json", "screen.json") if ctx.w(name).is_file()]
+    optional = [ctx.w(name) for name in ("graphics.json", "screen.json") if ctx.w(name).is_file()]
+    broll = ctx.w("broll.json")
+    if broll.is_file() and read_artifact(broll, "broll").get("spans"):
+        optional.append(broll)
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
     return (
         [ctx.w(f"{name}.json") for name in names]

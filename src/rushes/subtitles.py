@@ -17,6 +17,9 @@ Invariants:
 - A wide video has no subtitles in the picture and an upright one has them, with nothing set. Test: tests/test_subtitles.py::test_automatic_follows_the_shape
 - A person's own style that sets captions keeps what it had. Test: tests/test_subtitles.py::test_a_style_of_ones_own_keeps_its_captions
 - So does a project from before the choice. Test: tests/test_subtitles.py::test_a_project_from_before_keeps_its_subtitles
+- A whole-video choice clears earlier parts. Test: tests/test_subtitles.py::test_apply_replaces_parts_even_when_the_choice_is_unchanged
+- A temporary setting leaves the project default alone. Test: tests/test_subtitles.py::test_one_run_does_not_change_the_project_default
+- A locked choice holds burn and mode. Test: tests/test_subtitles.py::test_a_locked_choice_holds_burn_and_mode
 - A locked ``captions.burn`` or ``captions.mode`` also locks the choice. Test: tests/test_subtitles.py::test_a_lock_on_the_captions_holds_the_choice_too
 """
 
@@ -83,6 +86,8 @@ def layer(
     a style of the person's own, where any caption setting means "captions as I set them"."""
     own = {k for k in keys if k.startswith("captions.")}
     if KEY in own:
+        if PARTS not in own and flat.get(PARTS):
+            flat[PARTS], source[PARTS] = [], label
         return True
     if own & {MODE, BURN} or (style and own - {PARTS} and not chosen):
         flat[KEY], source[KEY] = AS_SET, label
@@ -123,15 +128,19 @@ def to_keep(path: Path, keys: Iterable[str]) -> str:
 def with_locks(locks: Iterable[str]) -> set[str]:
     """The locked keys and what they hold besides: the choice decides what a locked ``burn`` or ``mode`` is."""
     got = set(locks)
-    if got & {BURN, MODE, KEY, "captions"}:
+    if KEY in got or "captions" in got:
+        got |= {BURN, MODE}
+    if got & {BURN, MODE}:
         got |= {KEY, PARTS}
     return got
 
 
-def drop_older_choice(values: dict[str, Any], new: Iterable[str]) -> None:
-    """A video's own values after ``new`` ones came in: a new ``mode`` or ``burn`` goes before an older choice."""
-    keys = set(new)
-    if keys & {MODE, BURN} and KEY not in keys:
+def drop_older_choice(values: dict[str, Any], new: dict[str, Any]) -> None:
+    """Clear saved parts with a whole choice, or drop the choice for a new mode or burn setting."""
+    if KEY in new and not new.get(PARTS) and values.get(PARTS):
+        values.pop(KEY, None)  # Apply must report the whole choice even when only its parts change
+        new[PARTS] = []
+    if new.keys() & {MODE, BURN} and KEY not in new:
         values.pop(KEY, None)
 
 
@@ -149,27 +158,25 @@ def beside(waiting: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _run_of(outdir: Path) -> Path:
-    """The run folder of ``outdir``, also from a folder inside its ``work`` (the draft, the storyboard)."""
-    parts_ = outdir.parts
-    if "work" in parts_:
-        return Path(*parts_[: len(parts_) - 1 - parts_[::-1].index("work")])
-    return outdir
-
-
-def _made_before(outdir: Path) -> bool:
-    """Whether this run showed its captions before there was a choice, and nobody has chosen since."""
-    try:
-        values = json.loads(read_text_shared(_run_of(Path(outdir)) / "state.json")).get("profile_values") or {}
-    except (OSError, ValueError, AttributeError, RecursionError):
-        return False
-    return (
+def made_before(state: dict) -> bool:
+    """Remember the old default before the first run with a subtitle choice replaces the profile values."""
+    values = state.get("profile_values")
+    return state.get("legacy_subtitles") is True or (
         isinstance(values, dict)
         and bool(values)
-        and values.get(KEY, AS_SET) == AS_SET
+        and KEY not in values
         and values.get(BURN, True) is not False
         and values.get(MODE) != "off"
     )
+
+
+def _made_before(outdir: Path) -> bool:
+    if outdir.parent.name == "work" and outdir.name in ("draft", "storyboard") and not (outdir / "state.json").exists():
+        outdir = outdir.parent.parent
+    try:
+        return made_before(json.loads(read_text_shared(outdir / "state.json")))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
 
 
 def keep_as_made(prof: "Profile", outdir: Path) -> "Profile":

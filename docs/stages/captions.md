@@ -4,7 +4,7 @@
 
 ## What it does
 
-Every built-in profile burns one line of bold text. Spoken highlights normally start at the aligned word time.
+By default, upright videos and Shorts show one line of bold text, and wide or square videos use subtitle files only. Spoken highlights normally start at the aligned word time.
 After a gap of at least 60 ms, Rushes listens for the voice rising out of quiet before the first letter.
 The highlight can start up to 250 ms earlier, within the same edit piece. If the word opens a cue, the cue
 can start earlier too. Cut points and the word times in `words.json` and `words_out.json` stay unchanged.

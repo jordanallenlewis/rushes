@@ -1350,11 +1350,9 @@ def frame_gates(
             chrome.append(reasons)
             chrome_indices.append(i)
     estimate = float(np.median(heights)) if heights else None
-    gates = {
-        # no text found on any frame: there is nothing to read (until #1210 the video's own captions were measured here)
-        "screen_readable": bool(frames) if estimate is None else estimate >= minimum_text_share,
-        "no_os_chrome": bool(frames) and not chrome,
-    }
+    gates = {"no_os_chrome": bool(frames) and not chrome}
+    if estimate is not None or not frames:
+        gates["screen_readable"] = estimate is not None and estimate >= minimum_text_share
     info = {
         "samples": len(frames),
         "text_height_share": None if estimate is None else round(estimate, 5),

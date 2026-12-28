@@ -263,7 +263,8 @@ optional `edits.json` fields (schema `rushes.edits/2`). You can write them by ha
   out; `hold` and `time` set its length and its start (`time` in take seconds: `rushes feedback apply` converts the
   output time it is given).
 - `profile: {"camoverlay.style": "circle"}`: per-take profile values, layered after `--set` for every command on the
-  take (overriding a `--set` key logs a warning). edits.json may come from an agent or someone else, so only the
+  take (overriding a `--set` key logs a warning). A whole-video `--set captions.subtitles` choice takes precedence for that run.
+  edits.json may come from an agent or someone else, so only the
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve
   clients use): never `llm.*`, `hardware.*`, `publish.*`, `plugins.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`) or a key whose
   value is a path, URL, template name, raw ffmpeg argument or environment variable name. Any other key, or a wrong

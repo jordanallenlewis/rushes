@@ -953,7 +953,8 @@ def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
 
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
     """``prof`` with per-take values (edits.json ``profile``: ``{"<dotted key>": value}``) layered last, after
-    ``--set``. Locked keys stay at their profile values except when validating an explicit profile edit. Each key must be a known profile key, and a value must not add a validation error the profile did not
+    ``--set``, except for an explicit whole-video subtitle choice for this run. Locked keys stay at their profile values
+    except when validating an explicit profile edit. Each key must be known and must not add a validation error the profile did not
     already have. Returns a new Profile (``prof`` is unchanged). A bad key or value is a usage error naming ``where``."""
     from .contract import RushesError  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
@@ -981,7 +982,10 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
                 "creative and quality keys: rushes.setkeys.SAFE_SET_KEYS)",
                 file=where,
             )
+    chosen = where == "edits.json" and prof.source.get(subtitles.KEY) == "--set" and prof.get(subtitles.KEY) != subtitles.AS_SET
     for k in values:
+        if chosen and k in (subtitles.KEY, subtitles.PARTS):
+            continue
         if prof.source.get(k) == "--set":
             from .util import log  # noqa: PLC0415
 
@@ -999,4 +1003,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
             fix=f"fix the value(s) in {where} profile (keys and types: docs/profile-reference.md)",
             file=where,
         )
+    if chosen:  # keep the saved edits intact for the next plain run
+        for k in (subtitles.KEY, subtitles.PARTS):
+            flat[k], source[k] = prof.values[k], prof.source[k]
     return subtitles.settle(out)

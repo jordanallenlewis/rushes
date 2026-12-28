@@ -793,6 +793,7 @@ export interface ReviewPack {
   sound?: SoundEntry[];
   /** The subtitles in effect for this video. Absent from an older Rushes: then there is no control for them. */
   subtitles?: Subtitles;
+  has_subtitle_parts?: boolean;
   warnings: string[];
   links: { draft: string | null; review: string | null };
   path?: string;

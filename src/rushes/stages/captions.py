@@ -2778,6 +2778,7 @@ def _emphasis_captions(
         allow_cards=bool(C.get("emphasis_overlays", False)),
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
+    _plain_tracks(ctx, cards, C)
     if own := subtitles.parts(ctx.profile):
         seen = [to_take(pieces, (float(c["t0"]) + float(c["t1"])) / 2) for c in cards]
         usual = subtitles.whole(ctx.profile)
@@ -2865,7 +2866,6 @@ def _emphasis_captions(
         }
         for c in cards
     ]
-    _plain_tracks(ctx, cues, C)
     probs = lint_captions(
         [(c["t0"], c["t1"], c["text"]) for c in cues],
         int(C["max_chars"]),

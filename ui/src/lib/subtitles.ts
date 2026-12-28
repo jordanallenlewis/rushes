@@ -27,10 +27,10 @@ export function withSubtitles(f: StyleFacts, choice: Subtitles): StyleFacts {
 }
 
 /** The changes that wait for Apply, with this choice in them; none when the video has it already. */
-export function choose(changes: Change[], now: Subtitles, next: Subtitles): Change[] {
+export function choose(changes: Change[], now: Subtitles, next: Subtitles, hasParts = false): Change[] {
   const rest = changes.filter((c) => !c.profile || !(KEY in c.profile || PARTS in c.profile));
   const label = `Subtitles ${next === 'auto' ? 'automatic' : next}`;
-  return next === now ? rest : [...rest, { id: SUBTITLES_ID, profile: { [KEY]: next }, stage: 'captions', label }];
+  return next === now && !hasParts ? rest : [...rest, { id: SUBTITLES_ID, profile: { [KEY]: next }, stage: 'captions', label }];
 }
 export const waiting = (changes: Change[]): Subtitles | undefined => changes.map((c) => c.profile?.[KEY]).filter(Boolean).pop() as Subtitles | undefined;
 

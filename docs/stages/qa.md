@@ -204,7 +204,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `frozen_under_speech` | No camera picture repeats one frame for longer than `qa.max_freeze_speech_s` (0.5 s) under spoken words. B-roll and the end card do not count. |
 | `tail_continuity` | The last second keeps one look (above). |
 | `shot_rhythm` | A warning: four pieces in a row of nearly one length, little variation in length over four or more pieces, or a last shot under 3 s. |
-| `screen_readable` | Only with a screen recording: the median text height in up to 7 sampled frames is at least 1.2 % of the frame height; it passes when there is no text on them. A warning by default. |
+| `screen_readable` | On screen recordings, text should be at least 1.2 % of the frame height (median of up to 7 samples). Smaller text warns by default. If no text can be measured, `info.screen.methods` shows `unmeasured` and the check is skipped. |
 | `no_os_chrome` | Only with a screen recording: no browser bar, window title bar or taskbar shows in those frames, unless the crop kept it on purpose. |
 | `broll_no_bars` | Only with B-roll: no shot shows black bars, unless `broll.fit = "contain"`. |
 | `broll_not_static` | Only with B-roll: no still picture without a push-in stays longer than `broll.max_static_s`. |

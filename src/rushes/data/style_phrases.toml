@@ -153,14 +153,14 @@ op = "none"
 
 # ---------------------------------------------------------------- captions
 [[phrase]]
-pattern = '\bno (captions|subtitles|subs)\b|\bwithout (captions|subtitles)\b'
+pattern = '\b(no|without|turn off|switch off)( the)? (captions|subtitles|subs)$|\b(captions|subtitles|subs) off$'
 key = "captions.subtitles"
 op = "set"
 value = "off"
-why = "nothing is written in the picture; the subtitle files are still made"
+why = "hide subtitles in the video and its Shorts"
 
 [[phrase]]
-pattern = '\b(with|add|show|burn in|always) (captions|subtitles|subs)\b|\b(captions|subtitles|subs) on\b'
+pattern = '\b(with|add|show|burn in|always|turn on|switch on)( the)? (captions|subtitles|subs)$|\b(captions|subtitles|subs) on$'
 key = "captions.subtitles"
 op = "set"
 value = "on"

@@ -78,6 +78,7 @@ class Project:
             (self.run / rel).write_text(json.dumps(said))
         out = self.run / "out"
         if n == "captions":
+            (self.run / "work/captions.json").write_text(json.dumps({"cues": edits.get("captions", [])}))
             (out / "captions.srt").write_text(f"{edits.get('captions')} {length}")
         elif n == "render":
             (out / "master.mp4").write_bytes(b"v" * int(length * 10))

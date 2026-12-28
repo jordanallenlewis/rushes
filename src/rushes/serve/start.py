@@ -271,6 +271,8 @@ def save(take: Path, body: dict) -> dict:
         new = {k: [f for f in v if f not in held] if k == "likely" else v for k, v in new.items() if k not in held}
         if _handed_on(doc):  # the words may have been changed on the storyboard since
             doc["about"] = doc["applied"]["chosen"]["about"] = _told(take) or None
+        if new.get("subtitles") and doc.get("applied"):
+            doc["applied"]["values"].pop(subtitles.KEY, None)  # picking the same value again clears later parts
         for key, value in new.items():
             doc.pop(key, None) if value is None else doc.__setitem__(key, value)
         if "likely" not in new and doc.get("likely"):
@@ -326,7 +328,7 @@ def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
         out |= {"cut.selector": "off", "cut.selector_target_s": 0.0}  # picked by the person: the style's own length is off
     if length:
         out |= {"cut.selector": "earned-value", "cut.selector_target_s": float(length), "cut.target_s": float(length)}
-    if (shown := doc.get("subtitles")) and shown != prof.get(subtitles.KEY):
+    if shown := doc.get("subtitles"):
         out[subtitles.KEY] = shown
     return out
 
@@ -340,6 +342,8 @@ def apply(take: Path, prof: Any) -> None:
     values, before = settings_of(doc, prof), doc.get("applied") or {"chosen": {}, "values": {}}
     put = {f"profile/{k}": v for k, v in values.items() if before["values"].get(k) != v}
     gone = [f"profile/{k}" for k in before["values"] if k not in values]
+    if f"profile/{subtitles.KEY}" in put:
+        gone.append(f"profile/{subtitles.PARTS}")
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
     if about != told:
         if about:

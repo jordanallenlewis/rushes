@@ -1,13 +1,12 @@
 # Change the captions
 
-An upright video gets subtitles in the picture: one line, with the spoken word lit up. A wide video gets none in the
-picture, but its Shorts do. A subtitle file is always written when somebody speaks. This guide shows how to turn the
-subtitles on or off, change their look and place, correct a word, and find the files.
+By default, upright videos and Shorts show subtitles with the spoken word lit up. Wide and square videos get subtitle
+files only. This guide shows how to turn subtitles on or off, change their look and place, correct a word, and find the files.
 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile).
 
-A `[captions]` setting on this page does not repeat the transcript, the cut or the voice. These steps run again:
+A `[captions]` setting on this page does not repeat the transcript, the cut or the voice. These steps can run again:
 
 - the captions, the last render, the check and the Shorts;
 - when their size, their place or the room they need changes, or you turn them off, also everything that keeps clear of
@@ -27,6 +26,9 @@ the cards, the drawn scenes, the title text and the thumbnails, so they are made
 | On | yes | yes | yes |
 | Off | no | no | yes |
 
+The table assumes the default settings for subtitle files. Rushes writes SRT and VTT when there are cues.
+Changing the whole video in the studio or chat clears earlier choices for individual parts.
+
 **In the studio.** Choose **Subtitles** when you start an edit. Later, open **Look** in Review, choose, and apply.
 
 **In the chat.** Write what you want, for the whole video or for a part. No AI service is needed:
@@ -36,8 +38,8 @@ the cards, the drawn scenes, the title text and the thumbnails, so they are made
 - "no subtitles for the first 5 seconds"
 - "set the subtitles to automatic"
 
-The times are those of the finished video. A part stays with what is said in it when a later cut moves it. A choice for
-the whole video takes back the parts.
+The times are those of the finished video. A part stays with the words when a later cut moves them.
+Ask for one part at a time.
 
 **In the terminal.**
 
@@ -45,17 +47,17 @@ the whole video takes back the parts.
 rushes run my-take --profile talking-head --set captions.subtitles=on
 ```
 
-The values are `auto`, `on` and `off`. In a profile it is the same setting:
+Use `auto`, `on` or `off`. A whole-video choice with `--set` overrides saved subtitle choices for that run.
+In a profile, use the same setting.
 
 ```toml
 [captions]
 subtitles = "off"
 ```
 
-**Your own profiles and earlier projects stay as they are.** A profile of yours that sets anything in `[captions]`, but not
-`subtitles`, has captions in the picture as before. So has a project made with an earlier version. Add
-`subtitles = "auto"` to the profile, or choose in the studio, to change that. A style learned from an example video has
-subtitles when the example has them.
+**Earlier projects and profiles.** If an older run showed subtitles, Rushes keeps them on until you choose otherwise.
+A custom profile with caption settings and no `subtitles` choice still uses `burn` and `mode`.
+To follow the video shape, set `subtitles = "auto"` or choose **Automatic** in the studio.
 
 Two older settings still work, and decide when `subtitles` is not set beside them:
 

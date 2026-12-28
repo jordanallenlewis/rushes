@@ -14,6 +14,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import docs_check as dc  # noqa: E402
 
 
+def test_caption_stage_describes_the_default_for_wide_videos():
+    intro = (ROOT / "docs/stages/captions.md").read_text("utf-8").split("## What it does")[1].split(".")[0]
+    assert "upright" in intro and "Shorts" in intro and "wide" in intro
+
+
 def test_the_pages_are_true():
     r = subprocess.run([sys.executable, ROOT / "scripts/docs_check.py"], capture_output=True, text=True, cwd=ROOT, check=False)
     assert r.returncode == 0, r.stdout + r.stderr

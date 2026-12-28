@@ -940,6 +940,7 @@
         "additionalProperties": false
       }
     },
+    "has_subtitle_parts": { "type": "boolean" },
     "subtitles": {
       "enum": ["auto", "on", "off"]
     },

@@ -964,6 +964,7 @@ def build(
     live: Callable[[str], bool] | None = None,
     draft: bool = False,
     subtitles: str = "",
+    has_subtitle_parts: bool = False,
 ) -> dict:
     """Read a run folder's work files, write ``<dest>/review.json`` and ``<dest>/review.md`` (``dest`` defaults to
     ``<run>/work/draft``) and return the pack with ``path`` and ``summary``. ``take`` is the take folder (its
@@ -1176,6 +1177,8 @@ def build(
     p["missing"] = missing
     if subtitles:
         p["subtitles"] = subtitles
+        if has_subtitle_parts:
+            p["has_subtitle_parts"] = True
     p["links"] = {
         "draft": videos[0].relative_to(run).as_posix() if videos else None,
         "review": review_md.relative_to(run).as_posix() if review_md.exists() else None,

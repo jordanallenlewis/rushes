@@ -344,6 +344,14 @@ def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path):
     ass = ctx.w("captions.ass").read_text()
     assert "42" not in ass and "BIGGEST" in ass and "THINK" in ass
 
+    tracks = [ctx.o("captions.srt"), ctx.o("captions.vtt")]
+    before = [p.read_bytes() for p in tracks]
+    ctx.profile.values["captions.subtitles"] = "on"
+    ctx.profile.values["captions.subtitle_parts"] = [{"from": 0, "to": 60, "show": False}]
+    captions(ctx)
+    assert "Dialogue:" not in ctx.w("captions.ass").read_text()
+    assert [p.read_bytes() for p in tracks] == before
+
 
 @pytest.mark.parametrize("place", ["auto", "band"])
 def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path, place):

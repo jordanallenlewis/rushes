@@ -20,7 +20,7 @@ Invariants:
 - Every proposed value passes ``profiles.value_errors``; a model value that does not is dropped with a warning.
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
-- A value equal to the current one is listed under ``unchanged``, not as a row.
+- Equal values are unchanged unless choosing subtitles clears parts. Test: tests/test_style_notes.py::test_subtitles_off_clears_parts_in_a_style_even_if_the_rest_is_off
 - A match right after a negation ("don't", "not", "never") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
@@ -37,6 +37,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from . import subtitles
 from .contract import RushesError
 from .notes import normal, style_value
 
@@ -202,7 +203,9 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
             if rows[key]["proposed"] != row["proposed"]:
                 conflicts.append({**row, "kept": rows[key]["phrase"]})
             return
-        if row["proposed"] == row["current"]:
+        if key == subtitles.KEY and subtitles.parts(prof):
+            row["why"] = "apply to the whole video and clear settings for individual parts"
+        elif row["proposed"] == row["current"]:
             unchanged.append(row)
             return
         rows[key] = row

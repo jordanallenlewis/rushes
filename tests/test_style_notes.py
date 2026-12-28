@@ -43,6 +43,32 @@ def test_phrases_split_at_punctuation_and_conjunctions():
     ]
 
 
+@pytest.mark.parametrize(
+    ("phrase", "choice"),
+    [
+        ("with captions off", "off"),
+        ("subtitles off", "off"),
+        ("turn off the subtitles", "off"),
+        ("captions on the left", None),
+        ("add subtitles only to shorts", None),
+        ("captions on one line", None),
+        ("with captions", "on"),
+        ("subtitles on", "on"),
+    ],
+)
+def test_style_notes_only_switch_subtitles_for_a_whole_video(phrase, choice):
+    hits = {e["key"]: e["value"] for e in sn.map_phrase(phrase)}
+    assert hits.get("captions.subtitles") == choice
+
+
+def test_subtitles_off_clears_parts_in_a_style_even_if_the_rest_is_off(tmp_path):
+    from rushes.cli import main
+
+    d, _ = _mine(tmp_path, MINE + 'subtitles = "off"\nsubtitle_parts = [{from=0,to=4,show=true}]')
+    assert main(["profile", "notes", "mine", "--profile-path", str(d), "--text", "subtitles off", "--write"]) == 0
+    assert not P.load("mine", [str(d)]).get("captions.burn")
+
+
 def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
     _d, prof = _mine(tmp_path)
     d = sn.propose(prof, "tight cuts, big bold captions, no music")

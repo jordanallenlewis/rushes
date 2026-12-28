@@ -128,7 +128,10 @@ def set_keys(
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
     text = read_text_shared(path)
-    said = subtitles.to_keep(path, [key for key, _value, _provenance in changes]) if keep_choice else ""
+    keys = {key for key, _, _ in changes}
+    said = subtitles.to_keep(path, keys) if keep_choice else ""
+    if subtitles.KEY in keys and subtitles.PARTS not in keys and _flat(tomllib.loads(text)).get(subtitles.PARTS):
+        text = _edit(path, text, subtitles.PARTS, [], "whole video", False, ())
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     if said:  # not locked: nobody asked for it

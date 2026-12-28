@@ -19,6 +19,7 @@
     s,
     at = 0,
     subtitles,
+    hasParts = false,
     ondraft,
     onseek,
     marking = $bindable(false),
@@ -32,6 +33,7 @@
     at?: number;
     /** What this video has now; none from an older Rushes. */
     subtitles?: Subtitles;
+    hasParts?: boolean;
     ondraft?: () => void;
     onseek?: (t: number) => void;
     /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
@@ -135,7 +137,7 @@
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       {#if subtitles}
-        <div class="subs"><SubtitleChoice value={waiting(s.changes) ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next) }))} /></div>
+        <div class="subs"><SubtitleChoice hasParts={hasParts && !waiting(s.changes)} value={waiting(s.changes) ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next, hasParts) }))} /></div>
       {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>

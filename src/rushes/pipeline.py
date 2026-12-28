@@ -236,7 +236,7 @@ TAKE_EDITS = "<take>/edits.json"
 # Decisions that point at no media: an identical file means the same, whoever wrote it again, so their readers are keyed
 # by the content. An index of media files (matte.json, camoverlay.json) is not here: it can come out the same over other
 # pictures, and only its maker's key vouches for both (``_input_fps``).
-CONTENT_KEYED = frozenset(f"work/{n}.json" for n in ("sentences", "flags", "plan", "salience", "edl"))
+CONTENT_KEYED = frozenset(f"work/{n}.json" for n in ("sentences", "flags", "plan", "salience", "edl", "words_out", "captions"))
 
 
 class StageFailed(RushesError):
@@ -897,7 +897,11 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
     stage key while the file is still the one that stage wrote, else its content key. ``CONTENT_KEYED``: always the
     content."""
     rel = p.relative_to(outdir).as_posix() if p.is_relative_to(outdir) else None
-    if rel in CONTENT_KEYED and p.is_file():
+    # The title and thumbnails use the layout decisions, never the graphics clips.
+    layout = (rel == "work/graphics.json" and consumer in ("package", "thumbnails")) or (
+        rel == "work/screen.json" and consumer == "thumbnails"
+    )
+    if (rel in CONTENT_KEYED or layout) and p.is_file():
         data = p.read_bytes()
         if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
             data = _SOURCE.sub(b"", data, count=1)
@@ -1112,6 +1116,8 @@ def load_state(ctx: Ctx) -> dict:
         if not p.exists():
             return fresh
         st = jload(p)
+    if importlib.import_module(".subtitles", __package__).made_before(st):
+        st["legacy_subtitles"] = fresh["legacy_subtitles"] = True
     # integer 2 was written by the first v0.2 builds (same layout); anything else: cache keys changed, every stage
     # re-runs (DESIGN 19, old run folders)
     if st.get("schema") not in (STATE_SCHEMA, 2):

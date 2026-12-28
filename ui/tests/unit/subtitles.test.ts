@@ -1,3 +1,6 @@
+import { fireEvent, render } from '@testing-library/svelte';
+import ShapePanel from '../../src/components/ShapePanel.svelte';
+import { Session } from '../../src/lib/session.svelte';
 import { describe, expect, it } from 'vitest';
 import { besideWaiting, choose, subtitlesOf, SUBTITLES_ID, waiting, withSubtitles } from '../../src/lib/subtitles';
 import { changesFrom, withChanges, type Change } from '../../src/lib/changes';
@@ -28,6 +31,14 @@ describe('subtitles', () => {
     expect(waiting(choose(one, 'auto', 'on'))).toBe('on');
     expect(choose(one, 'auto', 'auto')).toEqual([]);
     expect(changesFrom(withChanges({ decisions: [], notes: [] } as never, one))).toMatchObject([{ id: SUBTITLES_ID, label: 'Subtitles off' }]);
+  });
+  it('lets Off clear saved parts even when the rest is already off', async () => {
+    const s = new Session('take', 'talking-head');
+    const panel = render(ShapePanel, { s, subtitles: 'off', hasParts: true });
+    await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
+    expect(panel.getByText('Some parts have their own setting.')).toBeVisible();
+    await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
+    expect(s.feedbackFile().profile).toEqual({ 'captions.subtitles': 'off' });
   });
   it('keeps what waits beside a part, and drops the parts for a choice for the whole video', () => {
     const part = (from: number, more = {}): Change => ({ id: 'profile:captions.subtitle_parts', profile: { 'captions.subtitle_parts': [{ from, to: from + 1, show: false }], ...more }, label: `part ${from}` });

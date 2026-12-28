@@ -1096,8 +1096,9 @@ def apply(
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
-                    subtitles.drop_older_choice(prof, [r["key"]])
-                    prof[r["key"]] = r["value"]
+                    update = {r["key"]: r["value"]}
+                    subtitles.drop_older_choice(prof, update)
+                    prof.update(update)
                     ed["profile"] = dict(sorted(prof.items()))
                     changes.append(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}

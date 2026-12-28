@@ -99,14 +99,17 @@ def _word_clauses(word: str, at: str) -> list[tuple[str, str]]:
 CLAUSES = [
     (kind, re.compile(pat))
     for kind, pat in [
-        ("subtitles", rf"(?:turn|switch|put|set|leave|keep) {_SUBS}(?: back)?(?: to)? (?P<show>on|off|automatic){_PART}"),
+        (
+            "subtitles",
+            rf"(?:(?:can you )?turn|switch|put|set|leave|keep) {_SUBS}(?: back)?(?: to)? (?P<show>on|off|automatic){_PART}",
+        ),
         ("subtitles", rf"(?:turn|switch) (?P<show>on|off) {_SUBS}{_PART}"),
         ("subtitles", rf"{_SUBS} (?P<show>on|off|automatic){_PART}"),
         ("subtitles", rf"make {_SUBS} (?P<show>automatic)"),
-        ("subtitles", rf"(?P<on>add|show|use|bring back|put back) {_SUBS}{_PART}"),
+        ("subtitles", rf"(?P<on>add|show|use|bring back|put back|i want) {_SUBS}{_PART}"),
         (
             "subtitles",
-            rf"(?:remove|hide|drop|delete|lose|get rid of|take out|take away|no|(?:do not|don't) (?:show|use|add)"
+            rf"(?:disable|remove|hide|drop|delete|lose|get rid of|take out|take away|no|(?:do not|don't) (?:show|use|add)"
             rf"|i (?:do not|don't) want) {_SUBS}{_PART}",
         ),
         *_word_clauses(_QUOTED, f"(?:{_AT})?"),

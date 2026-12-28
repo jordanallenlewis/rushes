@@ -2,7 +2,7 @@
   // Subtitles in the picture: automatic, on or off. One line under it says what the choice means.
   import { SUBTITLES } from '../lib/subtitles';
   import type { Subtitles } from '../lib/types';
-  let { value, onpick, heading = false }: { value: Subtitles; onpick: (v: Subtitles) => void; /** The start page: the name in the size of the other questions. */ heading?: boolean } = $props();
+  let { value, onpick, hasParts = false, heading = false }: { value: Subtitles; hasParts?: boolean; onpick: (v: Subtitles) => void; /** The start page: the name in the size of the other questions. */ heading?: boolean } = $props();
   const uid = $props.id();
   const says = $derived(SUBTITLES.find((c) => c.id === value)?.says ?? '');
   function keys(e: KeyboardEvent) {
@@ -22,7 +22,7 @@
   <div class="seg" role="radiogroup" aria-labelledby="{uid}-name" aria-describedby="{uid}-says" onkeydown={keys}>
     {#each SUBTITLES as c (c.id)}<button type="button" role="radio" aria-checked={value === c.id} tabindex={value === c.id ? 0 : -1} onclick={() => onpick(c.id)}>{c.label}</button>{/each}
   </div>
-  <p id="{uid}-says" aria-live="polite">{says}</p>
+  <p id="{uid}-says" aria-live="polite">{hasParts ? 'Some parts have their own setting.' : says}</p>
 </div>
 
 <style>
