@@ -35,8 +35,7 @@ More places to start:
 
 - **Test on your GPU and your OS.** Run `rushes doctor` and a take of your own, then report what happened in
   [Discussions](https://github.com/jordanallenlewis/rushes/discussions) or, if it is a bug, in an issue with the
-  output of `rushes doctor` (plain text: look it over first, and replace any path that has your user name in it). macOS and Windows reports are the most wanted
-  ([#101](https://github.com/jordanallenlewis/rushes/issues/101)).
+  output of `rushes doctor` (plain text: look it over first, and replace any path that has your user name in it). macOS and Windows reports are the most wanted.
 - **Share an edit.** Post what you made in
   [Show and tell](https://github.com/jordanallenlewis/rushes/discussions/categories/show-and-tell), with the profile
   and the keys you changed.

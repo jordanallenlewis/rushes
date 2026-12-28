@@ -41,7 +41,7 @@ source version on your own computer, never depends on it. How the three compare:
 ## Where you can help now
 
 The highest-priority open work is the P0 and P1 issues in milestone 0.3, then 0.4 and 0.9. Windows and macOS
-testing ([#101](https://github.com/jordanallenlewis/rushes/issues/101), [#11](https://github.com/jordanallenlewis/rushes/issues/11))
+testing
 and the install guides ([#119](https://github.com/jordanallenlewis/rushes/pull/119)) are the most direct way to bring 1.0 closer.
 Everything else, from a first issue to a docs page to testing on your GPU, is on [Get involved](get-involved.md).
 
