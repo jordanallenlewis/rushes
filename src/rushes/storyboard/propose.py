@@ -420,9 +420,6 @@ class Story:
             ]
         )
 
-    def all_files(self) -> list[dict]:
-        return [*self.look["files"], *self.look.get("library", [])]
-
     def brief(self) -> str:
         style = " ".join(f"{self.prof.get('description') or ''}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
         if self.maker_words:

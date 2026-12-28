@@ -1487,6 +1487,7 @@ def test_luma_lo_is_the_block_mean_of_the_whole_frame_luma(H, W, lo):
 def test_mediapipe_parallel_segmenters_match_one(tmp_path, monkeypatch):
     """The segmenters run in IMAGE mode (no state between frames), so three in parallel give exactly the frames, in
     order, that one gives."""
+    from rushes import compute
     from rushes.engines import EngineCtx
     from rushes.engines import matte_mediapipe as mm
 
@@ -1494,12 +1495,13 @@ def test_mediapipe_parallel_segmenters_match_one(tmp_path, monkeypatch):
         pytest.skip(mm.unavailable_reason())
     clip = tmp_path / "moving.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", 1, "-c:v", "libx264", "-preset", "ultrafast", clip)
+    monkeypatch.setattr(compute, "available_cores", lambda: 9)
     outs = []
     for n in (1, 3):
-        monkeypatch.setattr(mm, "SEGMENTERS", n)
         scratch = tmp_path / f"n{n}"
         scratch.mkdir()
-        res = mm.mediapipe_matte.fn(MatteReq(clip, 0, 24, FPS), EngineCtx("cpu", scratch, {"temporal": 0.6}, lambda s: None))
+        ctx = EngineCtx("cpu", scratch, {"temporal": 0.6}, lambda s: None, threads=3 * n)
+        res = mm.mediapipe_matte.fn(MatteReq(clip, 0, 24, FPS), ctx)
         outs.append([a.tobytes() for a in read_alpha(res.alpha, raw=True)])
     assert len(outs[0]) == 24 and outs[0] == outs[1]
 

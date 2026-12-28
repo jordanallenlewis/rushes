@@ -138,7 +138,6 @@ export const REPO_URL = typeof __RUSHES_REPO_URL__ === 'string' ? __RUSHES_REPO_
 const PACKAGE_URL = 'https://pypi.org/project/rushes/';
 const doc = (path: string): string => (REPO_URL ? `${REPO_URL}/blob/main/docs/${path}` : PACKAGE_URL);
 export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE_URL;
-export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
 export const WORKERS_DOCS_URL = doc('remote-workers.md');
 export const PAIRING_DOCS_URL = doc('how-to/two-computers.md');

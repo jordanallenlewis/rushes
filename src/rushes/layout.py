@@ -69,7 +69,6 @@ from .decision_id import decision_key, ms
 from .timeline import Piece
 
 MODES = ("auto", "screen", "face")
-TRANSITIONS = ("morph", "crossfade")
 VETO_TOL = 0.0015
 MAX_ZOOM = 2.0  # the chest-up crop never zooms further into the camera than this
 FACE_Y = 0.42  # the face centre sits this far down the full-frame face crop (when the camera is taller than needed)
@@ -630,12 +629,6 @@ def _coarse_plans(
         return segs, face
 
     return [plan(int(k))[0] for k in order[:limit]]
-
-
-def _coarse_plan(units: list[Unit], fps: float, c: dict, total: int) -> list[tuple[int, int, str]] | None:
-    """The first bucketed hint (compatibility wrapper for focused tests)."""
-    plans = _coarse_plans(units, fps, c, total, 1)
-    return plans[0] if plans else None
 
 
 def _search(units: list[Unit], fps: float, c: dict, total: int) -> list[tuple[int, int, str]] | None:
@@ -1491,16 +1484,6 @@ def _record(a: dict, chosen: bool) -> dict:
         "confidence": 1.0,
         "decision_id": a["id"] if chosen else None,
     }
-
-
-def layout_at(timeline: list[dict], f: int) -> str:
-    """The layout of output frame ``f`` (``screen`` outside the timeline)."""
-    return next((s["layout"] for s in timeline if int(s["f0"]) <= f < int(s["f1"])), "screen")
-
-
-def face_ranges(doc: dict | None) -> list[tuple[int, int]]:
-    """Output frame ranges ``[f0, f1)`` of the face layout in a layout.json document (empty without one)."""
-    return [(int(s["f0"]), int(s["f1"])) for s in (doc or {}).get("timeline") or [] if s.get("layout") == "face"]
 
 
 def fill_crop(

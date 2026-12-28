@@ -515,46 +515,6 @@ def _child_error(eid: str, backend: str, error: BaseException) -> dict[str, Any]
     return {"kind": "failed", "message": f"{eid} on the worker's {backend}: {type(error).__name__}: {error}"}
 
 
-def _run_engine_child(  # noqa: PLR0913
-    conn: Any,
-    cancel: Any,
-    infer_lock: Any,
-    engine_ids: Sequence[str] | None,
-    eid: str,
-    req: Any,
-    backend: str,
-    params: dict[str, Any],
-    scratch: Path,
-    threads: int,
-) -> None:
-    """Spawn target: construct and run one engine, sending only pickle-safe events and its typed result home.
-
-    The result is sent and the pipe closed before any teardown, then the process leaves with ``os._exit`` so a crash in
-    CUDA runtime teardown at interpreter exit (seen with CTranslate2 on Windows) cannot lose it."""
-    _child_stderr_to_file(scratch)
-    _serving()
-    status = 0
-    try:
-        eng = worker_engines(engine_ids).get(eid)
-        if eng is None:
-            raise EngineError("unavailable", f"this worker child could not load {eid}")
-        status = (
-            0 if _run_engine_child_job(conn.send, cancel, infer_lock, eng, eid, req, backend, params, scratch, threads) else 1
-        )
-    except BaseException as e:
-        status = 1
-        with contextlib.suppress(Exception):
-            conn.send(("error", _child_error(eid, backend, e)))
-    finally:
-        with contextlib.suppress(Exception):
-            conn.close()
-        with contextlib.suppress(Exception):
-            sys.stdout.flush()
-            sys.stderr.flush()
-        if CHILD_HARD_EXIT:
-            os._exit(status)
-
-
 def _serving() -> None:
     """In a job's own process: whatever it runs stays on this device."""
     if multiprocessing.parent_process() is not None:
@@ -683,15 +643,6 @@ def _run_engine_child_loop(  # noqa: PLR0913
 
 
 CHILD_HARD_EXIT = True  # tests that run the child target in-process turn this off
-
-
-def _child_stderr_file(scratch: Path) -> Path:
-    return scratch.parent / "child-stderr.txt"
-
-
-def _child_stderr_to_file(scratch: Path) -> None:
-    """Send the child's stderr (native crash messages included) to a file the parent can quote."""
-    _child_stderr_to_path(_child_stderr_file(scratch))
 
 
 def _child_stderr_to_path(path: Path) -> None:

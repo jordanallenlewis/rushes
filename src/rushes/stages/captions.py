@@ -1916,7 +1916,6 @@ def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
 
 
 HIGHLIGHTS = ("spoken", "keywords", "both", "none")
-ANIMATIONS = ("none", "fade", "pop", "bounce", "rise")
 
 
 def display_case(chunks: list[list[list]], C: dict) -> list[list[list]]:

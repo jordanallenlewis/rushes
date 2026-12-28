@@ -114,7 +114,6 @@ for (const stage of STAGES) {
   fs.mkdirSync(dir, { recursive: true });
   const t = runtime * 0.4;
   const before = path.join(dir, 'before.png');
-  const after = path.join(dir, 'after.png');
   ff('-ss', String(sourceOf(t)), '-i', takeVideo, '-frames:v', '1', '-vf', `scale=-2:${H}`, before);
   const work = (stage) => {
     const v = path.join(run, 'work', stage, '0000.mkv');
@@ -128,7 +127,6 @@ for (const stage of STAGES) {
     ff('-i', before, '-i', a, '-filter_complex', 'hstack', path.join(dir, `${stage}-side.png`));
   }
   fs.rmSync(before);
-  fs.rmSync(after, { force: true });
 }
 
 // ---- simulated run: the recorded events plus device, progress and frame steps in the picture stages

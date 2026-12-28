@@ -382,14 +382,6 @@ def _is_text(r: Row) -> bool:
     return pen <= 0.5 * r.cap and float((np.abs(np.array(pens) - pen) <= 0.4 * pen + 1).mean()) >= 0.6
 
 
-def _stands_out(gray: np.ndarray, r: Row) -> float:
-    """Grey levels between the letters and the picture just above and below their row."""
-    x0, x1, y = r.x0, r.x1, lambda k: round(min(gray.shape[0], max(0.0, r.base - k * r.cap)))
-    out = np.concatenate([gray[y(1.9) : y(1.35), x0:x1].ravel(), gray[y(-0.4) : y(-0.9), x0:x1].ravel()])
-    ink = np.median([0.299 * c.rgb[0] + 0.587 * c.rgb[1] + 0.114 * c.rgb[2] for c in r.letters])
-    return abs(float(ink) - float(np.median(out))) if out.size else 0.0
-
-
 # ------------------------------------------------------------------------------------------------ what the letters look like
 @dataclass(frozen=True)
 class Shape:

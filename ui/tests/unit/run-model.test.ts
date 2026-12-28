@@ -140,6 +140,12 @@ describe('run model', () => {
     })).toBe(43);
   });
 
+  it('sums durations without dependencies and leaves the ETA unknown for a cycle', () => {
+    const cycle = { a: ['b'], b: ['a'] };
+    expect(runEta(reduceAll([start(['a', 'b'])]), { a: 2, b: 3 })).toBe(5);
+    expect(runEta(reduceAll([start(['a', 'b'], 'r1', cycle, 'dag')]), { a: 2, b: 3 })).toBeNull();
+  });
+
   it('takes the DAG from status when an older run_start omitted it', () => {
     seq = 0;
     const r = reduceAll([start(['matte', 'camoverlay', 'render']), st('matte', 0, 3), { ...base(), type: 'progress', stage: 'matte', eta_s: 10 }]);

@@ -81,10 +81,6 @@ def norm_kind(kind: object) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(kind).lower()).strip("-") or "item"
 
 
-def text_key(text: str) -> str:
-    return " ".join(re.findall(r"\w+", str(text).casefold()))
-
-
 class Anchors:
     """Output frames and times -> take time, for anchoring decisions that live in output time."""
 

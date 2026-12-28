@@ -131,7 +131,6 @@ WS_TOTAL = 32  # event sockets in all
 WS_MAX_LINE = 1 << 20  # a partial events line longer than this is dropped (a broken writer must not grow memory)
 UPLOAD_RESERVE = 1 << 30  # an upload must leave this much free on the take's disk (507 otherwise)
 UPLOADS = 2  # uploads at once per server (429 past that)
-UPLOAD_CHUNK = 1 << 20
 SAMPLE_TAKE = spec.SAMPLE_TAKE  # POST /api/takes/example copies the bundled sample take to <root>/sample-take
 RESERVED_TAKES = {"profiles", "example"}  # <root>/profiles holds root profiles; "example" is the sample route
 # The page URL carries ?t=<token>: never leak it in a Referer; no MIME sniffing; no framing by other sites.

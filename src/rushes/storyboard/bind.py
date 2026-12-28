@@ -20,7 +20,6 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from ..broll import norm
-from ..decision_id import rev_of
 from ..trims import is_filler
 from .edits import taken_out
 from .pins import places
@@ -233,10 +232,6 @@ def problems(approved: dict, rows: list[dict]) -> list[dict]:
     return [
         {"id": p["id"], "n": p["n"], "title": p["title"], "why": r["why"]} for p, r in zip(approved["parts"], rows) if r["why"]
     ]
-
-
-def problems_rev(found: list[dict]) -> str:
-    return rev_of([[p["id"], p["why"]] for p in found]) if found else ""
 
 
 # ----------------------------------------------------------------------------------------------- what each step is asked
