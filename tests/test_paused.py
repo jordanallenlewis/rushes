@@ -164,8 +164,9 @@ def studio(tmp_path):
         s.crash()
         for pid, start in s.runs.items():
             if (row := look(pid)) and row[2] == start:
-                with contextlib.suppress(ProcessLookupError):
+                with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS: only ended programs are left
                     os.killpg(pid, signal.SIGKILL)
+                until(lambda p=pid: not there(p))
 
 
 @posix

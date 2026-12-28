@@ -514,6 +514,25 @@ def test_what_an_edit_started_ends_with_it(root, tmp_path, monkeypatch, how):
     assert beat.stat().st_size == size
 
 
+def test_shutdown_ends_every_edit_when_no_thread_is_left(root, fake, monkeypatch):
+    import threading
+
+    c = make_client(root)
+    fake(c)
+    runs = c.app.state.runs
+    (root / "take2").mkdir()
+    live = [runs.start(t, "talking-head", root / t / "_rushes" / "talking-head", ["run"]) for t in ("take1", "take2")]
+    others = []
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", refuse)
+        runs.shutdown(lambda: others.append("ran"))
+    assert all(r.done.wait(10) and r.cancelled for r in live) and others == ["ran"]
+
+
 def test_shutdown_survives_a_failing_cancel(root, fake, monkeypatch):
     c = make_client(root)
     fake(c)
