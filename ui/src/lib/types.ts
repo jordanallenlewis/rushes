@@ -347,7 +347,7 @@ export interface Source {
   offset?: number | null;
 }
 
-export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+export type RunState = 'running' | 'paused' | 'checking' | 'done' | 'failed' | 'cancelled';
 
 export interface Run {
   run_id: string;

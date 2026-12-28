@@ -383,6 +383,43 @@ def test_making_can_be_stopped_and_started_once(client, tmp_path):
     assert until(client, lambda m: m["state"] != "running")["state"] == "stopped"
 
 
+@pytest.mark.parametrize("system", ["posix", "nt"])
+@pytest.mark.parametrize("threads", [True, False], ids=["", "no-thread-left"])
+def test_shutdown_finishes_storyboard_cleanup(client, monkeypatch, system, threads):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from rushes.serve import storyboard
+
+    makers = client.app.state.makers
+    proc = Mock(pid=42, _rushes_job=object())
+    proc.poll.return_value = None
+    makers._all["harbour", "p"] = storyboard.Making(proc=proc)
+    system_api = SimpleNamespace(name=system, kill=Mock(), killpg=Mock())
+    monkeypatch.setattr(storyboard, "os", system_api)
+    monkeypatch.setattr(storyboard, "signal", SimpleNamespace(SIGTERM=15, SIGKILL=9))
+    terminate = Mock()
+    monkeypatch.setattr(storyboard.procs, "terminate_job", terminate)
+    cleanup = []
+
+    def ignore_term(grace):
+        cleanup.append((threading.current_thread().daemon, grace))
+        raise storyboard.subprocess.TimeoutExpired("storyboard", grace)
+
+    proc.wait.side_effect = ignore_term
+    with monkeypatch.context() as m:
+        if not threads:
+            m.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("can't start new thread")))
+        client.app.state.runs.shutdown(makers.shutdown)
+    if system == "posix":
+        system_api.kill.assert_called_once_with(42, 15)
+        assert cleanup == [(False, 3.0)]
+        system_api.killpg.assert_called_once_with(42, 9)
+    else:
+        terminate.assert_called_once_with(proc._rushes_job)
+        proc.wait.assert_not_called()
+
+
 def test_stopping_ends_the_programs_it_started(client, tmp_path):
     """As the ffmpeg of a real one: on Windows it went on unseen after Stop."""
     beat = tmp_path / "beat"

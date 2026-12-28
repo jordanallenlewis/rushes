@@ -4,6 +4,7 @@ Making a storyboard is one child process (``rushes storyboard make``), because i
 edit never starts one: it is checked against the board and appended to the take's edit log inside this process.
 
 Invariants:
+- Storyboard cleanup runs until the group is stopped. Test: tests/test_serve_storyboard.py::test_shutdown_finishes_storyboard_cleanup
 - A new table is saved only with its picture. Test: tests/test_numbers_storyboard.py::test_a_table_is_private_until_show_it
 - An edit that is refused leaves the log as it was, byte for byte. Test: tests/test_serve_storyboard.py::test_a_refused_edit_changes_nothing
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
@@ -869,6 +870,7 @@ def still(take: Path, key: str, at: float) -> bytes:
 @dataclass
 class Making:
     proc: subprocess.Popen | None = None  # None: something has to be there before it can start
+    cleanup: threading.Thread | None = None
     waits: dict | None = None  # how far that is (``speech_model.Fetch.view``)
     give_up: Callable[[], None] | None = None
     needs: str = ""  # what it ended without: "speech-model"
@@ -1019,7 +1021,12 @@ class Makers:
                     made.give_up()
                 return made.view()
             self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
-            threading.Thread(target=self._end, args=(proc,)).start()
+            cleanup = threading.Thread(target=self._end, args=(proc,), daemon=False)
+            try:
+                cleanup.start()
+                made.cleanup = cleanup
+            except RuntimeError:  # the system has no thread left
+                self._end(proc)
         return made.view() if made else None
 
     @staticmethod
@@ -1047,5 +1054,9 @@ class Makers:
             pass
 
     def shutdown(self) -> None:
-        for take, prof in list(self._all):
+        active = self._all.copy()
+        for take, prof in active:
             self.stop(take, prof)
+        for made in active.values():
+            if made.cleanup:
+                made.cleanup.join()

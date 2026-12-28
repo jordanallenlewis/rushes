@@ -138,8 +138,8 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
-| `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `failed`, `cancelled` |
-| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run, which ends its own programs (SIGKILL to its process group after 5 s); SIGSTOP and SIGCONT to the group |
+| `GET /api/runs`, `GET /api/runs/{id}` | `running`, `paused`, `checking` (waiting for a late pause or resume reply), `done`, `failed`, `cancelled` |
+| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. A second pause sends no signal. Windows supports only cancel, which ends the whole job. A control request that the system supports, for an ended run, returns 409 with `data.code` set to `run_ended`. |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
@@ -244,10 +244,12 @@ machine, or inside your LAN when you ask for it.
   (only `true`; it sets `review.signoff=true`), and `"no_signoff": true` renders without it.
 - **Processes.** Runs are `rushes run` with an argument list built from validated fields: stage names from the
   stage list, `--set=KEY=VALUE` and `--note=<text>` as single arguments (a value starting with `-` stays a value).
-  No shell is ever used. Each run has its own lock: pause, resume and cancel check under it that the process has
-  not exited (the exit is seen before the process is reaped), so a signal never reaches a reused process group.
-  When a cancelled run's leader exits, the rest of its process group is killed before the leader is reaped
-  (children that ignore SIGTERM do not outlive the run). Ended runs past the last 50 are dropped and their logs closed
+  No shell is ever used. On POSIX each run has a supervisor, a small process that sends signals and collects the run last,
+  so the group ID stays reserved until what the run left behind has been ended. A signal the system refuses is an
+  error, except when only ended processes are left (macOS refuses it then). On shutdown the server sends Cancel
+  to each supervisor without waiting for Pause or Resume replies. It stops accepting runs and gives queued changes
+  a limited time to finish. Saved decisions remain in
+  `feedback.json`. Queued chat messages can be lost. Ended runs past the last 50 are dropped and their logs closed
   (the stderr tail is kept). The open-folder endpoint runs `xdg-open`, `open`
   or `explorer` with the path as one argument, and only for a client on the same machine (loopback).
 - **Load.** Work that runs ffmpeg on a GET (before / after frames, the first waveform) runs at most two at a time.
