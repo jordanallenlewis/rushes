@@ -1,1 +1,1 @@
-A distant pause no longer hides a nearby sentence ending. Rushes rechecks the first and last lines after a storyboard reorder. Repeated detections of the same text count once when checking how much of a caption it covers.
+A distant pause no longer hides a nearby sentence ending. Repeated detections of the same text count once when checking how much of a caption it covers.

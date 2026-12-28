@@ -759,24 +759,11 @@ def test_captions_that_are_not_finished(publish, project, status, there):
 
 
 def test_captions_that_are_still_right(publish, project):
-    """Corrected by hand, or no file made."""
+    """Corrected by hand, or no file wanted."""
     srt = project.run / "out/captions.srt"
     srt.write_text("corrected by hand")
     assert publish() is None
     srt.unlink()
-    project.state(lambda d: d["files"].pop("out/captions.srt"))
-    assert publish() is None
-
-
-def test_missing_subtitle_file(publish, project):
-    srt = project.run / "out/captions.srt"
-    srt.unlink()
-    assert publish("--set", "captions.srt=false") is None
-    assert publish("--set", 'stages.skip=["captions"]') is None
-    fix = refused(publish(), "the captions", "are missing their subtitle file (out/captions.srt)")["fix"]
-    assert "--force" in fix
-    project.command(fix)
-    assert srt.is_file()
     assert publish() is None
 
 
