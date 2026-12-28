@@ -1,0 +1,20 @@
+diff --git a/src/rushes/paused.py b/src/rushes/paused.py
+index 1fa7762bf..49c89736c 100644
+--- a/src/rushes/paused.py
++++ b/src/rushes/paused.py
+@@ -90,8 +90,14 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
+                 exited([], grace)
+                 break
+     finally:
+-        with contextlib.suppress(ProcessLookupError):
++        try:
+             os.killpg(pid, signal.SIGKILL)
++        except ProcessLookupError:
++            pass
++        except PermissionError:  # macOS, when only the ended child is left in the group
++            with _exit(pid) as exited:
++                if not exited([], 1.0):
++                    raise
+         code = child.wait()
+     return code
+ 
