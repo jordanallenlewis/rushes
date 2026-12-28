@@ -89,6 +89,26 @@ def _engines_as_before():
             port._engines.update(before[family])  # noqa: SLF001
 
 
+@pytest.fixture(scope="module")
+def look_media(tmp_path_factory):
+    """One clip store per pytest session, shared by workers and inherited by spawned readers."""
+    import cv2
+
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+    threads = cv2.getNumThreads()
+    with pytest.MonkeyPatch.context() as mp:
+        folder = root / "look-media"
+        mp.setenv("RUSHES_LOOK_SET", str(folder))
+        # The readers already run in parallel. Avoid a second pool per worker.
+        cv2.setNumThreads(1)
+        try:
+            yield folder
+        finally:
+            cv2.setNumThreads(threads)
+
+
 @pytest.fixture
 def sample_take(tmp_path: Path) -> Path:
     d = tmp_path / "take"
@@ -132,6 +152,28 @@ def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa
     finally:
         part.unlink(missing_ok=True)
     return Path(dst)
+
+
+@pytest.fixture(scope="session")
+def session_clip(tmp_path_factory):
+    """Encode fixed inputs once, including across workers. Tests may overwrite their copies."""
+    import hashlib
+
+    from rushes.cache import file_lock
+
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+
+    def make(dst: Path, *args):
+        key = hashlib.sha256(json.dumps(list(map(str, args))).encode()).hexdigest()
+        src = root / "clips" / (key + dst.suffix)
+        with file_lock(src.with_suffix(".lock")):
+            if not src.exists():
+                atomic_ffmpeg(src, *args)
+        return atomic_copy(src, dst)
+
+    return make
 
 
 def pid_alive(pid: int) -> bool:
@@ -231,6 +273,14 @@ def _one_sound_pack(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(soundpack, "materialise", materialise)
         yield
+
+
+@pytest.fixture
+def subprocess_sounds(_isolated_user_cache):
+    """Child interpreters cannot see the session patch. Give them their private pack before launch."""
+    from rushes.audio import soundpack
+
+    return soundpack.materialise()
 
 
 @pytest.fixture

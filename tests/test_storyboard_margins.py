@@ -276,12 +276,11 @@ LOOKS = {
 }
 
 
-@pytest.mark.e2e
-@pytest.mark.parametrize("look", LOOKS)
-def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsys, look):
+def _noisy_board(sample_run, capsys):
+    """Both formats start with exactly the same noisy footage, bed, sketch and cutaways."""
     import soundfile as sf
 
-    take, sets = sample_run.take, [x for s in LOOKS[look] for x in ("--set", s)]
+    take = sample_run.take
     noise = "[1:a]volume=0.02[n];[0:a][n]amix=inputs=2:duration=first:normalize=0[a]"
     was = ["-i", take / "take.mp4", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=1:c=pink:seed=849", "-stream_loop", "-1"]
     picture = [
@@ -302,15 +301,22 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     sf.write(sample_run.base / "bed.wav", np.stack([y, y], 1) * 0.2, 48000)
     lic = {"id": "bed", "title": "bed", "kind": "music", "licence": "CC0-1.0", "source": "made by the test", "author": "test"}
     (sample_run.base / "bed.licence.json").write_text(json.dumps(lic))
+    board(sample_run, capsys)
+    for n in ("1200", "1800"):
+        loop = ["-stream_loop", "7", "-i", REAL / f"spacewalk-{n}.webm", "-vf", "fps=30,scale=640:360", "-an"]
+        atomic_ffmpeg(take / f"walk-{n}.mp4", *loop, "-pix_fmt", "yuv420p")
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("look", LOOKS)
+def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsys, look, share_run):
+    share_run("noisy-board", sample_run, lambda: _noisy_board(sample_run, capsys))
+    sets = [x for s in LOOKS[look] for x in ("--set", s)]
     sets += [
         "--set",
         'qa.warn_only=["edges_clean", "true_peak", "pause_floor"]',
     ]  # the noise is meant; what is judged here is the storyboard
     sets += ["--set", f"audio.music={sample_run.base / 'bed.wav'}", "--set", "audio.music_duck_db=9"]
-    board(sample_run, capsys)
-    for n in ("1200", "1800"):
-        loop = ["-stream_loop", "7", "-i", REAL / f"spacewalk-{n}.webm", "-vf", "fps=30,scale=640:360", "-an"]
-        atomic_ffmpeg(take / f"walk-{n}.mp4", *loop, "-pix_fmt", "yuv420p")
     f = sample_run.out / "work/storyboard/proposal.json"
     doc = json.loads(f.read_text())
     kept = sorted((b for b in doc["beats"] if b["keep"]), key=lambda b: b["at"]["t0"] - b["at"]["t1"])
@@ -345,7 +351,7 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
         "-stream_loop",
         "20",
         "-i",
-        take / "walk-1800.mp4",
+        sample_run.take / "walk-1800.mp4",
         "-filter_complex",
         lay,
         "-map",
@@ -362,7 +368,7 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     cut = next(p["out0"] for p in edl["pieces"] if p["out0"] > edl["runtime"] / 3) + lead
     cuts = [("l", f"0:{lead}"), ("b", f"{cut}"), ("a", f"{lead}:{cut}")]
     swap = ";".join(f"[0:a]atrim={at},asetpts=N/SR/TB[{n}]" for n, at in cuts) + ";[l][b][a]concat=n=3:v=0:a=1[o]"
-    over(sample_run, "-filter_complex", swap, "-map", "0:v", "-map", "[o]")
+    over(sample_run, "-filter_complex", swap, "-map", "0:v", "-map", "[o]", audio_only=True)
     ok, res = judge(sample_run, *overrides)
     assert not ok and any("is heard there instead" in d["why"] for d in faults(res)), res["text"]
     # no captions

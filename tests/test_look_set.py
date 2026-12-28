@@ -13,16 +13,7 @@ import pytest
 
 from . import look_scenes, look_set, look_sounds
 
-pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _folder(tmp_path_factory):
-    patch = pytest.MonkeyPatch()
-    if not look_set.folder().is_dir():  # a set that was made before is used again
-        patch.setenv("RUSHES_LOOK_SET", str(tmp_path_factory.mktemp("look-set")))
-    yield
-    patch.undo()
+pytestmark = [pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg"), pytest.mark.usefixtures("look_media")]
 
 
 def _wrong(got) -> tuple[list[str], int]:
@@ -120,11 +111,10 @@ def test_music_rooms_and_hits():
     assert not wrong and n >= 60
 
 
-def _under_forty(clips: list) -> float:
+def _under_forty(got: list) -> float:
     """The share of pairs of clips that have nothing to do with each other and score under 40."""
     from rushes.look import match
 
-    got = [look_set._reading(c)[1] for c in clips]
     all_ = [match.compare(a, b)["score"] for a in got for b in got if a is not b]
     told = [x for x in all_ if x is not None]
     return sum(x < 40 for x in told) / len(told)
@@ -134,10 +124,11 @@ def _under_forty(clips: list) -> float:
 @pytest.mark.parametrize("clips", [look_set.FRESH[::3], look_scenes.JUDGE[::3]], ids=["words", "scenes"])
 def test_what_is_sure_is_right_on_clips_the_reader_was_not_made_with(clips):
     """One in twenty may be wrong. A third of the judging sets; ``python -m tests.look_set`` reads all of them."""
-    got = look_set.measure(clips)
+    readings = {}
+    got = look_set.measure(clips, readings=readings)
     # with the few fonts Rushes brings along (Windows) the clips are more alike, rightly
     if clips[0] in look_set.FRESH and sum(f.file.is_file() for f in look_set.FONTS_FRESH) >= 4:
-        assert _under_forty([c for c in clips if not c.large and c.soft == 1]) >= 0.7
+        assert _under_forty([readings[c.name] for c in clips if not c.large and c.soft == 1]) >= 0.7
     wrong, n = _wrong(got)
     assert len(wrong) <= 0.02 * n, wrong
     for name, (_, _right, sure, both) in look_set.table(got).items():

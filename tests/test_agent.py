@@ -12,7 +12,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from rushes.artifacts import write_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
@@ -1028,13 +1028,13 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             th["steps"] = sorted(th.get("steps", {}))  # which steps ran; their seconds are observations too
             t = json.dumps(th, sort_keys=True)
         if p.name == "utilization.json":
-            # Host load and elapsed time are observations of the run, not rendered results. Keep the report shape,
-            # stage names and allotted cores in the parity check while normalising its sampled measurements.
-            util = json.loads(t)
-            for row in util.get("stages", {}).values():
-                row.pop("duration_s", None)
-                row.pop("samples", None)
+            # Validate each observation before comparing only the stable parts of both reports.
+            util = read_artifact(p, "utilization")
+            assert "schema" in util
+            for row in util["stages"].values():
                 for key in (
+                    "duration_s",
+                    "samples",
                     "cpu_busy_cores",
                     "cpu_busy_cores_steady",
                     "gpu_busy_pct",
@@ -1042,10 +1042,39 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
                     "remote_gpu_busy_pct",
                     "remote_gpu_busy_pct_steady",
                 ):
-                    row[key] = None
+                    if key in row:
+                        row[key] = None
             t = json.dumps(util, sort_keys=True)
         b = t.encode()
     return b
+
+
+def test_utilization_parity(tmp_path):
+    from rushes.utilization import aggregate
+
+    path = tmp_path / "work" / "utilization.json"
+    path.parent.mkdir()
+
+    def compare(samples, end, stage="render", cores=4, interval=1):
+        stages = aggregate(samples, {stage: (0, end)}, cores)
+        write_artifact(path, "utilization", {"interval_s": interval, "allotted_cores": cores, "stages": stages})
+        return _normalised_tree(tmp_path, {})
+
+    idle = compare([], 0.1)
+    sample = {"t": 1, "cpu_busy_cores": 4, "gpu_busy_pct": {"gpu": 98}, "remote_gpu_busy_pct": {"render": {"gpu": 90}}}
+    assert compare([sample], 5) == idle
+    assert compare([], 0.1, stage="plan") != idle
+    assert compare([], 0.1, cores=8) != idle
+    assert compare([], 0.1, interval=2) != idle
+    doc = json.loads(path.read_text())
+    doc["interval_s"] = 1
+    del doc["stages"]["render"]["gpu_busy_pct"]
+    path.write_text(json.dumps(doc))
+    assert _normalised_tree(tmp_path, {}) != idle
+    doc["stages"]["render"]["samples"] = -1
+    path.write_text(json.dumps(doc))
+    with pytest.raises(RushesError, match="samples"):
+        _normalised_tree(tmp_path, {})
 
 
 @needs_mcp
@@ -1055,7 +1084,9 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`,
     beside the note that an agent started the project."""
     from rushes.agent.fake import FakeAgent
+    from rushes.audio import soundpack
 
+    soundpack.materialise()  # sample_run sets a fresh cache after the autouse fixtures
     base = tmp_path / "agent"
     take = base / "take"  # same folder name as the headless run's take: the title comes from it
     take.mkdir(parents=True)

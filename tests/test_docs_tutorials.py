@@ -40,7 +40,7 @@ def shows(printed: str, shown: str) -> str | None:
     return None
 
 
-def walk(page: Path, home: Path) -> None:
+def walk(page: Path, home: Path, pack: Path) -> None:
     """Run the page's commands in ``home`` and compare what it says they print."""
     tools = home.parent / "bin"
     tools.mkdir()
@@ -53,7 +53,7 @@ def walk(page: Path, home: Path) -> None:
         "HOME": str(home.parent / "user"),
         "XDG_CONFIG_HOME": str(home.parent / "user/config"),
         "XDG_CACHE_HOME": str(home.parent / "user/cache"),
-        "RUSHES_CACHE": str(home.parent / "user/cache/rushes"),
+        "RUSHES_CACHE": str(pack.parent.parent),  # this test's copy of the built-in sounds
         "RUSHES_MODELS": str(home.parent / "user/models"),
         "PYTHONPATH": str(ROOT / "src"),
     }
@@ -95,11 +95,11 @@ def test_shown_output_is_compared():
     not has_ffmpeg() or not shutil.which("bash") or os.name == "nt",  # bash there can be the empty one of Windows
     reason="needs ffmpeg and the bash of Linux or macOS",
 )
-def test_first_video(tmp_path):
+def test_first_video(tmp_path, subprocess_sounds):
     home = tmp_path / "work"
     home.mkdir()
     page = ROOT / "docs/tutorials/first-video.md"
-    walk(page, home)
+    walk(page, home, subprocess_sounds)
     text = page.read_text("utf-8")
     run = home / "first-video/_rushes/talking-head"
     # What the page says in words: the sentences left out (before the reader takes 8 out as well), and the length.
@@ -121,10 +121,10 @@ def test_first_video(tmp_path):
     not has_ffmpeg() or not shutil.which("bash") or os.name == "nt",  # bash there can be the empty one of Windows
     reason="needs ffmpeg and the bash of Linux or macOS",
 )
-def test_your_own_style(tmp_path):
+def test_your_own_style(tmp_path, subprocess_sounds):
     home = tmp_path / "work"
     home.mkdir()
-    walk(ROOT / "docs/tutorials/your-own-style.md", home)
+    walk(ROOT / "docs/tutorials/your-own-style.md", home, subprocess_sounds)
     usual, mine = (home / "style-test/_rushes" / name for name in ("talking-head", "my-style"))
     assert (usual / "work/draft/draft.mp4").is_file() and (mine / "work/draft/draft.mp4").is_file()
     assert 2.5 < edl(usual)["runtime"] - edl(mine)["runtime"] < 3.5  # "about three seconds shorter"

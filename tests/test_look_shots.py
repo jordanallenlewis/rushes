@@ -11,16 +11,7 @@ from rushes.look import frames, picture, shots
 
 from . import look_scenes as C
 
-pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _folder(tmp_path_factory):
-    patch = pytest.MonkeyPatch()
-    if not C.folder().is_dir():  # a set that was made before is used again
-        patch.setenv("RUSHES_LOOK_SET", str(tmp_path_factory.mktemp("scenes")))
-    yield
-    patch.undo()
+pytestmark = [pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg"), pytest.mark.usefixtures("look_media")]
 
 
 def _scene(name: str) -> C.Scene:

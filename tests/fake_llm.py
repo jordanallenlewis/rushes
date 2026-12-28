@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -93,10 +94,15 @@ class FakeLLM:
         self.server.server_close()
 
 
+@contextmanager
+def reserved_port_url():
+    """Reserve a port without listening, so no other worker can answer a refusal probe."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{s.getsockname()[1]}/v1"
+
+
 def closed_port_url() -> str:
-    """A loopback URL nothing listens on (connection refused at once)."""
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return f"http://127.0.0.1:{port}/v1"
+    """Release the port for tests that start a server on it later."""
+    with reserved_port_url() as url:
+        return url

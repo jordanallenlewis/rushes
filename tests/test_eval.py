@@ -171,10 +171,14 @@ def test_two_replayed_evals_of_the_public_corpus_are_identical(tmp_path: Path) -
     shutil.copy(PUBLIC, corpus)
     out = tmp_path / "eval"
     assert main(["eval", str(corpus), "--out", str(out)]) == 0
+    report = out / "eval.json"
+    assert json.loads(report.read_bytes())["replay"] == "record"
     runs = []
     for _ in range(2):
+        report.unlink()  # A replay must publish a new report, even when its bytes are identical.
         assert main(["eval", str(corpus), "--out", str(out), "--replay", "--force"]) == 0
-        runs.append((out / "eval.json").read_bytes())
+        runs.append(report.read_bytes())
     assert runs[0] == runs[1]
     doc = json.loads(runs[0])
+    assert doc["replay"] == "replay"
     assert doc["clips"]["sample"]["criteria"] and doc["summary"]["clips"] == 1

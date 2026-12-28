@@ -12,7 +12,7 @@ from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, reserved_port_url
 
 REAL_QUIET_S = wake.QUIET_S  # the tests wait a tenth of a second; how long a refusal takes is the system's own
 PLAN = json.dumps(
@@ -225,7 +225,8 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
     monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
     t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
+    with reserved_port_url() as url:
+        ctx, plan, events = project(url)()
     assert time.monotonic() - t0 < (10 if sys.platform == "win32" else 5)  # Windows takes 2 s to say that nobody listens
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
@@ -236,7 +237,8 @@ def test_a_server_that_is_not_there_is_not_asked_again_and_again(project, monkey
     asked = []
     real = llm._DIRECT.open
     monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, **k: asked.append(r.full_url) or real(r, *a, **k))
-    project(closed_port_url())()
+    with reserved_port_url() as url:
+        project(url)()
     assert 1 <= len(asked) <= 2, asked
 
 

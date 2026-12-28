@@ -117,6 +117,7 @@ async def _a_whole_video(call: Client) -> None:
 
 
 @pytest.mark.e2e
+@pytest.mark.usefixtures("subprocess_sounds")
 @needs_mcp
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_whole_video_over_mcp_alone(tmp_path):

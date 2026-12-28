@@ -66,13 +66,14 @@ def _build(sample_run, capsys):
     return long["id"], carded["id"]
 
 
-def over(run, *vf_af):
+def over(run, *vf_af, audio_only=False):
     """The finished file with something done to it."""
     f = run.out / "out/master.mp4"
     was = f.with_name("was.mp4")
     if not was.exists():
         shutil.copy(f, was)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", was, *vf_af, "-c:v", "libx264", "-preset", "ultrafast", f], check=True)
+    video = ["-c:v", "copy"] if audio_only else ["-c:v", "libx264", "-preset", "ultrafast"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", was, *vf_af, *video, f], check=True)
 
 
 def test_the_finished_file_is_looked_at(built):
@@ -111,7 +112,7 @@ def test_the_finished_file_is_looked_at(built):
     # the two halves the other way round
     cut = next(p["out0"] for p in edl["pieces"] if p["out0"] > edl["runtime"] / 3) + lead
     swap = f"[0:a]atrim={cut},asetpts=N/SR/TB[b];[0:a]atrim=0:{cut},asetpts=N/SR/TB[a];[b][a]concat=v=0:a=1[o]"
-    over(built, "-filter_complex", swap, "-map", "0:v", "-map", "[o]")
+    over(built, "-filter_complex", swap, "-map", "0:v", "-map", "[o]", audio_only=True)
     ok, res = judge(built)
     assert not ok and any("is heard there instead" in f["why"] for f in faults(res)), res["text"]
 

@@ -28,7 +28,7 @@ ONE = [[0.43, 0.2, 0.14, 0.32]]
 
 
 @pytest.fixture
-def run(ctx_factory, monkeypatch):
+def run(ctx_factory, monkeypatch, session_clip):
     """The stage on a grey 4 s take with the given faces: (ctx, work/type.json)."""
 
     def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", style=None, **keys):  # noqa: ANN001
@@ -42,22 +42,8 @@ def run(ctx_factory, monkeypatch):
             }
         )
         cam = ctx.take / "cam.mp4"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=0x8090a0:s={source[0]}x{source[1]}:r=30:d=4.2",
-                "-vf",
-                vf,
-            ]
-            + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(cam)],
-            check=True,
-        )
+        src = f"color=0x8090a0:s={source[0]}x{source[1]}:r=30:d=4.2"
+        session_clip(cam, "-f", "lavfi", "-i", src, "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
         ctx.w("overlays").mkdir(parents=True, exist_ok=True)
         ends = [0.0, *cuts, 4.0]
         pieces = [{"rush": "main", "src0": a, "src1": b, "sids": []} for a, b in zip(ends, ends[1:])]
@@ -126,6 +112,20 @@ def alpha(ctx, f: int, size=(640, 360)) -> np.ndarray:  # noqa: ANN001
 
 def crosses(a, b) -> bool:  # noqa: ANN001
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def test_the_grey_clip_is_private(tmp_path, session_clip, monkeypatch):
+    from . import conftest
+
+    def encode(dst, *args):
+        assert args == ("fixed",)
+        dst.write_bytes(b"original")
+
+    monkeypatch.setattr(conftest, "atomic_ffmpeg", encode)
+    first = session_clip(tmp_path / "first.mp4", "fixed")
+    first.write_bytes(b"changed")
+    monkeypatch.setattr(conftest, "atomic_ffmpeg", lambda *a: pytest.fail("encoded twice"))
+    assert session_clip(tmp_path / "second.mp4", "fixed").read_bytes() == b"original"
 
 
 def test_off_draws_nothing(run):

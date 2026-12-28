@@ -15,6 +15,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from rushes.cache import file_lock
+
 from .look_set import REAL, folder
 
 FPS = 25
@@ -140,9 +142,13 @@ def _ffmpeg(s: Scene, out: Path) -> None:
 
 def make(s: Scene) -> Path:
     out = folder() / f"{s.name}-{hashlib.sha256((repr(s) + str(VERSION)).encode()).hexdigest()[:10]}.mp4"
-    if out.is_file():
-        return out
-    out.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(out.with_suffix(".lock")):
+        if not out.is_file():
+            _encode(s, out)
+    return out
+
+
+def _encode(s: Scene, out: Path) -> None:
     part = out.with_suffix(".part.mp4")
     if s.maker == "ffmpeg":
         _ffmpeg(s, part)
@@ -157,7 +163,6 @@ def make(s: Scene) -> Path:
         p.stdin.close()
         assert p.wait() == 0
     part.replace(out)
-    return out
 
 
 def judge(s: Scene, v: dict) -> dict[str, tuple[bool, float, object, object]]:
