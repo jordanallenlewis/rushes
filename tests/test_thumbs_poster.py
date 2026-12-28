@@ -128,3 +128,14 @@ def test_poster_stage_writes_poster_cards(ctx_factory, tmp_path):
         assert Image.open(card["file"]).size == (1280, 720)
         brief = json.loads(Path(card["brief"]).read_text())
         assert brief["schema"] == "rushes.thumb-poster/1" and brief["look"] == "outline" and brief["number"] == "2"
+
+
+@pytest.mark.parametrize("position", ["side", "auto"])
+def test_a_chosen_screen_crop_never_moves(position):
+    box = (288, 162, 384, 216)
+    frame = np.zeros((540, 960, 3), np.uint8)
+    frame[:, 750:] = 255
+    result = render_poster(
+        frame, (960, 540), ["ICE", "MELTS"], set(), faces=[[440, 219, 40, 102]], position=position, box=box, ocr=False
+    )
+    assert result.brief["frame_crop"] == list(box)

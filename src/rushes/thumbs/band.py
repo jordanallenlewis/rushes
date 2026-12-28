@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import colorsys
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from ..phrases import FUNCTION_WORDS, half_phrase, shorten
+from ..phrases import FUNCTION_WORDS, half_phrase, needs_context, shorten
 
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
 BAND_OPACITY = 0.85
@@ -63,7 +64,24 @@ class BandResult:
 
 
 def _clean(word: str) -> str:
-    return re.sub(r"[^0-9A-Za-z%°+\-'/&?!.,:]", "", word).upper()
+    """The word in capitals, with the signs and letters that the bundled fonts have."""
+    return (
+        re.sub(r"[^\w%°+\-'/&?!.,:#×€$£@=~]|_", "", "".join(filter(_drawn, word.replace("’", "'")))).upper().replace("Μ", "µ")
+    )  # 5 µm is no 5 Mm
+
+
+def _drawn(char: str) -> bool:
+    return not char.isalpha() or char in "µμ" or unicodedata.name(char, "").startswith("LATIN")
+
+
+# Capitals make 5 mW a billion times more, and without its brackets 2×(3+4) is another number. A mail address or the path of
+# a file is nobody's headline.
+_CHANGED = re.compile(r"\d\s?[mµμ](?:W|V|A|J|N|Hz|Pa)\b|[×*/^+\-]\(|\S@\S+\.\w|(?:^|\s)(?:[A-Za-z]:)?[/\\]\w+[/\\]")
+
+
+def _whole(text: str) -> bool:
+    """Reject a line if cleaning would drop a letter or sign, or change what it says."""
+    return not _CHANGED.search(text) and all(c.isspace() or c in '"“”();' or _clean(c) for c in text)
 
 
 def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
@@ -91,6 +109,8 @@ def headline_words(
         words, accent = [], set()
         for raw in _WORD.findall(series_text):
             marked = raw.startswith("*") or raw.endswith("*")
+            if not _whole(raw.strip("*")):
+                return [], set()
             word = _clean(raw.strip("*"))
             if not word:
                 continue
@@ -100,6 +120,8 @@ def headline_words(
         short, marks = fit_words(words, accent, max_words)
         return (short, marks) if short else (words, accent)
     rows = [line for line in lines or [] if str(line.get("text") or "").strip()]
+    if not _whole(" ".join(str(line["text"]) for line in rows) or fallback):
+        return [], set()
     if not rows:
         return fit_words([word for word in map(_clean, _WORD.findall(fallback)) if word], set(), max_words)
     emphasized = [index for index, line in enumerate(rows) if line.get("emphasis")] or [0]
@@ -186,7 +208,7 @@ _DANGLING = {
 
 def _usable_headline(words: list[str]) -> bool:
     """A headline from an edit's own text needs a content word, no repeated word and no split contraction ("WE RE")."""
-    bare = [re.sub(r"[^0-9A-Z]", "", word.upper()) for word in words]
+    bare = [re.sub(r"[\W_]", "", word.upper()) for word in words]
     bare = [word for word in bare if word]
     if any(word in _SPLIT_CONTRACTION or word.startswith("'") for word in bare):
         return False
@@ -214,18 +236,32 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
     """Deterministic headlines when no creative model answers (both styles), most specific first: the edit's own stat
     cards (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
     credits) are never used. Each is a complete phrase of at most ``max_words`` words with ``_auto_accent`` accents; a text
-    that has none is left out. With no text left: one entry without words (the picture stands alone)."""
-    texts = [*card_texts(cues, "stat-card"), *card_texts(cues, "title-card"), title]
+    that has none, and a title card that nobody understands alone, is left out. With no text left: one entry without words (the picture stands alone)."""
+    title_cards = [text for text in card_texts(cues, "title-card") if not needs_context(text)]
+    texts = [*card_texts(cues, "stat-card"), *title_cards, title]
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
     for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
-        words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
-        while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
+        if not words or not _whole(text):
+            continue
+        full = len(words)
+        # A title can start with its own complete headline, followed by a subtitle.
+        # Respect the author's boundary even when the headline has no verb.
+        stop = next((i for i, word in enumerate(words, 1) if word.endswith(("?", "!"))), None)
+        authored = position == len(texts) - 1 and full > max_words and stop is not None and 2 <= stop <= max_words
+        if authored:
+            words = words[:stop]
+        else:
+            words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
+        whole_title = position == len(texts) - 1 and len(words) == full
+        while not whole_title and len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
+        if not authored and len(words) < full and any(c.isdigit() for c in text):
+            continue
         if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
             continue
         if words and key not in seen:

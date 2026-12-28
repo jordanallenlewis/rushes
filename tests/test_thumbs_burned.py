@@ -164,7 +164,7 @@ def test_footage_nobody_presents_fills_three_different_covers_without_a_model(ct
 
 @ffmpeg_only
 def test_a_clear_line_is_on_one_cover_only(ctx_factory, tmp_path, monkeypatch):
-    ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], title="Down the north face")
+    ctx = _take(ctx_factory, tmp_path, [draw() for draw in SCENES], title="Down the north face", tier="profile")
     assert [card["text"] for card in _cards(ctx, monkeypatch)] == ["DOWN THE NORTH FACE", "", ""]
 
 
@@ -187,7 +187,7 @@ def test_words_that_would_lie_over_burned_in_text_are_left_out(ctx_factory, tmp_
             image = _counter(image, "CAM 12 933 T-0045", at)
         return image
 
-    ctx = _take(ctx_factory, tmp_path, [covered(draw()) for draw in SCENES], title="Down the north face")
+    ctx = _take(ctx_factory, tmp_path, [covered(draw()) for draw in SCENES], title="Down the north face", tier="profile")
     cards = _cards(ctx, monkeypatch)
     assert cards and all(card["text"] == "" for card in cards)
     assert any(stage_module.WORDS_OVER_WRITING in card["needs_a_look_reasons"] for card in cards)
@@ -204,7 +204,7 @@ def test_the_loud_moment_and_the_most_movement_are_moments():
 
 REQUEST = creative.CreativeRequest(
     title="A rocket leaves the pad",
-    transcript_excerpt="GLS is go for core stage. The rocket engines light and the rocket leaves the pad in 8 minutes.",
+    transcript_excerpt="GLS is go for core stage. The rocket engines light and the rocket leaves the pad in 8 minutes. Pad is clear.",
     onscreen_text=[],
     frame_notes="",
     canvas={"width": 1280, "height": 720},
@@ -226,7 +226,8 @@ def test_a_models_headline_on_a_picture_is_clear_alone_and_new():
 
     assert "abbreviation" in wrong("GLS", "IS GO CORE")
     assert "earlier candidate" in wrong("ENGINES LIGHT")
-    assert not wrong("PAD IN", "8 MINUTES")
+    assert "scrap" in wrong("PAD IN", "8 MINUTES")
+    assert not wrong("PAD IS", "CLEAR")
     assert "abbreviation" not in wrong("GLS", "IS GO CORE", request=replace(REQUEST, person=True)), "a presenter explains it"
     asked = creative.build_prompt(REQUEST)[0]
     assert "nobody presents" in asked and "nobody presents" not in creative.build_prompt(replace(REQUEST, person=True))[0]

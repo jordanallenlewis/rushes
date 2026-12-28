@@ -46,7 +46,7 @@ def _selected(option=None):
 def creative_request():
     return CreativeRequest(
         title="Moon Mission Works",
-        transcript_excerpt="The moon mission works with careful tests.",
+        transcript_excerpt="Moon mission works. It needs careful tests.",
         onscreen_text=["MOON MISSION"],
         frame_notes="presenter is smiling",
         canvas={"width": 1280, "height": 720},
@@ -221,7 +221,7 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
 
 
 def test_fragments_are_dropped_and_concrete_fact_wins(creative_request):
-    creative_request.transcript_excerpt += " Apollo returned 12 samples, but 3 samples cracked."
+    creative_request.transcript_excerpt += " Apollo went, 12 samples returned, but 3 samples cracked. 12 samples returned."
     fragment = _option(
         lines=[
             {"text": "THE", "emphasis": False, "color": "white"},
@@ -257,7 +257,7 @@ def test_plate_topic_allows_sentence_first_capitalization_but_rejects_real_names
     assert not validate_creative(_response(plate_topic="warming ocean landscape"), creative_request)
     problems = validate_creative(_response(plate_topic="apollo control room"), creative_request)
     assert any("plate_topic" in problem and "apollo" in problem for problem in problems)
-    creative_request.transcript_excerpt = "orbital control room. The moon mission works."
+    creative_request.transcript_excerpt = "orbital control room. Moon mission works."
     assert any(
         "transcript sentence" in problem
         for problem in validate_creative(_response(plate_topic="orbital control room"), creative_request)
@@ -277,7 +277,7 @@ def test_prompt_spells_out_enums_natural_language_examples_and_code_owned_imager
 
 
 def test_numerals_must_match_source_tokens_verbatim(creative_request):
-    creative_request.transcript_excerpt += " It returned 12 samples in the 1800s."
+    creative_request.transcript_excerpt += " It returned 12 samples in the 1800s. 12 samples returned."
     good = _option(
         lines=[
             {"text": "12 SAMPLES", "emphasis": True, "color": "hot"},
@@ -337,7 +337,8 @@ def test_topic_label_and_conservative_word_salad_checks(creative_request):
         ],
         claim="winter garden",
     )
-    assert not validate_creative(_response(noun_phrase), creative_request)
+    # a noun phrase reads naturally, but it says nothing to somebody who does not know the video (#1046)
+    assert any("scrap of a sentence" in problem for problem in validate_creative(_response(noun_phrase), creative_request))
 
 
 def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_reported(creative_request):
@@ -354,19 +355,19 @@ def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_r
 
 
 def test_emphasis_is_corrected_to_the_meaning_bearing_line(creative_request):
-    creative_request.transcript_excerpt += " At moon mission control."
+    creative_request.transcript_excerpt += " Rockets land at sea."
     option = _option(
         lines=[
-            {"text": "MOON", "emphasis": False, "color": "white"},
+            {"text": "ROCKETS LAND", "emphasis": False, "color": "white"},
             {"text": "AT", "emphasis": True, "color": "hot"},
-            {"text": "MISSION", "emphasis": False, "color": "white"},
+            {"text": "SEA", "emphasis": False, "color": "white"},
         ],
-        claim="moon mission works",
+        claim="rockets land at sea",
     )
     assert not validate_creative(_response(option), creative_request)
     selected = select_creative(_response(option), creative_request)
     assert selected is not None
-    assert [line["emphasis"] for line in selected["lines"]] == [False, False, True]
+    assert [line["emphasis"] for line in selected["lines"]] == [True, False, False]
 
 
 @pytest.mark.parametrize(
@@ -381,7 +382,7 @@ def test_emphasis_is_corrected_to_the_meaning_bearing_line(creative_request):
             "12 RECIPES",
         ),
         (
-            "You can bake bread at home.",
+            "Bake bread at home.",
             [
                 {"text": "BAKE BREAD", "emphasis": False, "color": "hot"},
                 {"text": "AT HOME", "emphasis": True, "color": "white"},
@@ -421,7 +422,7 @@ def test_codex_tier_closes_stdin_and_kills_its_group(tmp_path, monkeypatch):
 
 
 def test_a_number_never_sits_alone_on_a_small_line(creative_request):
-    creative_request.transcript_excerpt += " It returned 12 samples."
+    creative_request.transcript_excerpt += " It returned 12 samples. 12 samples returned."
     lone = _option(
         lines=[
             {"text": "12", "emphasis": False, "color": "white"},
@@ -485,7 +486,7 @@ def test_numbered_changes_need_context(creative_request, parts, problem):
 # verb stub. Each is grounded word by word, yet none is a complete hook.
 NASA_LIKE = (
     "2023 was the year of finding out. We have warmed the planet by over 2 degrees since the 1800s, "
-    "from 1880 to 2023. The 20th century changed the climate. In the 1980s we went to space. "
+    "from 1880 to 2023. 20th century changed climate. In the 1980s we went to space. "
     "Apollo returned 12 samples."
 )
 
@@ -533,7 +534,7 @@ def _lines(*parts):
 
 
 def test_fragment_options_are_rejected_and_the_writer_retries(fake_local, creative_request):
-    creative_request.transcript_excerpt = NASA_LIKE
+    creative_request.transcript_excerpt = NASA_LIKE + " 12 samples returned."
     fragments = [
         _option(lines=_lines("1880 TO", "2023"), claim="from 1880 to 2023"),
         _option(lines=_lines("20TH", "CENTURY"), claim="the 20th century"),

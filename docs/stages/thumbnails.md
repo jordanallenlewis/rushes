@@ -25,8 +25,8 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
    not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
 1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
-   whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
-   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
+   whose face box leaves room for the head and hair when enough such frames exist. Otherwise it widens the
+   search and marks the picks `head_cropped`. The stage then offers only the
    picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
    passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
    fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
@@ -67,8 +67,8 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    number (`1880 TO 2023`, `20TH CENTURY`), never ending on a preposition or auxiliary (`12 SAMPLES FROM`, `2023 WAS`),
    and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
-   check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
-   passes every option check rather than a raw chunk. The model does not choose plates or panels.
+   check, and when a mixed staged set needs another headline from the transcript, it takes the first whole sentence that
+   passes every option check. The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -83,12 +83,16 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 7. The stage saves `work/thumbs/brief_N.json` beside its candidate work and records creative attempts, compositor
    metrics, independent gates and human-readable review reasons in `out/thumbnails.json`.
 
-**Headline order.** Both styles take the same deterministic order (`band.fallback_headlines`): the edit's own stat
-card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
-tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
-also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
-order (wrapping; without a person on camera each line once), set in reading order, so a take with a stat card gets its first headline from it and a take
-without one falls back to its title card or title.
+### Words that the video says
+
+Rushes checks proposed headlines against the title, on-screen text and kept speech. A quote from speech must
+match a whole sentence, including its qualifications. A pause, colon, dash or ellipsis does not end a sentence.
+For example, “The myth: ice is melting” cannot supply `ICE IS MELTING`. If a cut or redaction drops a word,
+Rushes skips that sentence. These checks also apply to titles drawn from speech.
+
+**Headline order.** If no proposal fits, Rushes tries a stat card, a title card and then the video title.
+It skips lines that would lose a sign such as a minus, a comparison or a percent sign. If no line fits the
+face layout, Rushes can use a band. When no text fits, the picture can stand alone.
 
 **No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
 name never goes on a cover: without a title, a card or words of your own the cover is a whole frame without words, in
@@ -192,8 +196,8 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
 - **Different covers:** one per camera shot first (an edit cuts one camera shot into many pieces), then one per piece, then a
   second view; two crops of one still scene are one picture. A shot far weaker than the best one does not go before
   another view of a better shot, and a picture that looks like a chosen one waits for others. A small subject is shown
-  closer when that is the better picture. Never two nearly equal pictures, a dissolve,
-  or a blurred, black or washed-out picture.
+  closer when that is the better picture. The stage filters near duplicates and checks for dissolves, blur,
+  and black or washed-out pictures.
 - **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
 - **A drawn background** only when no frame is usable; `notices` says why.
 - **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, `summary` says it in
@@ -255,9 +259,8 @@ Band gates: one line, at most two accent words, no face box and no burned-in tex
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
 
-Words never ship over a face, in this style or the poster's. When the band or the words would cover one, the stage tries,
-in this order: the other edge, the words stacked beside the face, the same on the next ranked frames nobody shows, and at
-last the picture without words. `notices` says what changed and why.
+If words would cover a detected face, Rushes tries another edge, the words stacked beside the face and other frames, then leaves
+out the words. A chosen screen crop never moves for them. `notices` says what changed.
 
 ## Poster style
 
@@ -273,12 +276,12 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
   the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
-  longer headline gives a complete phrase around its accent words, or no words.
+  quote from speech must fit in full.
 - **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
-- **Crop:** `frame` (the whole frame; a face stays in the crop) or `detail`: a close-up on the busiest part of the
+- **Crop:** `frame` fits the picture to the canvas and favours detected faces. `detail` gives a close-up on the busiest part of the
   frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height. When the canvas already cuts
   that much off the frame (an upright cover of wide footage), it does not zoom in further.
 - **Number:** `thumbnails.poster.number = "3"` draws a badge with a step or episode number in the accent colour, in

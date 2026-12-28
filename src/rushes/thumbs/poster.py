@@ -25,6 +25,7 @@ the subject:
 ``legible_at_168`` (OCR at 168x94 when an OCR engine is installed, else the glyph height there).
 
 Invariants:
+- A supplied crop stays fixed when the text moves. Test: tests/test_thumbs_poster.py::test_a_chosen_screen_crop_never_moves
 - Words that cannot sit above or below a face go beside it, never over it. Test: tests/test_thumbs_poster.py::test_a_face_that_fills_the_height_gets_its_words_beside_it
 - A long headline is shortened to a complete phrase or left out. Test: tests/test_thumbs_poster.py::test_a_long_headline_is_never_cut_mid_phrase
 """
@@ -275,7 +276,7 @@ def render_poster(
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
     look = look if look in LOOKS else "bold"
-    words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
+    words, accent_index = trim_words([w.upper().replace("\u039c", "µ") for w in words], set(accent_index), max(1, int(max_words)))
     font_path = font or resolve_font("", look=look)[0]
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]
@@ -284,7 +285,7 @@ def render_poster(
     )
     if box is not None:
         x0, y0, crop_w, crop_h = box
-    if position == "side":
+    elif position == "side":
         x0, y0, crop_w, crop_h = side_crop((x0, y0, crop_w, crop_h), frame.shape[1], faces)
     image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
     if look == "thin":  # dark and quiet: dimmed, a little desaturated, a vignette

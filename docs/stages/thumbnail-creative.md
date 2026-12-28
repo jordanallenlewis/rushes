@@ -6,7 +6,8 @@ The creative tier writes a small, validated direction for the deterministic thum
 
 `rushes.thumb-creative/2` contains a generic two-to-five-word `plate_topic` and six to ten options. Each option contains:
 
-- one to three uppercase headline lines, totalling two to four grounded words (five for a measured change that names its subject);
+- one to three uppercase lines with two to four words in total, or five for a measured change that names its subject.
+  A quote must match [a whole sentence](thumbnails.md#words-that-the-video-says).
 - exactly one emphasized line; code moves the emphasis to the line that carries the meaning;
 - a `white`, `hot`, or `cyan` role for each line;
 - the presenter's `subject_side`, with the headline placed opposite by the assembler;
@@ -18,8 +19,7 @@ them as delimited data. It drops invalid options, including dangling fragments, 
 generic filler, topic-label repetitions of the title, ungrounded claims, and headlines with fewer than two content
 words. Every numeral token must occur verbatim in the title, transcript, or on-screen text; spelled-out numbers must
 remain spelled out. It then deterministically prefers a number with its noun, a contrast, a result, and wording not
-already used by earlier candidates. There is no second model call. Unknown properties and malformed copy remain strict;
-when no option survives, the model gets one repair attempt before the plain fallback.
+already used by earlier candidates. When no option survives, the model gets one repair attempt before the plain fallback.
 
 The plate topic is lowercase letters and spaces only, contains no title/on-screen names, brands, or people, and is the
 only creative text eligible for provider image generation. A missing or invalid topic means no provider plate.
@@ -46,7 +46,7 @@ people`).
 
 Rushes checks variety in proposal order. It compares sets of lowercase words, ignoring punctuation, possessives,
 a trailing plural s on words longer than three letters, and common connecting words when other words remain.
-Equal sets count as repeated wording, including two empty headlines. To estimate the hero object, it takes the
+Equal sets of words count as repeats. Several scenes can have no words. To estimate the hero object, it takes the
 opening phrase of `scene` (the after panel for a pair), stopping at punctuation or a setting word such as “on”
 or “against”. It removes common styling and filler words and words ending in “ing” or “ly”, then takes the last
 two remaining stems, using the full scene if the phrase yielded none. A shared stem or two empty sets count as
@@ -54,6 +54,7 @@ the same hero. This heuristic can miss synonyms and reject objects that share a 
 
 If fewer concepts pass than requested, the next prompt includes the accepted ideas, scenes and words and the
 validation errors. Up to two further calls share the original timeout, including repairs and tier failover.
+If the words pass the other checks but fail the sentence check, Rushes keeps the scene without them.
 With no usable concept the stage keeps the recipe and records why.
 `thumbnails.creative.provider` chooses the tier as below (`none` turns the concept step off).
 
