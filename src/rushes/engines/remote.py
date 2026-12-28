@@ -9,9 +9,9 @@ is gaming) or fails on its GPU, the run moves on to the local backends, CPU last
 The wire protocol mirrors the subprocess protocol (JSON lines, files for bulk data), over HTTP:
 
     GET    /v1/ping                         -> {"ok": true}                          (no token: a liveness check)
-    GET    /v1/health                       -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
+    GET    /v1/health[?partial=1]           -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
                                                 "engines": {id: {version, backends}}, "device_memory_gb": {backend: GB},
-                                                "checking": [what it still looks up: "engines", "devices"]}
+                                                "checking" (partial only): [what it still looks up: "engines", "devices"]}
     HEAD   /v1/blobs/<sha256>               -> 200 if the worker has the file (it then keeps it for the next request),
                                                 404 if not
     PUT    /v1/blobs/<sha256>?offset=N[&final=1]  body = the next chunk; final checks the sha256
@@ -952,7 +952,7 @@ class Client:
         deadline = time.monotonic() + self.cfg.wake_timeout
         while True:
             try:
-                return self._health_once(max_age)
+                return self._health_once(max_age, deadline=deadline)
             except EngineError as e:
                 if e.kind != "unavailable" or isinstance(e, WorkerBusy) or time.monotonic() >= deadline:
                     raise
@@ -962,18 +962,21 @@ class Client:
         """Ask once for optional meters. Never wake a worker or cache its readings."""
         return self._health_once(0, live=True)
 
-    def _health_once(self, max_age: float, wait_s: int = 0, *, live: bool = False) -> dict:
+    def _health_once(self, max_age: float, wait_s: int = 0, *, live: bool = False, deadline: float | None = None) -> dict:
         now = time.monotonic()
         if self._health and now - self._health[0] < max_age:
             return self._health[1]
         h = self._ask_health(wait_s, live=live)
-        end = now + self.cfg.probe_timeout  # it is on, and still looks at its graphics card: ask again, no longer than that
-        while not live and still_looking(h) and time.monotonic() < end:
-            time.sleep(LOOK_AGAIN_S)
+        end = now + self.cfg.probe_timeout if deadline is None else deadline
+        while not live and still_looking(h) and (left := end - time.monotonic()) > 0:
+            time.sleep(min(LOOK_AGAIN_S, left))
+            if time.monotonic() >= end:
+                break
             try:
                 h = self._ask_health(wait_s)
             except WorkerDisconnected:
-                break  # it answered a moment ago: what it said then stands
+                if deadline is None:
+                    break  # keep the last reply unless a wake is still in progress
         fresh = not still_looking(h)
         h = self._with_known(h)
         if live:
@@ -984,19 +987,15 @@ class Client:
         return h
 
     def _with_known(self, h: dict) -> dict:
-        """``h`` with what this worker said before in place of what it still looks up (`known`, of the same version)."""
-        k = self.known() if checking(h) else None
-        if k is None or k.get("version") != h.get("version"):
-            return h
-        if still_looking(h) and k["engines"]:
-            h |= {n: k.get(n) or h.get(n) for n in ("engines", "device_memory_gb", "machine", "components")}
+        """Use recent engines while the worker checks them. Never borrow names for a new set of devices."""
+        k = self.known() if still_looking(h) else None
+        if k and k["engines"] and k.get("version") == h.get("version") and 0 <= _wall() - k["saved_at"] <= 5 * 60:
+            h.update({n: k.get(n) for n in ("engines", "device_memory_gb", "machine", "components", "saved_at")})
             h["checking"] = [c for c in checking(h) if c != "engines"]
-        elif not has_gpu_name(h):
-            h["components"] = k.get("components") or h.get("components")
         return h
 
     def _ask_health(self, wait_s: int = 0, *, live: bool = False) -> dict:
-        path = "/v1/health?live=1" if live else "/v1/health"
+        path = "/v1/health?partial=1" + ("&live=1" if live else "")
         timeout = min(1.5, self.cfg.probe_timeout) if live else self.cfg.probe_timeout
         with self._req("GET", path, timeout=timeout, wait_s=wait_s) as r:
             try:
@@ -2815,7 +2814,7 @@ class RemoteStatus:
 
 
 def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", wake: bool = False) -> RemoteStatus:
-    """Ask the configured worker's health once for `rushes doctor`: with at most `DOCTOR_PROBE_S` seconds and no wake
+    """Check the configured worker's health for `rushes doctor`: with at most `DOCTOR_PROBE_S` seconds and no wake
     hook, unless ``wake`` (``--wake-remote``) asks for the configured probe timeout and ``RUSHES_REMOTE_WAKE``. Never
     raises; reasons never carry the token or URL credentials."""
     url = (env.get("RUSHES_REMOTE_URL") or "").strip()

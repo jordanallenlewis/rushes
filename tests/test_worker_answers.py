@@ -1,15 +1,18 @@
 """A paired computer answers at once while its graphics card is still being looked at (#1216)."""
 
+import json
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from rushes import devices, hardware, workers
+from rushes import devices, hardware, procs, utilization, workers
 from rushes import worker as worker_mod
 from rushes.engines import remote as rm
 
@@ -88,13 +91,12 @@ def test_many_ask_and_the_program_runs_once(tmp_path):
     assert got == ["Card A"] * 4 and log.read_text() == "x"
 
 
-def test_a_program_that_cannot_start_is_an_answer(tmp_path):
-    assert hardware.Check(str(tmp_path / "none")).ask() == ""
+def test_a_program_that_cannot_start_has_no_answer(tmp_path):
+    assert hardware.Check(str(tmp_path / "none")).ask() is None
 
 
 def test_the_worker_answers_and_works_while_vulkaninfo_hangs(worker_factory, stuck):  # noqa: F811
     w = worker_factory(device_memory=lambda b: 16.0)
-    w.worker._probed, w.worker._names = None, (False, [])
     t = time.monotonic()
     client = rm.Client(cfg(w.url))
     h = client.health()
@@ -141,6 +143,7 @@ def test_a_first_answer_does_not_wait_for_the_look(worker_factory, monkeypatch):
 
 def test_what_the_worker_said_before_is_used_meanwhile(worker_factory, monkeypatch):  # noqa: F811
     w = worker_factory(device_memory=lambda b: 16.0)
+    w.worker.health()  # finish the first device check before simulating a restart
     before = rm.Client(cfg(w.url)).health()
     assert before["engines"]
     saved = rm.Client(cfg(w.url)).known()["saved_at"]
@@ -149,28 +152,244 @@ def test_what_the_worker_said_before_is_used_meanwhile(worker_factory, monkeypat
         client = rm.Client(cfg(w.url, probe_timeout=2.0))
         h = client.health()
         assert h["engines"] == before["engines"] and h["device_memory_gb"]["cuda"] == 16.0 and not rm.still_looking(h)
-        assert client.known()["saved_at"] == saved  # an answer from memory is not a new one
+        assert h["saved_at"] == client.known()["saved_at"] == saved  # an answer from memory is not a new one
     finally:
         go.set()
 
 
-def test_memory_that_was_not_told_this_time_keeps_its_last_value(worker_factory):  # noqa: F811
+@pytest.mark.parametrize("live", [False, True])
+def test_old_clients_wait_for_the_whole_answer(worker_factory, monkeypatch, live):  # noqa: F811
     w = worker_factory(device_memory=lambda b: 16.0)
-    assert w.worker.health()["device_memory_gb"] == {"cuda": 16.0}
-    w.worker.device_memory = lambda b: None
+    monkeypatch.setattr(worker_mod, "ANSWER_WAIT_S", 0)
+    monkeypatch.setattr(utilization, "meters", lambda: {})
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {"cpu_name": "Processor"})
+    client = rm.Client(cfg(w.url))
+    go = slow_look(monkeypatch, w)
+    release = threading.Timer(0.2, go.set)
+    release.start()
+    try:
+        path = "/v1/health?live=1" if live else "/v1/health"
+        with client._req("GET", path, timeout=5) as response:
+            answer = json.load(response)
+    finally:
+        go.set()
+        release.cancel()
+    assert answer["engines"] and answer["device_memory_gb"] == {"cuda": 16.0}
+    assert answer["components"]
+    keys = {
+        "rushes_worker",
+        "rushes_worker_minor",
+        "version",
+        "busy",
+        "machine",
+        "computer",
+        "components",
+        "graphics_filters",
+        "engines",
+        "device_memory_gb",
+        "cpu_jobs",
+    }
+    assert set(answer) == (keys | {"meters"} if live else keys)
+
+
+def test_expired_engines_are_checked_again_before_a_run(worker_factory, monkeypatch):  # noqa: F811
+    w = worker_factory(device_memory=lambda b: 24.0)
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {})
+    assert w.worker.health()["device_memory_gb"] == {"cuda": 24.0}
     w.worker._probed = (float("-inf"), w.worker._probed[1])
-    assert w.worker.health()["device_memory_gb"] == {"cuda": 16.0}
+    w.worker.engine_ids = ["fake/ok"]  # CPU only
+    monkeypatch.setattr(worker_mod, "ANSWER_WAIT_S", 0.02)
+    client = rm.Client(cfg(w.url))
+    ask, answers = client._ask_health, []
+    go = threading.Event()
+    probe = w.worker._probe_engines
+
+    def delayed():
+        go.wait(5)
+        probe()
+
+    def record(*args, **kwargs):
+        answers.append(ask(*args, **kwargs))
+        go.set()
+        return answers[-1]
+
+    monkeypatch.setattr(w.worker, "_probe_engines", delayed)
+    monkeypatch.setattr(client, "_ask_health", record)
+    try:
+        h = client.health()
+        assert rm.still_looking(answers[0]) and len(answers) > 1
+        assert h["device_memory_gb"] == {} and list(h["engines"]) == ["fake/ok"]
+        assert client.health() is h
+    finally:
+        go.set()
 
 
-def test_names_known_before_stay_and_unknown_ones_are_said(worker_factory, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("ready_at", [14, 100])
+def test_wake_uses_the_remaining_wake_time(monkeypatch, ready_at):
+    now, wakes = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def ask(*args, **kwargs):
+        if now < 3 or now == 4:  # the worker drops one request after it starts
+            raise rm.WorkerDisconnected("unavailable", "asleep")
+        if now < ready_at:
+            return {"checking": ["engines"], "engines": {}}
+        return {"engines": {"ok": {}}}
+
+    monkeypatch.setattr(rm, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    client = rm.Client(cfg("http://localhost", probe_timeout=10, wake_timeout=20), wake=lambda: wakes.append(now))
+    monkeypatch.setattr(client, "_ask_health", ask)
+    h = client.health()
+    assert wakes == [0] and now == min(ready_at, 20)
+    assert bool(h["engines"]) == (ready_at < 20)
+
+
+@pytest.mark.parametrize("failure", [OSError(), subprocess.CompletedProcess([], 1, "", "driver error")])
+def test_failed_checks_keep_only_recent_successes(monkeypatch, failure):
+    clock = 0
+    monkeypatch.setattr(hardware, "time", SimpleNamespace(monotonic=lambda: clock))
+    ok = subprocess.CompletedProcess([], 0, "Card A", "")
+    monkeypatch.setattr(procs, "run_group", Mock(side_effect=[ok, failure, failure]))
+    check = hardware.Check("vulkaninfo")
+    assert check.ask() == "Card A"
+    assert check.ask() == "Card A"
+    clock = 86400
+    assert not check.ask()
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin", "Windows"])
+@pytest.mark.parametrize("query", ["machine", "memory", "ready", "meters", "job_log", "utilization"])
+def test_nvidia_timeouts_end_the_process_tree(monkeypatch, system, query):
+    windows = system == "Windows"
+    proc = Mock(pid=123, _handle=456, _rushes_job=None)
+    proc.communicate.side_effect = [subprocess.TimeoutExpired("nvidia-smi", 10), ("", "")]
+    api = Mock()
+    killpg = Mock()
+    monkeypatch.setattr(procs, "WINDOWS", windows)
+    monkeypatch.setattr(procs, "signal", SimpleNamespace(SIGKILL=9))
+    monkeypatch.setattr(procs, "os", SimpleNamespace(name="nt" if windows else "posix", killpg=killpg))
+    monkeypatch.setattr(procs, "_api", lambda: api)
+    monkeypatch.setattr(hardware.platform, "system", lambda: system)
+    monkeypatch.setattr(hardware, "_NVIDIA", hardware.Check("nvidia-smi"))
+    monkeypatch.setattr(hardware, "which", lambda name: name)
+    monkeypatch.setattr(utilization.shutil, "which", lambda name: name if name == "nvidia-smi" else None)
+    monkeypatch.setattr(hardware, "ort_backend_available", lambda b: True)
+    monkeypatch.delenv("RUSHES_DESKTOP", raising=False)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=proc))
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("nvidia-smi", 10)))
+    if query == "machine":
+        worker_mod.Worker._read_machine()
+    elif query == "memory":
+        hardware.gpu_vram_gb("cuda")
+    elif query == "ready":
+        devices.gpu_ready("cuda")
+    elif query == "job_log":
+        worker_mod._gpu_memory()
+    elif query == "utilization":
+        monkeypatch.setattr(utilization.Path, "glob", lambda *a: [])
+        utilization.gpu_busy()
+    else:
+        utilization._output(["nvidia-smi"])
+    subprocess.Popen.assert_called_once()
+    if windows:
+        assert subprocess.Popen.call_args.kwargs["creationflags"] & procs.start_flags()
+        api.assign.assert_called_once_with(api.create_job.return_value, proc._handle)
+        api.terminate.assert_called_with(api.create_job.return_value)
+        api.close.assert_called_once_with(api.create_job.return_value)
+    else:
+        assert subprocess.Popen.call_args.kwargs["start_new_session"]
+        killpg.assert_called_with(proc.pid, 9)
+
+
+def test_one_hung_nvidia_command_is_enough(monkeypatch):
+    timeout = subprocess.TimeoutExpired("nvidia-smi", 10)
+    run = Mock(side_effect=timeout)
+    monkeypatch.setattr(hardware, "_NVIDIA", hardware.Check("nvidia-smi"))
+    monkeypatch.setattr(hardware, "which", lambda name: name if name == "nvidia-smi" else None)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(procs, "run_group", run)
+    assert hardware.gpu_vram_gb("cuda") is None
+    hardware.graphics()
+    assert not worker_mod.Worker._read_machine()
+    assert run.call_count == 1
+
+
+def test_a_partial_answer_does_not_revive_an_old_card(monkeypatch):
+    client = rm.Client(cfg("http://localhost"))
+    client._remember({"rushes_worker": rm.PROTOCOL, "engines": {"old": {"backends": ["cuda"]}}, "machine": "Old Card"})
+    saved = client.known()["saved_at"]
+    monkeypatch.setattr(rm, "_wall", lambda: saved + 29 * 86400)
+    h = client._with_known({"checking": ["engines"], "engines": {}})
+    assert rm.still_looking(h) and not h["engines"]
+    monkeypatch.setattr(rm.Client, "_ask_health", lambda *a, **kw: h)
+    row = workers.row(cfg(client.cfg.url, probe_timeout=0))
+    assert row["checking"] and not row["devices"] and not row["machine"]
+
+
+def test_a_missing_name_is_not_borrowed_and_saved_again(monkeypatch):
+    client = rm.Client(cfg("http://localhost"))
+    client._remember({"rushes_worker": rm.PROTOCOL, "engines": {"old": {}}, "components": [{"name": "Old Card"}]})
+    monkeypatch.setattr(client, "_ask_health", lambda *a, **kw: {"checking": ["devices"], "engines": {"cpu": {}}})
+    assert not client.health().get("components")
+    assert not client.known()["components"]
+
+
+def test_a_new_card_does_not_inherit_memory_or_names(worker_factory, monkeypatch):  # noqa: F811
+    w = worker_factory(device_memory=lambda b: 24.0).worker
+    caps = {"gpus": {"nvidia": {"devices": ["Card A"]}}}
+    monkeypatch.setattr(hardware, "detect", lambda **kw: caps)
+    assert w.health()["device_memory_gb"] == {"cuda": 24.0}
+    w.device_memory = lambda b: None
+    caps.update(gpus={}, not_known=["vulkaninfo"])
+    w._probed = (float("-inf"), w._probed[1])
+    h = w.health()
+    assert h["device_memory_gb"] == {"cuda": None}
+    assert "devices" in h["checking"] and all(c["name"] != "Card A" for c in h["components"])
+
+
+def test_interrupt_ends_a_running_check(monkeypatch, tmp_path):
+    ids = tmp_path / "ids"
+    check = hardware.Check(sys.executable, "-c", HANGS, str(ids))
+    wait = threading.Event.wait
+
+    def interrupt(event, timeout=None):
+        if check._running and event is check._running[1]:
+            assert soon(ids.exists, 5)
+            raise KeyboardInterrupt
+        return wait(event, timeout)
+
+    monkeypatch.setattr(threading.Event, "wait", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        check.ask()
+    try:
+        assert soon(lambda: check._running is None, 2)
+    finally:
+        if check._running is not None:
+            for pid in map(int, ids.read_text().split()):
+                if pid_alive(pid):
+                    os.kill(pid, signal.SIGTERM)
+
+
+def test_old_client_waits_for_names_during_a_partial_check(worker_factory, monkeypatch):  # noqa: F811
     w = worker_factory(device_memory=lambda b: 16.0)
-    caps = {"gpus": {}, "not_known": [], "vulkan_devices": [], "cpu_name": "Processor A"}
-    monkeypatch.setattr(hardware, "detect", lambda **k: caps)
-    monkeypatch.setattr(devices, "worker_components", lambda b, c: [{"name": "Card A", "kind": "GPU"}])
-    w.worker._probed = None
-    h = w.worker.health()
-    assert h["checking"] == [] and h["components"][0]["name"] == "Card A"
-    caps["not_known"] = ["vulkaninfo"]
-    monkeypatch.setattr(devices, "worker_components", lambda b, c: [{"name": "Processor A", "kind": "CPU"}])
-    w.worker._name_devices()
-    assert w.worker.health()["components"][0]["name"] == "Card A" and w.worker.health()["checking"] == []
+    naming, go = threading.Event(), threading.Event()
+
+    def detect(**kwargs):
+        naming.set()
+        go.wait(5)
+        return {"cpu_name": "Processor"}
+
+    monkeypatch.setattr(hardware, "detect", detect)
+    client = rm.Client(cfg(w.url))
+    try:
+        assert "devices" in rm.checking(client.live_health())
+        assert naming.wait(3)
+        release = threading.Timer(0.2, go.set)
+        release.start()
+        with client._req("GET", "/v1/health", timeout=5) as response:
+            assert json.load(response)["components"]
+    finally:
+        go.set()

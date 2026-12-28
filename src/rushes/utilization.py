@@ -15,6 +15,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+from . import procs
 from .compute import affinity_cpus, thread_count
 from .util import log
 
@@ -81,9 +82,7 @@ def gpu_busy() -> dict[str, float]:
         commands.append(("amd", ["rocm-smi", "--showuse", "--json"]))
     for kind, cmd in commands:
         try:
-            raw = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=0.5, check=False, encoding="utf-8", errors="replace"
-            ).stdout
+            raw = procs.run_group(cmd, timeout=0.5, encoding="utf-8", errors="replace").stdout
             if kind == "nvidia":
                 for i, line in enumerate(raw.splitlines()):
                     if (value := _number(line)) is not None:
@@ -281,9 +280,7 @@ def summary(doc: dict) -> str:
 def _output(cmd: list[str]) -> str:
     if shutil.which(cmd[0]):
         with contextlib.suppress(OSError, subprocess.TimeoutExpired, UnicodeError):
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=0.6, check=False, encoding="utf-8", errors="replace"
-            )
+            result = procs.run_group(cmd, timeout=0.6, encoding="utf-8", errors="replace")
             if not result.returncode:
                 return result.stdout
     return ""

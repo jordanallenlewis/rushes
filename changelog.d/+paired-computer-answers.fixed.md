@@ -1,1 +1,1 @@
-A paired computer answers at once while it still looks at its graphics card: a slow graphics check no longer makes it look unreachable. What is still being looked up shows as "Not known yet".
+The studio can show “Not known yet” while a paired computer checks its graphics card. Older clients still get the full reply.

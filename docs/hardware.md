@@ -184,7 +184,7 @@ A box without a good GPU can send heavy engines (matting, depth, speech recognit
 back to local backends. `hardware.remote = "off"` in a profile keeps that profile local even with the variable set, and
 `hardware.remote_families` limits which families go out. See [remote-workers.md](remote-workers.md).
 
-`rushes doctor` asks a configured worker's health once, with a 5 s timeout on each network step (connect, each
+`rushes doctor` checks a configured worker's health with a 5 s timeout on each network step (connect, each
 read; a slow answer can take longer in total) and without waking its machine, and plans with it. `--wake-remote` runs
 `RUSHES_REMOTE_WAKE` and uses the configured probe timeout instead: that can take up to 600 s for the wake command
 plus `RUSHES_REMOTE_WAKE_TIMEOUT` (default 180 s) of retries. A family the worker would run shows its backend, the worker and its GPU, and a speed

@@ -75,6 +75,8 @@ def encoder_probe_file() -> Path:
 
 
 def _cmd(args: list[str], timeout: int = 10) -> str:
+    if args[0] == "nvidia-smi":
+        return _NVIDIA.query(args, min(timeout, CHECK_S)) or ""
     try:
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         return r.stdout + r.stderr
@@ -94,52 +96,61 @@ def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
 
 
 CHECK_S = 10.0  # time limit of one graphics check
-CHECK_AGAIN_S = 60.0  # after one that gave no answer in time, how long nobody asks that program again
+CHECK_AGAIN_S = 60.0  # leave a timed-out program alone for a minute
+CHECK_MAX_AGE_S = 300.0  # after a failure, use a successful check for at most five minutes
 
 
 class Check:
-    """A program that names the graphics cards and can hang in their driver (``vulkaninfo``, ``nvidia-smi``).
-
-    It runs apart from whoever asks, once at a time for all of them, and has `CHECK_S`: then it is ended with everything
-    it started. Its last answer is kept for the times when it gives none."""
+    """Share one graphics check between callers and keep its last successful result briefly."""
 
     def __init__(self, *command: str) -> None:
         self.command = list(command)
         self._lock = threading.Lock()
-        self._kept: str | None = None
-        self._running: tuple[float, threading.Event] | None = None
+        self._kept: tuple[float, str] | None = None
+        self._running: tuple[float, threading.Event, procs.Children] | None = None
         self._late = float("-inf")
 
     def ask(self) -> str | None:
-        """What the program says now, else what it said last; None: not known yet (it never answered in time)."""
+        """Return the latest successful answer, or None if none is recent."""
         with self._lock:
             if self._running is None:
-                if time.monotonic() - self._late < CHECK_AGAIN_S:
-                    return self._kept
-                self._running = (time.monotonic(), threading.Event())
-                threading.Thread(target=self._run, args=(self._running[1],), name="rushes-check", daemon=True).start()
-            began, done = self._running
-        # a program held in the kernel cannot even be ended: the wait has an end of its own
-        done.wait(max(0.0, began + CHECK_S + 1 - time.monotonic()))
-        with self._lock:
-            return self._kept
-
-    def _run(self, done: threading.Event) -> None:
-        said, late = "", False
+                self._running = (time.monotonic(), threading.Event(), procs.Children())
+                threading.Thread(target=self._run, args=self._running[1:], name="rushes-check", daemon=True).start()
+            began, done, children = self._running
+        # A driver stuck in the kernel may not respond even to a kill.
         try:
-            r = procs.run_group(self.command, timeout=CHECK_S, encoding="utf-8", errors="replace")
-            said = r.stdout + r.stderr
+            done.wait(max(0.0, began + CHECK_S + 1 - time.monotonic()))
+        except KeyboardInterrupt:
+            children.cancel()
+            raise
+        with self._lock:
+            if self._kept and time.monotonic() - self._kept[0] <= CHECK_MAX_AGE_S:
+                return self._kept[1]
+            return None
+
+    def query(self, command: list[str], timeout: float) -> str | None:
+        """All queries to one program share its timeout cooldown, never each other's output."""
+        if time.monotonic() - self._late < CHECK_AGAIN_S:
+            return None
+        try:
+            r = procs.run_group(command, timeout=timeout, encoding="utf-8", errors="replace")
+            return r.stdout if r.returncode == 0 else None
         except subprocess.TimeoutExpired:
-            late = True
-            log(f"hardware: {self.command[0]} gave no answer in {CHECK_S:g} s and was ended")
+            self._late = time.monotonic()
+            log(f"hardware: {command[0]} timed out after {timeout:g} s")
         except OSError:
-            pass  # it cannot start here: that is an answer
+            pass
+        return None
+
+    def _run(self, done: threading.Event, children: procs.Children) -> None:
+        said = None
+        try:
+            children.bind()
+            said = self.query(self.command, CHECK_S)
         finally:
             with self._lock:
-                if late:
-                    self._late = time.monotonic()
-                else:
-                    self._kept = said
+                if said is not None:
+                    self._kept = (time.monotonic(), said)
                 self._running = None
             done.set()
 

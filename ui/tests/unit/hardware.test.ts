@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import HardwareView from '../../src/views/Hardware.svelte';
 import * as platform from '../../src/lib/platform';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
-import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
+import { clock, computerGroups, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
 import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker, SharingFirewall } from '../../src/lib/types';
 
@@ -55,6 +55,8 @@ describe('paired workers as rows', () => {
     ]);
     for (const id of ['worker', 'paired-abc123', 'paired-def456']) expect(row(rows, id)).toMatchObject({ toggles: id === 'worker' ? 'worker' : null, state: { text: 'Not known yet', tone: 'muted' } });
     expect(row(rows, 'paired-def456-cpu').state.text).toBe('Ready');
+    const groups = computerGroups(hw(), rows, [paired({ checking: true, devices: [] })], null);
+    expect(groups.find((g) => g.id === 'abc123')?.state.text).toBe('Not known yet');
     expect(rows.some((r) => r.state.text === 'Offline')).toBe(false);
   });
 

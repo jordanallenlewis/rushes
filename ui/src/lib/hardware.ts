@@ -193,7 +193,7 @@ export function computerGroups(hw: Hardware, rows: DeviceRow[], workers: PairedW
   for (const w of workers.filter((x) => x.source === 'paired')) {
     const devices = rows.filter((r) => r.worker === w.id);
     const sample = live?.devices.find((d) => d.id === `paired-${w.id}` || d.id.startsWith(`paired-${w.id}-`));
-    let state = pairedState(w, true);
+    let state = w.checking && w.state === 'ok' ? NOT_KNOWN : pairedState(w, true);
     if (w.state !== 'update' && w.state !== 'off' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
     else if (w.state === 'ok' && sample?.state === 'busy') state = busy(sample)!;
     groups.push({ id: w.id, name: w.name || w.machine || w.address, state, devices });
