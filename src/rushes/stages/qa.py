@@ -122,7 +122,7 @@ from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
-from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, speech_phrases, tone_ratios
+from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..cache import read_text_shared
 from ..canvas import crop_notice
 from ..caption_band import Band
@@ -409,15 +409,8 @@ def harshness_check(r: QARun, wav: Path) -> None:
         return
     x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
     b, srb = sf.read(str(bus), dtype="float32", always_2d=True)
-    # Pick the same spans before estimating speech levels. A loud passage without words can drown out the voice.
-    spans = speech_phrases([(a, b) for a, b, *_ in r.speech_words if b > a], max_gap=0.0)
-
-    def spoken(samples: np.ndarray, rate: int) -> np.ndarray:
-        if not spans:  # no usable word lengths: keep the level-based check
-            return samples
-        return np.concatenate([samples[max(0, round(start * rate)) : max(0, round(end * rate))] for start, end in spans])
-
-    src, out = tone_ratios(spoken(x, sr), sr), tone_ratios(spoken(b, srb), srb)
+    words = [(a, b) for a, b, *_ in r.speech_words]
+    src, out = tone_ratios(x, sr, words), tone_ratios(b, srb, words)
     if src["hf_ratio"] is None or out["hf_ratio"] is None:
         r.info["harshness"] = r.info["tone"] = "not checked (too little speech)"
         return

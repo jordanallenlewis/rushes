@@ -144,9 +144,13 @@ def _speech(x: np.ndarray, sr: int) -> np.ndarray | None:
     return fr[fdb > np.percentile(fdb, 95) - 30].ravel()
 
 
-def tone_ratios(x: np.ndarray, sr: int) -> dict[str, float | None]:
-    """Speech energy ratios in dB. Exclude rumble from the HF reference so high-pass filtering alone
-    cannot raise the measured brightness. Low-mid and sub-150 shares use the whole band."""
+def tone_ratios(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None = None) -> dict[str, float | None]:
+    """Speech energy ratios in dB over the kept words when timed. Exclude rumble from the HF reference so
+    high-pass filtering alone cannot raise the measured brightness. Low-mid and sub-150 shares use the whole band."""
+    # Select before estimating speech levels. A loud passage without words can drown out the voice.
+    spans = speech_phrases([(a, b) for a, b in words or [] if b > a], max_gap=0.0)
+    if spans:
+        x = np.concatenate([x[max(0, round(a * sr)) : max(0, round(b * sr))] for a, b in spans])
     sp = _speech(x, sr)
     if sp is None:
         return {"hf_ratio": None, "lowmid_ratio": None, "sub150_ratio": None}

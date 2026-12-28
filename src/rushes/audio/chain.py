@@ -874,30 +874,41 @@ def bright_match(
     return y, info | {"shelf_db": round(-cut, 2), "after_hf_ratio": now, "peak_catcher": catcher}
 
 
-def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
-    """Leave passing or unmeasurable audio untouched. On a boom violation, search for the smallest
-    0.01 dB shelf cut reaching twice BOOM_SAFETY below the more permissive QA limit. If the target
-    is unreachable within BOOM_MATCH_MAX, report it and return the original samples.
+def boom_match(
+    x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX, words: Words | None = None
+) -> tuple[np.ndarray, dict]:
+    """Keep the whole-voice guard and check the same words as QA. Find the smallest single shelf cut
+    reaching twice BOOM_SAFETY below each exceeded limit, or leave the samples alone if unreachable.
     """
-    source = tone_ratios(ref, sr)["sub150_ratio"]
-    before = tone_ratios(x, sr)["sub150_ratio"]
-    info = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
-    if source is None or before is None:
-        return x, info
-    # QA compares the source delta rounded to hundredths, as are the measured ratios.
-    limit_db = max(max_boom, round(source + BOOM_SOURCE_RISE, 2))
-    info["limit_db"] = limit_db
-    if before <= limit_db:
+    targets = []
+    for times in (None, words) if words else (None,):
+        source = tone_ratios(ref, sr, times)["sub150_ratio"]
+        before = tone_ratios(x, sr, times)["sub150_ratio"]
+        info: dict = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
+        if times:
+            info["timed"] = True
+        if source is None or before is None:
+            continue
+        # QA compares the source delta rounded to hundredths, as are the measured ratios.
+        limit = max(max_boom, round(source + BOOM_SOURCE_RISE, 2))
+        info["limit_db"] = limit
+        if before > limit:
+            targets.append((times, info))
+    if not targets:
         return x, info
 
     # Search in hundredths of a dB so the audit records the exact cut. Always filter the original.
-    target = round(limit_db - 2 * BOOM_SAFETY, 10)  # avoid rejecting equality from subtraction noise
     lo, hi = 1, round(100 * BOOM_MATCH_MAX)
     while True:
         cut = (lo + hi) // 2
         y = signal.sosfilt(lowshelf_sos(BOOM_CUT, -cut / 100, sr), x).astype(np.float32)
-        after = tone_ratios(y, sr)["sub150_ratio"]
-        qualifies = after is not None and after <= target
+        # Report the words when both pass, or the measurement that prevented the cut.
+        for times, info in targets:
+            target = round(info["limit_db"] - 2 * BOOM_SAFETY, 10)
+            after = tone_ratios(y, sr, times)["sub150_ratio"]
+            qualifies = after is not None and after <= target
+            if not qualifies:
+                break
         if lo == hi:
             if not qualifies:
                 return x, info | {"unreachable": True}
@@ -1311,7 +1322,7 @@ def _process_voice(
     # A shelf can raise peaks after loudness makeup. Catch them again after every cut, then
     # check the resulting boom share. Allow one retry if catching transients raised it too far.
     max_boom = float(C.get("max_boom", BOOM_MAX))
-    x, match = boom_match(x, sr, x_in, max_boom)
+    x, match = boom_match(x, sr, x_in, max_boom, words)
     boom = S["boom_match"] = match | {"rounds": []}
     while match["shelf_db"]:
         x = _finite(x, "boom match", S)
@@ -1319,7 +1330,7 @@ def _process_voice(
         # a measurable peak increase after makeup on transient-heavy takes.
         x, catcher = peak_catcher(x, sr, over, tolerance=0.05)
         x = _finite(x, "peak catcher", S)
-        after = tone_ratios(x, sr)["sub150_ratio"]
+        after = tone_ratios(x, sr, words if match.get("timed") else None)["sub150_ratio"]
         boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after})
         boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
         boom["after_sub150_ratio"] = after
@@ -1333,7 +1344,7 @@ def _process_voice(
             steps.append(f"WARNING: {message}")
             log("audio: WARNING: " + message)
             break
-        x, match = boom_match(x, sr, x_in, max_boom)
+        x, match = boom_match(x, sr, x_in, max_boom, words)
 
     if match.get("unreachable"):
         boom["unreachable"] = True
@@ -1353,7 +1364,7 @@ def _process_voice(
         S["bright_match"] = bright
         if bright["shelf_db"]:
             y = _finite(y, "brightness match", S)
-            y, match = boom_match(y, sr, x_in, max_boom)  # less treble is a larger share of bass
+            y, match = boom_match(y, sr, x_in, max_boom, words)  # less treble is a larger share of bass
             if match["shelf_db"]:
                 y, catcher = peak_catcher(_finite(y, "boom match", S), sr, over, tolerance=0.05)
                 y = _finite(y, "peak catcher", S)
@@ -1362,9 +1373,10 @@ def _process_voice(
                     bright.update(shelf_db=0.0, after_hf_ratio=bright["before_hf_ratio"])
                     bright.pop("peak_catcher")
                 else:
-                    boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after["sub150_ratio"]})
+                    bass = tone_ratios(y, sr, words)["sub150_ratio"] if match.get("timed") else after["sub150_ratio"]
+                    boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": bass})
                     boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
-                    boom["after_sub150_ratio"], bright["after_hf_ratio"] = after["sub150_ratio"], after["hf_ratio"]
+                    boom["after_sub150_ratio"], bright["after_hf_ratio"] = bass, after["hf_ratio"]
             if bright["shelf_db"]:
                 x = y
                 steps.append(

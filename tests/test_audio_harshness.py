@@ -288,9 +288,9 @@ def test_a_final_bass_correction_cannot_undo_the_brightness_check(tmp_path, monk
     original = chain.boom_match
     calls = []
 
-    def boom(x, sr, ref, limit):
+    def boom(x, sr, ref, limit, words):
         calls.append(1)
-        y, info = original(x, sr, ref, limit)
+        y, info = original(x, sr, ref, limit, words)
         return (y, info) if len(calls) == 1 else (_bright(x, 6.0), info | {"shelf_db": -1.0})
 
     monkeypatch.setattr(chain, "boom_match", boom)

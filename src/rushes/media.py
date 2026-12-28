@@ -99,7 +99,7 @@ def _is_mp4(p: Path) -> bool:
 _ENDS_EARLY = (b"partial file", b"File ended prematurely")  # what FFmpeg says of a file that is shorter than it should be
 
 
-def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | None, bool]:
+def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = None) -> tuple[float | None, bool]:
     """When the last whole packet ends, on the file's own timestamps (read from ``start`` on; None when there is none), and
     whether the file stops in the middle of one."""
     part = [] if start is None else ["-read_intervals", f"{max(0.0, start):.3f}%"]
@@ -109,7 +109,7 @@ def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | Non
         "error",
         *part,
         "-show_entries",
-        "packet=codec_type,pts_time,dts_time,duration_time,flags",
+        "packet=codec_type,stream_index,pts_time,dts_time,duration_time,flags:packet_side_data=discard_padding",
         "-of",
         "csv=p=0",
         str(p),
@@ -119,9 +119,9 @@ def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | Non
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=said, text=True, encoding="utf-8", errors="replace") as proc:
             for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
                 kind, *fields = line.strip().split(",")
-                if kind not in ("audio", "video") or len(fields) < 4:
+                if kind not in ("audio", "video") or len(fields) < 5:
                     continue
-                at, coded, lasts, flags = fields[:4]
+                stream, at, coded, lasts, flags, *padding = fields
                 half = "C" in flags
                 if half:
                     continue
@@ -129,6 +129,15 @@ def _last_packet(p: str | Path, start: float | None = None) -> tuple[float | Non
                     end = float(at if at not in ("", "N/A") else coded) + (float(lasts) if lasts not in ("", "N/A") else 0.0)
                 except ValueError:
                     continue
+                if padding and (discard := _seconds(padding[0])) and (track := audio.get(stream)):
+                    # FFmpeg can mark AAC padding on either a full packet or an already shortened one.
+                    # The stream end tells how much of that padding is still in the packet duration.
+                    if rate := _seconds(track.get("sample_rate")):
+                        trimmed = end - discard / rate
+                        if (duration := _seconds(track.get("duration"))) is not None:
+                            declared = (_seconds(track.get("start_time")) or 0.0) + duration
+                            trimmed = max(trimmed, declared)
+                        end = min(end, trimmed)
                 last = end if last is None else max(last, end)
         said.seek(0)
         text = said.read(1 << 20)
@@ -142,9 +151,10 @@ def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
     zero = _seconds(fmt.get("start_time")) or 0.0
     claimed = _seconds(fmt.get("duration"))
     start = zero + claimed - TAIL_LOOK_S if claimed else None
-    end, half = _last_packet(p, start)
+    audio = {str(s["index"]): s for s in pr.get("streams", []) if s.get("codec_type") == "audio"}
+    end, half = _last_packet(p, audio, start)
     if end is None and start is not None:  # no index, or the claimed end is past the last packet
-        end, half = _last_packet(p)
+        end, half = _last_packet(p, audio)
     seconds = round(end - zero, 6) if end is not None and end > zero else format_duration(pr, p)
     if pr.get("streams") and audio_streams(pr) and (picture := picture_end(pr) or picture_end(pr, p)):
         check_sound_length(seconds, picture, p)
