@@ -12,6 +12,8 @@ Invariants:
 - A picture that is black for ``BLACK_S`` or longer is never kept, even when nothing else remains. A short fade may stay.
   Test: tests/test_loud_moments.py::test_black_alone_or_with_only_a_flash_is_never_kept
 - Rank usable parts before limiting their length. Test: tests/test_loud_moments.py::test_rank_the_whole_visible_part_before_limiting_it
+- A few lines heard into the noise do not raise the level of the voice.
+  Test: tests/test_loud_moments.py::test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice
 - Doubtful fragments can lie inside a loud moment without changing the transcript.
   Test: tests/test_made_up_words.py::test_words_in_noise_cannot_move_the_loud_moment_into_black
 """
@@ -71,6 +73,10 @@ def _edge(level: np.ndarray, k: int, stop: int, step: int) -> int:
     return k
 
 
+def _in(spoken: np.ndarray, line: Sequence[dict]) -> np.ndarray:
+    return spoken[int(line[0]["t0"] / HOP) : int(line[-1]["t1"] / HOP) + 1]
+
+
 def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Span]]:
     """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in."""
     level = _levels(y, rate)
@@ -79,7 +85,10 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
         spoken[int(w["t0"] / HOP) : int(w["t1"] / HOP) + 1] = True
     if not len(level):
         return []
-    over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB  # nobody speaks: louder than the rest of it
+    # Each line counts once: words that nobody said, heard into the noise and seconds long, must not raise the voice's level.
+    said = [level[int(ln[0]["t0"] / HOP) : int(ln[-1]["t1"] / HOP) + 1][_in(spoken, ln)] for ln in lines(words)]
+    said = [float(np.median(x)) for x in said if len(x)]
+    over = float(np.median(said or level)) + OVER_DB  # nobody speaks: louder than the rest of it
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):

@@ -68,6 +68,14 @@ def _words(*spans):
 
 
 # ------------------------------------------------------------------------------------------------ what is a moment
+def test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice():
+    """A real launch: a quiet countdown, the engines from 30 s on, and two long lines a recogniser heard into their noise."""
+    count = [(3.0, 4.0), (10.0, 11.0), (15.0, 16.0), (20.0, 21.0), (25.0, 26.0)]
+    y = _noise([(30.0, 66.0)], 66.0, count)
+    words = _words(*count, (48.0, 50.0), (53.0, 57.0), (57.2, 61.0), (61.2, 65.0))
+    assert [(round(a), round(b)) for (a, b), _ in loud_moments.find(y, RATE, words)][:1] == [(30, 48)]
+
+
 def test_short_or_ordinary_sound_is_no_moment():
     words = _words((1.0, 2.0), (12.0, 13.0))
     find = lambda parts, **k: loud_moments.find(_noise(parts, 14.0, [(1.0, 2.0), (12.0, 13.0)], **k), RATE, words)  # noqa: E731
