@@ -12,6 +12,8 @@ Invariants:
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
 - A detection shorter than the words gets a second listen. Test: tests/test_made_up_words.py::test_every_line_with_too_little_voice_is_checked_again
+- A short line separated from speech by a long pause gets the same check, even without punctuation.
+  Test: tests/test_made_up_words.py::test_words_in_noise_cannot_move_the_loud_moment_into_black
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
@@ -116,12 +118,8 @@ def spoken(
     there = {id(w) for w in near(words, spans)}
     short: set[int] = set()
     if stays is not None:
-        short = {
-            id(w)
-            for line in lines(words)
-            if any(id(w) in there for w in line) and too_little_voice(line, spans, words)
-            for w in line
-        }
+        # Include lines with no voice at all. Otherwise one or two words across a long pause pass as a fragment.
+        short = {id(w) for line in lines(words) if too_little_voice(line, spans, words) for w in line}
         there -= short
     out: list[list[dict]] = []
     lost: list[int] = []  # the places in ``out`` that hold a line without a voice

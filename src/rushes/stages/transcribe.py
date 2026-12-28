@@ -851,7 +851,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:

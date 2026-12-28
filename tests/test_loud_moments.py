@@ -287,7 +287,7 @@ def test_what_is_kept_has_a_picture():
     span = (9.7, 40.0)
     assert loud_moments.chosen(y, RATE, span, 8.0, [(15.0, 25.0)]) == pytest.approx((9.7, 15.0), abs=0.1)
     assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 25.0)])[0] == pytest.approx(25.0, abs=0.1)
-    assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 41.0)])[0] == 9.7  # all of it is black: the sound alone counts
+    assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 41.0)]) is None
     words = _words((1.0, 9.0))
     y[RATE : 9 * RATE] = 0.02
     (m,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(15.0, 15.8), (15.9, 25.0)])
@@ -295,6 +295,18 @@ def test_what_is_kept_has_a_picture():
     (fades,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(13.0, 13.8), (14.6, 15.2)])
     assert fades.kept[0] < 13.0 and fades.kept[1] > 16.0  # two short fades in the footage stay in it
     assert m.rest[0][:2] == (15.0, 25.0) and m.rest[1][:2] == pytest.approx((25.0, 40.0), abs=0.1)
+
+
+def test_black_alone_or_with_only_a_flash_is_never_kept():
+    words = _words((1.0, 3.0))
+    y = _noise([(5, 10)], 12, [(1.0, 3.0)])
+    for black in (lambda a, b: [(a, b)], lambda a, b: [(a, 7), (7.5, b)]):
+        assert loud_moments.moments(y, RATE, words, 8, black) == []
+
+
+def test_the_strongest_visible_part_of_one_moment_wins():
+    y = _swell([(2, 5, 0.1), (5, 8, 0.5), (8, 11, 0.3)], 12)
+    assert loud_moments.chosen(y, RATE, (2, 11), 8, [(5, 8)]) == pytest.approx((8.05, 11))
 
 
 def test_a_black_picture_is_found_in_a_file(tmp_path):

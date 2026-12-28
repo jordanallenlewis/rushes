@@ -1,0 +1,1 @@
+An edit by words and its storyboard now check short lines the recogniser writes over noise after a pause. When black footage divides a loud moment, both keep the visible part with the loudest sustained second. They skip the moment if no usable picture remains.

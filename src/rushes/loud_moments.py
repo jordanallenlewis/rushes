@@ -9,8 +9,9 @@ Invariants:
 - A cough, a door or a clap (under 1 s) and speech the recogniser missed at the voice's own level are no moments.
   Test: tests/test_loud_moments.py::test_short_or_ordinary_sound_is_no_moment
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
-- A picture that is black for ``BLACK_S`` or longer is never in what is kept while there is anything to see; a short fade in
-  the footage may stay. Test: tests/test_loud_moments.py::test_what_is_kept_has_a_picture
+- A picture that is black for ``BLACK_S`` or longer is never kept, even when nothing else remains. A short fade may stay.
+  Test: tests/test_loud_moments.py::test_black_alone_or_with_only_a_flash_is_never_kept
+- Where black divides a moment, keep the strongest visible part. Test: tests/test_loud_moments.py::test_the_strongest_visible_part_of_one_moment_wins
 
 Pure functions, numpy only.
 """
@@ -142,18 +143,32 @@ def _surges(y: np.ndarray, rate: int, span: Span) -> list[float]:
     return [span[0] + (k + n) * HOP for k in out]
 
 
-def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = ()) -> Span:
+def _limit(y: np.ndarray, rate: int, span: Span, most: float) -> Span:
     """What an edit plays of a moment: from its start, for at most ``most`` seconds. A sound that rises once more too late
     to be seen through moves it on, so that this is in the middle. It ends before the picture goes black."""
-    dark = [(a - HOP, b + HOP) for a, b in sorted(black)]
-    seen = [(a, b) for a, b in minus([span], dark) if b - a >= LEAST_S]
-    a, b = seen[0] if seen else span
+    a, b = span
     if b - a <= most + LEAD_S:
         return a, b
     late = [t for t in _surges(y, rate, (a, b)) if a + LEAD_S + most / 2 < t < a + LEAD_S + most]
     if late:
         a = min(late[-1] - most / 2, b - most) - LEAD_S
     return a, held(y, rate, (a, b), most)
+
+
+def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = ()) -> Span | None:
+    """The visible part with the loudest sustained second, preferring the first at the same whole dB."""
+    dark = [(a - HOP, b + HOP) for a, b in sorted(black)]
+    seen = [_limit(y, rate, (a, b), most) for a, b in minus([span], dark) if b - a >= LEAST_S]
+    if len(seen) < 2:
+        return seen[0] if seen else None
+
+    def strength(part: Span) -> int:
+        a, b = part
+        level = _levels(y[round(a * rate) : round(b * rate)], rate)
+        n = min(len(level), round(LEAST_S / HOP))
+        return round(float(np.convolve(level, np.ones(n) / n, "valid").max()))
+
+    return max(seen, key=strength)
 
 
 def moments(
@@ -170,6 +185,8 @@ def moments(
             dark.append((a, b))
         dark = [(a, b) for a, b in dark if b - a >= BLACK_S]
         kept = chosen(y, rate, span, most, dark)
+        if kept is None:
+            continue
         rest = [(a, b, MORE) for a, b in minus([span], sorted([kept, *dark]))]
         rest += [(a, b, BLACK) for a, b in minus(dark, [kept])]
         out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] >= LEAST_S)))
