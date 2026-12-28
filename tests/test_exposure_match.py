@@ -558,3 +558,52 @@ def test_a_handheld_walk_keeps_its_light():
         rec = plan_match(rows, "auto", 1, 0.9, 0, FPS)
         assert rec["matched"] is not sway
         assert any(row[-1] for row in rows) is not sway
+
+
+def full_range(tmp_path, rgb):
+    """A recording as phones and webcams make it: full range, and tagged so."""
+    path = tmp_path / "phone.mp4"
+    size = f"{rgb.shape[2]}x{rgb.shape[1]}"
+    raw = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-r", str(FPS), "-i", "-"]
+    look = ["-vf", "scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p", "-color_range", "pc", "-colorspace", "bt709"]
+    look += ["-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-crf", "1"]
+    subprocess.run([*FF, *raw, *look, str(path)], input=rgb.tobytes(), check=True)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("params", "want"),
+    [(None, 60), ((0.0, 1.0, 0, 0, 1.2), 72), ((0.3, 1.0, 0, 0, 1.0), 74), ((-0.3, 1.0, 0, 0, 1.0), 49)],
+    ids=["as recorded", "even", "lift", "darker"],
+)
+def test_a_full_range_recording_keeps_its_grey_and_its_contrast(tmp_path, params, want):
+    from rushes.media import output_colour, probe, video_stream
+
+    path = full_range(tmp_path, np.full((3, 36, 64, 3), 60, np.uint8))
+    colour = output_colour(video_stream(probe(path)))
+    assert colour.src_range == "pc"
+    vf = colour.tag() + (filters([(0, 3, params)], 0, 3) if params else "")
+    vf += ",scale=in_color_matrix=bt709:out_range=pc,format=rgb24"
+    raw = subprocess.check_output([*FF, "-i", str(path), "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-"])
+    rgb = np.frombuffer(raw, np.uint8).reshape(-1, 3)
+    assert np.ptp(rgb, axis=1).max() <= 2
+    assert rgb.mean() == pytest.approx(want, abs=3)
+
+
+def test_a_full_range_camera_card_and_cover_keep_their_grey(tmp_path):
+    from PIL import Image
+
+    from rushes.picture.camoverlay import _decode
+    from rushes.stages.thumbnails import _grab
+
+    rgb, faces = dimmed(0.64)
+    grey = np.repeat(rgb.mean(axis=3, keepdims=True), 3, axis=3).astype(np.uint8)
+    _, _, rec, _ = plan(grey, faces=faces)
+    assert rec["stretches"][0]["start"][4] > 1
+    path = full_range(tmp_path, grey)
+    src = dict(path=str(path), frames=5, f0=0, exposure=rec, matrix="bt709", range="pc")
+    card = next(iter(_decode(src, (0, 0, 64, 36), (64, 36), FPS, "rgb24")))
+    cover = np.asarray(Image.open(_grab(str(path), 1, tmp_path / "cover.png", rec)).convert("RGB"))
+    for shown in (card, cover):
+        assert np.ptp(shown.astype(int), axis=2).max() <= 3
+        assert abs(shown[28:, 50:].astype(int) - grey[120, 28:, 50:]).max() <= 6

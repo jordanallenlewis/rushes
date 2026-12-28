@@ -1,0 +1,1 @@
+Rushes checks voice brightness after limiting peaks. It keeps the last correction only if it reduces excess brightness. With less than a second of reliably timed speech, up to 2 dB over the limit gives a warning.

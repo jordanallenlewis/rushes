@@ -11,7 +11,8 @@ Voice bus   pre-gain to a -23 LUFS working level (so every threshold below means
             shelf above 10 kHz -> slow VAD-gated speech leveller toward ``audio.level_lra`` -> compressor (RMS 2:1 at
             the working level, 20/300 ms)
             -> tone match (a high shelf only when the voice came out brighter than its source)
-            -> peak catcher (look-ahead limiter 16 dB over the levelled loudness, or less when the true peak needs it) -> linear gain to the target.
+            -> peak catcher (look-ahead limiter 16 dB over the levelled loudness, or less when the true peak needs it)
+            -> boom match and brightness match (a shelf only when the voice would miss the final check) -> linear gain to the target.
 Music bed   (``audio.music``) set ``music_duck_db - duck_db`` under the voice and ducked ``duck_db`` while the voice speaks
             (speech activity from the words, else from the voice level; pauses under ``duck_hold`` s held ducked),
             ``duck_attack`` / ``duck_release`` ballistics; with ``peak_dip`` (``sound.peak_dip_db``) it dips before
@@ -113,6 +114,8 @@ SIB_LOW = 4500.0  # Hz: the de-esser band never reaches under this (the presence
 DEESS_REL = -3.0  # dB: the de-esser also acts where its band comes within this of the broadband level (an "s")
 TONE_TOL = 0.5  # dB: tone match leaves the voice alone while it is at most this much brighter than the source
 TONE_MAX = 4.0  # dB: the most the tone-match shelf may take
+BRIGHT_MAX = 1.0  # dB: default qa.max_harshness, overridden internally when the profile changes it
+BRIGHT_SAFETY = 0.1  # dB: the last brightness match ends this far under that limit
 AIR_HZ = 10000.0  # Hz: the optional AIR shelf starts above presence
 SPEECH_LEVEL_MAX_DB = 6.0  # dB: gain-riding range in either direction
 SPEECH_LEVEL_MAX_SLOPE = 3.0  # dB/s: slow enough not to ride syllables or pump room tone
@@ -843,6 +846,34 @@ def tone_match(
     return y, info
 
 
+def bright_match(
+    x: np.ndarray, sr: int, ref: float | None, over: float, limit: float = BRIGHT_MAX, cap: float = TONE_MAX
+) -> tuple[np.ndarray, dict]:
+    """The brightness check of qa (``harshness``), asked after the last step that changes the tone. Catching peaks lowers the
+    vowels under them, and in a clip of a few words that alone can make the voice more than 1 dB brighter than its source
+    ``ref`` (its ``tone_ratios`` ``hf_ratio``, as qa reads it). Above ``limit``, try a high shelf of up to ``cap`` dB.
+    Keep it only if the voice is less bright after catching peaks again."""
+    before = tone_ratios(x, sr).get("hf_ratio")
+    info: dict = {"source_hf_ratio": ref, "before_hf_ratio": before, "after_hf_ratio": before, "shelf_db": 0.0}
+    if ref is None or before is None:
+        return x, info
+    info["limit_db"] = limit
+    if round(before - ref, 2) <= limit or cap <= 0:
+        return x, info
+    y, now, cut, goal, effect = x, before, 0.0, ref + limit - BRIGHT_SAFETY, 1.0
+    for _ in range(8):  # always from the same voice: one shelf in the end, never one on top of another
+        cut = float(min(cap, cut + max(0.05, (now - goal) / effect)))
+        y = signal.sosfilt(highshelf_sos(HF_CUT * 0.8, -cut, sr), x).astype(np.float32)
+        y, catcher = peak_catcher(y, sr, over, tolerance=0.05)
+        now = tone_ratios(y, sr)["hf_ratio"]
+        if now is None or now <= goal + BRIGHT_SAFETY / 2 or cut >= cap:
+            break
+        effect = float(np.clip((before - now) / cut, 0.75, 1.0))  # dB of brightness per dB of shelf, for the next guess
+    if now is None or now >= before:
+        return x, info
+    return y, info | {"shelf_db": round(-cut, 2), "after_hf_ratio": now, "peak_catcher": catcher}
+
+
 def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
     """Leave passing or unmeasurable audio untouched. On a boom violation, search for the smallest
     0.01 dB shelf cut reaching twice BOOM_SAFETY below the more permissive QA limit. If the target
@@ -1313,6 +1344,41 @@ def _process_voice(
         warn.append(message)
         steps.append(f"WARNING: {message}")
         log("audio: WARNING: " + message)
+
+    if C.get("tone_match", True):  # last: every step above moves the balance of treble and bass
+        limit = float(C.get("max_harshness", BRIGHT_MAX))
+        room = TONE_MAX + S["tone_match"]["shelf_db"]  # one budget for both shelves
+        source = tone_ratios(x_in, sr).get("hf_ratio")  # without the AIR shelf: qa compares with the recording itself
+        y, bright = bright_match(x, sr, source, over, limit, room)
+        S["bright_match"] = bright
+        if bright["shelf_db"]:
+            y = _finite(y, "brightness match", S)
+            y, match = boom_match(y, sr, x_in, max_boom)  # less treble is a larger share of bass
+            if match["shelf_db"]:
+                y, catcher = peak_catcher(_finite(y, "boom match", S), sr, over, tolerance=0.05)
+                y = _finite(y, "peak catcher", S)
+                after = tone_ratios(y, sr)
+                if after["hf_ratio"] is None or after["hf_ratio"] >= bright["before_hf_ratio"]:
+                    bright.update(shelf_db=0.0, after_hf_ratio=bright["before_hf_ratio"])
+                    bright.pop("peak_catcher")
+                else:
+                    boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after["sub150_ratio"]})
+                    boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
+                    boom["after_sub150_ratio"], bright["after_hf_ratio"] = after["sub150_ratio"], after["hf_ratio"]
+            if bright["shelf_db"]:
+                x = y
+                steps.append(
+                    f"brightness match: high shelf {bright['shelf_db']:+.2f} dB at {HF_CUT * 0.8 / 1000:g} kHz, peaks caught again"
+                )
+                if match["shelf_db"]:
+                    steps.append(f"boom match: low shelf {match['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz, peaks caught again")
+        after = bright["after_hf_ratio"]
+        if source is not None and after is not None and round(after - source, 2) > limit:
+            bright["limit_reached"] = True
+            message = f"brightness match: still {after - source:.2f} dB brighter than the recording (limit {limit:g} dB)"
+            warn.append(message)
+            steps.append(f"WARNING: {message}")
+            log("audio: WARNING: " + message)
 
     return x, floor0, plan
 

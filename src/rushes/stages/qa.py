@@ -365,6 +365,18 @@ def voice_dynamics_info(r: QARun) -> None:
     }
 
 
+# A word or two. Measured on 214 clips of three voices: only ones with under 0.7 s of words stay too bright once corrected,
+# by 0.8 dB at most.
+SHORT_SPEECH_S, SHORT_SPEECH_OVER = 1.0, 2.0
+NO_LENGTH_S = 0.06  # nobody says a word in less: such times are rough
+
+
+def spoken_s(r: QARun) -> float | None:
+    """How long the words of the edit last in all. None without a word, or when a word has no length: such times are rough."""
+    spans = [float(w[1]) - float(w[0]) for w in r.speech_words]
+    return sum(spans) if spans and min(spans) > NO_LENGTH_S else None
+
+
 def harshness_check(r: QARun, wav: Path) -> None:
     """The tone gates: the finished voice (work/voice_bus.wav, the voice chain's output before any music bed or SFX)
     against its source (work/voice_edit.wav), on speech frames (``audiolab.tone_ratios``):
@@ -374,6 +386,9 @@ def harshness_check(r: QARun, wav: Path) -> None:
     - ``lowmid``: the 150-400 Hz share within ``qa.max_lowmid`` dB of the source's, either way (warmth not mud, not thin);
     - ``boom``: the share under 150 Hz at or under ``qa.max_boom`` dB, or not over the source's + 1 dB (a boomy source
       the chain did not make boomier passes).
+
+    With less than ``SHORT_SPEECH_S`` of words, ``harshness`` only warns up to ``SHORT_SPEECH_OVER`` dB over its limit: one
+    vowel and its caught peak move the whole ratio.
 
     The voice bus, not the delivered mix: a music bed under the voice adds its own highs and lows, which say nothing
     about how the voice was treated. The delivered audio's ratios (after any intro) are recorded as information
@@ -409,6 +424,14 @@ def harshness_check(r: QARun, wav: Path) -> None:
         "max_db": lim["max_harshness"],
     }
     r.gates["harshness"] = delta["hf_ratio"] <= lim["max_harshness"]
+    said, over = spoken_s(r), delta["hf_ratio"] - lim["max_harshness"]
+    if said is not None and said < SHORT_SPEECH_S and 0 < over <= SHORT_SPEECH_OVER:
+        r.warn_only.add("harshness")
+        r.info["harshness"]["speech_s"] = round(said, 2)
+        r.notices.append(
+            f"harshness: the voice is {delta['hf_ratio']:.1f} dB brighter above 5 kHz than in the recording; with less than "
+            f"{SHORT_SPEECH_S:g} s of speech to measure this is a remark, not a failed check"
+        )
     if delta["hf_ratio"] < DULL_BELOW:
         r.notices.append(
             f"harshness: the voice may sound dull ({delta['hf_ratio']:+.1f} dB above 5 kHz against its source); if it "

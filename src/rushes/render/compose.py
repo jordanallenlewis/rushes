@@ -662,33 +662,39 @@ def soften_part_join(
     dst_a: Path,
     dst_b: Path,
 ) -> int:
-    """Crossfade a butt join in place: each side keeps its frame count, and ``2 * mix`` frames share the dissolve."""
+    """Crossfade a butt join in place: each side keeps its frame count, and ``2 * mix`` frames share the dissolve.
+
+    Frames are counted here, never timed: both parts have the exact rate already. FFmpeg 6.1's ``blend`` ends its stream at
+    the start of its last frame, so an ``fps`` filter behind it dropped that frame and a clone of the one before took its
+    place; and two frames with one stamp (``output_pts``) are blended with the wrong frame of the other side."""
     mix = max(1, min(int(mix), na, nb))
     den = 2 * mix + 1
+    rate = fps_rational(fps)
+    count = output_pts(f"{rate.numerator}/{rate.denominator}", 0)
     graphs = (
         (
-            f"[0:v]split=2[h][t];[h]trim=end_frame={na - mix},setpts=PTS-STARTPTS[head];"
-            f"[t]trim=start_frame={na - mix},setpts=PTS-STARTPTS[at];"
-            f"[1:v]trim=end_frame={mix},setpts=PTS-STARTPTS[bh];"
+            f"[0:v]split=2[h][t];[h]trim=end_frame={na - mix},{count}[head];"
+            f"[t]trim=start_frame={na - mix},{count}[at];"
+            f"[1:v]trim=end_frame={mix},{count}[bh];"
             f"[at][bh]blend=all_expr='A*({2 * mix}-N)/{den}+B*(N+1)/{den}'[m];"
-            f"[head][m]concat=n=2:v=1:a=0[v]"
+            f"[head][m]concat=n=2:v=1:a=0[joined]"
             if na > mix
-            else f"[1:v]trim=end_frame={mix},setpts=PTS-STARTPTS[bh];[0:v][bh]blend=all_expr='A*({2 * mix}-N)/{den}+B*(N+1)/{den}'[v]"
+            else f"[0:v]{count}[at];[1:v]trim=end_frame={mix},{count}[bh];"
+            f"[at][bh]blend=all_expr='A*({2 * mix}-N)/{den}+B*(N+1)/{den}'[joined]"
         ),
         (
-            f"[0:v]trim=start_frame={na - mix},setpts=PTS-STARTPTS[at];"
-            f"[1:v]split=2[h][t];[h]trim=end_frame={mix},setpts=PTS-STARTPTS[bh];"
-            f"[t]trim=start_frame={mix},setpts=PTS-STARTPTS[tail];"
+            f"[0:v]trim=start_frame={na - mix},{count}[at];"
+            f"[1:v]split=2[h][t];[h]trim=end_frame={mix},{count}[bh];"
+            f"[t]trim=start_frame={mix},{count}[tail];"
             f"[at][bh]blend=all_expr='A*({mix}-N)/{den}+B*({mix + 1}+N)/{den}'[m];"
-            f"[m][tail]concat=n=2:v=1:a=0[v]"
+            f"[m][tail]concat=n=2:v=1:a=0[joined]"
             if nb > mix
-            else f"[0:v]trim=start_frame={na - mix},setpts=PTS-STARTPTS[at];[at][1:v]blend=all_expr='A*({mix}-N)/{den}+B*({mix + 1}+N)/{den}'[v]"
+            else f"[0:v]trim=start_frame={na - mix},{count}[at];[1:v]{count}[bh];"
+            f"[at][bh]blend=all_expr='A*({mix}-N)/{den}+B*({mix + 1}+N)/{den}'[joined]"
         ),
     )
-    rate = fps_rational(fps)
     for graph, dst, frames in zip(graphs, (dst_a, dst_b), (na, nb), strict=True):
-        graph = graph.rsplit("[v]", 1)[0] + "[joined];[joined]" + cfr_filter(fps)
-        graph += f",tpad=stop_mode=clone:stop=2,trim=end_frame={frames},setpts=N/({rate.numerator}/{rate.denominator})/TB[v]"
+        graph += f";[joined]{count}[v]"
         tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(a), "-i", str(b), "-filter_complex", graph, "-map", "[v]"]
         cmd += [
@@ -727,7 +733,7 @@ def conform_bumper(src: Path, sources: WindowSources, enc: EncoderChoice, dst: P
         own = output_colour(vs)  # tagged, or BT.709 for HD / BT.601 for SD when untagged (as the master decides)
         conv = f"in_color_matrix={own.matrix}:in_range={'pc' if own.src_range == 'pc' else 'tv'}:{conv}"
     vf = (
-        f"{cfr_filter(S.fps)},trim=end_frame={planned},setpts=N/({S.rate})/TB,"
+        f"{cfr_filter(S.fps)},trim=end_frame={planned},{output_pts(S.rate, 0)},"
         f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:{conv},"
         f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,{S.col.setparams()},"
         f"format={enc.pix_fmt or S.pix_fmt}"
@@ -758,7 +764,7 @@ def hold_frame(one: Path, dst: Path, frames: int, fps: float, enc: EncoderChoice
     """``frames`` copies of the single frame in ``one``, as a lossless part like the windows (the lead-in hold)."""
     r = fps_rational(fps)
     rate = f"{r.numerator}/{r.denominator}"
-    vf = f"loop=loop={frames - 1}:size=1:start=0,setpts=N/({rate})/TB"
+    vf = f"loop=loop={frames - 1}:size=1:start=0,{output_pts(rate, 0)}"
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(one), "-vf", vf, "-an", "-frames:v", str(frames), *enc.cargs, *col.args()]
     res = ff.ffmpeg([*cmd, "-pix_fmt", enc.pix_fmt or "yuv420p", "-r", rate, str(tmp)])

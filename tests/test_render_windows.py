@@ -689,6 +689,64 @@ def test_bumper_dissolve_keeps_both_part_counts_and_softens_the_join(tmp_path):
     assert np.abs(before.astype(float) - after).mean() < 40
 
 
+@ffmpeg_only
+@pytest.mark.parametrize(("na", "nb", "mix"), [(30, 3, 3), (30, 36, 3), (3, 30, 3), (3, 3, 3), (12, 12, 5)])
+def test_a_dissolve_shows_every_frame_once_at_its_own_time(tmp_path, na, nb, mix):
+    """#1128: FFmpeg 6.1 lost the last blended frame when nothing came after it, and the one before was shown twice. Every
+    frame here is a grey of its own, brighter than the one before on each side of the join."""
+    from rushes.hardware import mezzanine_encoder
+    from rushes.media import Colour
+    from rushes.render.compose import soften_part_join
+
+    greys = {"a": [16 + 2 * k for k in range(na)], "b": [120 + 2 * k for k in range(nb)]}
+    for name, rows in greys.items():
+        raw = b"".join(bytes([g]) * (64 * 36) + bytes([128]) * (64 * 18) for g in rows)
+        cmd = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "64x36", "-r", "30000/1001", "-i", "-", "-c:v", "ffv1"]
+        subprocess.run(["ffmpeg", "-v", "error", *cmd, tmp_path / f"{name}.mkv"], input=raw, check=True)
+    soft = [tmp_path / "soft-a.mkv", tmp_path / "soft-b.mkv"]
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    soften_part_join(tmp_path / "a.mkv", na, tmp_path / "b.mkv", nb, mix, 30000 / 1001, enc, Colour(), *soft)
+    shown = []
+    for path in soft:
+        cmd = ["ffmpeg", "-v", "error", "-i", path, "-fps_mode", "passthrough", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]
+        raw = subprocess.run(cmd, check=True, capture_output=True).stdout
+        side = [int(f[0]) for f in np.frombuffer(raw, np.uint8).reshape(-1, 64 * 54)]
+        assert all(b > a for a, b in zip(side, side[1:])), side  # none twice, none out of order
+        assert _stamps(path) == _frame_times(len(side))
+        shown += side
+    assert len(shown) == na + nb
+    kept = [*range(na - mix), *range(na + mix, na + nb)]
+    assert [shown[k] for k in kept] == pytest.approx([[*greys["a"], *greys["b"]][k] for k in kept], abs=1)
+
+
+def _stamps(path):
+    """The time of every picture in a file (ms)."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts", "-of", "csv=p=0", str(path)]
+    return [int(x) for x in subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.replace(",", " ").split()]
+
+
+def _frame_times(n):
+    return pytest.approx([k * 1001 / 30 for k in range(n)], abs=1)  # the container counts whole ms
+
+
+@ffmpeg_only
+def test_a_conformed_intro_and_a_held_frame_have_one_time_per_frame(tmp_path):
+    """#1128: a stamp rounded down put the last two frames of a 29.97 intro at the same time."""
+    from rushes.hardware import mezzanine_encoder
+    from rushes.media import Colour
+    from rushes.render.compose import Source, WindowSources, conform_bumper, hold_frame
+
+    rate, fps, enc = "30000/1001", 30000 / 1001, mezzanine_encoder("ffv1", "yuv420p")
+    intro = tmp_path / "intro.mp4"
+    _ff("-f", "lavfi", "-i", f"testsrc=s=320x180:r={rate}", "-frames:v", "31", "-pix_fmt", "yuv420p", intro)
+    src = WindowSources(fps, rate, 320, 180, "yuv420p", [(0, Source(str(intro), 0, 6))], colour=Colour())
+    assert conform_bumper(intro, src, enc, tmp_path / "part.mkv") == 31
+    _ff("-i", intro, "-frames:v", "1", "-c:v", "ffv1", tmp_path / "one.mkv")
+    hold_frame(tmp_path / "one.mkv", tmp_path / "hold.mkv", 31, fps, enc, Colour())
+    for name in ("part", "hold"):
+        assert _stamps(tmp_path / f"{name}.mkv") == _frame_times(31), name
+
+
 @pytest.mark.parametrize(("plugin", "key"), [("bgblur", "bokeh.enabled"), ("skin", "skin.enabled"), ("glow", None)])
 def test_old_picture_plugins_point_to_their_stages(ctx_factory, plugin, key):
     """picture.plugins once reserved bgblur and skin for v0.2; they are the bokeh and skin stages now, so a profile
