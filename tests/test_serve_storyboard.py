@@ -384,7 +384,8 @@ def test_making_can_be_stopped_and_started_once(client, tmp_path):
 
 
 @pytest.mark.parametrize("system", ["posix", "nt"])
-def test_shutdown_finishes_storyboard_cleanup(client, monkeypatch, system):
+@pytest.mark.parametrize("threads", [True, False], ids=["", "no-thread-left"])
+def test_shutdown_finishes_storyboard_cleanup(client, monkeypatch, system, threads):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -406,7 +407,10 @@ def test_shutdown_finishes_storyboard_cleanup(client, monkeypatch, system):
         raise storyboard.subprocess.TimeoutExpired("storyboard", grace)
 
     proc.wait.side_effect = ignore_term
-    client.app.state.runs.shutdown(makers.shutdown)
+    with monkeypatch.context() as m:
+        if not threads:
+            m.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("can't start new thread")))
+        client.app.state.runs.shutdown(makers.shutdown)
     if system == "posix":
         system_api.kill.assert_called_once_with(42, 15)
         assert cleanup == [(False, 3.0)]

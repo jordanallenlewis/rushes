@@ -163,6 +163,8 @@ describe('run summaries', () => {
     const all = { ...input, signoff: signoff(['signed', 'signed', 'signed']) };
     expect(summarize(all)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Everything is signed off', needsYou: { next: 'build' } });
     expect(summarize({ ...all, starting: true })).toMatchObject({ kind: 'starting', failure: null, needsYou: null, headline: 'Starting the run' });
+    // paused before its first word: the button must say Resume, which is what it does
+    expect(summarize({ ...all, starting: true, paused: true })).toMatchObject({ kind: 'paused', headline: 'Paused' });
   });
 
   it('what a change makes again comes before the sign-off that covers it', () => {

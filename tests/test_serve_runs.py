@@ -514,6 +514,20 @@ def test_what_an_edit_started_ends_with_it(root, tmp_path, monkeypatch, how):
     assert beat.stat().st_size == size
 
 
+def test_a_cancel_that_was_not_sent_can_be_tried_again(root):
+    runs = Runs(root)
+    run = Run("r", "take", "p", root, [], proc=Mock())
+    runs._runs["r"] = run
+    runs.deadline = time.monotonic() + 1
+    run.proc.send.side_effect = [OSError("not sent"), None]
+    if os.name != "posix":
+        pytest.skip("Windows ends the job itself")
+    with pytest.raises(OSError):
+        runs.cancel(run)
+    assert not run.cancelled
+    assert runs.cancel(run).cancelled and run.proc.send.call_count == 2
+
+
 def test_shutdown_ends_every_edit_when_no_thread_is_left(root, fake, monkeypatch):
     import threading
 

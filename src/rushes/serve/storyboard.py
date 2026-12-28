@@ -1022,8 +1022,11 @@ class Makers:
                 return made.view()
             self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
             cleanup = threading.Thread(target=self._end, args=(proc,), daemon=False)
-            cleanup.start()
-            made.cleanup = cleanup
+            try:
+                cleanup.start()
+                made.cleanup = cleanup
+            except RuntimeError:  # the system has no thread left
+                self._end(proc)
         return made.view() if made else None
 
     @staticmethod

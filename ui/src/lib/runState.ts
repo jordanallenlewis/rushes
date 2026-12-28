@@ -379,7 +379,7 @@ export function summarize(i: {
   if (i.checking) {
     kind = 'checking';
   } else if (i.starting) {
-    kind = 'starting';
+    kind = i.paused ? 'paused' : 'starting';
   } else if (hold) {
     kind = 'needs-you';
     needsYou = hold;
@@ -397,7 +397,7 @@ export function summarize(i: {
   if (kind === 'starting') text = 'Starting the run';
   else if (kind === 'checking') text = PILLS.checking.label;
   else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
-  else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
+  else if (kind === 'paused') text = current && !i.starting ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
   else if (kind === 'needs-you') text = needsYou?.title ?? 'Waiting for you';
   else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;

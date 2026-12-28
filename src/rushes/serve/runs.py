@@ -406,7 +406,11 @@ class Runs:
             # A pause or resume can hold the run lock until Studio exits. Only queue the stop.
             self._need_live(run, "cancel")
             run.cancelled = True
-            run.proc.send(f"cancel {grace_s}")
+            try:
+                run.proc.send(f"cancel {grace_s}")
+            except OSError:
+                run.cancelled = False  # it was not told: another try must be possible
+                raise
             return run
         with run.lock:
             self._need_live(run, "cancel")

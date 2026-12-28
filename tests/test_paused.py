@@ -766,15 +766,16 @@ def test_a_helper_that_never_starts_is_given_up(tmp_path, monkeypatch):
     assert time.monotonic() - begun < 4
 
 
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
 @pytest.mark.parametrize("start", ["direct", "studio"])
-def test_a_linked_lock_is_never_written_through(tmp_path, start):
+def test_a_linked_lock_is_never_written_through(tmp_path, start, link):
     from rushes.serve.runs import Runs
 
     other, folder = tmp_path / "other.txt", tmp_path / "out"
     other.write_text("something of the person")
     folder.mkdir()
     try:
-        (folder / ".lock").symlink_to(other)
+        getattr(folder / ".lock", link)(other)
     except OSError:
         pytest.skip("no links here")
     with pytest.raises(RushesError, match="is not a plain file"):

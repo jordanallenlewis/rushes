@@ -484,7 +484,8 @@ class RunLock:
         plain = not os.path.islink(self.path)
         if plain:
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o644)
-            if not (plain := stat.S_ISREG(os.fstat(fd).st_mode)):
+            info = os.fstat(fd)
+            if not (plain := stat.S_ISREG(info.st_mode) and info.st_nlink < 2):  # a second name: another file's text
                 os.close(fd)
         if not plain:  # its text would be written into whatever is there
             raise RushesError("locked", "the project lock is not a plain file", fix="remove the damaged lock, then try again")
