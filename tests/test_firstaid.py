@@ -391,6 +391,7 @@ def test_a_window_of_the_render_that_finds_no_room_is_a_full_disk():
 def test_an_ffmpeg_whose_last_words_found_no_room_either(code):
     """Its messages go to a file on the same disk, so only its exit code tells."""
     assert firstaid.disk_full(RuntimeError(util.last_words(code, b"").decode()))
+    assert firstaid.disk_full(RuntimeError(util.last_words(code, b"[out#0 @ 0x1] Error wri").decode())), "cut off in a line"
     assert util.last_words(code, b"x: No space left on device") == b"x: No space left on device"
     assert util.last_words(1, b"") == b"" and util.last_words(-9, b"killed") == b"killed"
 
@@ -412,6 +413,91 @@ def test_the_full_disk_of_another_computer_is_not_this_one():
     from rushes.engines.ports import EngineError
 
     assert not firstaid.disk_full(EngineError("unavailable", "worker gpu1: No space left on device"))
+
+
+def _caught(first, second, *, cause=False, hide=False):
+    """``second``, raised while ``first`` was handled."""
+    try:
+        try:
+            raise first
+        except Exception as e:
+            if cause:
+                raise second from e
+            if hide:
+                raise second from None
+            raise second  # noqa: B904 - what a call inside the handler does
+    except Exception as e:  # noqa: BLE001
+        return e
+
+
+ELSEWHERE = "remote worker: asr/faster-whisper on cuda: OSError: [Errno 28] No space left on device"
+
+
+@pytest.mark.parametrize("link", [{"cause": True}, {}, {"hide": True}])
+def test_a_step_that_passes_an_engines_words_on_says_nothing_of_this_disk(link):
+    from rushes.engines.ports import EngineError
+
+    engine = EngineError("failed", ELSEWHERE.removeprefix("remote worker: "))
+    assert not firstaid.disk_full(_caught(engine, pipeline.StageFailed(f"transcribe: {engine.message}"), **link))
+
+
+@pytest.mark.parametrize("said", [ELSEWHERE, "remote worker: ffmpeg failed:\nError muxing: No space left on device"])
+def test_the_words_of_another_computer_stay_its_own_without_the_engines_error(said):
+    """A step that keeps only the text, or gets it from a process of its own."""
+    assert not firstaid.disk_full(pipeline.StageFailed(f"skin: EngineError: {said}"))
+    assert firstaid.disk_full(pipeline.StageFailed(f"render: x.mp4: No space left on device\n{said}")), "before it: here"
+
+
+def test_an_engine_that_finds_no_room_here_is_still_a_full_disk():
+    from rushes.engines.ports import EngineError
+
+    engine = _caught(FULL, EngineError("unavailable", f"matte/x on cuda: OSError: {FULL}"), cause=True)
+    assert firstaid.disk_full(engine)
+    assert firstaid.disk_full(_caught(engine, pipeline.StageFailed(f"matte: {engine}"), cause=True))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "package: the title 'No space left on device' is too long",
+        "package: ['title: \"No space left on device\" has 23 characters']",
+        "scan: sentence 4 says No space left on device and is not cut",
+        "No space left on device is no name for a chapter",
+        "ffmpeg failed:\n    title           : No space left on device\nInvalid data found when processing input",
+    ],
+)
+def test_a_step_that_only_quotes_the_words_is_no_full_disk(said):
+    assert not firstaid.disk_full(pipeline.StageFailed(said))
+    assert not firstaid.disk_full(RuntimeError(said))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "av_interleaved_write_frame(): No space left on device",
+        "[out#0/mp4 @ 0x55d0] Error writing trailer: No space left on device\nConversion failed!",
+        "Error opening output /x/a.mp4: No space left on device.",
+        "[vost#0:0/libx264 @ 0x1] Task finished with error code: -28 (No space left on device)",
+        "render: window 1-9 failed:\nNo space left on device",
+        "spokentype: a.mov could not be written: ... trailer: Disk quota exceeded\r\n",
+        "could not write: [Errno 28] No space left on device: '/x/a.wav'",
+        "could not write: [WinError 112] There is not enough space on the disk: 'C:\\x'",
+        "Error: ENOSPC: no space left on device, write",
+    ],
+)
+def test_the_last_words_of_a_program_are_a_full_disk(said):
+    assert firstaid.disk_full(pipeline.StageFailed(said))
+    assert firstaid.disk_full(RuntimeError(said))
+    assert firstaid.disk_full(subprocess.CalledProcessError(1, "ffmpeg", stderr=said.encode()))
+
+
+@pytest.mark.parametrize("first", [FULL, pipeline.StageFailed("ffmpeg: No space left on device")])
+def test_an_error_after_a_handled_full_disk_is_its_own(first):
+    """What was caught, and gone on after, is not why the later one happened. Neither is what was hidden on purpose."""
+    for later in (ValueError("the plan has no sentences"), pipeline.StageFailed("cut: nothing is left to play")):
+        assert not firstaid.disk_full(_caught(first, later))
+        assert not firstaid.disk_full(_caught(first, type(later)("other"), hide=True))
+        assert firstaid.disk_full(_caught(first, type(later)("the real one"), cause=True))
 
 
 @pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])

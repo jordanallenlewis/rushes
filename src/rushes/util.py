@@ -171,7 +171,7 @@ def last_words(code: int, said: bytes) -> bytes:
     """What ffmpeg ``said`` as it ended with ``code``. Its messages go to a file, and where the disk is full they found no
     room either: its exit code (-ENOSPC, in a byte or in Windows' 32 bits) still tells."""
     if code in (228, 2**32 - 28) and b"No space left on device" not in said:
-        return said + b"No space left on device"
+        return b"\n".join(x for x in (said.rstrip(b"\r\n"), b"No space left on device") if x)
     return said
 
 

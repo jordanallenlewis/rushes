@@ -33,6 +33,9 @@ INSTALL_PAGE = "https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to
 ISSUES = "https://github.com/jordanallenlewis/rushes/issues"
 REPORT = f"report it with the lines above: {ISSUES}"
 _FULL = re.compile(r"No space left on device|not enough space on the disk|Disk quota exceeded", re.I)
+# as a program ends a line with it: after a colon or a number, and with nothing behind it that goes on with the sentence. The
+# list of a video's own title and tags has a space before the colon.
+_FULL_SAID = re.compile(rf"(?:^|\S: |\] |-\d+ \()(?:There is )?(?:{_FULL.pattern})(?=\.?\s*(?:$|[:;,)]))", re.I | re.M)
 _FULL_CODES = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 _FULL_WINDOWS = (39, 112)  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 _IN_USE_WINDOWS = (32, 33)  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
@@ -106,33 +109,52 @@ def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
 
 
 # -------------------------------------------------------------------------------------------- errors from outside Rushes
-def _chain(e: BaseException) -> list[BaseException]:
+def _chain(e: BaseException, links: tuple[str, ...] = ("__cause__", "__context__", "reason")) -> list[BaseException]:
+    """``e`` and the errors behind it, without what ``raise ... from None`` hides."""
     out: list[BaseException] = []
     todo: list[Any] = [e]
     while todo and len(out) < 12:
         x = todo.pop(0)
         if isinstance(x, BaseException) and x not in out:
             out.append(x)
-            todo += [x.__cause__, x.__context__, getattr(x, "reason", None)]
+            hidden = x.__suppress_context__
+            todo += [getattr(x, link, None) for link in links if not (hidden and link == "__context__")]
     return out
 
 
+def _is(e: BaseException, name: str) -> bool:
+    return any(c.__name__ == name for c in type(e).__mro__)
+
+
+def _of_an_engine(e: BaseException | None) -> bool:
+    """An engine's error is behind ``e``, also one that is hidden: the words in ``e`` may be the engine's all the same."""
+    for _ in range(12):
+        if e is None or _is(e, "EngineError"):
+            return e is not None
+        e = e.__cause__ or e.__context__
+    return False
+
+
 def disk_full(e: BaseException) -> bool:
-    """The system said so, or a program that Rushes started did. A text that only quotes the words is no proof, and what
-    an engine reports may be the disk of another computer."""
-    for x in _chain(e):
+    """The system said so, or a program that Rushes started here did. A text that only quotes the words is no proof, what an
+    engine reports may be the disk of another computer, and an error that was handled is not why a later one came."""
+    words = not _of_an_engine(e)
+    for x in _chain(e, ("__cause__", "reason")):
         if "inotify" in str(x):
             continue
         if isinstance(x, OSError) and (x.errno in _FULL_CODES or getattr(x, "winerror", None) in _FULL_WINDOWS):
             return True
         said = [getattr(x, "stderr", None), getattr(x, "output", None)]
-        if type(x) is RuntimeError or any(
-            c.__name__ == "StageFailed" for c in type(x).__mro__
-        ):  # ffmpeg's last words, in our message
+        if type(x) is RuntimeError or _is(x, "StageFailed"):  # ffmpeg's last words, in our message
             said.append(str(x))
-        if any(_FULL.search(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
+        if words and any(_said_full(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
             return True
     return False
+
+
+def _said_full(text: str) -> bool:
+    """A program's own words, not those after the name of another computer."""
+    return _FULL_SAID.search(re.split(r"\bremote worker: ", text, maxsplit=1)[0]) is not None
 
 
 _FULL_RAW = re.compile(rf"\[(?:Errno|WinError) \d+\] (?:There is )?(?:{_FULL.pattern})\.?(?:: '[^']*')?", re.I)

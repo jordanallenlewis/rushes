@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import threading
 from pathlib import Path
 
@@ -87,6 +88,32 @@ def test_an_unreachable_worker_falls_back_to_this_machine(fake_whisper, ctx_fact
     ctx.stage = "transcribe"
     assert tr.faster_whisper(ctx, _wav(ctx)) == WORDS
     assert fake_whisper and not fake_whisper[-1].startswith("remote:")
+
+
+def test_the_full_disk_of_a_paired_computer_is_not_called_this_ones(worker, ctx_factory, monkeypatch):
+    """The whole way: the paired computer finds no room, its answer comes over the connection, and the real step fails.
+    "The disk is full. Free some space" would send the person to clean the wrong computer."""
+    from rushes import pipeline
+    from rushes.engines.ports import EngineError
+
+    from .conftest import heard_voice
+
+    def no_room(req: AsrReq, ctx):
+        raise EngineError("failed", "asr/faster-whisper on cuda: OSError: [Errno 28] No space left on device")
+
+    eng = ASR.engines()["asr/faster-whisper"]
+    monkeypatch.setattr(eng, "fn", no_room)
+    monkeypatch.setattr(eng, "_probe", lambda b: True)
+    monkeypatch.setattr(tr, "run", lambda *a, **k: None)  # the sound is made below
+    monkeypatch.setenv("RUSHES_REMOTE_URL", worker)
+    monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
+    ctx = ctx_factory(**{"hardware.accel": "cuda", "transcribe.model": "small", "transcribe.engine": "faster-whisper"})
+    heard_voice(ctx.w("voice.wav"))
+    heard_voice(ctx.w("voice16.wav"))
+    assert not pipeline.run(ctx, only=["transcribe"], force=True)
+    state = pipeline.load_state(ctx)["stages"]["transcribe"]
+    assert "remote worker: " in state["error"] and "No space left on device" in state["error"]
+    assert "The disk is full" not in json.dumps(state) and "rushes cache gc" not in json.dumps(state)
 
 
 def test_no_backend_for_the_accel_runs_on_the_cpu_without_the_cuda_warning(ctx_factory, monkeypatch, capsys):
