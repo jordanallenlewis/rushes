@@ -9,14 +9,14 @@ from rushes.render.compose import Source, WindowSources, compose_window
 from rushes.render.windows import Window
 
 unit = 1 if sys.platform == "darwin" else 1024
-for (w, h), files in (((1280, 720), 8), ((1920, 1080), 8), ((1280, 720), 1), ((1920, 1080), 1), ((1920, 1080), 20)):
+for (w, h), files in [((w, h), f) for w, h in ((320, 180), (1280, 720), (1920, 1080), (3840, 2160)) for f in (1, 3, 8)]:
     d = Path(tempfile.mkdtemp())
     s = max(8, files)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=30:d={s}", "-c:v", "libx264", "-preset", "ultrafast", d / "t.mp4"], check=True)
     n = s * 30 // files
     S = WindowSources(30.0, "30/1", w, h, "yuv420p", [(k * n, Source(str(d / "t.mp4"), k * n, n)) for k in range(files)])
     win = Window(0.0, float(s), 0, s * 30, ())
-    for threads in (1, 2):
+    for threads in (1, 2, 4):
         group, seen, over = procs.Group(None), [], threading.Event()
         def watch():
             while not over.wait(0.01):

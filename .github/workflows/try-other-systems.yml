@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -25,11 +25,12 @@ jobs:
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           sudo apt-get update -q && sudo apt-get install -qy ffmpeg
-          mkdir new && gh release download latest -R BtbN/FFmpeg-Builds -p 'ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz' -D new
-          tar -xJf new/*.tar.xz -C new --strip-components=1
           echo "== packaged"; ffmpeg -version | head -1; uv run python probe_mem.py
-          export PATH="$PWD/new/bin:$PATH"
-          echo "== new"; ffmpeg -version | head -1; uv run python probe_mem.py
+          for v in 8.1 9.1; do
+            mkdir "v$v" && gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-n$v-latest-linux64-gpl-$v.tar.xz" -D "v$v"
+            tar -xJf "v$v"/*.tar.xz -C "v$v" --strip-components=1
+            echo "== $v"; PATH="$PWD/v$v/bin:$PATH" ffmpeg -version | head -1; PATH="$PWD/v$v/bin:$PATH" uv run python probe_mem.py
+          done
       - if: runner.os == 'macOS'
         run: |
           brew install ffmpeg-full
