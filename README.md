@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-lockup-horizontal-white.svg">
-    <img src="docs/assets/brand/rushes-lockup-horizontal.svg" alt="Rushes" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-wordmark-white.svg">
+    <img src="docs/assets/brand/rushes-wordmark.svg" alt="Rushes" width="280">
   </picture>
 </h1>
 

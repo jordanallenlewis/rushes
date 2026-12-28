@@ -239,14 +239,15 @@ def texts() -> dict[Path, str]:
     out[BRAND / "rushes-cloud-mark-white.svg"] = cloud_mark("#ffffff", "mark", "Rushes Cloud mark in white")
     out[BRAND / "rushes-cloud-mark-16.svg"] = cloud_mark("#000000", "16", "Rushes Cloud mark for 16 pixels")
     out[BRAND / "icon-mac.svg"] = mac_icon(r)
-    # Lockups: only the first path, the mark, is replaced; the lettering stays as drawn.
-    for p in (
-        BRAND / "rushes-lockup-horizontal.svg",
-        BRAND / "rushes-lockup-horizontal-white.svg",
-        BRAND / "rushes-lockup-stacked.svg",
-        ROOT / "site/assets/brand/rushes-lockup-horizontal-white.svg",
-    ):
-        out[p] = re.sub(r'(<path [^>]*?\bd=")[^"]+', rf"\g<1>{big}", p.read_text(encoding="utf-8"), count=1)
+    word = (BRAND / "rushes-wordmark.svg").read_text(encoding="utf-8")
+    white = word.replace('fill="#000000"', 'fill="#ffffff"')
+    out[BRAND / "rushes-wordmark-white.svg"] = out[ROOT / "site/assets/brand/rushes-wordmark-white.svg"] = white
+    letters = re.search(r'<g fill="#000000"(.*)</g>', word, re.S)
+    if not letters:
+        raise SystemExit("build_brand: no lettering in rushes-wordmark.svg")
+    name = ROOT / "ui/src/components/Wordmark.svelte"
+    drawn = f'<g fill="currentColor"{letters[1]}</g>'
+    out[name] = re.sub(r"<g .*</g>", lambda _: drawn, name.read_text(encoding="utf-8"), flags=re.S)
     logo = ROOT / "ui/src/components/Logo.svelte"
     out[logo] = re.sub(r'(<path fill="currentColor" d=")[^"]+', rf"\g<1>{big}", logo.read_text(encoding="utf-8"))
     return out

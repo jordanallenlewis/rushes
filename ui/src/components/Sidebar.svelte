@@ -15,6 +15,7 @@
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
+  import Wordmark from './Wordmark.svelte';
   import MobileSheet from './MobileSheet.svelte';
   import VersionSpot from './VersionSpot.svelte';
 
@@ -84,7 +85,7 @@
 
 <aside class="sidebar" class:rail={shell.rail} aria-label="Sidebar">
   <div class="head" {...dragRegion()}>
-    <a href="#/" class="brand" aria-label="Rushes beta, all projects"><Logo size={16} /><span class="txt">Rushes</span><span class="txt beta">Beta</span></a>
+    <a href="#/" class="brand" aria-label="Rushes beta, all projects">{#if shell.rail}<Logo size={20} />{:else}<Wordmark height={18} /><span class="beta">Beta</span>{/if}</a>
   </div>
   <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
   {@render nav(false)}

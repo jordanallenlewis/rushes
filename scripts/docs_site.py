@@ -232,7 +232,7 @@ class Site:
         for f in ("fonts/Inter-400.woff2", "fonts/Inter-700.woff2", "fonts/OFL-inter.txt"):
             (out / "fonts").mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "site/assets" / f, out / f)
-        for f in ("rushes-lockup-horizontal.svg", "rushes-lockup-horizontal-white.svg", "favicon.svg"):
+        for f in ("rushes-wordmark.svg", "rushes-wordmark-white.svg", "favicon.svg"):
             (out / "brand").mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "docs/assets/brand" / f, out / "brand" / f)
         (out / ".nojekyll").touch()
