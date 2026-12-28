@@ -102,7 +102,7 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         return "unchanged", "Nothing changed: the edit already does that.", said
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
-    if why and why not in msg:
+    if why and why not in msg and msg != directions.TRY_CHANGE:
         msg += f" (the note: {why})"
     return "noted", msg, []
 

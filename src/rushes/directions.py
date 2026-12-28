@@ -32,6 +32,7 @@ from .trims import norm
 MAX_TEXT = sentence_ref.MAX_TEXT
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
+TRY_CHANGE = "I can't change that yet, but you can try “Add captions”."
 # where the captions' last line usually sits (captions.position, a share of the height from the top) for a named place;
 # on a real edit `caption_faces.settle` takes the nearest line there that stays clear of faces
 CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.879}
@@ -347,6 +348,18 @@ def parse(
         entry = {"id": selected, "rev": item["rev"], "action": "reject"}
         change = _change(entry, sec, text, item.get("out0"), item)
         return {"understood": True, "changes": [change], "message": text}
+    captions = r"(?:the )?(?:captions|subtitles)"
+    if re.fullmatch(rf"(?:add|enable|show|turn on) {captions}|(?:turn )?{captions} on", s):
+        s = "captions: every sentence"
+    elif re.fullmatch(rf"(?:no|remove|disable|turn off) {captions}|(?:turn )?{captions} off", s):
+        s = "captions: off"
+    sound = r"(?:the )?(music|sound effects|sfx)"
+    if match := re.fullmatch(rf"(?:turn off|disable|mute) {sound}|(?:turn )?{sound} off", s):
+        music = (match[1] or match[2]) == "music"
+        key, _, value = notes.STYLE["no_music" if music else "no_sfx"]
+        say = "Turn off the music" if music else "Turn off sound effects"
+        change = {"profile": {key: value}, "say": say, "stage": fb.rerun_from([{"path": f"profile.{key}"}]), "t": None}
+        return {"understood": True, "changes": [change], "message": say}
     if match := re.fullmatch(
         r"captions: (key lines only|every sentence|off)(?:, instead of (?:every sentence|key lines only|off))?", s
     ):
@@ -740,7 +753,7 @@ def parse_to_run(
     decided and the ``messages`` of the thread so far (``rushes.standing``). Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import disclosure, job_report, review_pack  # noqa: PLC0415
+    from . import disclosure, job_report, keep_style, review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
@@ -787,7 +800,7 @@ def parse_to_run(
     if not llm:
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
     # edits.json never picks where notes go.
-    provider = Provider({**base_profile.section("llm"), "job": "notes"})
+    provider = Provider({**base_profile.section("llm"), "job": "notes", "direction": True})
     if not getattr(provider, "enabled", False):
         msg = f"{NOT_APPLIED}: {why}. There is no language model set up ([llm] in the profile) to read it. {KEPT}"
         return {**r, "via": None, "text": text, "message": msg}
@@ -821,14 +834,13 @@ def parse_to_run(
         changes.append(
             {
                 "profile": {k: v},
-                "say": f"Set {k} to {v} (proposed by the language model)",
+                "say": f"{keep_style._label(k)}: {keep_style._plain(k, v)} (proposed by the language model)",
                 "stage": fb.rerun_from([{"path": f"profile.{k}"}], ctx),
                 "t": None,
             }
         )
     if not changes:
-        msg = f"{NOT_APPLIED}: {why}, and the language model proposed nothing that checks out ({'; '.join(warns) or 'no proposal'}). {KEPT}"
-        return {"understood": False, "changes": [], "message": msg, "via": None, "text": text, "warnings": warns}
+        return {"understood": False, "changes": [], "message": TRY_CHANGE, "via": None, "text": text, "warnings": warns}
     return {
         "understood": True,
         "changes": copy.deepcopy(changes),

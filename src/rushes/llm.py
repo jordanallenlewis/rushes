@@ -13,7 +13,7 @@ llama.cpp server, vLLM, LM Studio and Ollama's /v1 accept it, Ollama maps it to 
 (llama.cpp's own ``json_schema`` request field, compiled to a GBNF grammar), ``tool`` (a forced tool / function call
 whose input schema is the reply schema; the Anthropic default) or ``none`` (free text, today's path). ``auto`` picks
 by provider. A server that refuses the constraint is asked again without it, once per process and endpoint, and the
-reason is recorded. Post-hoc validation stays the guard either way.
+reason is recorded. Local typed changes require the constraint. All replies are validated in code.
 
 Text tiers (ADR 0002): rules run first and always give a result; then ``tiers`` lists who may propose, in order: a
 **local** endpoint (``llm.base_url`` when the provider is openai-compatible, or one detected on loopback), then a
@@ -166,6 +166,9 @@ class Provider:
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
             from .skill_guides import matches_assignment, select, with_talk  # noqa: PLC0415
 
+            if self.cfg.get("direction") and p == "openai-compatible" and is_loopback(self.cfg.get("base_url", "")):
+                # Fit this answer to the loaded model without changing another tier's settings.
+                self.cfg = {**self.cfg, "thinking": False}
             block, skills = select(self.cfg, system, user, schema)
             if not block or not matches_assignment(self.cfg["job"], skills):
                 raise NoRoom("incomplete editing skills", skills)
@@ -277,6 +280,9 @@ class Provider:
         if self.cfg.get("seed") is not None:  # llm.seed: the same request samples the same way where the server can
             req_body["seed"] = int(self.cfg["seed"])
         refused = _REFUSED.get((base, mode)) if schema is not None else None
+        require_schema = self.cfg.get("direction") and is_loopback(base)
+        if require_schema and (refused or schema is None):
+            raise LLMError("The local model cannot constrain edit proposals.")
         if refused:
             self.constraint = {"mode": "none", "why": refused}
             schema = None
@@ -298,7 +304,7 @@ class Provider:
                 detail = e.read(4096).decode("utf-8", "replace").strip()
                 if self.skills and "context_length_exceeded" in detail.lower():
                     self._overflow("the server rejected a request longer than its context")
-                if not constrained or e.code not in (400, 404, 415, 422, 501):
+                if require_schema or not constrained or e.code not in (400, 404, 415, 422, 501):
                     raise
                 why = f"{p} at {base} refused {mode} constraint (HTTP {e.code}: {detail[:160]}); free text instead"
                 with _PROBE_LOCK:
@@ -320,11 +326,15 @@ class Provider:
             raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
+        if self.cfg.get("direction") and choice.get("finish_reason") == "length":
+            return ""  # even a parseable prefix may omit part of the requested edit
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         calls = msg.get("tool_calls") or []
         if self.constraint["mode"] == "tool" and calls:
             content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
+        if self.cfg.get("direction") and not isinstance(content, str):
+            return ""
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -531,6 +541,19 @@ def ask_json_detail(
             return JsonAnswer(data, attempt + 1, dict(getattr(provider, "constraint", None) or {"mode": "none", "why": ""}))
         last = problems
         log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
+        if getattr(provider, "cfg", {}).get("direction"):
+            if not txt:
+                hint = "The answer was empty or too long. Give only compact JSON."
+            elif data is None:
+                hint = "Invalid JSON. Give one complete JSON object."
+            elif any(p.startswith("unknown decision id") for p in problems):
+                hint = "Use only listed decision ids."
+            elif any(p.startswith("profile") for p in problems):
+                hint = "Use a listed setting and a valid value."
+            else:
+                hint = "Each change needs a valid new value for that decision."
+            asks = [f"{user}\n{hint}"]
+            continue
         fix = "\n\nFix these and reply with JSON only:\n- " + "\n- ".join(problems[:10])
         rejected = "\n\nYour previous reply was rejected by the validator"
         asks = [f"{user}{rejected}:\n{txt.strip()[:4000]}{fix}", f"{user}{rejected}.{fix}"]

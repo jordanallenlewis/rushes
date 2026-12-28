@@ -21,6 +21,8 @@ BASE = {"captions.size": 0.05, "captions.position": 0.9, "cut.max_pause": 0.6, "
     ("text", "want"),
     [
         ("Cut this", "cut_this"),
+        ("Remove that part.", "cut_this"),
+        ("we don't need this", "cut_this"),
         ("we don't need that", "cut_this"),
         ("put it back please", "keep_this"),
         ("don't cut this bit", "keep_this"),
@@ -43,6 +45,23 @@ BASE = {"captions.size": 0.05, "captions.position": 0.9, "cut.max_pause": 0.6, "
 )
 def test_the_phrasebook(text, want):
     assert notes.intent(text) == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Drop its volume by 3 dB",
+        "Remove the background",
+        "Cut its volume",
+        "Cut this noise",
+        "If it clips, cut this",
+        "Keep the intro unless we don't need this",
+        "Remove that part of the background",
+        "The effect is unnecessary",
+    ],
+)
+def test_a_verb_with_its_own_object_is_not_a_sentence_cut(text):
+    assert notes.intent(text) is None
 
 
 @given(st.sampled_from([t for t, _ in notes.PHRASES]), st.sampled_from(["", "  ", "\t"]))

@@ -285,8 +285,8 @@ def turn(
                         parsed = directions.parse_to_run(
                             ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
                         )
-                    except NoRoom as error:
-                        reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
+                    except NoRoom:
+                        reply.update(status="noted", text="The editing skills do not fit in this model, so try “Add captions”.")
             if parsed["understood"] or refused:
                 note = None
             files = _files(ctx)
@@ -327,7 +327,7 @@ def turn(
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
                 if status == "noted":
-                    answer = "I can't change that yet. Saved as a note. The video has not changed."
+                    answer = directions.TRY_CHANGE
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
                 reply.update(

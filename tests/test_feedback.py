@@ -388,6 +388,35 @@ class _Replies:
         return self.replies.pop(0)
 
 
+def test_proposal_format_only_offers_complete_changes_to_listed_decisions():
+    from rushes.llm import schema_problems
+
+    pack, _ = _fixed()
+    caption, graphic = pack["captions"][0]["id"], pack["graphics"][0]["id"]
+    sent = {}
+
+    class Model:
+        enabled = True
+
+        def complete(self, system, user, schema):
+            sent.update(schema)
+            return '{"decisions":[]}'
+
+    fb.propose(Model(), pack, {"text": "shorter caption"})
+
+    def problems(key, action="change", **fields):
+        return schema_problems({"decisions": [{"id": key, "action": action, **fields}]}, sent)
+
+    assert problems("caption:deadbeef", "reject")
+    assert problems(caption, why="shorter")
+    assert problems(caption, hold=2)
+    assert problems(graphic, params={})
+    assert problems(caption, "approve", text="Oops")
+    assert not problems(caption, text="Hello")
+    assert not problems(graphic, hold=2, place="center")
+    assert not problems(caption, "reject")
+
+
 def _take_profile(tmp_path):
     from rushes.profiles import load
 
