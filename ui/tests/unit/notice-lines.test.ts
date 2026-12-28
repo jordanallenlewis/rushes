@@ -12,6 +12,13 @@ describe('the notices the stages can write', () => {
   it('says them in plain words: no setting, file, program or number format of the log', () => {
     for (const [, , say] of rows) if (say) expect(say.replace(/“[^”]*”/g, '')).not.toMatch(/worth checking|[a-z]_[a-z]|\w\.\w+ = |\.json|\bGPU|\bCPU|matte|encode|worker|fp16|undefined|null/);
   });
+  it('only displays the time and fixed wording for unclear speech', () => {
+    const message = 'Speech was unclear at 1:02:03. Check the words left out of the transcript.';
+    expect(noticeEntries([note(message)])).toMatchObject([{ line: message, notices: [{ message }] }]);
+    for (const text of ['C:\\clips\\take.mov', '/Volumes/Media/take.mov', 'some words']) {
+      expect(noticeEntries([note(`Speech was unclear at ${text}. Check the words left out of the transcript.`)])).toEqual([]);
+    }
+  });
   it('keeps the wordings of older runs', () => {
     expect(noticeLine('no face track on piece 4: the camera moves leave it static')).toBe('I lost track of your face, so the camera stays still here.');
     expect(noticeLine('no headroom for punch-ins (scale cap 1.010)')).toMatch(/top of your head/);

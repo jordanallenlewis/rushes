@@ -79,6 +79,8 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""
         return "applied", "Changed: " + "; ".join(s.rstrip(".") for s in said) + "." + tail, said
+    if mine is not None and mine["status"] == "already" and mine.get("why"):
+        return "unchanged", mine["why"], []
     if parsed.get("understood"):
         return "unchanged", "Nothing changed: the edit already does that.", said
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
