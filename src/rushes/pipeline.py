@@ -1387,17 +1387,14 @@ def _said(name: str, e: RushesError) -> tuple[bool, str, dict]:
 
 
 def _program_error(e: Exception) -> RushesError | None:
-    """The plain error when a program a step uses gave up, mostly over a recording it cannot read. The command is for the
-    log, not for a person."""
+    """Keep command arguments and program output out of the reportable error and log."""
     if not isinstance(e, subprocess.CalledProcessError):
         return None
-    cmd = [str(c) for c in e.cmd] if isinstance(e.cmd, (list, tuple)) else [str(e.cmd)]
-    log(f"this command failed ({e.returncode}): {' '.join(cmd)[:2000]}")
-    said = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else str(e.stderr or "")
-    lines = [x.strip() for x in said.splitlines() if x.strip()]
+    log(f"program failed ({e.returncode})")
+    tool = Path(str(e.cmd[0])).stem.lower() if isinstance(e.cmd, (list, tuple)) and e.cmd else ""
     return StageFailed(
-        f"{Path(cmd[0]).name} could not finish" + (f": {lines[-1][:300]}" if lines else ""),
-        fix="check that every recording in the folder plays to its end; if they all do, report a bug with the log of this run",
+        f"{tool if tool in ('ffmpeg', 'ffprobe') else 'a program'} could not finish",
+        fix="check that every recording plays to its end",
         reportable=True,
     )
 

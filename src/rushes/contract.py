@@ -94,9 +94,9 @@ def storage_error(e: BaseException, folder: str | os.PathLike | None = None) -> 
     for x in chain:
         if isinstance(x, RushesError) and x.kind != "stage_failed" or hasattr(x, "said"):  # it has its own plain words
             return None
-        said = " ".join(
-            str(t.decode("utf-8", "replace") if isinstance(t, bytes) else t) for t in (x, getattr(x, "stderr", None)) if t
-        )
+        said = getattr(x, "stderr", None) or ""
+        if isinstance(said, bytes):
+            said = said.decode("utf-8", "replace")
         code = x.errno if isinstance(x, OSError) else None
         ended = (getattr(x, "returncode", None) or 0) & 0xFF
         is_full = code in _FULL or ended == 256 - errno.ENOSPC or any(t in said for t in _FULL_SAID)
@@ -112,7 +112,7 @@ def storage_error(e: BaseException, folder: str | os.PathLike | None = None) -> 
         return RushesError(
             "stage_failed",
             f"the disk is full ({place})" if place else "the disk is full",
-            fix="free some space, or put the output on another disk with --out, then run again: finished steps are kept",
+            fix="free some space or choose another disk with --out, then run again",
             file=where or None,
         )
     if read_only:
@@ -125,7 +125,7 @@ def storage_error(e: BaseException, folder: str | os.PathLike | None = None) -> 
         )
     if isinstance(e, PermissionError) and e.filename:
         name = os.fsdecode(e.filename)
-        return RushesError("bad_input", f"no permission for {name}", fix="allow this user to read and write there", file=name)
+        return RushesError("bad_input", f"no permission for {name}", fix="check the file and folder permissions", file=name)
     return None
 
 

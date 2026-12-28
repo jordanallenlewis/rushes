@@ -44,7 +44,7 @@ import numpy as np
 from .. import damage, ffprogress
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
-from ..contract import RushesError
+from ..contract import RushesError, storage_error
 from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_size, unavailable_reason
 from ..events import relay
 from ..exposure_match import samples
@@ -452,6 +452,8 @@ def _proxy(
                 out.unlink(missing_ok=True)
                 grey_file(out).unlink(missing_ok=True)
                 raise _RestartDecode
+        if error := storage_error(subprocess.CalledProcessError(r.returncode, "ffmpeg", stderr=r.stderr), ctx.outdir):
+            raise error
         errors.append(f"{dec}: {(r.stderr or '').strip()[-300:]}")
     log(f"analyze: ffmpeg could not read the picture: {'; '.join(errors)[-600:]}")
     raise StageFailed(

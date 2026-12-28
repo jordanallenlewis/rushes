@@ -314,8 +314,10 @@ def test_clips_with_different_track_counts_are_refused(tmp_path):
 
     clip(tmp_path / "line1.mp4", 1, 300)
     clip(tmp_path / "line2.mp4", 1, 300, size="640x360", tracks=2)
-    with pytest.raises(StageFailed, match="line2.mp4"):
+    with pytest.raises(StageFailed, match="audio track") as error:
         ingest_of(tmp_path)
+    assert "line1.mp4" in error.value.message and "line2.mp4" in error.value.message
+    assert str(tmp_path) not in error.value.message
 
 
 def test_cut_plays_the_five_chosen_takes_in_script_order(tmp_path):

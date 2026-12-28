@@ -1,1 +1,1 @@
-HDR recordings (HLG and PQ) and recordings with 10 bits are brought to ordinary colours once, at the start: the video, its thumbnails, Shorts, extra clips and the storyboard show the same right colours, and the finished file says what it is.
+Rushes converts tagged HLG and PQ recordings and 10-bit footage to 8-bit BT.709 for editing. The storyboard and thumbnails also use the colour conversion.

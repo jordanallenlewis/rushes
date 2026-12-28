@@ -47,10 +47,12 @@ rushes run my-take --profile talking-head --set 'ingest.clips=line*' --only inge
 ingest: joined 2 clips (line2.mp4, line10.mp4)
 ```
 
-Clips from different devices are fitted to the first one: its size, its frame rate, its sound. Black fills what is left
-over. The joined file is then large, because it is stored without loss. HDR and
-standard clips can be mixed: all of them get ordinary colours, and the joined file is then stored nearly without loss. Clips with different numbers of sound tracks are refused. Joining does not work together with a separate camera or microphone
-file.
+Rushes copies compatible clips. When they differ, it fits them to the first picture and fills gaps with black.
+The joined picture uses lossless FFV1 unless a clip needs colour conversion. You can mix HDR and standard clips.
+Rushes then uses near-lossless H.264 in ordinary colours. Allow space for a large working file and a cached copy.
+
+Silent clips are fine. Clips with sound must have the same number of tracks. You cannot join clips and use a
+separate camera or microphone file in the same edit.
 
 ## Add a camera beside the screen
 

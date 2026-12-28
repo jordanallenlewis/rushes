@@ -335,6 +335,13 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 hs.append(dest)
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
+                if name == "ingest":
+                    ing = json.loads((tmp_path / "work" / "ingest.json").read_text(encoding="utf-8"))
+                    for role in ("main", "cam"):
+                        if isinstance(ing, dict) and ing.get(role):
+                            src = Path(ing[role])
+                            if src.parent not in (ctx.take, out / "work" / "clips") or not src.is_file():
+                                return None
                 _commit(tmp, bak, dest, [rel for rel, _ in plan])
             finally:
                 for h in hs:

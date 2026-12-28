@@ -783,14 +783,6 @@ GATE_HELP: dict[str, GateHelp] = {
         'Re-run from the audio stage. If it happens again, set cut.split_edits = "off" and report it.',
         rerun_from="audio",
     ),
-    "recording_sync": GateHelp(
-        "The sound and the picture of the video are not in step as they are in the recording.",
-        None,
-        "At some places of the finished video the sound or the picture stands more than about two frames away from where the "
-        "recording has it; qa.json info.recording_sync.wrong lists them with the measured milliseconds.",
-        "Re-run from ingest. If it happens again, report it with qa.json.",
-        rerun_from="ingest",
-    ),
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",
         None,

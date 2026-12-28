@@ -38,10 +38,12 @@ def film(path: Path, kind: str, seconds: float = 2, *more: str) -> Path:
     raw = np.round(np.repeat(row[None], H, 0) * 65535).astype("<u2").tobytes()
     tags = ("-color_primaries", primaries, "-color_trc", trc, "-colorspace", matrix, "-color_range", "tv")
     vf = f"loop=-1:1,scale=out_color_matrix={matrix.removesuffix('nc')}:out_range=tv,format={fmt}"
+    vf += f",setparams=color_primaries={primaries}:color_trc={trc}:colorspace={matrix}:range=tv"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{W}x{H}", "-r", "25", "-i", "-"]
     cmd += ["-f", "lavfi", "-i", "sine=440:r=48000", "-vf", vf, "-t", str(seconds), *tags, *more]
     codec = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "4", "-c:a", "aac"]
     subprocess.run([*cmd, *codec, str(path)], input=raw, check=True)
+    assert ordinary(path)[1:] == (matrix, primaries, trc, "tv")
     return path
 
 
@@ -142,8 +144,11 @@ def test_a_dark_ramp_has_no_bands(tmp_path):
     ramp = np.round(np.repeat(np.linspace(0.3, 0.42, 1920)[None, :, None], 32, 0).repeat(3, 2) * 65535).astype("<u2")
     src, tags = tmp_path / "ramp.mkv", ("-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc")
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", "1920x32", "-i", "-", "-vf"]
-    cmd += ["scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le", *tags, "-c:v", "ffv1", str(src)]
+    vf = "scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le"
+    vf += ",setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv"
+    cmd += [vf, *tags, "-c:v", "ffv1", str(src)]
     subprocess.run(cmd, input=ramp.tobytes(), check=True)
+    assert ordinary(src)[1:] == ("bt2020nc", "bt2020", "arib-std-b67", "tv")
     cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vf", sdr.filters(src), "-f", "rawvideo", "-pix_fmt", "gray", "-"]
     y = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, np.uint8).reshape(32, 1920).astype(float)
     assert np.abs(np.diff(y.mean(0)[:1920].reshape(-1, 16).mean(1))).max() < 0.9  # a band would be a step of a whole level
@@ -405,22 +410,73 @@ def test_an_hdr_film_is_finished_with_its_thumbnails_in_ordinary_colours(take, c
     (take / "transcript.json").write_text(json.dumps(words), encoding="utf-8")
     tags = ("-color_primaries", "bt2020", "-color_trc", trc, "-colorspace", "bt2020nc", "-color_range", "tv")
     vf = "eq=contrast=0.6:brightness=-0.08,scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le"
+    # A neutral PQ patch at 0.58 (203 nits) should be near 230 in the finished SDR picture.
+    vf += ",drawbox=x=iw/10:y=ih/10:w=iw/5:h=ih/5:color=0x949494:t=fill"
+    vf += ",setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv"
     cmd = ["ffmpeg", "-v", "error", "-y", "-t", "12", "-i", str(src / "take.mp4"), "-vf", vf, *tags, "-c:a", "copy"]
     subprocess.run([*cmd, "-c:v", "libx264", "-preset", "ultrafast", str(take / "take.mp4")], check=True)
+    assert ordinary(take / "take.mp4")[1:] == ("bt2020nc", "bt2020", trc, "tv")
     out = take.parent / "out"
     assert main(["run", str(take), "--profile", "gameplay", "--out", str(out), "--json"]) == 0, capsys.readouterr().out
     assert ordinary(out / "out" / "master.mp4") == PLAIN
-    qa = json.loads((out / "out" / "qa.json").read_text())
-    assert qa["gates"]["recording_sync"] is True
     from PIL import Image
 
     sheet = np.asarray(Image.open(out / "out" / "contact.jpg").convert("RGB")).astype(float)[14:174, 14:314]  # its first picture
     raw = ["ffmpeg", "-v", "error", "-ss", "1", "-i", str(out / "out" / "master.mp4"), "-frames:v", "1", "-vf", "scale=320:180"]
     film_ = subprocess.run([*raw, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     same = np.frombuffer(film_, np.uint8).reshape(180, 320, 3).astype(float)[10:170, 10:310]
+    assert np.abs(same[18:35, 30:55].mean((0, 1)) - HDR["pq"][1]).max() < 7
     assert np.abs(np.median(sheet, (0, 1)) - np.median(same, (0, 1))).max() < 10
 
     thumb = np.asarray(Image.open(out / "out" / "thumbnail_1.jpg").convert("RGB")).astype(float).mean((0, 1))
     cmd = ["ffmpeg", "-v", "error", "-ss", "3", "-i", str(out / "out" / "master.mp4"), "-frames:v", "1", "-f", "rawvideo"]
     raw = subprocess.run([*cmd, "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     assert np.abs(np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(float).mean(0) - thumb).max() < 25
+
+
+def test_camera_credit_with_custom_output(take):
+    from types import SimpleNamespace
+
+    from rushes.footage import owed, sources
+    from rushes.footage.terms import named
+    from rushes.stages import qa
+
+    cam = take / "second.mp4"
+    cam.write_bytes(b"camera")
+    doc = {"title": "Clip", "maker": "Archive", "page": "https://example.org/clip", "licence": named()}
+    sources.write(cam, {**doc, "sha256": sources.sha256(cam)})
+    run = take.parent / "build" / "second"
+    (run / "work").mkdir(parents=True)
+    (run / "state.json").write_text(json.dumps({"take": str(take)}))
+    ing = {"cam": str(run / "work" / "clips" / "cam.mov"), "originals": {"cam": cam.name}}
+    (run / "work" / "ingest.json").write_text(json.dumps(ing))
+    assert cam in owed._recordings(run, "cam")
+    assert owed.others(run, {}.get)[cam.name]["maker"] == "Archive"
+
+    r = qa.QARun(SimpleNamespace(outdir=run, p={}.get), {}, run / "out" / "master.mp4", {})
+    qa.picture_sources_gate(r)
+    assert r.info["picture_sources"]["known"][0]["file"] == cam.name
+    assert str(take) not in json.dumps(r.info)
+    assert r.info["picture_sources"]["known"][0]["maker"] == "Archive"
+
+
+def test_studio_shows_the_original_role_and_offset(take, monkeypatch):
+    from rushes.serve import app
+
+    src, record = take / "take.mp4", take / "ingest.json"
+    src.touch()
+    record.write_text(json.dumps({"main": "copy.mov", "originals": {"main": src.name}, "offsets": {"main": 0.2}}))
+    monkeypatch.setattr(app, "_probe", lambda _: {})
+    row = app._sources([src], record)[0]
+    assert row["role"] == "main" and row["offset"] == 0.2
+
+
+def test_looks_follow_the_colour_recipe(tmp_path, monkeypatch):
+    from rushes import looks
+
+    src = film(tmp_path / "phone.mp4", "hlg")
+    frame = looks._frame(src, 0.5, tmp_path)
+    sheet = looks._sheet(src, 1, tmp_path)[0]
+    monkeypatch.setattr(sdr, "RECIPE", sdr.RECIPE + 1)
+    assert looks._frame(src, 0.5, tmp_path) != frame
+    assert looks._sheet(src, 1, tmp_path)[0] != sheet

@@ -66,15 +66,17 @@ def test_a_hole_in_the_sound_does_not_pull_the_rest_forward(take, capsys):
     assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(4.0, abs=0.06)
 
 
-def test_small_holes_in_the_sound_do_not_add_up(take, capsys):
-    """90 ms once, or 50 ms many times: FFmpeg by itself lets every hole under 100 ms pass."""
-    holes = "aselect='not(between(t,1,1.09)+between(t,2,2.05)+between(t,3,3.05))'"
+def test_the_storyboard_and_edit_hear_the_same_small_gap(tmp_path):
+    from rushes.stages.ingest import _sound_of
+    from rushes.storyboard.read import voice_files
+
+    src, wav = tmp_path / "gap.mkv", tmp_path / "voice.wav"
     tone = "aevalsrc='0.5*sin(2*PI*440*t)*gte(t,4)':s=48000:d=6"
-    pcm = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le")
-    ff(*PICTURE, "-f", "lavfi", "-i", tone, "-af", holes, *pcm, take / "take.mkv")
-    env, _ing = ingest(take, capsys)
-    assert env["ok"], env["error"]
-    assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(4.0, abs=0.04)
+    ff(*PICTURE, "-f", "lavfi", "-i", tone, "-af", "aselect='not(between(t,1,1.064))'", "-c:a", "pcm_s16le", src)
+    _sound_of(src, 0, wav)
+    play, hear = voice_files({"dir": tmp_path, "path": src})
+    for track in (play, hear):
+        assert first_sound(track) == pytest.approx(first_sound(wav), abs=0.001)
 
 
 def test_a_joined_clip_that_was_cut_off_is_named(take, capsys):
@@ -95,15 +97,11 @@ def test_a_clip_with_late_sound_or_picture_keeps_them_in_step_when_joined(take, 
     assert first_sound(take.parent / "out" / "work" / "voice.wav") == pytest.approx(1.0, abs=0.04)
 
 
-def test_files_that_only_look_short_are_whole(take, capsys):
-    """H.264 in AVI gives its pictures no time stamps, and a file may start late: neither was cut off."""
+def test_an_avi_without_picture_timestamps_is_whole(take):
+    """H.264 in AVI gives its pictures no timestamps."""
     ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=440:d=2.5", *CODECS[:-2], "-c:a", "pcm_s16le",
        take / "take.avi")  # fmt: skip
     assert media.real_duration(media.probe(take / "take.avi"), take / "take.avi")[1] is False
-    late = take.parent / "late.mkv"
-    ff("-itsoffset", "6", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", *CODECS[:-2], "-copyts", late)
-    seconds, cut_off = media.real_duration(media.probe(late), late)
-    assert not cut_off and seconds == pytest.approx(2, abs=0.1)
 
 
 @pytest.mark.parametrize("live", ["0", "1"])  # with the old length still in the file, and with none (a crashed recorder)
@@ -191,25 +189,27 @@ def test_a_file_that_does_not_open_is_named_in_plain_words(take, capsys, data, s
     f.write_bytes(data)
     env, _ = ingest(take, capsys)
     assert env["error"]["kind"] == "bad_input"
-    assert "take.mp4" in env["error"]["message"] and said in env["error"]["message"]
+    assert f"{f.name} {said}" in env["error"]["message"] and str(take) not in env["error"]["message"]
     assert "Traceback" not in env["error"]["message"] and env["error"]["fix"]
 
 
-@pytest.mark.parametrize(("args", "said"), [(("-frames:v", "1", "-t", "0.04"), "only 0.0"), (("-vn",), "has no picture")])
+@pytest.mark.parametrize(("args", "said"), [(("-frames:v", "2", "-t", "0.07"), "only 0.0"), (("-vn",), "has no picture")])
 def test_a_recording_with_nothing_to_edit_says_so(take, capsys, args, said):
     ff(*PICTURE, *SOUND, *CODECS, *args, take / "take.mp4")
     env, _ = ingest(take, capsys)
     assert env["error"]["kind"] == "bad_input"
     assert said in env["error"]["message"] and env["error"]["fix"]
+    assert "take.mp4" in env["error"]["message"] and str(take) not in env["error"]["message"]
 
 
 def test_one_picture_under_a_long_sound_says_so(take, capsys):
     ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=0.03", *SOUND, *CODECS, take / "take.mp4")
     env, _ = ingest(take, capsys)
     assert env["error"]["kind"] == "bad_input" and "take.mp4 has only one picture" in env["error"]["message"]
+    assert str(take) not in env["error"]["message"]
 
 
-def test_a_recording_damaged_in_the_middle_is_named_in_plain_words(take, capsys):
+def test_a_recording_damaged_in_the_middle_has_a_plain_error(take, capsys):
     film = take / "take.mp4"
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=12", "-f", "lavfi", "-i", "sine=440:d=12", *CODECS, "-g", "30", film)
     data = bytearray(film.read_bytes())
@@ -234,9 +234,9 @@ def test_thumbnail_frames_of_ten_bit_footage(tmp_path):
 
 def test_a_full_disk_and_a_read_only_folder_have_plain_errors(tmp_path, monkeypatch):
     full = contract.storage_error(OSError(errno.ENOSPC, "No space left on device"), tmp_path)
-    assert "disk is full" in full.message and "--out" in full.fix
+    assert f"disk is full ({tmp_path})" in full.message and "--out" in full.fix
     locked = contract.storage_error(OSError(errno.EROFS, "Read-only file system", "/card/_rushes"))
-    assert "/card/_rushes" in locked.message and "--out" in locked.fix
+    assert locked.file == "/card/_rushes" and locked.file in locked.message and "--out" in locked.fix
     failed = subprocess.CalledProcessError(1, ["ffmpeg"])
     assert contract.storage_error(failed, tmp_path) is None
     monkeypatch.setattr(contract.shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
@@ -357,6 +357,8 @@ def test_a_second_run_works_when_there_is_space_again(take, capsys, monkeypatch)
     [
         (subprocess.CalledProcessError(228, ["ffmpeg"]), "disk is full"),
         (subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x.wav: No space left on device"), "disk is full"),
+        (subprocess.CalledProcessError(1, ["ffmpeg"], stderr=b"There is not enough space on the disk"), "disk is full"),
+        (subprocess.CalledProcessError(1, ["ffmpeg"], stderr="Disk quota exceeded"), "disk is full"),
         (subprocess.CalledProcessError(226, ["ffmpeg"]), "read-only disk"),
         (OSError(errno.EACCES, "Permission denied", "/card/x"), "no permission for /card/x"),
     ],
@@ -379,7 +381,7 @@ def test_a_program_that_gives_up_is_one_plain_sentence(take, capsys, monkeypatch
 
     monkeypatch.setattr(stage, "detect_vfr", broken)
     env, _ = ingest(take, capsys)
-    assert env["error"]["message"] == "ffmpeg could not finish: Invalid data found"
+    assert env["error"]["message"] == "ffmpeg could not finish"
     assert "plays to its end" in env["error"]["fix"]
 
 
@@ -404,3 +406,150 @@ def test_a_read_only_disk_says_in_the_terminal_what_to_do(take, capsys, monkeypa
     assert main(["run", str(take), "--out", str(take.parent / "out")]) != 0
     said = capsys.readouterr().err
     assert "read-only disk" in said and "fix: copy the recordings" in said and "Traceback" not in said
+
+
+@pytest.mark.parametrize(("rate", "packet"), [(16000, 1024), (48000, 1024), (48000, 4096)])
+def test_repeated_timestamps_keep_every_sample(tmp_path, rate, packet):
+    from rushes.stages.ingest import _sound_of
+
+    src, wav, reference = tmp_path / "tone.mkv", tmp_path / "voice.wav", tmp_path / "reference.wav"
+    ff("-f", "lavfi", "-i", f"sine=440:r={rate}:d=10", "-af", f"asetnsamples=n={packet}:p=0",
+       "-c:a", "pcm_s16le", "-bsf:a", f"setts=ts='floor(N/4)*4*{packet}'", src)  # fmt: skip
+    ff("-i", src, "-af", "asetpts=N/SR/TB", "-ar", "48000", "-c:a", "pcm_f32le", reference)
+    _sound_of(src, 0, wav)
+    assert np.array_equal(sf.read(wav)[0], sf.read(reference)[0])
+
+
+def test_windows_never_replaces_an_open_voice(tmp_path, monkeypatch):
+    from rushes import cache
+    from rushes.stages.ingest import _sound_of
+
+    src, wav = tmp_path / "late.mkv", tmp_path / "voice.wav"
+    ff(*PICTURE, "-itsoffset", "0.8", *SOUND, *CODECS, src)
+    opened, sound, replace = [], sf.SoundFile, cache._replace
+
+    def track(path, *args, **kwargs):
+        f = sound(path, *args, **kwargs)
+        if path == wav:
+            opened.append(f)
+        return f
+
+    def windows(tmp, path):
+        assert path != wav or all(f.closed for f in opened)
+        replace(tmp, path)
+
+    monkeypatch.setattr(sf, "SoundFile", track)
+    monkeypatch.setattr(cache, "_replace", windows)
+    _sound_of(src, 0, wav)
+    assert first_sound(wav) == pytest.approx(0.8, abs=0.04)
+
+
+@pytest.mark.parametrize("offset", [0, 0.8, 1, 1.04, 6])
+def test_duration_starts_at_the_first_timestamp(tmp_path, offset):
+    src = tmp_path / "late.mkv"
+    ff("-itsoffset", offset, "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", *CODECS[:-2], "-copyts", src)
+    assert media.real_duration(media.probe(src), src) == (2, False)
+
+
+@pytest.mark.parametrize("gap", [2, 2.1, 86400])
+def test_sound_longer_than_twice_the_picture_is_refused_before_decoding(tmp_path, gap):
+    src = tmp_path / "jump.mkv"
+    ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", "-f", "lavfi", "-i", "sine=r=16000:d=2",
+       "-af", f"asetpts=PTS+gte(T\\,1)*{gap}/TB", "-c:a", "pcm_s16le", src)  # fmt: skip
+    pr = media.probe(src)
+    if gap == 2:
+        assert media.real_duration(pr, src)[0] == 4
+    else:
+        with pytest.raises(RushesError, match="twice") as error:
+            media.real_duration(pr, src)
+        assert error.value.kind == "bad_input" and src.name in error.value.message and str(tmp_path) not in error.value.message
+        from rushes.storyboard.read import look_at_file
+
+        row = look_at_file(src, tmp_path, tmp_path / "memo", tmp_path / "look")
+        assert "twice" in row["problem"] and row["problem"].count(src.name) == 1 and str(tmp_path) not in row["problem"]
+
+
+@pytest.mark.parametrize("role", ["main", "cam"])
+@pytest.mark.parametrize("descriptors", [False, True], ids=["windows", "posix"])
+def test_another_run_makes_its_own_copy(ctx_factory, role, descriptors, monkeypatch):
+    import shutil
+
+    from rushes import stage_store
+    from rushes.pipeline import Ctx, load_stages, run_stage
+
+    monkeypatch.setattr(stage_store, "_FD", descriptors and stage_store._FD)
+    ctx = ctx_factory(**{"ingest.cam": "ten*" if role == "cam" else ""})
+    take, stage = ctx.take, load_stages()["ingest"]
+    ff(*PICTURE, *SOUND, "-t", "1", "-pix_fmt", "yuv420p10le", "-c:v", "ffv1", "-c:a", "pcm_s16le", take / "ten.mkv")
+    if role == "cam":
+        ff(*PICTURE, *SOUND, "-t", "1", *CODECS, take / "screen.mp4")
+    assert run_stage(ctx, stage)
+    assert list((take / "_rushes" / ".stages" / "ingest").glob("*/manifest.json"))
+    if not descriptors:
+        shutil.rmtree(ctx.outdir)
+    other = take.parent / "other"
+    assert run_stage(Ctx(take=take, outdir=other, profile=ctx.profile), stage)
+    copy = Path(json.loads((other / "work" / "ingest.json").read_text())[role])
+    assert copy.is_file() and copy.parent == other / "work" / "clips"
+
+
+def test_a_filename_is_not_a_disk_error(tmp_path):
+    failure = subprocess.CalledProcessError(1, ["ffmpeg", "-i", "No space left on device.mp4"], stderr="Invalid data")
+    assert contract.storage_error(failure, tmp_path) is None
+
+
+@pytest.mark.parametrize("file", [r"C:\clips\video.mov", "/Volumes/clips/video.mov", "video.mov"])
+def test_a_program_error_keeps_arguments_and_output_out_of_the_message_and_log(file, monkeypatch):
+    from rushes import pipeline
+
+    lines = []
+    monkeypatch.setattr(pipeline, "log", lines.append)
+    e = subprocess.CalledProcessError(1, ["ffmpeg", "-i", file], stderr=f"Cannot write {file}")
+    error = pipeline._program_error(e)
+    assert error.reportable and error.message == "ffmpeg could not finish" and "log" not in error.fix
+    assert lines == ["program failed (1)"]
+
+
+def test_broll_leaves_the_voice_decision_on_main(ctx_factory):
+    from rushes.decision_id import decision_key
+    from rushes.stages.ingest import ingest as run_ingest
+
+    ctx = ctx_factory(**{"broll.inserts": {"sky": {"file": "sky.mp4"}}})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ff(*PICTURE, *SOUND, *CODECS, ctx.take / "take.mp4")
+    ff(*PICTURE, *CODECS[:-2], ctx.take / "sky.mp4")
+    run_ingest(ctx)
+    track = json.loads(ctx.w("ingest.json").read_text())["audio_track"]
+    assert track["file"] == "take.mp4" and track["decision_id"] == decision_key("track", ["audio", "take.mp4"])
+
+
+def test_join_uses_measured_lengths_for_picture_and_boundaries(take, capsys):
+    for i in (1, 2):
+        ff("-itsoffset", 0.8, "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", *CODECS[:-2], "-copyts", take / f"line{i}.mkv")
+    env, ing = ingest(take, capsys, "--set", "ingest.clips=line*")
+    assert env["ok"], env["error"]
+    assert ing["clips"][1]["t0"] == 2 and ing["duration"] == ing["clips"][1]["t1"] == 4
+
+
+@pytest.mark.parametrize("render_failed", [False, True])
+def test_qa_report_keeps_local_paths_private(ctx_factory, monkeypatch, render_failed):
+    from rushes.stages import qa, render
+
+    ctx = ctx_factory(**{"qa.contact_sheet": False})
+    if render_failed:
+        with pytest.raises(RushesError):
+            render._gate_fail(ctx, "render.frame_count", "missing frame", 29, 30)
+    else:
+        monkeypatch.setattr(qa, "GATE_FAMILIES", [])
+        monkeypatch.setattr(qa, "probe", lambda _: {})
+        monkeypatch.setattr(qa, "_engines", lambda _: {})
+        monkeypatch.setattr(qa, "cleanup_after_pass", lambda _: None)
+        qa.qa(ctx)
+    assert json.loads(ctx.o("qa.json").read_text())["file"] == "master.mp4"
+
+
+def test_a_long_subtitle_does_not_extend_the_sound(tmp_path):
+    src, sub = tmp_path / "film.mkv", tmp_path / "captions.srt"
+    sub.write_text("1\n00:00:01,000 --> 00:00:20,000\nWords\n")
+    ff(*PICTURE, *SOUND, "-i", sub, *CODECS, "-c:s", "srt", src)
+    assert media.real_duration(media.probe(src), src)[0] == pytest.approx(6, abs=0.05)

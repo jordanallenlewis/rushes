@@ -1,4 +1,4 @@
-"""ingest must name the file when ffprobe finds no duration (a partial file), not die with a KeyError."""
+"""A missing duration names the recording and leaves its folder out of the message."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ def test_format_duration_without_a_duration_names_the_file(pr, tmp_path):
     f = tmp_path / "half-written.mp4"
     with pytest.raises(RushesError) as e:
         media.format_duration(pr, f)
-    assert e.value.kind == "bad_input" and "half-written.mp4" in e.value.message and e.value.file == str(f)
+    assert e.value.kind == "bad_input" and e.value.file == str(f)
+    assert f.name in e.value.message and str(tmp_path) not in e.value.message
 
 
 def test_format_duration_reads_the_container_duration(tmp_path):
@@ -28,5 +29,7 @@ def test_ingest_raises_a_rushes_error_not_a_key_error(tmp_path, monkeypatch, ctx
     monkeypatch.setattr(
         ingest_mod, "open_recording", lambda p: {"streams": [{"codec_type": "video", "width": 8, "height": 8}], "format": {}}
     )
-    with pytest.raises(RushesError, match=r"cam\.mp4"):
+    monkeypatch.setattr(ingest_mod, "one_picture", lambda _: False)
+    monkeypatch.setattr(media, "_last_packet", lambda *args: (None, False))
+    with pytest.raises(RushesError, match=r"cam\.mp4.*duration"):
         ingest_mod.ingest(ctx)

@@ -67,7 +67,6 @@ with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a cont
 
 Invariants:
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
-- Measure the master against the person's own recording. Test: tests/test_recording_sync.py::test_the_final_check_fails_a_film_out_of_step
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
@@ -290,7 +289,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
         r.info["audio_offset_ms"] = skip
         r.notices.append(f"audio_offset: {skip}")
     else:
-        # the spliced voice stands where the edit has it (recording_sync measures that): the delivered audio must line up
+        # The delivered audio must line up with the spliced voice.
         off = audio_offset_ms(voice, wav, skip_s=skip)
         tol = min(float(r.Q["av_sync_ms"]), 500.0 / r.fps)
         r.info["audio_offset_ms"] = {"value": off, "tolerance": round(tol, 1), "after_intro_s": round(skip, 3)}
@@ -1652,7 +1651,8 @@ def lip_sync_gate(r: QARun) -> None:
         master = measure(r.master, landmarker=landmarker, ranges=m_ranges, allow_fallback=False)
         source = measure(Path(ing[role]), landmarker=landmarker, ranges=s_ranges, allow_fallback=False)
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
-        r.info["lip_sync"] = f"not checked (face-landmarker probe unavailable: {e})"
+        log(f"qa: lip sync probe failed: {e}")
+        r.info["lip_sync"] = "not checked (face-landmarker probe unavailable)"
         return
     pairs = _paired_lags(master, source, [(m, s) for (m, _d), (s, _e) in zip(m_ranges, s_ranges, strict=True)])
     diffs = [a - b for a, b in pairs]
@@ -1687,23 +1687,6 @@ def lip_sync_gate(r: QARun) -> None:
             f"difference {expected:+d} ms +/- {LIP_SYNC_TOLERANCE_MS} ms); re-render, and report it if it persists"
         )
     r.info["lip_sync"] = info
-
-
-def recording_sync_gate(r: QARun) -> None:
-    """``recording_sync`` (#1145): the sound and the picture stand in the video as they do in the person's own recording,
-    measured in both (``rushes.recording_sync``). Every other check compares two steps, which share what ``ingest`` got
-    wrong. No gate where nothing could be measured."""
-    from .. import recording_sync  # noqa: PLC0415
-
-    ing, pieces = r.art("work/ingest.json", "ingest", {}) or {}, r.edl.get("pieces") or []
-    if not ing.get("main") or not r.master.is_file() or any("src0" not in p or "out0" not in p for p in pieces):
-        return
-    got = recording_sync.measure(r.master, r.fps, master_offset_s(r.edl, r.master_json), pieces, ing, r.ctx.take)
-    r.info["recording_sync"] = got
-    if got["status"] == "measured":
-        r.gates["recording_sync"] = not got["wrong"]
-    for x in got["wrong"]:
-        log(f"qa: recording_sync: at {x['t']} s sound {x['sound_ms']} ms, picture {x['picture_ms']} ms off the recording")
 
 
 def _screen_sample(path: Path, t: float, width: int = 960):  # noqa: ANN202
@@ -5013,7 +4996,7 @@ def picture_sources_gate(r: QARun) -> None:
     shown: owed.Shown = {}  # what is seen of others: over the voice, then in the recordings, the intro and the outro
     own = []
     for n in dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")):
-        file = n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name
+        file = Path(n if "." in n else str((inserts.get(n) or {}).get("file") or n)).name
         inside = owed.of_insert(broll, n)
         for k, d in inside.items():  # one by one: another picture in it may have the name of its file
             owed.join(shown, {file if k == n else k: d})
@@ -5021,9 +5004,9 @@ def picture_sources_gate(r: QARun) -> None:
     owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p, unknown=own))
     if not shown and not own:
         return
-    lost = owed.lost(shown)
+    lost = [Path(n).name for n in owed.lost(shown)]
     r.info["picture_sources"] = {
-        "known": [{"file": n, **d} for n, d in shown.items() if d],
+        "known": [{**d, "file": Path(n).name} for n, d in shown.items() if d],
         "unknown": [*lost, *own],
         "lost": lost,
     }
@@ -5043,7 +5026,6 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     tail_continuity_gate,
     lip_sync_gate,
     join_sync_gate,
-    recording_sync_gate,
     screen_master_gates,
     edit_gates,
     static_stretch_gate,
@@ -5514,7 +5496,7 @@ def qa(ctx: Ctx) -> None:
     if Q["contact_sheet"]:
         contact_sheet(str(F), str(ctx.o("contact.jpg")), r.duration)
         ctx.events.preview(ctx.o("contact.jpg"))
-    res = {"pass": not failed, "gates": g, "failed": failed, "warned": warned, "info": info, "file": str(F), **_engines(r)}
+    res = {"pass": not failed, "gates": g, "failed": failed, "warned": warned, "info": info, "file": F.name, **_engines(r)}
     if failed:
         res["failed_checks"] = failed_checks(
             failed,

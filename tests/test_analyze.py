@@ -804,3 +804,17 @@ def test_two_alike_recordings_joined_are_two_scenes(tmp_path):
     join = json.loads(ctx.w("ingest.json").read_text())["clips"][1]["t0"]
     scenes = json.loads(ctx.w("analysis.json").read_text())["rushes"]["main"]["scenes"]
     assert [s["frame"] for s in scenes if abs(s["t"] - join) < 0.05] == [round(join * 30)]
+
+
+def test_proxy_reports_a_full_disk_even_when_the_volume_has_space(ctx_factory, monkeypatch):
+    import threading
+
+    from rushes.contract import RushesError
+    from rushes.stages import analyze
+
+    ctx = ctx_factory()
+    result = subprocess.CompletedProcess(["ffmpeg"], 228, stderr="No space left on device")
+    monkeypatch.setattr(analyze.ffprogress, "run", lambda *a, **k: result)
+    with pytest.raises(RushesError, match="disk is full") as error:
+        analyze._proxy(ctx, ctx.take / "take.mp4", "main", 5, (96, 54), [], threading.Semaphore())
+    assert str(ctx.outdir) in error.value.message

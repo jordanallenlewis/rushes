@@ -91,6 +91,7 @@ def test_footage_that_does_not_fit_gets_a_plain_hint():
     r = SimpleNamespace(art=lambda *_a: {"spans": spans}, info={}, notices=[], fps=30.0)
     clip_rate_info(r)
     assert r.info["uneven_clips"] == {"sea.mp4": 24.0} and "sea.mp4 (24)" in r.notices[0] and "ok.mp4" not in r.notices[0]
+    assert "/x/" not in r.notices[0]
     r = SimpleNamespace(art=lambda *_a: {"spans": spans[1:]}, info={}, notices=[], fps=30.0)
     clip_rate_info(r)
     assert not r.notices and not r.info

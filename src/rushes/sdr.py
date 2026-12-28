@@ -37,7 +37,7 @@ WHITE = 203.0  # cd/m2: what the brightest white of an ordinary screen stands fo
 PEAK = 1000.0  # cd/m2: HLG's own screen, and what PQ is mastered for when the file does not say
 SIZE = 65  # points on each side of the table
 KNEE = 0.9  # colours are left alone up to this share of the way from grey to the edge of BT.709
-RECIPE = 1  # raise it with every change of the filters or the table: the names of what is kept carry it
+RECIPE = 2  # raise it with every change of the filters or the table: the names of what is kept carry it
 ORDINARY = Colour()  # BT.709, limited range: what comes out
 
 
@@ -239,4 +239,5 @@ def then(path: str | Path) -> str:
     return f",{got}" if (got := filters(path)) else ""
 
 
-JPEG = ",format=gbrp"  # behind a conversion whose picture becomes a JPEG: that is read as BT.601, and FFmpeg does not say so
+# JPEG viewers read full-range BT.601. Set the matrix explicitly when leaving BT.709.
+JPEG = ",scale=in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc,format=yuvj444p"

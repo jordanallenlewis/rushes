@@ -41,7 +41,6 @@ from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
     AUDIO_EXT,
-    ON_FILE_CLOCK,
     VIDEO_EXT,
     audio_streams,
     format_duration,
@@ -51,6 +50,7 @@ from ..media import (
     probe,
     real_duration,
     video_stream,
+    voice_filter,
 )
 from ..pipeline import Ctx
 from ..source_tags import DROP
@@ -139,6 +139,8 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
         return _store(own / "file.json", row)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, RushesError) as e:
         why = "it is empty" if path.is_file() and not path.stat().st_size else "it is damaged or not a media file"
+        if isinstance(e, RushesError):
+            why = e.message.removeprefix(f"{path.name}: ")
         log(f"storyboard: {path.name} does not open ({type(e).__name__}); the other files go on")
         return {**row, "kind": "unreadable", "problem": f"{path.name} does not open: {why}. It is left out."}
 
@@ -151,19 +153,11 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
-            # by the same steps as the full edit (``ingest``, then ``transcribe``): on the clock of the picture, several
-            # channels mixed at 48 kHz without rounding, then 16 kHz. Mixed in 16 bits they come out 3 dB quieter, and
-            # another level is heard differently.
-            mixed = ["-af", f"{ON_FILE_CLOCK},aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"]
-            one += ["-af", ON_FILE_CLOCK]
-            # a broken stream still gives its good part; -xerror would throw that away
-            r = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
-                + [*one, *mixed, "-ar", "16000", str(b)],
-                capture_output=True,
-                check=False,
-            )
+            graph = f"[0:a:0]{voice_filter()},asplit[play][hear]"
+            one = ["-c:a", "pcm_s16le", "-f", "wav"]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], "-filter_complex", graph]
+            cmd += ["-map", "[play]", *one, "-ar", "24000", str(a), "-map", "[hear]", *one, "-ar", "16000", str(b)]
+            r = subprocess.run(cmd, capture_output=True, check=False)
             if a.stat().st_size <= 44 if a.is_file() else True:
                 raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
     return play, hear

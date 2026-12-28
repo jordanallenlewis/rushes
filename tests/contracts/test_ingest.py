@@ -51,6 +51,7 @@ def calls(ctx_factory, monkeypatch):
         sf.write(argv[-1], x, rate, subtype="FLOAT")
 
     monkeypatch.setattr(media, "out", fake_out)
+    monkeypatch.setattr(media, "_last_packet", lambda *args: (11.0, False))
     monkeypatch.setattr(ingest, "run", fake_run)
     monkeypatch.setattr(ingest, "detect_vfr", lambda *a, **kw: (False, {}))
     ingest.ingest(ctx)

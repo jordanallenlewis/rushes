@@ -6,7 +6,7 @@ Invariants:
 - A recording in HDR or in more than 8 bits is converted once, here, to ordinary colours. Test: tests/test_sdr.py::test_a_recording_becomes_ordinary_once
 - Every joined clip is heard on its own clock, however short its sound is. Test: tests/test_hard_recordings.py::test_forty_clips_with_short_sound_do_not_drift
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
-- Sound is read on the clock its picture is read on: silence where it starts late or has a hole. Test: tests/test_hard_recordings.py::test_sound_that_starts_late_stays_with_the_picture
+- Sound is read on the clock its picture is read on: silence where it starts late. Test: tests/test_hard_recordings.py::test_sound_that_starts_late_stays_with_the_picture
 - A recording no later step reads right (cut off, interlaced, stretched pixels) gets a plain copy, here. Test: tests/test_hard_recordings.py::test_an_interlaced_stretched_recording_gets_a_plain_copy
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
@@ -26,7 +26,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
-from .. import sdr, sound_clock
+from .. import sdr
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
@@ -35,16 +35,19 @@ from ..media import (
     ON_FILE_CLOCK,
     VIDEO_EXT,
     audio_streams,
+    check_sound_length,
     detect_vfr,
     fps_of,
     holds_nothing,
     one_picture,
     open_recording,
     output_colour,
+    picture_end,
     play_rate,
     probe,
     real_duration,
     video_stream,
+    voice_filter,
 )
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log, run, vhash
@@ -563,16 +566,15 @@ PLAIN_ENCODE = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-g", "6
 
 def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, list[str]]:
     """``(file, probe, what was done)``: ``src`` itself, or a copy every later step reads right, in ``work/clips``. A recording
-    that was cut off has no end and no index: its streams are copied, so nothing is lost. Interlaced frames, stretched
-    pixels and colours of more than 8 bits are made plain with a near-lossless encode, in a MOV file: it keeps the exact
-    time of every picture. A copy that is there already is not made again."""
+    that was cut off is remuxed where possible. Picture filters require a new H.264 encode with float PCM audio."""
     vs = sdr.described(video_stream(pr) or {}, src)
     seconds, cut_off = real_duration(pr, src)
     filters = plain_filters(vs)
     whys = told(vs, pr, seconds, cut_off)
     if not whys:
         return src, pr, []
-    made = vhash([str(src.resolve()), src.stat().st_size, src.stat().st_mtime_ns, filters, PLAIN_ENCODE, seconds, sdr.RECIPE])
+    stat = src.stat()
+    made = vhash([str(src.resolve()), stat.st_size, stat.st_mtime_ns, filters, PLAIN_ENCODE, ON_FILE_CLOCK, seconds, sdr.RECIPE])
     dst = ctx.w(CLIPS_DIR) / f"{role}-{made[:12]}{'.mov' if filters else '.mkv'}"
     if not dst.is_file():
         for old in dst.parent.glob(f"{role}-*"):  # of another recording or an older Rushes
@@ -708,7 +710,10 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
         dst = out_dir / "joined.mkv"
         return dst, clip_spans(clips, conform_clips(clips, probes, dst))
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
-    listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
+    with listing.open("w", encoding="utf-8") as f:
+        for c, (seconds, _) in zip(clips, lengths):
+            name = str(c.resolve()).replace("'", "'\\''")
+            f.write(f"file '{name}'\nduration {seconds:.6f}\n")
     run(
         [
             "ffmpeg",
@@ -750,7 +755,7 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
     if not videos:
         raise StageFailed(
-            f"no video files in {ctx.take} (looked for {', '.join(sorted(VIDEO_EXT))})",
+            f"no video files in the take folder (looked for {', '.join(sorted(VIDEO_EXT))})",
             fix="put the take's video file in the take folder",
             detail="Add a video file to the project folder.",
         )
@@ -759,7 +764,7 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     videos = [v for v in videos if v not in inserts]  # a B-roll is never the main or the camera rush
     if not videos:
         raise StageFailed(
-            f"every video in {ctx.take} is a B-roll insert ({', '.join(sorted(f.name for f in inserts))})",
+            f"every video in the take folder is a B-roll insert ({', '.join(sorted(f.name for f in inserts))})",
             fix="add the A-roll (the take with the voice) or narrow the broll.inserts file globs",
             detail="Choose a main recording to go with the other clips.",
         )
@@ -840,19 +845,9 @@ def _voice_track(
 
 
 def _sound_of(path: Path, track: int, wav: Path) -> None:
-    """One audio stream as mono 48 kHz on the clock of its file (`sound_clock`)."""
-    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-y", "-i", path, "-map", f"0:a:{track}", "-af", "ashowinfo"]
-    with sound_clock.messages() as said:
-        try:
-            run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], stderr=said, env=sound_clock.quiet_env())
-        except subprocess.CalledProcessError as e:
-            said.seek(max(0, said.seek(0, os.SEEK_END) - 4000))
-            e.stderr = said.read()  # why it stopped
-            raise
-        plan = sound_clock.put_in_step(wav, said)
-    if len(plan) > 1 or abs(plan[0][1]) >= SEEN_S / 10:
-        moved = ", ".join(f"{by:+.2f} s from {t:.1f} s on" for t, by in plan[:4])
-        log(f"ingest: the sound of {path.name} has gaps by its own time stamps; put back in step ({moved})")
+    """One audio stream on the same clock as the storyboard."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path, "-map", f"0:a:{track}", "-af", voice_filter()]
+    run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], capture_output=True)
 
 
 @stage(
@@ -873,7 +868,7 @@ def ingest(ctx: Ctx) -> None:
     bad = _outside(files, ctx.take)
     if bad:
         raise StageFailed(
-            f"agent session: {', '.join(f.name for f in bad)} in {ctx.take} resolves to a file outside the take folder",
+            f"agent session: {', '.join(f.name for f in bad)} resolves to a file outside the take folder",
             kind="usage",
             fix="copy the media into the take folder instead of linking to it, or run the take yourself without the agent",
             detail="Copy the linked recordings into the project folder.",
@@ -901,6 +896,13 @@ def ingest(ctx: Ctx) -> None:
             fix="put the video file in the take folder; a sound recording beside it is named with ingest.audio",
             detail="Check that the main recording plays and shows a picture.",
         )
+    if one_picture(main):
+        raise StageFailed(
+            f"{main.name} has only one picture: there is nothing to edit",
+            kind="bad_input",
+            fix="use a recording that moves",
+            detail="The recording is a single picture.",
+        )
     probes = {"main": pr} | ({"cam": open_recording(cam)} if cam else {})
     picks = {"main": main} | ({"cam": cam} if cam else {})
     originals: dict[str, str] = {}
@@ -921,13 +923,6 @@ def ingest(ctx: Ctx) -> None:
             kind="bad_input",
             fix=f"use a recording of at least {MIN_TAKE_S:g} s",
             detail="The recording is too short to edit.",
-        )
-    if one_picture(main):
-        raise StageFailed(
-            f"{name} has only one picture: there is nothing to edit",
-            kind="bad_input",
-            fix="use a recording that moves; a photo can be shown over somebody who talks, as an extra picture",
-            detail="The recording is a single picture.",
         )
     info: dict = {
         "main": str(main),
@@ -957,27 +952,27 @@ def ingest(ctx: Ctx) -> None:
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}
-        for name, f in brolls.items():
+        for insert_name, f in brolls.items():
             made = None
             if f is None and not _storyboard_waits(ctx):
                 size, rate = (int(info["width"]), int(info["height"])), float(ctx.p("render.fps") or info["fps"])
-                f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, size, rate)
+                f, made = generate_insert(ctx, insert_name, inserts_cfg.get(insert_name) or {}, size, rate)
             if f is None:
-                wanted = str((inserts_cfg.get(name) or {}).get("generate") or "").strip()
+                wanted = str((inserts_cfg.get(insert_name) or {}).get("generate") or "").strip()
                 msg = (
-                    f"broll insert {name!r}: no clip could be generated (see the generate notices above); it is left out"
+                    f"broll insert {insert_name!r}: no clip could be generated (see the generate notices above); it is left out"
                     if wanted
-                    else f"broll insert {name!r}: no video matches its file glob; it is left out"
+                    else f"broll insert {insert_name!r}: no video matches its file glob; it is left out"
                 )
                 info["warnings"].append(msg)
                 log("ingest: WARNING: " + msg)
                 continue
-            info["broll"][name] = broll_info(f)
+            info["broll"][insert_name] = broll_info(f)
             if made:
-                info["broll"][name]["generated"] = made
-            b = info["broll"][name]
+                info["broll"][insert_name]["generated"] = made
+            b = info["broll"][insert_name]
             log(
-                f"ingest: broll {name}={f.name} {b['width']}x{b['height']}@{b['fps']:.2f} {b['duration']:.1f}s"
+                f"ingest: broll {insert_name}={f.name} {b['width']}x{b['height']}@{b['fps']:.2f} {b['duration']:.1f}s"
                 + (" (its audio is muted)" if b["has_audio"] else " (no audio)")
             )
     # Variable frame rate (phone footage): recorded here; the conform to CFR at the average rate (info["fps"]) happens
@@ -992,10 +987,14 @@ def ingest(ctx: Ctx) -> None:
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)
-    if ext_audio and not audio_streams(open_recording(ext_audio)):
-        raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
-    if ext_audio or aud:
-        streams = audio_streams(open_recording(ext_audio)) if ext_audio else aud
+    streams = aud
+    if ext_audio:
+        external = open_recording(ext_audio)
+        streams = audio_streams(external)
+        if not streams:
+            raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
+        check_sound_length(real_duration(external, ext_audio)[0], picture_end(pr, main) or seconds, ext_audio)
+    if streams:
         _voice_track(
             ctx, info, ext_audio or own, streams, name=None if ext_audio else name, clips=clips if len(clips) > 1 else None
         )
@@ -1070,7 +1069,6 @@ def hold_short_pictures(info: dict, probes: dict[str, tuple[dict, Path]]) -> lis
     take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
     every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise. Returns what is
     worth telling the user while the run goes on: a freeze of ``SEEN_S`` or longer."""
-    from ..media import picture_end  # noqa: PLC0415
     from ..timeline import video_offset_s  # noqa: PLC0415
 
     ends = {role: end for role, (pr, path) in probes.items() if (end := picture_end(pr, path)) is not None}

@@ -236,7 +236,7 @@ def _gate_fail(ctx: Ctx, gate: str, message: str, value: float, limit: float) ->
     checks = failed_checks([gate], {})
     checks[0].update(value=value, limit=limit)
     res["failed_checks"] = checks
-    write_artifact(ctx.o("qa.json"), "qa", res | {"file": str(ctx.o("master.mp4"))})
+    write_artifact(ctx.o("qa.json"), "qa", res | {"file": "master.mp4"})
     ctx.events.gate(gate, False)
     raise StageFailed(
         message,
