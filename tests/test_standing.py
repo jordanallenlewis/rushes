@@ -18,7 +18,7 @@ BRIEF = "A short film for the sailing club"
 
 
 def _words(n):
-    return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 8
+    return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 14
 
 
 def _share_graph(monkeypatch):
