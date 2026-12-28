@@ -58,14 +58,13 @@ import threading
 import time
 import typing
 import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, copies, discovery, firewall, firstaid, lan, mesh
+from . import __version__, copies, discovery, firewall, lan, mesh
 from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
@@ -1766,25 +1765,6 @@ class Worker:
             self.close()
 
 
-def _worker_text(text: str) -> str:
-    """Keep worker paths (including escaped Windows paths) and proxy names out of diagnostics."""
-    help_text = f"Run rushes doctor on the worker. See {firstaid.INSTALL_PAGE}"
-    if re.search(r"""\b[A-Za-z]:[\\/]|\\\\|(?:^|[\s'"=(])/\S""", text):
-        return help_text
-    for scheme, proxy in urllib.request.getproxies().items():
-        if scheme == "no":
-            continue
-        with contextlib.suppress(ValueError):
-            host = urllib.parse.urlsplit(proxy if "://" in proxy else "//" + proxy).hostname
-            if host and host in text.lower():
-                return help_text
-    return text
-
-
-def _worker_error(e: EngineError) -> dict:
-    return {"kind": e.kind, "message": _worker_text(e.message), "fix": _worker_text(e.fix)}
-
-
 def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> None:
     """Run one request and stream its objects; ``write`` raises ``OSError`` when the HTTP client disconnects."""
     lines: queue.Queue[dict | None] = queue.Queue()
@@ -1810,7 +1790,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
         try:
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
-            err = _worker_error(e)
+            err = {"kind": e.kind, "message": e.message, "fix": e.fix}
             if isinstance(e, ProviderCreationError):
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if getattr(e, "own_work", False):
@@ -1821,7 +1801,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
         except Exception as e:  # noqa: BLE001
-            result.append({"ok": False, "error": _worker_error(EngineError("failed", f"{type(e).__name__}: {e}"))})
+            result.append({"ok": False, "error": {"kind": "failed", "message": f"{type(e).__name__}: {e}"}})
         finally:
             lines.put(None)
 
@@ -1842,11 +1822,6 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             worker.last_request = time.monotonic()
             if item is None:
                 break
-            for key in ("log", "warning"):
-                if key in item:
-                    item[key] = _worker_text(item[key])
-            if retry := item.get("diagnostics", {}).get("provider_retry"):
-                retry["reason"] = _worker_text(retry["reason"])
             write(item)
         if (sample := utilization_sample()) is not None:
             result[0]["utilization"] = sample
@@ -1900,7 +1875,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.wfile.write(body)
 
         def _err(self, code: int, e: EngineError) -> None:
-            self._json(code, {"ok": False, "error": _worker_error(e)})
+            self._json(code, {"ok": False, "error": {"kind": e.kind, "message": e.message, "fix": e.fix}})
 
         def _gate(self) -> bool:
             worker.last_request = time.monotonic()

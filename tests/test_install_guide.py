@@ -24,6 +24,7 @@ KNOWN = {
     "ffmpeg-not-found": ("winget install Gyan.FFmpeg", "brew install ffmpeg-full", "sudo apt install ffmpeg"),
     "ffmpeg-is-too-old": ("Debian 12", "Ubuntu 22.04"),
     "ffmpeg-cannot-draw-captions": ("libass", "ffmpeg-full"),
+    "h264-encoder-unavailable": ("libx264", "ffmpeg -encoders"),
     "fedora-unknown-encoder-libx264": ("RPM Fusion",),
     "the-disk-is-full": ("TMPDIR", "TEMP"),
     "a-slow-connection-or-one-that-breaks": ("UV_HTTP_TIMEOUT",),
@@ -32,7 +33,7 @@ KNOWN = {
     "dll-load-failed": ("VCRedist",),
     "libglso1-or-libgthread-20so0-is-missing": ("libgl1",),
     "windows-or-linux-on-arm": ("MediaPipe",),
-    "npm-failed-while-installing-from-git": ("RUSHES_UI_BUILD=skip",),
+    "npm-failed-while-installing-from-git": ("Node.js 22.12", "npm"),
 }
 
 
@@ -61,7 +62,7 @@ def test_every_entry_is_known_here():
 
 def test_the_links_that_rushes_prints_lead_there():
     source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src" / "rushes").rglob("*.py"))
-    anchors = set(re.findall(r"\{INSTALL_PAGE\}#([\w-]+)", source)) | set(re.findall(r"%PAGE%#([\w-]+)", source))
+    anchors = set(re.findall(r"\{(?:firstaid\.)?INSTALL_PAGE\}#([\w-]+)", source))
     assert anchors and anchors <= HEADINGS
     assert firstaid.INSTALL_PAGE.endswith("/docs/how-to/install.md")
 
@@ -83,16 +84,14 @@ def test_the_page_names_every_folder_to_remove(system, monkeypatch, tmp_path):
     for folder in (util.user_cache_dir(), util.user_data_dir(), settings.path().parent):
         said = "/".join(folder.relative_to(tmp_path).parts)
         said = said.replace("LOCAL/", "%LOCALAPPDATA%/") if system == "win32" else f"~/{said}"
-        assert said.replace("%LOCALAPPDATA%", "%LOCALAPPDATA%") in row.replace("\\", "/").replace("%USERPROFILE%/", ""), said
+        assert said in row.replace("\\", "/").replace("%USERPROFILE%/", ""), said
     assert sys.platform == system
 
 
-def test_the_values_of_the_build_switch_are_all_there():
-    hook = (ROOT / "hatch_build.py").read_text(encoding="utf-8")
-    modes = re.search(r"^MODES = \((.+)\)$", hook, re.M)
-    assert modes
-    for mode in re.findall(r'"(\w+)"', modes[1]):
-        assert re.search(rf"^\| `{mode}`", PAGE, re.M), mode
+def test_git_build_needs_node():
+    assert "Node.js 22.12 or newer" in _section("from-git")
+    assert "RUSHES_UI_BUILD" not in PAGE
+    assert "rushes doctor" not in _section("uninstall")
 
 
 def _commands(text: str) -> list[str]:
@@ -127,12 +126,11 @@ def test_the_page_says_what_the_container_has():
     extras = re.search(r'^ARG EXTRAS="(.+)"$', (ROOT / "Dockerfile").read_text(encoding="utf-8"), re.M)
     assert extras and "serve" not in extras[1].split(",")
     assert "Use pipx for the studio or GPU support" in _section("the-container")
-    assert "container" not in _section("from-git-without-node")
 
 
 def test_install_steps_and_doctor_verdicts():
     assert 'uvx --from "rushes[serve]" rushes serve' in _section("add-a-part-update")
-    assert "Almost ready" in _section("healthy-output") and "127" in _section("healthy-output")
+    assert "FFmpeg checks passed." in _section("healthy-output") and "127" in _section("healthy-output")
     assert "RUSHES_SETTINGS" in _section("uninstall")
     assert 'uvx --from "rushes[agent]" rushes mcp' in _section("add-a-part-update")
     assert "rushes models fetch" not in _section("a-slow-connection-or-one-that-breaks")

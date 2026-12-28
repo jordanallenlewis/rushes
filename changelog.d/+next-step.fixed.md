@@ -1,1 +1,1 @@
-The studio shows FFmpeg commands as written. Missing MCP and auto-editor tools link to the install guide. The desktop app suggests cutting on silence when auto-editor is missing.
+The first-start check in the studio shows the server’s FFmpeg instructions verbatim and says when it could not check. Commands that need a missing FFmpeg or ffprobe report `missing_tool`, including partial runs.

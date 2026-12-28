@@ -160,7 +160,7 @@ def stderr_of(cmd: Iterable[Any]) -> str:
 
 def ffmpeg_major(version_line: str) -> int | None:
     """Major version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
-    m = re.match(r"\s*ffmpeg version n?(\d+)\.", version_line)
+    m = re.match(r"\s*ffmpeg version n?(\d{1,4})\.", version_line)
     return int(m.group(1)) if m else None
 
 
@@ -258,11 +258,18 @@ def fhash(paths: Iterable[str | Path]) -> str:
             if st.st_size > 2 << 20:
                 f.seek(-(1 << 20), 2)
                 h.update(f.read())
-    return h.hexdigest()[:16]
+    return short_hash(h.hexdigest())
 
 
 def vhash(obj: Any) -> str:
-    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return short_hash(hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest())
+
+
+def short_hash(digest: str) -> str:
+    """The first 16 characters in a row of a hex digest that hold a letter: nearly always simply the first 16. One in two
+    thousand has only digits there, and one in ten of those passes the check of a card number: an answer that names such
+    a key was withheld from an agent (rushes.agent.gate), rightly, because nothing tells it from a real card number."""
+    return next((s for i in range(len(digest) - 15) if not (s := digest[i : i + 16]).isdigit()), digest[:16])
 
 
 def cut_mark(edl: Any) -> str:

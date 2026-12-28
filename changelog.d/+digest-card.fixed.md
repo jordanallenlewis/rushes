@@ -1,0 +1,1 @@
+An agent could be refused a whole answer about a project, such as its status, because the key of a step had only digits and happened to pass the check of a card number. Rushes no longer makes such keys. The check for card numbers is unchanged.

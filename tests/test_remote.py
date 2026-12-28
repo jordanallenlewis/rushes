@@ -1397,8 +1397,10 @@ def test_a_protocol_2_worker_is_refused_with_update_instructions():
     with pytest.raises(EngineError) as e:
         client.health()
     assert e.value.kind == "protocol"
-    assert "protocol 2" in e.value.message and "protocol 3" in e.value.message
-    assert "update the worker" in e.value.message and "install.md#add-a-part-update" in e.value.message
+    assert e.value.message == (
+        "remote worker speaks protocol 2; this Rushes needs protocol 3: "
+        "update the worker (pip install -U rushes on the worker machine)"
+    )
 
 
 def test_a_protocol_2_client_is_refused_by_the_worker(tmp_path):

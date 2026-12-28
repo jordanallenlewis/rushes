@@ -187,8 +187,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
-    if not (args.from_ or args.to or args.only):
-        firstaid.need_ffmpeg()  # a single step may do without: one that cannot says so itself
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof, no_signoff=args.no_signoff)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
@@ -1565,8 +1563,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         pass
     caps = detect(probe_encoders=True, accel=accel)
     enc = delivery_encoder(encode, accel, "h264", caps)
+    working = caps["ffmpeg"].get("working_encoders", {})
+    encoder_ok = working.get(enc[1]) is True
     plan = {
-        "render/shorts encode": f"{enc[1]} ({enc[0]})",
+        "render/shorts encode": f"{enc[1]} ({enc[0]})" if encoder_ok else f"{enc[1]} (unavailable)",
         "transcribe (faster-whisper)": "/".join(asr_device(accel, caps)),
         "models (onnxruntime)": ", ".join(ort_providers(accel, caps)),
     }
@@ -1642,24 +1642,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     data["pytorch"] = devices.torch_lines(caps)
     gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
     by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
-    ff_warn = firstaid.ffmpeg_warnings(caps["ffmpeg"])
     data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
+    problem = firstaid.check_ffmpeg(caps, encoder_ok)
     if args.json:
-        if gone := _no_ffmpeg(caps):
-            return emit(envelope("doctor", False, data, gone))
-        _out(
-            args,
-            data,
-            "",
-            warnings=ff_warn
-            + list(caps.get("device_hints") or [])
-            + gpu_warn
-            + core_warn
-            + opencv_warn
-            + fill_warn
-            + plan_warnings,
-        )
-        return 0
+        warnings = list(caps.get("device_hints") or []) + gpu_warn + core_warn + opencv_warn + fill_warn + plan_warnings
+        return emit(envelope("doctor", problem is None, data, problem, warnings))
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append("devices (what each does):")
@@ -1673,15 +1660,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
         L.append(f"  hwaccels: {', '.join(ff['hwaccels']) or 'none'}")
-        L.append(
-            "  encoders: "
-            + ", ".join(
-                f"{e}{'' if ff['working_encoders'].get(e, e.startswith('lib')) else ' (listed, not working)'}"
-                for e in ff["encoders"]
-            )
-        )
+        L.append("  encoders: " + ", ".join(f"{e}{'' if working.get(e) else ' (listed, not working)'}" for e in ff["encoders"]))
         L.append("  filters: " + ", ".join(f"{k}{'' if v else ' (missing)'}" for k, v in ff["filters"].items()))
-        L.extend(f"  warning: {w}" for w in ff_warn)
     else:
         L.append("ffmpeg: NOT FOUND (required)")
     L.append("tools: " + ", ".join(f"{k}{'' if v else ' (missing)'}" for k, v in caps["tools"].items()))
@@ -1753,36 +1733,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if e.get("why"):
             L.append(f"    {', '.join(f'{k} = {v}' for k, v in e.get('params', {}).items())} ({e['why']})")
         L.extend(f"    warning: {w}" for w in e["warnings"])
-    from . import settings  # noqa: PLC0415
-    from .serve.main import ui_dir  # noqa: PLC0415
-    from .util import user_cache_dir, user_data_dir  # noqa: PLC0415
-
-    L.extend([f"cache: {user_cache_dir()}", f"data: {user_data_dir()}", f"settings file: {settings.path()}"])
-    if ui_dir(None) is None:
-        L.append(f"studio: missing pages. {firstaid.STUDIO_HELP}")
-    L += _verdict(caps, ff_warn, core_missing, best["whisper.cpp"][0])
+    if problem:
+        L.extend(["", f"Not ready: {problem.message}", f"fix: {problem.fix}"])
+    else:
+        L.append("FFmpeg checks passed.")
     print("\n".join(L))
-    return EXIT["missing_tool"] if _no_ffmpeg(caps) else 0
-
-
-def _no_ffmpeg(caps: dict) -> RushesError | None:
-    for name in ("ffmpeg", "ffprobe"):
-        if not caps["tools"].get(name, name == "ffprobe"):
-            return firstaid.missing_ffmpeg(name)
-    return None
-
-
-def _verdict(caps: dict, ff_warn: list[str], core_missing: list[str], whisper_cpp: bool) -> list[str]:
-    """The end of `rushes doctor`: whether this computer can make a video now, and the one thing to do next."""
-    if gone := _no_ffmpeg(caps):
-        return ["", f"Not ready: {gone.message}", f"fix: {gone.fix}"]
-    if ff_warn:
-        return ["", f"Almost ready: {ff_warn[0]}"]
-    if not caps["python"].get("faster_whisper") and not whisper_cpp:
-        return ["", f"Ready for recordings with a transcript. {firstaid.add_extra('asr')}"]
-    if core_missing:
-        return ["", "Ready. For cleaner cuts and faces, download the small models once: rushes models fetch --core"]
-    return ["", "Ready."]
+    return EXIT[problem.kind] if problem else 0
 
 
 def cmd_deps(args: argparse.Namespace) -> int:
@@ -4215,7 +4171,9 @@ def main(argv: list[str] | None = None) -> int:
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
-    print(prefix + err.message + (f"\nfix: {err.fix}" if err.fix and err.fix not in err.message else ""), file=sys.stderr)
+    print(prefix + err.message, file=sys.stderr)
+    if err.kind == "missing_tool" and err.fix == firstaid.ffmpeg_step():
+        print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 
 
@@ -4248,8 +4206,10 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if missing := firstaid.missing_program(e):
+        return missing
     if isinstance(e, PermissionError):
-        return RushesError("bad_input", "Permission denied.", fix="check that you can open the file or run the program")
+        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

@@ -41,7 +41,6 @@ from typing import Any
 
 from .. import closed
 from ..contract import RushesError
-from ..firstaid import CARDS_HELP
 from ..folders import replace_folder
 from ..util import log, put_in_place, user_cache_dir
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
@@ -99,7 +98,7 @@ def status(settings: dict[str, Any] | None = None) -> dict[str, Any]:
         st["reason"] = f"{d} is not a LUMEN tree (missing {', '.join(missing)})"
     elif not playwright:
         st["reason"] = "Playwright is not installed"
-        st["fix"] = CARDS_HELP
+        st["fix"] = "pip install 'rushes[cards]' && playwright install chromium"
     else:
         st["ok"] = True
         st["fix"] = None

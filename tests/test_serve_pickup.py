@@ -1,6 +1,8 @@
 """rushes serve: a change made while a run works is kept, picked up, or answered with why not (rushes.serve.pickup, #1050)."""
 
 import json
+import os
+import subprocess
 import sys
 import time
 
@@ -19,7 +21,7 @@ from .test_serve_api import AUTH, make_client
 # each start takes the next line of plan.json: the step it does, and whether it ends by itself
 FAKE = r"""
 import json, os, pathlib, sys, time
-argv = sys.argv[1:]
+argv, parent, end = sys.argv[1:], os.getppid(), time.monotonic() + 300
 here = pathlib.Path(sys.argv[0]).parent
 kind, _, fd = argv[argv.index("--events") + 1].partition(":")
 if kind == "handle":
@@ -35,6 +37,8 @@ say(type="run_start", stage=None)
 for stage in steps:
     say(type="start", stage=stage)
     while not (here / f"finish-{stage}").exists():
+        if os.getppid() != parent or time.monotonic() > end:
+            sys.exit("nobody is left to finish this run")  # the tests were cut off
         time.sleep(0.02)
     say(type="done", stage=stage)
 print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
@@ -51,11 +55,15 @@ def root(tmp_path):
     run = take / "_rushes" / "talking-head"
     _write_run(run, _fixed_edit(), [(0, 1, 30, "link-card", "docs", False)], [0])
     build(run, take=take)
-    return tmp_path / "root"
+    yield tmp_path / "root"
+    while Box.made:  # also after a test that failed: its runs end with it
+        Box.made.pop().c.app.state.runs.shutdown()
 
 
 class Box:
     """A server whose runs do the steps they are told to, until they are told to finish."""
+
+    made: list = []
 
     def __init__(self, root, plan):
         self.dir = root.parent
@@ -66,6 +74,7 @@ class Box:
         self.c = make_client(root)
         self.c.headers.update(AUTH)
         self.c.app.state.runs.prefix = [sys.executable, str(self.dir / "fake.py")]
+        self.made.append(self)
 
     def start(self, **body):
         r = self.c.post("/api/takes/take1/run", json=body, headers=AUTH)
@@ -104,6 +113,22 @@ class Box:
         while not ok():
             assert time.time() < end, self.waiting()
             time.sleep(0.02)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="on Windows the server's job object ends its runs")
+def test_a_stand_in_ends_when_the_tests_are_cut_off(tmp_path):
+    (tmp_path / "fake.py").write_text(FAKE)
+    (tmp_path / "plan.json").write_text('[["render"]]')
+    (tmp_path / "starts.json").write_text("[]")
+    cut_off = f"""
+import os, pathlib, subprocess, sys, time
+pid = subprocess.Popen([sys.executable, "{tmp_path / "fake.py"}", "--events", "fd:1"]).pid
+while pathlib.Path("{tmp_path / "starts.json"}").read_text() in ("", "[]"):
+    time.sleep(0.01)
+os._exit(0)
+"""
+    # the stand-in holds the pipe open: this returns once it has ended too
+    subprocess.run([sys.executable, "-c", cut_off], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=True)
 
 
 def test_a_change_stops_only_the_step_that_would_be_made_again(root):

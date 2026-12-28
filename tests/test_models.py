@@ -374,7 +374,7 @@ def test_doctor_reports_filler_alignment_readiness(server, monkeypatch, capsys):
     env = json.loads(capsys.readouterr().out)
     fa = env["data"]["filler_alignment"]
     assert fa["ready"] is False and fa["model"] == align.MODEL_ID and "onnxruntime" in fa["problem"]
-    assert "align" in fa["fix"] and "install.md#" in fa["fix"] and fa["fix"].endswith(models.CORE_CMD)
+    assert fa["fix"] == 'pip install "rushes[align]" && rushes models fetch --core'
     assert any("filler cuts" in w and fa["fix"] in w for w in env["warnings"])  # talking-head removes fillers
     monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}))
     main(["doctor"])

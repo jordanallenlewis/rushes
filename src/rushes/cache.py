@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .contract import RushesError
+from .util import short_hash
 
 try:
     import fcntl
@@ -225,7 +226,7 @@ def stage_key(
         "profile": profile_subset,
         "inputs": list(input_fps),
     }
-    return hashlib.sha256(json.dumps(blob, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return short_hash(hashlib.sha256(json.dumps(blob, sort_keys=True, default=str).encode()).hexdigest())
 
 
 def _fsync_dir(d: Path) -> None:

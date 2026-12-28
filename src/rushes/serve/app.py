@@ -190,10 +190,27 @@ class Config:
     account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
 
+def _desktop_help(value: Any, key: str = "") -> Any:
+    """Stages also send terminal instructions through errors and run events. Leave project content alone."""
+    if isinstance(value, dict):
+        return {k: _desktop_help(v, k) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_desktop_help(v, key) for v in value]
+    if (
+        isinstance(value, str)
+        and key in {"message", "fix", "warnings", "warning", "error", "why", "reason", "detail", "install", "hint", "log"}
+        and "pip install" in value
+    ):
+        return "This feature needs extra software that is unavailable in the desktop app."
+    return value
+
+
 def _json(env: dict, status: int | None = None) -> Response:
     if status is None:
         status = 200 if env["ok"] else STATUS.get((env.get("error") or {}).get("kind"), 500)
     body = json.dumps(env, default=str)
+    if os.getenv("RUSHES_DESKTOP") and "pip install" in body:
+        body = json.dumps(_desktop_help(env), default=str)
     return Response(body, status_code=status, media_type="application/json")
 
 
@@ -2974,7 +2991,7 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve doctor")
     async def doctor_ep(request: Request) -> Response:
-        """First-run checks only. The full CLI report contains local paths and network details."""
+        """Return the CLI verdict without local paths or network diagnostics."""
         from ..cli import call  # noqa: PLC0415
 
         if not doctoring.acquire(blocking=False):
@@ -2983,26 +3000,20 @@ def build_app(cfg: Config) -> Starlette:
             env, _rc = await anyio.to_thread.run_sync(call, ["doctor"])
         finally:
             doctoring.release()
-        local = env["data"]
-        caps = local.get("caps", {})
-        tools = caps.get("tools", {})
-        report = {
-            "caps": {"tools": {name: True if tools.get(name) else None for name in ("ffmpeg", "ffprobe")}},
-            "plan": {"render/shorts encode": local.get("plan", {}).get("render/shorts encode")},
-            "core_models": local.get("core_models", {}),
-            "best_tools": local.get("best_tools", {}),
-        }
         error = env["error"]
+        report = None
         if error and error["kind"] != "missing_tool":
-            error = RushesError(error["kind"], "The check failed.", fix="Run rushes doctor on the server").as_dict()
-        warnings = firstaid.ffmpeg_warnings(caps.get("ffmpeg", {}))
-        data = {"ok": env["ok"], "report": report, "error": error, "warnings": warnings}
+            error = RushesError(error["kind"], "The check failed.", fix="Run rushes doctor on the server.").as_dict()
+        else:
+            tools = env["data"]["caps"]["tools"]
+            report = {"caps": {"tools": {name: True if tools.get(name) else None for name in ("ffmpeg", "ffprobe")}}}
+        data = {"ok": env["ok"], "report": report, "error": error, "warnings": []}
         return _ok("serve doctor", data)
 
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
-        return HTMLResponse(_placeholder())
+        return HTMLResponse(_PLACEHOLDER)
 
     routes = [
         Route("/api/contract", contract_ep),
@@ -3257,6 +3268,9 @@ async def _follow(ws: WebSocket, path: Path) -> None:
                     continue
                 if line.strip():
                     text = line.decode("utf-8", errors="replace")
+                    if os.getenv("RUSHES_DESKTOP") and "pip install" in text:
+                        with contextlib.suppress(ValueError):
+                            text = json.dumps(_desktop_help(json.loads(text)))
                     await ws.send_text(text)
             if len(buf) > WS_MAX_LINE:
                 buf, skipping = b"", True  # a runaway partial line: dropped up to its newline
@@ -3748,14 +3762,13 @@ def _int(v: str | None, default: int, lo: int, hi: int, name: str) -> int:
     return x
 
 
-def _placeholder() -> str:
-    return f"""<!doctype html>
+_PLACEHOLDER = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Rushes</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}</style>
+<style>body{{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}</style>
 </head><body>
-<h1>The studio is not in this copy of Rushes</h1>
-<p>Ask the owner to run <code>rushes doctor</code> on the computer serving this page.
-See <a href="{firstaid.INSTALL_PAGE}#from-git-without-node">how to build the studio pages</a>.</p>
-</body></html>"""
+<h1>The studio pages are missing</h1>
+<p>The local API is running. Ask the server owner to
+<a href="{firstaid.INSTALL_PAGE}#from-git">build the studio pages</a> and restart Rushes.</p>
+</body></html>
+"""

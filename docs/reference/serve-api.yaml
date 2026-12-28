@@ -2387,7 +2387,7 @@ paths:
   /api/doctor:
     get:
       tags: [serve]
-      summary: "First-run checks {ok, report (tool availability, encoder, core models), error, warnings (FFmpeg)}. Returns 429 while a check runs"
+      summary: "First-run checks {ok, report (FFmpeg and ffprobe availability or null), error, warnings}. Returns 429 while a check runs"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "429": {$ref: "#/components/responses/Error"}

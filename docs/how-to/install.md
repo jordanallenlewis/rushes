@@ -6,9 +6,9 @@ tutorial and the use cases link here.
 ## What you need
 
 - **Python 3.11 or newer.** If an extra has no package for your newest Python yet, use Python 3.13.
-- **FFmpeg 6 or newer** with the libass subtitle renderer (for burned-in captions).
+- **FFmpeg 6 or newer** with ffprobe, the libass caption filter and a working H.264 encoder.
 - A graphics card is optional. See [Hardware](../hardware.md).
-- Building the studio [from Git](#from-git-without-node) needs Node.js and npm.
+- Installing [from Git](#from-git) needs Node.js 22.12 or newer and npm to build the studio pages.
 
 Run `rushes doctor` to check your setup. Look for `fix:` or see [Troubleshooting](#troubleshooting).
 
@@ -48,39 +48,19 @@ It is `my-take/_rushes/talking-head/out/master.mp4`.
 To work on Rushes itself, see [CONTRIBUTING](../../CONTRIBUTING.md). A daily pre-release is described in
 [nightly](nightly.md); it is unstable, not for real work.
 
-### From git, without Node
+### From Git
 
-To try a branch or a change that is not released:
+Install Node.js 22.12 or newer with npm, then open a new terminal. To try the current development version, run
 
 ```bash
 pipx install "rushes[serve] @ git+https://github.com/jordanallenlewis/rushes@main"
 ```
 
-The command line works without Node.js. Building the studio pages needs Node.js 22.12 or newer and npm.
-If the pages are missing, `rushes serve` shows a link to the build instructions.
-The PyPI and nightly wheels include the pages. To run the server, add the `serve` extra.
+This builds the studio pages. The published wheels include them, so you can use
+`pipx install "rushes[serve]"` without Node.js. Start the studio with `rushes serve`.
 
-To build the pages later, install Node.js 22.12 or newer with npm. Open a new terminal and stop the old server.
-Use the same Git address and revision as before in place of `GIT_URL` below, including the `git+` prefix.
-Include all your extras in the brackets. These commands bypass cached builds.
-
-| Installed with | Rebuild with the studio |
-|---|---|
-| pip in an active environment | `python -m pip install --no-cache-dir --force-reinstall "rushes[serve] @ GIT_URL"` |
-| pipx | `pipx install --force --pip-args=--no-cache-dir "rushes[serve] @ GIT_URL"` |
-| uv tool | `uv tool install --no-cache --force "rushes[serve] @ GIT_URL"` |
-| uvx | `uvx --no-cache --from "rushes[serve] @ GIT_URL" rushes serve` |
-
-With uvx, use that command each time. For the other installs, start `rushes serve` after rebuilding.
-For a source checkout, follow [the studio build steps](gui.md#if-the-page-says-the-studio-is-missing).
-
-`RUSHES_UI_BUILD` decides what the build does, for `pip`, `pipx`, `uv` and `uv build` alike:
-
-| Value | What it does |
-|---|---|
-| `auto` (default) | Builds the pages if Node.js and npm are available. Otherwise uses an existing build or skips the pages |
-| `skip` | Leaves the pages out |
-| `require` | Requires the UI source and a finished build. Needs Node.js and npm unless the pages are prebuilt |
+If the studio pages are missing in a source checkout, follow
+[the studio build steps](gui.md#if-the-page-says-the-studio-is-missing).
 
 ## The container
 
@@ -207,12 +187,12 @@ ffmpeg: ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers
   filters: ass, loudnorm, ebur128, libvmaf, lut3d
 suggested hardware profile: apple  (rushes run ... --hardware apple)
 
-Ready.
+FFmpeg checks passed.
 ```
 
-`Ready` means you can try the sample. If Rushes finds no speech engine with the required files,
-it asks for a recording with a transcript. `Almost ready` warns about an old FFmpeg, missing caption support
-or a missing H.264 encoder. Both return exit status 0. `Not ready` means FFmpeg or ffprobe is missing and returns 127.
+`rushes doctor` returns 0 when the FFmpeg checks pass. It returns 127 if FFmpeg or ffprobe is missing,
+FFmpeg is older than 6, the caption filter is missing or the selected H.264 encoder fails its probe.
+Follow the `fix:` line and run the check again. Optional tools are listed separately.
 
 ## Lines you can ignore
 
@@ -273,7 +253,7 @@ using the selected index. Run `rushes doctor` again to check availability.
 
 Use the row for your installation. For a worker, do this on the worker. These examples add `serve` for the studio.
 Replace `serve` with the extras you need, separated by commas. Include any extras and version pin you want to keep.
-For Git installs, use [the Git instructions](#from-git-without-node).
+For Git installs, use [the Git instructions](#from-git).
 
 | Installed with | Add a part | Update |
 |---|---|---|
@@ -298,7 +278,8 @@ For browser captures, add the `cards` extra, then install Chromium.
 
 ## Uninstall
 
-Run `rushes doctor` before uninstalling to see the locations in use.
+The table shows the default folders. Check `RUSHES_CACHE`, `RUSHES_DATA`, `RUSHES_SETTINGS`,
+`XDG_CACHE_HOME` and `XDG_DATA_HOME` for custom locations.
 
 1. Remove Rushes with `pipx uninstall rushes`, `uv tool uninstall rushes`, or `python -m pip uninstall rushes`
    in its environment. For the container, use `docker rmi ghcr.io/jordanallenlewis/rushes`.
@@ -388,6 +369,11 @@ Debian 12 has FFmpeg 5.1 and Ubuntu 22.04 has 4.4. Rushes needs 6. Upgrade the s
 `ass (missing)` in `rushes doctor`: this build has no libass. On macOS plain `ffmpeg` is such a build: install `ffmpeg-full`
 as [above](#ffmpeg-not-found).
 
+### H.264 encoder unavailable
+
+Run `ffmpeg -encoders` and check for `libx264`. If it is missing or fails the test in `rushes doctor`,
+install a build with a working libx264 encoder and check again.
+
 ### Fedora: Unknown encoder 'libx264'
 
 Fedora's own `ffmpeg-free` cannot write H.264. Switch on [RPM Fusion](https://rpmfusion.org/Configuration), then
@@ -432,8 +418,9 @@ MediaPipe has no package for these. Faces are still found; the parts that need M
 
 ### npm failed while installing from git
 
-Install without the pages of the studio: `RUSHES_UI_BUILD=skip` before the command (PowerShell:
-`$env:RUSHES_UI_BUILD="skip"`), or see [the studio's page](gui.md#if-the-page-says-the-studio-is-missing).
+Check `node --version` and `npm --version` in the terminal where you install Rushes.
+Install Node.js 22.12 or newer with npm if needed, then open a new terminal and try again.
+You can also use [a published wheel](#pick-your-install).
 
 ### Something else
 

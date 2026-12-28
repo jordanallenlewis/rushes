@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .. import filters, firstaid
+from .. import filters
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -985,7 +985,7 @@ class Client:
                 "protocol",
                 redact_url(
                     f"remote worker speaks protocol {peer!r}; this Rushes needs protocol {PROTOCOL}: "
-                    f"update the worker using the guide at {firstaid.INSTALL_HELP}"
+                    "update the worker (pip install -U rushes on the worker machine)"
                 ),
             )
         if live:
@@ -2540,7 +2540,7 @@ def _needs_filters(engine_id: str, client: Client, health: Mapping[str, Any]) ->
     name = computer_name(client)
     fix = f"On {name}, open Rushes, then Hardware, and choose Add graphics filters"
     if how == "pip":
-        fix = f"Add the gpu extra on {name} using the guide at {firstaid.INSTALL_HELP}"
+        fix = f"On {name}, run: python -m pip install 'rushes[gpu]'"
     why = f"{name} cannot {filters.ENGINES[engine_id]} yet: it needs the graphics filters"
     return {"code": "filters_missing", "why": why, "fix": fix}
 

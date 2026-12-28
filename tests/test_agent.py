@@ -665,8 +665,7 @@ def test_mcp_json_without_list_is_usage(capsys):
     assert json.loads(capsys.readouterr().out)["error"]["kind"] == "usage"
 
 
-def test_missing_mcp_sdk_is_missing_tool(monkeypatch, tmp_path, capsys):
-    from rushes import firstaid
+def test_missing_mcp_sdk_is_missing_tool(monkeypatch, tmp_path):
     from rushes.agent import mcp_server
     from rushes.agent.fake import FakeAgent
 
@@ -675,10 +674,7 @@ def test_missing_mcp_sdk_is_missing_tool(monkeypatch, tmp_path, capsys):
     monkeypatch.setitem(sys.modules, "mcp", None)  # import mcp now raises ImportError
     with pytest.raises(RushesError) as e:
         mcp_server.serve(tmp_path)
-    assert e.value.kind == "missing_tool" and e.value.fix == firstaid.add_extra("agent")
-    monkeypatch.setattr(os, "environ", os.environ.copy())
-    assert main(["mcp"]) == 127
-    assert f"fix: {e.value.fix}\n" in capsys.readouterr().err
+    assert e.value.kind == "missing_tool" and "rushes[agent]" in e.value.fix
     assert "MCP SDK" in FakeAgent().unavailable()
     with pytest.raises(RushesError) as e:
         FakeAgent().run_session(cwd=tmp_path)

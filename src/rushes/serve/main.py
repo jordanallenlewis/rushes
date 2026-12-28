@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import __version__, firstaid
+from .. import __version__
 from ..contract import RushesError, emit, envelope
 from ..util import user_data_dir
 from . import spec
@@ -58,7 +58,9 @@ def _need_extra() -> None:
         import starlette  # noqa: F401, PLC0415
         import uvicorn  # noqa: F401, PLC0415
     except ImportError:
-        raise RushesError("missing_tool", "rushes serve needs the serve extra", fix=firstaid.add_extra("serve")) from None
+        raise RushesError(
+            "missing_tool", "rushes serve needs the serve extra", fix="pip install 'rushes[serve]' (or uv sync --extra serve)"
+        ) from None
 
 
 def _qr(url: str) -> None:
@@ -196,8 +198,6 @@ def serve(args) -> int:  # noqa: ANN001
     sys.stdout.flush()
     # A supervisor keeps stderr in a log file, so the token stays out of it.
     print(f"rushes serve: {url.partition('?')[0] if supervised else url}", file=sys.stderr)
-    if cfg.ui_dir is None:
-        print(f"The studio pages are missing.\nfix: {firstaid.STUDIO_HELP}", file=sys.stderr)
     if lan:
         print(
             "WARNING: rushes serve is listening on your local network. It is for a trusted LAN only: never forward this\n"

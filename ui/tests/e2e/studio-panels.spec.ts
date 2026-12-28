@@ -15,7 +15,7 @@ test('thread keeps a note across reloads', async ({ page }) => {
   await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Remember the opening shot');
 });
 
-test('setup opens the doctor checklist', async ({ page }) => {
+test('setup shows the doctor result', async ({ page }) => {
   await page.goto('#/setup');
   const check = page.getByRole('button', { name: 'Check this computer' });
   await expect(page.getByRole('dialog', { name: 'Set up Rushes' }).getByRole('switch').first()).toBeVisible();
@@ -23,8 +23,7 @@ test('setup opens the doctor checklist', async ({ page }) => {
   await page.locator('summary', { hasText: 'Tools on this computer' }).press('Enter');
   await expect(check).toBeVisible();
   await check.press('Enter');
-  await expect(page.getByTestId('doctor-row')).toHaveCount(3);
-  for (const row of await page.getByTestId('doctor-row').all()) await expect(row).toBeVisible();
+  await expect(page.getByRole('region', { name: 'This computer' })).toContainText('Check passed.');
 });
 
 test('the completed run expands one phase at a time', async ({ page }) => {

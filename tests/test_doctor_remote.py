@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from rushes import firstaid, hardware
+from rushes import hardware
 from rushes.cli import main
 from rushes.engines import remote as rm
 from rushes.worker import Worker, make_server
@@ -164,7 +164,7 @@ def test_doctor_old_worker_names_protocol_3_update(matte_port, cpu_box, monkeypa
     monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
     expected = (
         "remote worker speaks protocol 2; this Rushes needs protocol 3: "
-        f"update the worker using the guide at {firstaid.INSTALL_HELP}"
+        "update the worker (pip install -U rushes on the worker machine)"
     )
     env = _doctor_json(capsys)
     remote = env["data"]["remote"]

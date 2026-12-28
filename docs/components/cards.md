@@ -8,9 +8,9 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Licence:** Apache-2.0
 - **Pinned:** `1.66.1`  **Update source:** `pypi:playwright`
 - **Repo:** https://github.com/microsoft/playwright  **Home:** https://playwright.dev
-- **Install:** `Add the cards extra and install Chromium (docs/how-to/install.md)`
+- **Install:** `pip install 'rushes[cards]' && playwright install chromium`
 - **Used by:** cards  **Formats:** all  **Hardware:** cpu
-- **Fallback:** skip browser-backed cards and link to the install guide
+- **Fallback:** skip source cards with a warning notice and the exact install command
 
 Fresh credential-free browser context per capture; 4K device scale, dark mode, timeout; cached by URL and date.
 

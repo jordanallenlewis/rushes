@@ -347,7 +347,7 @@ def degraded(ctx: Ctx, ids: list[str], what: str, *, fix: str | None = None) -> 
                 log(f"models: fetched {mid} (models.auto_fetch_core)")
             return True
         except RushesError as e:
-            problem = " (sha256 check failed)" if " sha256 " in e.message else " (automatic download failed)"
+            problem = f" (models.auto_fetch_core: {e.message})"
             ctx.model_notices.update(f"fetch-failed:{i}" for i in ids)  # one try per model and run (no network)
     seen = ctx.model_notices  # one notice per subject (what) and fix: analyze's face models and transcribe's aligner
     names = ", ".join(ids)  # share `rushes models fetch --core` but are different news
