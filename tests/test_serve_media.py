@@ -12,6 +12,7 @@ pytest.importorskip("starlette")
 from PIL import Image  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
+from .measurements import in_own_process, with_peak  # noqa: E402
 from .test_serve_api import AUTH, make_client, serve_layout  # noqa: E402
 
 M = "/media/take/talking-head"
@@ -295,8 +296,6 @@ def _make_sparse(f) -> None:
 def test_media_range_on_a_large_sparse_file(tmp_path, request):
     """A 4 GiB master (sparse: no disk used) is served by Range from disk: the body is streamed in chunks and memory
     stays flat, never the whole file."""
-    import tracemalloc
-
     root = tmp_path / "root"
     out = root / "take" / "_rushes" / "talking-head" / "out"
     out.mkdir(parents=True)
@@ -308,17 +307,23 @@ def test_media_range_on_a_large_sparse_file(tmp_path, request):
         _make_sparse(f)
         f.seek(size - 4)  # never f.truncate(size): on Windows it writes every zero up to the size
         f.write(b"TAIL")
+    peak = in_own_process(_range_peak, root, size)
+    assert peak < 64 << 20, peak  # the response holds about one range, never the 4 GiB file
+
+
+def _range_peak(root, size):
     c = make_client(root)
-    tracemalloc.start()
+    _, peak = with_peak(_read_ranges, c, size)
+    r = c.head(f"{M}/master", headers=AUTH)  # a full GET would stream the whole size; HEAD shows it is offered
+    assert r.status_code == 200 and int(r.headers["content-length"]) == size and r.headers["accept-ranges"] == "bytes"
+    return peak
+
+
+def _read_ranges(c, size):
     r = c.get(f"{M}/master", headers={**AUTH, "Range": f"bytes={size - 4}-"})
     assert r.status_code == 206 and r.content == b"TAIL" and r.headers["content-range"] == f"bytes {size - 4}-{size - 1}/{size}"
     r = c.get(f"{M}/master", headers={**AUTH, "Range": "bytes=1000000000-1008388607"})  # 8 MiB from the middle
     assert r.status_code == 206 and len(r.content) == 8 << 20
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    assert peak < 64 << 20, peak  # the response holds about one range, never the 4 GiB file
-    r = c.head(f"{M}/master", headers=AUTH)  # a full GET would stream the whole size; HEAD shows it is offered
-    assert r.status_code == 200 and int(r.headers["content-length"]) == size and r.headers["accept-ranges"] == "bytes"
 
 
 def test_peaks_cache_write_never_follows_a_planted_link(served, tmp_path):

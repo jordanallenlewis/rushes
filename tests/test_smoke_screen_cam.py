@@ -29,6 +29,7 @@ from rushes.engines.ports import FnEngine, Manifest
 from rushes.media import audio_streams, count_frames, probe, video_stream
 
 from .conftest import has_ffmpeg
+from .measurements import in_own_process
 from .smoke_screen import EDGE_SPREAD_PX, screen_page, write_pages
 
 pytestmark = [pytest.mark.e2e, pytest.mark.smoke, pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")]
@@ -381,8 +382,7 @@ def _cpu_s() -> float:
     return t.user + t.system + t.children_user + t.children_system
 
 
-@pytest.mark.budget
-def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _run_pipeline(tmp_path: Path) -> tuple[Path, float, float]:
     started = time.perf_counter()
     cpu0 = _cpu_s()
     take, intro = _make_take(tmp_path)
@@ -391,24 +391,32 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     iv = video_stream(probe(intro))
     assert iv and (iv["width"], iv["height"]) == (3840, 2160) and float(iv["avg_frame_rate"].split("/")[0]) == 30
 
-    calls = _block_network(monkeypatch)
     fake_whisper_module = types.ModuleType("faster_whisper")
     fake_whisper_module.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", loader=None)
-    monkeypatch.setitem(sys.modules, "faster_whisper", fake_whisper_module)
-    # the voice here is a tone: a detector that another test has loaded hears nobody
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", None)
     stdout = io.StringIO()
     args = ["run", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out), "--json"]
-    with _engines(_words()), contextlib.redirect_stdout(stdout):
-        rc = main(args)
-        envelope = json.loads(stdout.getvalue())
-        assert rc == 0 and envelope["ok"], envelope.get("error")
-        assert main(["review-pack", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out)]) == 0
-    assert not calls
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        calls = _block_network(monkeypatch)
+        monkeypatch.setitem(sys.modules, "faster_whisper", fake_whisper_module)
+        # The voice here is a tone, so a real voice detector would hear nobody.
+        monkeypatch.setitem(sys.modules, "faster_whisper.vad", None)
+        with _engines(_words()), contextlib.redirect_stdout(stdout):
+            rc = main(args)
+            envelope = json.loads(stdout.getvalue())
+            assert rc == 0 and envelope["ok"], envelope.get("error")
+            rc = main(["review-pack", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out)])
+            assert rc == 0, rc
+    assert not calls, calls
     # CPU seconds of this process and its reaped children, not wall time: the work is the same on a loaded box, the wall
     # clock is not. A real 2x slowdown doubles it.
     cpu = _cpu_s() - cpu0
     wall = time.perf_counter() - started
+    return out, cpu, wall
+
+
+@pytest.mark.budget
+def test_smoke_screen_camera_whole_pipeline(tmp_path: Path) -> None:
+    out, cpu, wall = in_own_process(_run_pipeline, tmp_path)
     budget = float(os.environ.get("RUSHES_SMOKE_CPU_BUDGET_S") or str(SMOKE_CPU_BUDGET_S))
     print(f"smoke cpu {cpu:.1f} s wall {wall:.1f} s")
     assert cpu < budget, f"synthetic screen/camera smoke used {cpu:.1f} CPU s (budget {budget:.0f} s; wall {wall:.1f} s)"

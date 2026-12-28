@@ -13,6 +13,7 @@ from rushes.render import ff, sound_peaks
 from rushes.render.compose import encode_delivery
 
 from .conftest import atomic_ffmpeg, has_ffmpeg
+from .measurements import in_own_process, with_peak
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 RATE, SECONDS = 48000, 6
@@ -134,8 +135,6 @@ def test_a_long_sound_is_turned_down_in_pieces(tmp_path, monkeypatch):
 
 
 def test_room_air_after_a_long_film_reads_it_in_pieces(tmp_path):
-    import tracemalloc
-
     import soundfile as sf
 
     from rushes.stages.render import fill_tail
@@ -146,10 +145,7 @@ def test_room_air_after_a_long_film_reads_it_in_pieces(tmp_path):
         for _ in range(600):
             f.write(tone)
         f.write(np.zeros((RATE, 2), np.float32))
-    tracemalloc.start()
-    out = fill_tail(src, tmp_path / "filled.wav")
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
+    out, peak = in_own_process(with_peak, fill_tail, src, tmp_path / "filled.wav")
     assert out != src and peak < 0.35 * src.stat().st_size
     a, b = sf.read(src, dtype="float32")[0], sf.read(out, dtype="float32")[0]
     live = 600 * RATE

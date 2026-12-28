@@ -1,7 +1,6 @@
 """The lip-sync probe's lag estimator: a delayed copy of a speech-like envelope is found at its delay."""
 
 import subprocess
-import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +9,7 @@ import pytest
 from rushes.sync_probe import FPS, NATURAL_LEAD_MS, _frames, lag_frames, measure, video_delay_ms
 
 from .conftest import has_ffmpeg
+from .measurements import in_own_process, with_peak
 
 
 def test_lag_frames_finds_a_picture_delay_in_either_direction():
@@ -54,20 +54,19 @@ def test_measure_accepts_an_injected_picture_signal_and_finds_known_frame_delay(
     assert NATURAL_LEAD_MS == -133
 
 
+def _picture_means(clip):
+    return [float(f.mean()) for f in _frames(clip, 0.5, 6.0)]
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_pictures_are_not_collected(tmp_path):
-    """A window of a tall video is read picture by picture. Kept together it would be 409 MB here."""
+    """Read one picture at a time. The 180 decoded RGB pictures together would take about 393 MB."""
     clip = tmp_path / "tall.mp4"
     make = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=7", "-pix_fmt", "yuv420p", str(clip)]
     subprocess.run(make, check=True)
-    tracemalloc.start()
-    try:
-        means = [float(f.mean()) for f in _frames(clip, 0.5, 6.0)]
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    means, peak = in_own_process(with_peak, _picture_means, clip)
     assert len(means) == 180 and len(set(means)) > 20
-    assert peak < 12e6  # one picture is 2.2 MB
+    assert peak < 12e6, peak  # one picture is 2.2 MB
     with pytest.raises(subprocess.CalledProcessError):
         list(_frames(clip, 0.5, 6.0) if clip.write_bytes(clip.read_bytes()[:40]) else [])
 

@@ -23,6 +23,7 @@ from rushes.range_cache import piece_range
 from rushes.timeline import from_dicts
 
 from .conftest import has_ffmpeg
+from .measurements import in_own_process, with_peak
 
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 FPS = 30.0
@@ -730,10 +731,7 @@ def test_matte_pipeline_streams_frames(tmp_path, monkeypatch):
     of them in flight (the pipeline's look-ahead, `Plan.frames`), so both ranges are longer than the window. How full
     the window gets depends on thread timing (a slow runner can leave the short range's window part-empty), so the
     growth is bounded by the window itself, which is far less than keeping the 96 extra frames would cost."""
-    import tracemalloc
-
     from rushes.compute import split
-    from rushes.engines import EngineCtx
     from rushes.engines.matte import _plan, threads
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "4")  # the same window on every machine
@@ -741,16 +739,7 @@ def test_matte_pipeline_streams_frames(tmp_path, monkeypatch):
     graph = "testsrc2=size=480x270:rate=30"
     clip = tmp_path / "long.mp4"
     _ff("-f", "lavfi", "-i", graph, "-t", 5, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clip)
-    eng = fake_engine()
-    peaks = []
-    for n in (48, 144):
-        scratch = tmp_path / f"s{n}"
-        scratch.mkdir()
-        tracemalloc.start()
-        res = eng.fn(MatteReq(clip, 0, n, FPS), EngineCtx("cpu", scratch, {"temporal": 0.6}, lambda s: None))
-        peaks.append(tracemalloc.get_traced_memory()[1])
-        tracemalloc.stop()
-        assert res.frames == n
+    peaks = in_own_process(_matte_peaks, clip)
     frame = 480 * 270 * 4  # one float32 alpha
     window = _plan(480, 270, 1, split((3, 1, 1), total=threads(None))[0]).frames
     in_flight = window * 480 * 270 * (3 + 4 + 4)  # each frame in flight: its RGB, alpha and luma
@@ -759,19 +748,41 @@ def test_matte_pipeline_streams_frames(tmp_path, monkeypatch):
     assert peaks[1] < peaks[0] + in_flight, (peaks, window)
 
 
+def _matte_peaks(clip):
+    from rushes.engines import EngineCtx
+
+    eng = fake_engine()
+    peaks = []
+    for n in (48, 144):
+        scratch = clip.parent / f"s{n}"
+        scratch.mkdir()
+        ctx = EngineCtx("cpu", scratch, {"temporal": 0.6}, lambda s: None)
+        res, peak = with_peak(eng.fn, MatteReq(clip, 0, n, FPS), ctx)
+        assert res.frames == n, res.frames
+        peaks.append(peak)
+    return peaks
+
+
 @ffmpeg_only
 def test_4k_matte_frames_in_flight_stay_within_one_budget(tmp_path, monkeypatch):
     """At 4K every queue of the pipeline together holds at most `MATTE_FRAME_BUDGET` bytes of frames (one RGB frame is
     25 MB): with 8 threads and three parallel models (MediaPipe's setup), the traced peak stays far below the 1 GiB a
     MediaPipe matte plans with, model memory aside."""
-    import tracemalloc
-
-    from rushes.engines import EngineCtx
     from rushes.engines import matte as mt
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "8")
     clip = tmp_path / "uhd.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30", "-t", 1.5, "-c:v", "libx264", "-preset", "ultrafast", clip)
+    frames, peak = in_own_process(_matte_4k_peak, clip)
+    assert frames == 45
+    frame = 3840 * 2160 * 3
+    assert mt.MATTE_FRAME_BUDGET // frame <= 16
+    assert peak < 640 * 2**20, peak / 2**20  # the frame budget plus the post-processing's few full-size planes
+
+
+def _matte_4k_peak(clip):
+    from rushes.engines import EngineCtx
+    from rushes.engines import matte as mt
 
     def run(x):
         h, w = x.shape[:2]
@@ -779,17 +790,9 @@ def test_4k_matte_frames_in_flight_stay_within_one_budget(tmp_path, monkeypatch)
         return ((((xx - w / 2) / (0.2 * w)) ** 2 + ((yy - h / 2) / (0.4 * h)) ** 2) <= 1).astype(np.float32)
 
     model = mt.Model(run=run, parallel=3)
-    tracemalloc.start()
-    try:
-        res = mt.run_matte(MatteReq(clip, 0, 45, FPS), EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda s: None),
-                           model, 640, in_size=lambda w, h: (640, 360))  # fmt: skip
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    assert res.frames == 45
-    frame = 3840 * 2160 * 3
-    assert mt.MATTE_FRAME_BUDGET // frame <= 16
-    assert peak < 640 * 2**20, peak / 2**20  # the frame budget plus the post-processing's few full-size planes
+    ctx = EngineCtx("cpu", clip.parent, {"temporal": 0.6}, lambda s: None)
+    res, peak = with_peak(mt.run_matte, MatteReq(clip, 0, 45, FPS), ctx, model, 640, in_size=lambda w, h: (640, 360))
+    return res.frames, peak
 
 
 _PEAK = """
@@ -1803,9 +1806,6 @@ def test_worker_alpha_geometry_has_a_pixel_limit(tmp_path):
 def test_worker_half_memory_at_the_largest_accepted_geometry(tmp_path, monkeypatch):
     """At the largest geometry a worker accepts (hr-matting's 2048 x 2048 input, a 2048 x 4096 alpha) its queues are
     sized in bytes: the traced peak stays within the byte budget plus one frame's working set."""
-    import tracemalloc
-
-    from rushes.engines import EngineCtx
     from rushes.engines import matte as mt
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "8")
@@ -1814,19 +1814,22 @@ def test_worker_half_memory_at_the_largest_accepted_geometry(tmp_path, monkeypat
     assert lo[0] * lo[1] <= mt.MAX_LO_PIXELS
     proxy = tmp_path / "p.mkv"
     mt.write_rgb(proxy, [np.full((S, S, 3), i * 20, np.uint8) for i in range(10)], 30.0)
+    frames, peak = in_own_process(_worker_peak, proxy, S, lo)
+    assert frames == 10
+    assert peak <= mt.matte_budget() + mt._low_bytes(S, lo[0] * lo[1]).frame, peak / 2**20
+
+
+def _worker_peak(proxy, size, lo):
+    from rushes.engines import EngineCtx
+    from rushes.engines import matte as mt
+
     model = mt.Model(
         run=lambda x: x[0].mean(axis=0),
         pre=lambda x: np.ascontiguousarray(x.transpose(2, 0, 1)[None], np.float32) / np.float32(255),
     )
-    tracemalloc.start()
-    try:
-        res = mt.run_matte_low(mt.MatteLowReq(proxy, lo[0], lo[1], 30.0), EngineCtx("cpu", tmp_path, {}, lambda s: None),
-                               model, in_size=(S, S))  # fmt: skip
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    assert res.frames == 10
-    assert peak <= mt.matte_budget() + mt._low_bytes(S, lo[0] * lo[1]).frame, peak / 2**20
+    ctx = EngineCtx("cpu", proxy.parent, {}, lambda s: None)
+    res, peak = with_peak(mt.run_matte_low, mt.MatteLowReq(proxy, lo[0], lo[1], 30.0), ctx, model, in_size=(size, size))
+    return res.frames, peak
 
 
 def test_scope_counts_camera_bokeh_full_frame_bodies(monkeypatch):
@@ -2203,19 +2206,27 @@ def test_matte_keep_alive_stops_on_cancel(monkeypatch):
 
 @ffmpeg_only
 @pytest.mark.skipif(not Path("/proc/self/statm").exists(), reason="needs Linux resident memory counters")
-def test_matte_memory_growth_across_small_pieces(ctx_factory, tmp_path, monkeypatch):
+def test_matte_memory_growth_across_small_pieces(ctx_factory, tmp_path):
     """Retaining all 20 pieces' dropout grids would grow RSS by ~190 MiB after piece two."""
+    main = _ramp_clip(tmp_path / "take.mp4", seconds=10)
+    ctx, _ = _ctx(ctx_factory, main, 10, [(i / 2, i / 2 + 0.4) for i in range(20)])
+    alpha = tmp_path / "alpha.mkv"
+    write_alpha(alpha, [np.ones((360, 640), np.float32)] * 12, (640, 360), FPS)
+    rss = in_own_process(_piece_rss, ctx.take, ctx.outdir, ctx.profile, alpha)
+    assert len(rss) == 20
+    assert rss[19] - rss[1] < 64 * 2**20, rss
+
+
+def _piece_rss(take, outdir, profile, alpha):
     import os
     from types import SimpleNamespace
 
     from rushes.engines import Engines
     from rushes.engines.matte import MatteRes
+    from rushes.pipeline import Ctx
     from rushes.stages import matte as stage
 
-    main = _ramp_clip(tmp_path / "take.mp4", seconds=10)
-    ctx, _ = _ctx(ctx_factory, main, 10, [(i / 2, i / 2 + 0.4) for i in range(20)])
-    alpha = tmp_path / "alpha.mkv"
-    write_alpha(alpha, [np.ones((360, 640), np.float32)] * 12, (640, 360), FPS)
+    ctx = Ctx(take=take, outdir=outdir, profile=profile)
     rss = []
 
     def progress(**kwargs):
@@ -2227,11 +2238,11 @@ def test_matte_memory_growth_across_small_pieces(ctx_factory, tmp_path, monkeypa
         manifest=fake_engine().manifest,
         run=lambda req, ctx: MatteRes(alpha, 12),
     )
-    monkeypatch.setattr(Engines, "select", lambda *args, **kwargs: bound)
-    monkeypatch.setattr(ctx.events, "progress", progress)
-    stage.matte(ctx)
-    assert len(rss) == 20
-    assert rss[19] - rss[1] < 64 * 2**20, rss
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(Engines, "select", lambda *args, **kwargs: bound)
+        monkeypatch.setattr(ctx.events, "progress", progress)
+        stage.matte(ctx)
+    return rss
 
 
 @ffmpeg_only
