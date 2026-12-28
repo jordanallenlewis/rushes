@@ -56,6 +56,24 @@ test('a reload keeps the decisions, the notes and the half typed words, and asks
   await allThere(page);
 });
 
+for (const reopen of ['reload', 'new tab']) {
+  test(`unsaved work survives a missing pagehide on immediate ${reopen}`, async ({ page, context }) => {
+    // Simulate a crash. The page never gets to release its tab name or drafts.
+    await page.addInitScript(() => addEventListener('pagehide', e => e.stopImmediatePropagation(), true));
+    await open(page);
+    await work(page);
+    if (reopen === 'reload') {
+      await reloads(page);
+      await allThere(page);
+    } else {
+      await page.close();
+      const next = await context.newPage();
+      await open(next);
+      await allThere(next);
+    }
+  });
+}
+
 test('a closed tab loses none of it, and once it is saved nobody asks', async ({ page, context }) => {
   await open(page);
   await work(page);

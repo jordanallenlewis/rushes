@@ -125,10 +125,9 @@ intro" when there is none) is not understood, and the selected decision is never
 name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
 "and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
 
-A sentence is counted in the finished video, in the order it plays, and is the same one wherever the playhead is. Only
-"previous" and "next" start from the playhead. When your words do not say exactly one ("the last two sentences", "the
-sentence about the dog"), nothing changes, `refused` is true and `ask` is the question, with the sentences it may be. The
-same goes for a note: "remove the last sentence" never cuts what is on screen at the time of the note.
+Rushes counts sentences in playback order. “Previous” and “next” start at the playhead.
+If a cut is unclear, as in “cut this faster” or “my intro is boring, cut it”, Rushes asks what to cut
+and changes nothing. A direction returns `refused` and `ask`. A note returns `needs_pick`.
 
 A place for the captions is checked against the whole video first: Rushes takes the nearest line in that part of the
 picture that stays clear of faces and of the camera picture, one line for all captions. When there is none, nothing
@@ -180,11 +179,11 @@ cause and run the same command again (every note is then already applied, and th
 ## Notes in plain words
 
 A note is `{"t": <output seconds>, "text": "...", "scope": "video" | "always"}` (`video` is the default). A small
-phrasebook (`rushes.notes`) applies the common ones without a model:
+phrasebook (`rushes.notes`) reads notes of up to 2,000 characters without a model.
 
 | Note | What it does |
 |---|---|
-| "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
+| "cut this", "cut this sentence" | cuts the sentence at `t` or asks which one if several match |
 | "remove filler words", "remove the filler words", "remove fillers", "remove the fillers", "remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums" | sets `cut.fillers` to `"remove"` for this video only |
 | "cut the dead air", "remove the dead air", "remove pauses", "remove the pauses", "remove silences" | sets `cut.max_pause` to 80% of the profile limit, with a minimum of 0.1 seconds |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |

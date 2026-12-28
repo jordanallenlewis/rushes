@@ -1,1 +1,1 @@
-What you decide or type in Review is kept until you save it: decisions, changes, notes, a half-typed note and a half-typed message come back after a reload and in a new tab, also when two tabs were open or somebody else saved in the meantime. The browser asks before it closes a page with something unsaved.
+Review can recover unsaved choices, notes and drafts after a reload or a tab crash. They stay in this browser for up to 30 days at the same address. Save before quitting Rushes. Restarting can change the address.

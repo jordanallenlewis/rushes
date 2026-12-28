@@ -206,6 +206,8 @@ def test_asked_not_to_cut_nothing_is_cut():
     got = directions.parse("don't remove the last sentence", PACK, at=3.0, sentences=SENTENCES)
     assert got["refused"] and got["changes"] == [] and "Nothing is cut" in got["ask"]
     assert "cut" not in notes.resolve({"t": 3.0, "text": "don't remove the last sentence"}, PACK, SENTENCES, lambda k: None)
+    negated = notes.resolve({"t": 3.0, "text": "this is not unnecessary"}, PACK, SENTENCES, lambda k: None)
+    assert negated["status"] == "needs_pick" and "cut" not in negated
 
 
 def test_a_question_can_be_answered_as_it_says():
@@ -214,52 +216,100 @@ def test_a_question_can_be_answered_as_it_says():
     assert _sid(said) == 2
 
 
+AMBIGUOUS = [
+    *(f"remove this {thing}" for thing in "logo text blur background image scene map breath cut".split()),
+    "delete this project",
+    "cut this dead air",
+    "cut this faster",
+    "cut this better",
+    "cut this if it's too long",
+    "drop this lower",
+    "0:08: cut it",
+    "8 seconds in, cut it",
+    "last is bad, cut it",
+    "my intro is boring, cut it",
+    "this caption is wrong, delete it",
+    "there is a long pause, cut it",
+    "cut this, i mean the music",
+    "cut this, but keep the first half",
+    "cut this. Just kidding",
+    "cut this and make the captions bigger",
+    "cut this and no music",
+    "cut this, it drags",
+    "no music and cut this",
+    "cut it",
+    "cut this?",
+    "cut this nonsense",
+    "cut this intro",
+    "cut this, we say it later",
+    "cut these",
+    "cut all this",
+    "we don't need that",
+    "cut that out",
+    "cut this, I said it before",
+    "cut this, it is all wrong",
+    "cut this first",
+    "remove this sentence, I repeat it later",
+    "cut this bit, it is a repeat of the first one",
+    "I think we should cut this",
+    "cut this for me please",
+    "could you cut this out of the video",
+    "cut this right now",
+    "cut this it's bad",
+    "cut this (repeat)",
+    "I said this already, cut it",
+    "cut that whole bit",
+    "remove this because both takes are bad",
+    "cut that boring sentence",
+    "it's boring, cut it",
+    "cut 5",
+    "cut it at the end",
+    "the intro is boring, cut it",
+    "where I say hello, cut it",
+    "at the end, cut the line",
+    "go to the end and cut it",
+    "should we cut this",
+    "why cut this",
+    "did you cut this",
+    "unnecessary to cut this",
+    "cut this pause",
+    "cut this short",
+    "near the end of the video cut this",
+    "at 12 seconds, cut this",
+    "cut that one about the dog",
+    "cut this, no, don't",
+    "cut this? never",
+    "we don't need this cut",
+    "we do not need this gone",
+    "cut this, no wait, leave it",
+    "this sentence isn't unnecessary",
+    "remove this 2 seconds",
+]
+
+
+@pytest.mark.parametrize("text", AMBIGUOUS)
+def test_ambiguous_cut_asks_before_any_part_is_applied(text):
+    got = directions.parse(text, PACK, at=3.0, sentences=SENTENCES)
+    assert got.get("ask") and got["refused"] and not got["changes"], got
+    note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: 1)
+    assert note["status"] == "needs_pick" and "cut" not in note and "key" not in note, note
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        *(
-            "remove this",
-            "cut it",
-            "cut this bit please",
-            "remove the sentence",
-            "we don't need that",
-            "cut here",
-            "cut that out",
-        ),
-        *(
-            "cut this, we say it later",
-            "cut this, I said it before",
-            "cut this, it is all wrong",
-            "cut all this",
-            "cut this first",
-        ),
-        *(
-            "remove this sentence, I repeat it later",
-            "cut this bit, it is a repeat of the first one",
-            "I think we should cut this",
-        ),
-        *(
-            "cut this for me please",
-            "could you cut this out of the video",
-            "cut this right now",
-            "cut this it's bad",
-            "cut this (repeat)",
-        ),
-        *(
-            "cut the current sentence",
-            "cut the sentence on screen",
-            "cut the sentence I'm on",
-            "cut this nonsense",
-            "cut this intro",
-        ),
-        *("we don't need this sentence", "I said this already, cut it", "it's boring, cut it", "cut these"),
-        *(
-            "cut that boring sentence",
-            "cut that whole bit",
-            "this is unnecessary",
-            "ok, cut this",
-            "remove this because both takes are bad",
-        ),
+        "remove this",
+        "cut this line",
+        "cut this part",
+        "cut this bit please",
+        "remove the sentence",
+        "cut here",
+        "cut the current sentence",
+        "cut the sentence on screen",
+        "cut the sentence I'm on",
+        "we don't need this sentence",
+        "this is unnecessary",
+        "ok, cut this",
     ],
 )
 def test_this_still_means_what_is_on_screen(text):
@@ -270,37 +320,24 @@ def test_this_still_means_what_is_on_screen(text):
 @pytest.mark.parametrize(
     "text",
     [
-        *("remove the intro", "cut to the chase", "remove the map", "cut it at the end", "the map is unnecessary"),
-        *("the intro is boring, cut it", "where I say hello, cut it", "at the end, cut the line", "go to the end and cut it"),
-        *(
-            "should we cut this",
-            "why cut this",
-            "did you cut this",
-            "unnecessary to cut this",
-            "cut this pause",
-            "cut this short",
-        ),
-        *("near the end of the video cut this", "at 12 seconds, cut this", "cut that one about the dog"),
-        *(
-            "this is not unnecessary",
-            "cut this, no, don't",
-            "cut this? never",
-            "we don't need this cut",
-            "we do not need this gone",
-        ),
-        *("cut this, no wait, leave it", "this sentence isn't unnecessary", "remove this 2 seconds"),
-        *("remove the pause before the last sentence", "remove the last word of the last sentence", "I need this"),
+        "remove the intro",
+        "cut to the chase",
+        "remove the map",
+        "the map is unnecessary",
+        "remove the pause before the last sentence",
+        "remove the last word of the last sentence",
+        "I need this",
     ],
 )
-def test_something_else_is_never_the_sentence_on_screen(text):
+def test_unrelated_requests_do_not_cut_speech(text):
     note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
-    keeps = any(w in text for w in (" not ", "n't", "never"))  # it speaks of cutting, and says not to
-    assert note["status"] == ("needs_pick" if keeps else "not_understood") and "cut" not in note
+    assert note["status"] == "not_understood" and "cut" not in note
 
 
 @pytest.mark.parametrize(
     ("text", "intent"),
     [
+        ("leave this longer", "hold_longer"),
         ("cut the music in the second part", "no_music"),
         ("remove the zoom on the last sentence", "no_zoom"),
         ("no captions in the first part, they are too big", "captions_smaller"),
@@ -486,3 +523,83 @@ def test_a_decision_names_only_a_sentence_of_its_piece():
     assert "sentence of that piece" in fb.check_entry(entry, index)[0]
     assert fb.check_entry({**entry, "sid": 1}, index) == []
     assert directions.describe({**entry, "sid": 1}, PACK, SENTENCES) == "Remove “Today I show two things.”"
+
+
+@pytest.mark.parametrize(
+    "text", ["remove this logo", "my intro is boring, cut it", "cut this and no music", "cut this, it drags"]
+)
+def test_chat_asks_without_saving_an_edit_or_a_note(ctx, text):
+    reply = conversation.turn(ctx, "change", text, 3.0, None, None)["reply"]
+    assert reply["status"] == "unchanged" and "?" in reply["text"]
+    assert not (ctx.take / "edits.json").exists() and not fb.read_doc(ctx.take).get("notes")
+
+
+@pytest.mark.parametrize("text", ["we don't need the last sentence?", "we do not need this sentence?!", "don’t need this?"])
+def test_need_question_keeps_speech_in_notes_and_cli(ctx, capsys, text):
+    note = notes.resolve({"t": 3.0, "text": text}, PACK, SENTENCES, lambda k: None)
+    assert note["status"] == "needs_pick" and "cut" not in note
+    rc, env = _cli(capsys, "feedback", "parse", str(ctx.take), "--out", str(ctx.outdir), "--text", text, "--at", "3")
+    assert rc == 0 and env["data"]["refused"] and not env["data"]["changes"]
+
+
+def test_long_notes_are_not_shortened_into_commands():
+    note = notes.resolve({"t": 3.0, "text": "cut this" + "!" * 10_000}, PACK, SENTENCES, lambda k: None)
+    assert note["status"] == "not_understood"
+
+
+def test_sentence_numbers_are_never_truncated():
+    assert _sid("remove sentence 0000000013") is None
+    assert _sid("remove sentence 0000000003") == 2
+
+
+def test_this_sentence_waiting_for_a_run_keeps_its_id(ctx):
+    parsed = directions.parse_to_run(ctx, ctx.profile, "cut this sentence", at=3.0)
+    assert directions.named_in(parsed) == [1]
+    conversation.turn(ctx, "change", "cut this sentence", 7.0, None, None, meant=[1])
+    assert _cut(ctx) == [1]
+
+
+def test_bare_this_cuts_only_the_sentence_playing_in_a_long_piece():
+    parsed = directions.parse("cut this", PACK, at=3.0, sentences=SENTENCES)
+    assert directions.named_in(parsed) == [1]
+    assert directions.parse("cut this", PACK, at=3.9, sentences=SENTENCES).get("ask")
+
+
+def test_it_needs_an_explicit_target_even_with_a_caption_on_screen():
+    pack = {**PACK, "captions": [{"id": "caption:0000001", "rev": "a", "t0": 2.0, "t1": 4.0, "text": "x"}]}
+    assert directions.parse("cut it", pack, at=3.0, sentences=SENTENCES).get("ask")
+
+
+def test_do_not_cut_keeps_the_removed_sentence():
+    pack = {**PACK, "removed": [{"id": "removed:0000001", "sid": 3, "src0": 6.2, "src1": 7.8, "text": SAID[3]}]}
+    note = notes.resolve({"t": 6.0, "text": "don't cut this"}, pack, SENTENCES, lambda k: None)
+    assert note.get("keep") == [3]
+
+
+def test_refused_thread_request_cannot_apply_a_pending_note(ctx):
+    write_artifact(ctx.take / "feedback.json", "feedback", {"notes": [{"t": 3.0, "text": "remove sentence 1"}]})
+    turn = thread.say(ctx, ctx.profile, "we don't need the last sentence?", at=3.0)
+    assert turn["reply"]["status"] == "unchanged" and _cut(ctx) == [] and turn["next"] is None
+
+
+@pytest.mark.parametrize("text", ["cut this piece", "cut it at 0:03", "remove this at 3 seconds"])
+def test_a_pronoun_does_not_remove_a_whole_piece_or_a_word(text):
+    words = [{"text": w, "src0": 3.0, "ref": w} for w in ("it", "this")]
+    pack = {"cuts": [{**PACK["cuts"][0], "words": words}]}
+    got = directions.parse(text, pack, at=3.0, sentences=SENTENCES)
+    assert got.get("ask") and not got["changes"]
+
+
+def test_this_cannot_cut_a_sentence_outside_the_selected_piece():
+    selected = PACK["cuts"][1]["id"]
+    got = directions.parse("cut this", PACK, at=3.0, selected=selected, sentences=SENTENCES)
+    assert got.get("ask") and not got["changes"]
+
+
+@pytest.mark.parametrize("text", ["Drop its volume by 3 dB", "Remove the background", "Cut its volume"])
+def test_a_request_about_something_else_cuts_no_sentence(text):
+    """#1258: a verb with its own object is no "cut this"."""
+    row = {"id": "cut:1", "rev": "a", "out0": 0.0, "out1": 4.0, "t0": 0.0, "t1": 4.0, "src0": 0.0, "src1": 4.0, "sids": [0]}
+    said = [{"id": 0, "t0": 0.0, "t1": 4.0, "text": "Hello and welcome."}]
+    got = notes.resolve({"text": text, "t": 1.0}, {"cuts": [row | {"text": "Hello and welcome."}]}, said, lambda key: None)
+    assert got["status"] == "not_understood" and not got.get("cut")

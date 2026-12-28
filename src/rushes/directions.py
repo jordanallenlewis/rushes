@@ -29,8 +29,7 @@ from . import feedback as fb
 from . import notes, sentence_ref
 from .trims import norm
 
-MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
-# --propose it would go to the language model whole)
+MAX_TEXT = sentence_ref.MAX_TEXT
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
 # where the captions' last line usually sits (captions.position, a share of the height from the top) for a named place;
@@ -67,7 +66,7 @@ _CORNER = r"the (?P<v>top|upper|bottom|lower)[ -](?P<h>left|right)(?: corner)?"
 _PLACE = r"(?P<where>top|middle|centre|center|bottom)"
 # one word of the recording: in quotation marks (or "the word uh"), or bare with where it is ("take out the uh at 1:44")
 _QUOTED = r"(?:the |a |one )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
-_BARE = r"(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
+_BARE = r"(?!(?:this|it|that)\b)(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
 _AT = r" (?:at|around|near) (?P<when>\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?))"
 WORD_NEAR_S = 1.5  # s: a word said to be at 1:44 may be this far from it
 _CAPTION = re.compile(
@@ -257,7 +256,7 @@ def _sentence(
         row = _selected_sentence(text, pack, asked_at, selected, sentences)
         if row is None or isinstance(row, _Question):
             return row
-    elif meant is not None:
+    if meant is not None:
         if not meant:
             return _Question("The video was made again since you said that. Say once more which sentence you mean.")
         was = meant.pop(0)
@@ -274,22 +273,28 @@ def _sentence(
 def _selected_sentence(
     text: str, pack: dict, at: float | None, selected: str | None, sentences: list[dict] | None
 ) -> sentence_ref.Said | _Question | None:
-    """What "this sentence" is without a playhead: the one of the piece that is selected."""
-    if (
-        at is not None
-        or not selected
-        or not sentence_ref.points_here(text)
-        or not re.search(r"\b(?:sentence|line)\b", text.lower())
-    ):
+    """A sentence at the playhead, or the only one in the selected piece."""
+    if not sentence_ref.points_here(text):
         return None
-    own = [r for r in sentence_ref.played(pack, sentences) if r.piece["id"] == selected]
+    if not re.search(r"\b(?:sentence|line|part|bit)\b", text.lower()):
+        hit = _this(pack, ON_SCREEN, selected, at)
+        if isinstance(hit, str) or hit[0] != "cuts" or not hit[1].get("sids"):
+            return None
+    rows = sentence_ref.played(pack, sentences)
+    if at is not None:
+        own = [r for r in rows if r.out0 <= at < r.out1]
+        if selected and selected.startswith("cut:"):
+            own = [r for r in own if r.piece["id"] == selected]
+        if not own:
+            return _Question("Which sentence do you mean? Move the playhead onto it.")
+    else:
+        own = [r for r in rows if r.piece["id"] == selected]
     return own[0] if len(own) == 1 else _Question(sentence_ref.ask_among(own)) if own else None
 
 
 def _which(text: str, pack: dict, at: float | None, sentences: list[dict] | None) -> _Question | None:
     """The question for a request to cut that says which sentence, but not clearly, or that has no "this" to point at."""
-    told = sentence_ref.points_here(text) and sentence_ref.describes(text, pack, sentences)
-    if told or sentence_ref.asks_to_cut(text) or (sentence_ref.says_not_to_cut(text) and not sentence_ref.points_here(text)):
+    if sentence_ref.asks_to_cut(text) or (sentence_ref.says_not_to_cut(text) and not sentence_ref.points_here(text)):
         return _Question(sentence_ref.unclear(text, pack, sentences).ask)
     if at is None and sentence_ref.points_here(text):
         return _Question("Which one? Move the playhead onto it or select it, then say it again.")
@@ -323,6 +328,8 @@ def parse(
     if got := _sentence(text, pack, at, selected, sentences, ids):
         return asks(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
     if question:
+        if ask := _which(text, pack, at, sentences):
+            return asks(ask)
         return no(f"“{text.strip()}” reads as a question, not a direction")
     if match := _CAPTION.fullmatch(" ".join(text.split())):
         got = _caption_text(match, pack, at, selected)
@@ -346,6 +353,8 @@ def parse(
         change = {"profile": {"captions.mode": mode}, "say": say, "stage": "captions", "t": None}
         return {"understood": True, "changes": [change], "message": say}
     parts = _JOIN.split(s)
+    if len(parts) > 1 and any(sentence_ref.points_here(p) for p in parts):
+        return asks(_Question(sentence_ref.unclear(text, pack, sentences).ask))
     changes: list[dict] = []
     for part in parts:
         got = _sentence(part, pack, at, selected, sentences, ids) or _clause(part, pack, at, selected)
@@ -411,6 +420,8 @@ def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> 
         got = _word(name_, pack, at, selected) if name_ and at is not None else hit
         return hit if isinstance(got, str) else got
     sec, e = hit
+    if (m["t"] in ("it", "that") and not selected) or (sec == "cuts" and m["t"].split()[0] in ("this", "it", "that")):
+        return "Which sentence do you mean?"
     when = f" at {_fmt(s[0])}" if (s := _span(sec, e)) else ""
     say = _say("remove", name(sec, e)) + when
     return [_change({"id": e["id"], "rev": e["rev"], "action": "reject"}, sec, say, s and s[0], e)]

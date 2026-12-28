@@ -1,19 +1,16 @@
-// What somebody decided or typed on a project and has not saved, kept by this browser until it is: after a reload, and
-// in a new tab once the old one was closed. Every tab has a copy of its own. Another one takes it over only when that tab
-// has let go of the project (or has not been heard of for a while), and then it is the only one that has it: so two tabs
-// lose nothing of each other, and what was sent or taken back in one does not come back from the other. Never a cookie:
-// it is the person's words, and other local servers can read those (lib/prefs.ts). It belongs to the address of the
-// studio, like a transfer that was cut off (lib/uploads.svelte.ts).
+// Each tab keeps its own unsaved work for this studio address. Only recover a different tab's
+// work if it closed the project or stopped answering. Never put the person's words in cookies.
 import type { Feedback, FeedbackDecision } from './types';
 
-export type Part = 'unsaved' | 'typing';
-interface Kept { at: number; seen: number; open: boolean; value: unknown }
+const PARTS = ['unsaved', 'typing', 'undecided'] as const;
+export type Part = typeof PARTS[number];
+interface Kept { at: number; open: boolean; value: unknown }
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000; // after a month nobody comes back for it
 const LOST_MS = 5 * 60 * 1000; // a tab that ended without a word (a crash); one in the background still says so once a minute
-const PARTS = ['unsaved', 'typing'] as const;
 const start = (part: Part, take: string, profile: string) => `rushes.${part}.${take}/${profile}#`;
 
 const alive = (id: string) => `rushes.tab.${id}`;
+const inUse = (id: string) => Date.now() - Number(localStorage.getItem(alive(id)) ?? 0) < LOST_MS;
 let here = '';
 /** This tab's own name: the same after a reload, another one in a new tab. A tab opened from this one, or a copy of it,
  *  starts with a copy of its storage: a name that is in use is not taken. */
@@ -21,7 +18,8 @@ function tab(): string {
   try {
     const mine = sessionStorage.getItem('rushes.tab');
     if (mine && mine === here) return here;
-    const used = !!mine && Date.now() - Number(localStorage.getItem(alive(mine)) ?? 0) < LOST_MS;
+    const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+    const used = !!mine && !reload && inUse(mine);
     here = mine && !used ? mine : Math.random().toString(36).slice(2, 10);
     sessionStorage.setItem('rushes.tab', here);
     localStorage.setItem(alive(here), String(Date.now()));
@@ -30,15 +28,31 @@ function tab(): string {
   }
   return here;
 }
-/** The page goes, or is there (again): asked for once by the app. */
-export function watchTab(): () => void {
+/** A crash skips pagehide. Ask other tabs to refresh their timestamps before reading any drafts. */
+export async function watchTab(): Promise<() => void> {
+  const ping = 'rushes.tabs?';
   const say = () => { try { localStorage.setItem(alive(tab()), String(Date.now())); } catch { /* private mode */ } };
   const bye = () => { try { localStorage.removeItem(alive(tab())); } catch { /* private mode */ } };
+  const answer = (e: StorageEvent) => { if (e.key === ping) say(); };
   say();
+  addEventListener('storage', answer);
   addEventListener('pagehide', bye);
   addEventListener('pageshow', say);
   const timer = setInterval(say, 60_000);
-  return () => { removeEventListener('pagehide', bye); removeEventListener('pageshow', say); clearInterval(timer); };
+  try {
+    const others = keys(alive('')).filter(k => k !== alive(here)).map(k => [k, localStorage.getItem(k)] as const);
+    if (others.length) {
+      localStorage.setItem(ping, Math.random().toString());
+      await new Promise(done => setTimeout(done, 300));
+      for (const [key, stamp] of others) if (localStorage.getItem(key) === stamp) localStorage.removeItem(key);
+    }
+  } catch { /* private mode */ }
+  return () => {
+    removeEventListener('storage', answer);
+    removeEventListener('pagehide', bye);
+    removeEventListener('pageshow', say);
+    clearInterval(timer);
+  };
 }
 function read(key: string): Kept | null {
   try {
@@ -48,38 +62,57 @@ function read(key: string): Kept | null {
     return null; // private mode, or not ours
   }
 }
-function write(key: string, kept: Kept | null): void {
+function write(key: string, kept: Kept | null): boolean {
   try {
     if (kept) localStorage.setItem(key, JSON.stringify(kept));
     else localStorage.removeItem(key);
+    return true;
   } catch {
-    /* private mode, or no room: the page asks before it closes */
+    return false; // private mode or no room
   }
 }
 function keys(prefix: string): string[] {
   try { return Object.keys(localStorage).filter((k) => k.startsWith(prefix)); } catch { return []; }
 }
 
-/** What this tab kept before a reload, else what closed tabs left: oldest first, and from now on this tab's. */
+// Remove the old copies only after the new one is in storage.
+const moving = new Map<string, string[]>();
+const legacy = (take: string, profile: string) => `rushes.unsaved.${take}.${profile}`;
+
+/** This tab and any closed or crashed tabs, oldest first. */
 export function takeKept<T>(part: Part, take: string, profile: string): T[] {
   const prefix = start(part, take, profile);
-  const own = read(prefix + tab());
-  if (own) return [own.value as T];
+  const own = prefix + tab();
   const left: Kept[] = [];
+  const old: string[] = [];
   for (const key of keys(prefix)) {
     const kept = read(key);
-    if (!kept) write(key, null); // too old, or broken
-    else if (!kept.open || Date.now() - (kept.seen ?? 0) > LOST_MS) {
+    if (!kept) write(key, null);
+    else if (key === own || !kept.open || !inUse(key.slice(prefix.length))) {
       left.push(kept);
-      write(key, null);
+      if (key !== own) old.push(key);
     }
   }
-  return left.sort((a, b) => a.at - b.at).map((k) => k.value as T);
+  moving.set(own, old);
+  const values = left.sort((a, b) => a.at - b.at).map(k => k.value as T);
+  if (part === 'unsaved') {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(legacy(take, profile)) ?? 'null');
+      if (draft?.file && typeof draft.base === 'string') values.unshift([draft] as T);
+    } catch { /* private mode or broken draft */ }
+  }
+  return values;
 }
 
 export function writeKept(part: Part, take: string, profile: string, value: unknown): void {
   const now = Date.now();
-  write(start(part, take, profile) + tab(), value ? { at: now, seen: now, open: true, value } : null);
+  const key = start(part, take, profile) + tab();
+  if (!write(key, value ? { at: now, open: true, value } : null)) return;
+  for (const old of moving.get(key) ?? []) write(old, null);
+  moving.delete(key);
+  if (part === 'unsaved') {
+    try { sessionStorage.removeItem(legacy(take, profile)); } catch { /* private mode */ }
+  }
 }
 
 /** This tab still has the project open, or lets go of it (it closes, or goes to another one). */
@@ -87,7 +120,7 @@ export function markKept(take: string, profile: string, open: boolean): void {
   for (const part of PARTS) {
     const key = start(part, take, profile) + tab();
     const kept = read(key);
-    if (kept) write(key, { ...kept, open, seen: Date.now() });
+    if (kept && kept.open !== open) write(key, { ...kept, open });
   }
 }
 

@@ -1,3 +1,4 @@
+import { takeKept, writeKept } from './kept';
 import { STEPS, stepInSentence, stepName } from './stepNames';
 import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
@@ -367,13 +368,15 @@ export function readWaiting(take: string, profile: string): Waiting {
   try {
     const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
     const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
-    return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
+    const undecided = takeKept<Waiting['undecided']>('undecided', take, profile).at(-1) ?? saved?.undecided;
+    return { queue, undecided: typeof undecided?.text === 'string' ? undecided : null };
   } catch {
     return { queue: [], undecided: null };
   }
 }
 export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting): void {
   try {
+    writeKept('undecided', take, profile, undecided);
     if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile), JSON.stringify({ queue, undecided }));
     else sessionStorage.removeItem(waitingKey(take, profile));
   } catch {

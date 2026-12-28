@@ -175,9 +175,10 @@ on the picture, comparing and zoom; its label says so while one of them is on. T
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
 are at least 44 px.
 
-What you decide or type here is kept until you press **Save feedback**: a reload or a closed tab loses nothing, and the browser
-asks before it closes a page with something unsaved. It is kept in this browser while Rushes goes on running at the same
-address, so save before you quit Rushes.
+This browser can restore unsaved choices, notes and drafts after a reload, a closed tab or a crash.
+It keeps them for up to 30 days at the same address if browser storage is available. Save before quitting Rushes.
+A restart can change the address. **Save feedback** saves your review choices and added notes. Send or copy
+unfinished messages separately.
 
 Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:

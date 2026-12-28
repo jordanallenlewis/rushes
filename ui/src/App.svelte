@@ -11,7 +11,6 @@
   import { appearance } from './lib/theme.svelte';
   import { THEMES } from './lib/tokens';
   import { warnOnClose } from './lib/uploads.svelte';
-  import { watchTab } from './lib/kept';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
@@ -31,7 +30,7 @@
   onMount(() => {
     void app.init();
     commands.declare(SCREEN_SHORTCUTS);
-    const off = [warnOnClose(), watchTab(), markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    const off = [warnOnClose(), markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
     // a native menu item runs its command; a key the page already answered is not run again by the menu's accelerator
     nativeShell?.onCommand?.((id) => { if (performance.now() - keyed > 120) commands.run(id); });
     return () => off.forEach((f) => f());

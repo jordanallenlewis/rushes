@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepWaiting, readWaiting } from '../../src/lib/conversation';
 import { app } from '../../src/lib/app.svelte';
-import { bringKept, clashes, dropKept, rebase, takeKept, writeKept } from '../../src/lib/kept';
+import { bringKept, clashes, dropKept, rebase, takeKept, watchTab, writeKept } from '../../src/lib/kept';
 import { addNote, vote, type Decision } from '../../src/lib/reviewModel';
 import { Session } from '../../src/lib/session.svelte';
 import type { Feedback } from '../../src/lib/types';
@@ -81,6 +82,7 @@ describe('what was decided in Review and not saved', () => {
     const again = await open();
     expect(again.fb.dirty).toBe(false);
     expect(again.canUndo).toBe(false);
+    expect(kept()).toEqual([]);
   });
 
   it('two tabs lose nothing of each other, and a third that only looks takes nothing from an open one', async () => {
@@ -109,6 +111,89 @@ describe('what was decided in Review and not saved', () => {
     a.undo();
     closeTab(a);
     expect((await open()).fb.dirty).toBe(false);
+  });
+
+  it.each(['reload', 'new tab'])('recovers a crashed tab on immediate %s', async (how) => {
+    serve(file());
+    // The page died before pagehide. Both its data and its last heartbeat are fresh.
+    const now = Date.now();
+    localStorage.setItem('rushes.tab.lost', String(now));
+    if (how === 'reload') {
+      sessionStorage.setItem('rushes.tab', 'lost');
+      vi.stubGlobal('performance', { getEntriesByType: () => [{ type: 'reload' }] });
+    }
+    const draft = { base: JSON.stringify(file()), file: file({ decisions: [{ id: cut.id, action: 'reject' }] }) };
+    for (const [part, value] of Object.entries({ unsaved: [draft], typing: { message: 'unfinished' } })) {
+      localStorage.setItem(`rushes.${part}.t/p#lost`, JSON.stringify({ at: now, seen: now, open: true, value }));
+    }
+    const stop = await watchTab();
+    try {
+      if (how === 'reload') expect(sessionStorage.getItem('rushes.tab')).toBe('lost');
+      const s = await open();
+      expect(s.fb.votes[cut.id]?.action).toBe('reject');
+      expect(s.draft).toBe('unfinished');
+      expect(s.fb.dirty).toBe(true);
+    } finally { stop(); vi.unstubAllGlobals(); }
+  });
+
+  it('leaves the work of a tab that answers alone', async () => {
+    serve(file());
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    const key = `rushes.tab.${sessionStorage.getItem('rushes.tab')}`;
+    sessionStorage.clear();
+    const checking = watchTab();
+    localStorage.setItem(key, String(Date.now() + 1));
+    const stop = await checking;
+    try { expect((await open()).fb.dirty).toBe(false); } finally { stop(); }
+  });
+
+  it('recovers an undecided message without sending it or replaying the other tab’s queue', () => {
+    const undecided = { text: 'Could you cut this?', point: { at: 3 } };
+    keepWaiting('t', 'p', { queue: [{ text: 'shorter', mode: 'change', point: null }], undecided });
+    closeTab(new Session('t', 'p'));
+    expect(readWaiting('t', 'p')).toEqual({ queue: [], undecided });
+  });
+
+  it('recovers a draft left by the previous version only once', async () => {
+    serve(file());
+    const key = 'rushes.unsaved.t.p';
+    sessionStorage.setItem(key, JSON.stringify({ base: JSON.stringify(file()), file: file({ notes: [{ t: 3, text: 'old' }] }) }));
+    const s = await open();
+    expect(s.fb.notes).toEqual([{ t: 3, text: 'old' }]);
+    s.undo();
+    expect((await open()).fb.notes).toEqual([]);
+  });
+
+  it('warns when closed tabs disagree on a choice', async () => {
+    serve(file());
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    const first = sessionStorage.getItem('rushes.tab')!;
+    sessionStorage.clear();
+    const b = await open();
+    b.edit((fb, changes) => ({ fb: vote(fb, cut, 'approve'), changes }));
+    closeTab(b);
+    backTo(first);
+    closeTab(a);
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    const again = await open();
+    expect(toast).toHaveBeenCalledWith('info', expect.stringContaining('tabs'));
+    expect(again.fb.votes[cut.id].action).toBe('approve');
+    again.undo();
+    expect(again.fb.votes[cut.id].action).toBe('reject');
+  });
+
+  it('does not erase the only copy if the browser cannot store the recovered draft', async () => {
+    serve(file());
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    closeTab(a);
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    await open();
+    full.mockRestore();
+    sessionStorage.clear();
+    expect((await open()).fb.votes[cut.id]?.action).toBe('reject');
   });
 
   it('a tab that ended without a word is taken over after a while', async () => {
@@ -201,6 +286,24 @@ describe('leaving the page', () => {
     const again = await open();
     expect(again.changes[0]).toMatchObject({ id: caption.id, fb: { text: 'New words' } });
     expect(again.caption).toBeNull();
+  });
+
+  it('keeps caption corrections from both tabs when neither page could finish editing', async () => {
+    serve(file());
+    const a = new Session('t', 'p');
+    const of = { id: caption.id, rev: 'r2', text: 'Old', t0: 4, t1: 5 };
+    a.caption = { of, text: 'First correction' };
+    a.keepTyping();
+    sessionStorage.clear();
+    const b = new Session('t', 'p');
+    b.caption = { of: { ...of, id: 'caption:0000000001' }, text: 'Second correction' };
+    b.keepTyping();
+    sessionStorage.clear();
+    const stop = await watchTab();
+    try {
+      const again = await open();
+      expect(again.changes.map(c => c.fb?.text).sort()).toEqual(['First correction', 'Second correction']);
+    } finally { stop(); }
   });
 
   it('an emptied caption, and one the video no longer has, never keep the rest from being saved', async () => {

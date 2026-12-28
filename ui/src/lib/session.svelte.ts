@@ -138,10 +138,15 @@ export class Session {
     if (this.draft) this.point = newest.find((t) => t?.message)?.point ?? null;
     const notes = typed.flatMap((t) => (typeof t?.note?.at === 'number' && said(t.note.text).length ? [t.note] : []));
     if (notes.length) this.note = { at: notes.at(-1)!.at, text: [...new Set(notes.map((n) => n.text))].join(' ') };
-    this.caption = newest.find((t) => t?.caption?.of?.id && typeof t.caption.text === 'string')?.caption ?? null;
     this.back = takeKept<Draft[]>('unsaved', take, profile).flat().filter((d) => d?.file && typeof d.base === 'string');
-    this.keepTyping(); // now this tab's
+    const captions = typed.flatMap(t => t?.caption?.of?.id && said(t.caption.text).length ? [t.caption] : []);
+    this.caption = captions.pop() ?? null;
+    for (const c of captions) {
+      const file = withChanges({ schema: 'rushes.feedback/1' }, withText([], c.of, c.text));
+      this.back.push({ base: '{}', file });
+    }
     this.keepDraft();
+    this.keepTyping();
   }
 
   /** Something here would be gone, or left behind unsaved, when the page closes. */
@@ -352,6 +357,10 @@ export class Session {
     for (const d of drafts) {
       let base: Feedback;
       try { base = JSON.parse(d.base) as Feedback; } catch { base = { schema: 'rushes.feedback/1' }; }
+      if (file !== now && clashes(base, d.file, file)) {
+        this.edit(() => ({ fb: fromFeedback(file), changes: changesFrom(file) }));
+        app.toast('info', 'Two tabs had different answers. Undo shows the earlier one.');
+      }
       clashed += clashes(base, d.file, now);
       file = rebase(base, d.file, file);
     }
@@ -446,13 +455,14 @@ export class Session {
         else this.settle(saved, changes);
       } else {
         this.cameBack = this.back.length > 0 || !!this.caption;
-        this.back = [];
         this.fileRead = true;
         if (drafts.length) this.undoStack = [];
         this.settle(saved, changes);
+        this.back = [];
         const { file, clashed } = this.together(drafts);
         // one step: Undo goes back to what is saved
         if (drafts.length && JSON.stringify(this.fileOf(fromFeedback(file), changesFrom(file))) !== this.savedKey) this.edit(() => ({ fb: fromFeedback(file), changes: changesFrom(file) }));
+        else if (drafts.length) this.keepDraft();
         if (clashed) app.toast('info', `Somebody else saved another answer to ${clashed === 1 ? 'one' : clashed} of your unsaved choices. Yours is shown here. Undo shows theirs, Save replaces it.`);
         const typed = this.caption;
         this.caption = null;

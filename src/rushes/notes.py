@@ -2,7 +2,7 @@
 patch, so the common ones need no model and no review-pack id.
 
 A note is ``{t, text, scope}``: ``t`` in output seconds, ``scope`` ``video`` (this video, the default) or ``always``.
-The first phrase that matches names the note's **intent**:
+Check the whole note for a sentence cut first. Otherwise the first matching phrase gives the intent.
 
 - **local** intents act on what is at ``t``: cut the sentence there (one that the note names, "remove the last sentence",
   is that one wherever ``t`` is: `rushes.sentence_ref`), keep the removed sentence at the cut there, hide
@@ -213,13 +213,17 @@ def resolve(
     decision id to reject), ``cut``/``keep`` (sentence ids) or ``key``/``value`` (a style key)."""
     t, scope = float(note["t"]), str(note.get("scope") or "video")
     out: dict = {"t": t, "text": note["text"], "scope": scope}
+    if len(note["text"]) > sentence_ref.MAX_TEXT:
+        return out | {"status": "not_understood", "why": "Please write a shorter note."}
     i = intent(note["text"])
     named = sentence_ref.find(note["text"], pack, sentences, at=t)
     if named is None:
-        if i == "negated" and sentence_ref.not_needed(note["text"]):  # "we don't need this sentence"
+        if sentence_ref.points_here(note["text"]):
             i = "cut_this"
-        if sentence_ref.asks_to_cut(note["text"]) or (
-            i == "cut_this" and sentence_ref.points_here(note["text"]) and sentence_ref.describes(note["text"], pack, sentences)
+        elif sentence_ref.asks_to_cut(note["text"]) and not re.fullmatch(
+            r"(?:don't|do not|never) (?:cut|remove|drop|delete) (?:this|that|it)(?: (?:sentence|line|part|bit))?"
+            r"|(?:remove|drop|lose|kill) this (?:graphic|caption|card|zoom|b-?roll|title card|lower third)",
+            sentence_ref.normal(note["text"]),
         ):
             named = sentence_ref.unclear(note["text"], pack, sentences)
         elif i == "keep_this" and sentence_ref.names_one(note["text"]):
