@@ -1,0 +1,42 @@
+name: Try window memory
+# Only on this throw-away branch: it reads the repository and publishes nothing.
+on:
+  push: {branches: [try/window-memory]}
+permissions: {}
+concurrency: {group: try-window-memory, cancel-in-progress: true}
+defaults: {run: {shell: bash}}
+env: {T: tests/test_render_several.py tests/test_util_ffmpeg.py}
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python }}, ffmpeg ${{ matrix.ffmpeg }}
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, python: "3.11", ffmpeg: newest}
+          - {os: macos-latest, python: "3.13", ffmpeg: newest}
+          - {os: ubuntu-latest, python: "3.13", ffmpeg: packaged}
+          - {os: ubuntu-latest, python: "3.13", ffmpeg: "8.1"}
+          - {os: ubuntu-latest, python: "3.13", ffmpeg: "9.1"}
+          - {os: windows-latest, python: "3.11", ffmpeg: newest}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg
+        env: {V: "${{ matrix.ffmpeg }}", GH_TOKEN: "${{ github.token }}"}
+        run: |
+          case "$RUNNER_OS $V" in
+            macOS*) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Windows*) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+            *packaged) sudo apt-get update -q && sudo apt-get install -yq ffmpeg ;;
+            *) mkdir -p "$RUNNER_TEMP/ff" && gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-n$V-latest-linux64-gpl-$V.tar.xz" -D "$RUNNER_TEMP/ff"
+               tar -xf "$RUNNER_TEMP"/ff/*.tar.xz -C "$RUNNER_TEMP/ff" --strip-components=1 && echo "$RUNNER_TEMP/ff/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: ffmpeg -hide_banner -version | head -1
+      - run: uv sync --group dev --extra serve
+      - run: uv run pytest $T -v -rfEs --tb=long
