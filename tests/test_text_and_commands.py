@@ -620,7 +620,9 @@ def test_only_one_process_makes_what_all_of_them_share(tmp_path):
     after ten seconds, and the sample run takes longer: there the others wait for more than that."""
     hold = "11" if os.name == "nt" else "0.3"
     cmd = [sys.executable, "-c", ONE_AT_A_TIME, str(tmp_path), hold]
-    several = [subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8") for _ in range(3)]
+    several = [
+        subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8") for _ in range(3)
+    ]
     try:
         for p in several:
             assert p.stdout.readline() == "ready\n"

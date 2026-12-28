@@ -184,7 +184,9 @@ def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waki
     cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
     waits: list[float] = []  # how long each look was willing to wait: the same on a slow computer
     real = llm._DIRECT.open
-    monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, timeout, **k: waits.append(timeout) or real(r, *a, timeout=timeout, **k))
+    monkeypatch.setattr(
+        llm._DIRECT, "open", lambda r, *a, timeout, **k: waits.append(timeout) or real(r, *a, timeout=timeout, **k)
+    )
     for _ in range(3):
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
