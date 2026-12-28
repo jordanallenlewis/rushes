@@ -168,7 +168,10 @@ def test_two_replayed_evals_of_the_public_corpus_are_identical(tmp_path: Path) -
     shutil.copytree(ROOT / "examples" / "sample-take", tmp_path / "sample-take")  # a run keeps its lock in the take
     (tmp_path / "corpus").mkdir()
     corpus = tmp_path / "corpus" / "public.toml"
-    shutil.copy(PUBLIC, corpus)
+    from .conftest import SMALL_SET
+
+    # Same pinned recording, all three independent runs, fewer pixels per encode.
+    corpus.write_text(PUBLIC.read_text() + f"\nset = {json.dumps(SMALL_SET)}\n")
     out = tmp_path / "eval"
     assert main(["eval", str(corpus), "--out", str(out)]) == 0
     report = out / "eval.json"

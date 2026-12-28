@@ -15,7 +15,7 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import qa
 from rushes.storyboard import check
 
-from .conftest import atomic_ffmpeg, has_ffmpeg
+from .conftest import SMALL_SET, SampleRun, atomic_ffmpeg, has_ffmpeg
 from .test_storyboard_approve import approve_cli, board, edit, go
 from .test_storyboard_check import faults, judge, over
 
@@ -185,14 +185,15 @@ def test_the_right_words_and_other_words_are_far_apart():
     bed, finish = music(len(voice)), "highpass=f=90,equalizer=f=3000:t=q:w=1:g=6,acompressor=threshold=0.05:ratio=8:attack=5:release=80:makeup=4,alimiter=limit=0.5"  # fmt: skip
     bed *= _loud(voice) / _loud(bed)
     noisy, very = voice + noise * 0.25, voice + noise * 0.7
+    cleaned = _af(noisy, "afftdn=nr=40:nf=-25")
     cases = {
         "as recorded": (voice, voice),
         "music 12 dB under the voice": (voice, voice + bed * 0.25),
         "music 6 dB under the voice": (voice, voice + bed * 0.5),
         "music as loud as the voice": (voice, voice + bed),
-        "noise 12 dB under the voice, removed": (noisy, _af(noisy, "afftdn=nr=40:nf=-25")),
+        "noise 12 dB under the voice, removed": (noisy, cleaned),
         "noise 3 dB under the voice, removed": (very, _af(very, "afftdn=nr=60:nf=-20")),
-        "noise removed, music": (noisy, _af(noisy, "afftdn=nr=40:nf=-25") + bed * 0.25),
+        "noise removed, music": (noisy, cleaned + bed * 0.25),
         "a strong voice finish, music": (voice, _af(voice, finish) + bed * 0.3),
         "40 ms late": (voice, np.roll(voice, 640)),
     }
@@ -238,7 +239,8 @@ def test_a_camera_move_is_measured_in_the_finished_picture(tmp_path):
         for name, moved, ok in (("moves", size, True), ("still", 0.0, False)):
             film = tmp_path / f"{name}.mp4"
             grade = ",eq=contrast=1.2:saturation=0.4,drawbox=x=100:y=290:w=440:h=50:c=white:t=fill"
-            atomic_ffmpeg(film, "-i", still, "-vf", big(moved) + grade, "-pix_fmt", "yuv420p")
+            if moved or not film.exists():  # the no-movement control is identical at both requested zooms
+                atomic_ffmpeg(film, "-i", still, "-vf", big(moved) + grade, "-pix_fmt", "yuv420p")
             clock = check.follow.Clock(pieces, [], 30.0)
             look = check._Look(clock, docs, check.Film(film, 30.0, 0, (640, 360)), {}, {}, {"cut": []}, "")
             said = look._moves(ask, "followed")
@@ -264,14 +266,15 @@ def test_a_move_in_a_part_held_still_is_reported():
 LOOKS = {
     # an upright video in 24 frames a second from noisy sound, with music, strong colours, captions over the pictures
     "upright": [
-        "render.width=360",
-        "render.height=640",
+        "render.width=216",
+        "render.height=384",
         "render.fps=24",
         "picture.fit=crop",
         "captions.burn=true",
         "picture.eq=contrast=1.35:saturation=1.7:brightness=0.05",
     ],  # fmt: skip
     # quick black and white pictures in 60 frames a second, with bars
+    # Keep 640x360 here. Smaller captions on the busy cutaway fail the legibility gate.
     "quick": ["render.fps=60", "picture.fit=pad", "picture.eq=saturation=0:contrast=1.2", "captions.burn=true"],
 }
 
@@ -309,9 +312,29 @@ def _noisy_board(sample_run, capsys):
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("look", LOOKS)
-def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsys, look, share_run):
+def test_a_whole_video_passes_and_every_planted_fault_is_found(tmp_path, sample_take, capsys, look, share_run, monkeypatch):
+    # The original edit is discarded when we replace its footage. Start with just the recording and transcript.
+    base = tmp_path / "noisy"
+    base.mkdir()
+    take = sample_take.rename(base / "take")
+    sample_run = SampleRun(take, base / "out", 0, {}, [], base=base)
+
+    # The reference shots never change. Read every version of the finished master afresh.
+    still = check._still
+    reference = {}
+
+    def frame(path, t, size):
+        if path.parent != take:
+            return still(path, t, size)
+        key = path, t, size
+        if key not in reference:
+            reference[key] = still(path, t, size)
+        return reference[key]
+
+    monkeypatch.setattr(check, "_still", frame)
     share_run("noisy-board", sample_run, lambda: _noisy_board(sample_run, capsys))
-    sets = [x for s in LOOKS[look] for x in ("--set", s)]
+    sizes = [s for s in SMALL_SET if not s.startswith("render.")]
+    sets = [x for s in sizes + LOOKS[look] for x in ("--set", s)]
     sets += [
         "--set",
         'qa.warn_only=["edges_clean", "true_peak", "pause_floor"]',
@@ -333,16 +356,18 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     assert rc == 0, (out.get("error"), failed, got["info"].get("loudness"), got["gates"])
     overrides = [s for s in sets if s != "--set"]
 
-    ok, res = judge(sample_run, *overrides)
+    # QA already judged this clean master. Re-run the same gate below after each fault.
+    ok, res = got["gates"]["storyboard_match"], got["info"]["storyboard_match"]
     print(look, json.dumps({k: res[k] for k in ("looked_at", "nearest", "how", "text")}, indent=1))
     assert ok and res["as_approved"] == res["parts"], res["text"]
     assert res["looked_at"]["sounds"] >= 4 and res["looked_at"]["pictures"] == 2 and res["looked_at"]["captions"] >= 3
     assert res["nearest"]["sound"]["value"] >= 1.3 * check.SAME_SOUND and res["nearest"]["picture"]["value"] >= 2 * check.SPOTS
 
     edl = read_artifact(sample_run.out / "work/edl.json", "edl")
-    lead = qa.master_offset_s(edl, read_artifact(sample_run.out / "out/master.json", "master"))
+    master = read_artifact(sample_run.out / "out/master.json", "master")
+    lead = qa.master_offset_s(edl, master)
     spans = {s["insert"]: s for s in read_artifact(sample_run.out / "work/broll.json", "broll")["spans"]}
-    w, h = (360, 640) if look == "upright" else (640, 360)
+    w, h = master["width"], master["height"]
     # the other of the two similar views
     s = spans["walk-1200.mp4"]
     fit = f"[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}[c]"
@@ -395,10 +420,10 @@ def _piece(src0, f0, n, **more):
     return at | more
 
 
-@pytest.fixture
-def scenes(tmp_path):
+@pytest.fixture(scope="module")
+def scenes(tmp_path_factory):
     """Four seconds each of three places, as one recording."""
-    f = tmp_path / "main.mp4"
+    f = tmp_path_factory.mktemp("scenes") / "main.mp4"
     names = [n for n in SCENES if n.endswith(".webm")][:3]
     files = [x for n in names for x in ("-stream_loop", "9", "-t", "4", "-i", REAL / n)]
     fit = ";".join(f"[{k}:v]fps=30,scale=640:360,setsar=1,trim=duration=4[v{k}]" for k in range(3))

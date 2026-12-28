@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import has_ffmpeg
+from tests.conftest import SMALL_VIDEO, has_ffmpeg
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("docs_check", ROOT / "scripts" / "docs_check.py")
@@ -47,6 +47,13 @@ def walk(page: Path, home: Path, pack: Path) -> None:
     exe = tools / "rushes"  # the code of this checkout, whatever is installed
     exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m rushes "$@"\n')
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    # Run every command as printed. Only the output sizes differ in this user's profile.
+    profiles = home.parent / "sizes"
+    profiles.mkdir()
+    (profiles / "talking-head.toml").write_text(
+        'extends = "builtin:talking-head"\n'
+        + "".join(f"[{part}]\nwidth = {w}\nheight = {h}\n" for part, (w, h) in SMALL_VIDEO.items())
+    )
     env = {k: v for k, v in os.environ.items() if not k.startswith("RUSHES_")}
     env |= {
         "PATH": f"{tools}{os.pathsep}{env['PATH']}",
@@ -55,6 +62,7 @@ def walk(page: Path, home: Path, pack: Path) -> None:
         "XDG_CACHE_HOME": str(home.parent / "user/cache"),
         "RUSHES_CACHE": str(pack.parent.parent),  # this test's copy of the built-in sounds
         "RUSHES_MODELS": str(home.parent / "user/models"),
+        "RUSHES_PROFILE_PATH": str(profiles),
         "PYTHONPATH": str(ROOT / "src"),
     }
     (home.parent / "user").mkdir()

@@ -1,6 +1,6 @@
 """Which test files read the documents, the page or the desktop app (``OUTSIDE`` in scripts/ci/affected.py).
 
-A pull request that changes nothing else runs only these files (RUSHES_TEST_ONLY=readers), so the list has to be complete.
+A pull request that changes nothing else runs only these files, so the list has to be complete.
 Nobody has to remember it: tests/conftest.py watches every test on Linux and macOS, and one that opens, lists or looks up
 a file in OUTSIDE fails while its file is not in READERS. A program whose reads nobody can see from here (git, node, a
 shell, another Python) counts as reading everything when it is started in the repository or handed a path there. Not so

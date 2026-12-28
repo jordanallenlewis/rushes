@@ -1,5 +1,6 @@
 """What a pull request leaves out of CI (scripts/ci/affected.py), and that what it leaves out cannot see the change."""
 
+import functools
 import os
 import re
 import shutil
@@ -43,6 +44,12 @@ def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
     assert line == ("only=all" if part in ("tests", "newest") else "run=true")
 
 
+@pytest.fixture(scope="module")
+def checkout_graph():
+    # These cases all inspect the same checkout. Miniature trees below are deliberately rebuilt.
+    return functools.cache(affected.import_graph)
+
+
 @pytest.mark.parametrize(
     ("files", "runs"),
     [
@@ -69,8 +76,12 @@ def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
         (["src/rushes/data/docs/x.md"], {"tests"}),
     ],
 )
-def test_what_a_change_starts(files, runs):
-    got = {p for p in PARTS if affected.decide(p, files, PR)[0] in ("run=true", "only=all")}
+def test_what_a_change_starts(files, runs, checkout_graph, monkeypatch):
+    monkeypatch.setattr(affected, "import_graph", checkout_graph)
+    got = {p for p in PARTS[1:] if affected.decide(p, files, PR)[0] in ("run=true", "only=all")}
+    line, _ = affected.decide("tests", files, PR)
+    if line == "only=all" or set(line.removeprefix("files=").split()) != outside.READERS:
+        got.add("tests")
     assert got == runs
 
 
@@ -168,7 +179,6 @@ def test_the_studios_job_sees_only_what_it_says_it_reads():
     [
         ("ci.yml", "ui", "outputs.run == 'true'"),
         ("windows.yml", "studio", "outputs.run == 'true'"),
-        ("ci.yml", "shard", "outputs.skip != 'true'"),
     ],
 )
 def test_a_job_leaves_out_its_steps_only_by_that_answer(workflow, job, condition):
@@ -181,9 +191,57 @@ def test_a_job_leaves_out_its_steps_only_by_that_answer(workflow, job, condition
         assert f"steps.affected.{condition}" in cond or same, s.get("name")
 
 
-def test_the_readers_run_in_slice_one():
-    script = steps("ci.yml", "shard")[1]["run"]
-    assert 'if [ "$SHARD" = 1 ]; then echo "RUSHES_TEST_ONLY=readers"' in script and 'else echo "skip=true"' in script
+def test_affected_units_follow_imports_and_changed_tests(tmp_path):
+    sources = {
+        "src/rushes/__init__.py": "",
+        "src/rushes/part.py": "",
+        "src/rushes/api.py": "def call():\n    from . import part",
+        "tests/helpers.py": "import rushes.api as api",
+        "tests/test_spare.py": "",
+        "tests/test_one.py": "from .helpers import api",
+        "tests/test_two.py": "import importlib\nimportlib.import_module('rushes.part')",
+        "tests/test_three.py": "from .test_one import api",
+        "tests/test_unrelated.py": "",
+    }
+    for name, src in sources.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(src)
+
+    def plan(*files):
+        line, _ = affected.decide("tests", list(files), PR, tmp_path)
+        return line.removeprefix("files=").split() if line.startswith("files=") else []
+
+    one, two, three, other = list(sources)[-4:]
+    assert plan(one) == sorted([one, three])
+    assert plan("src/rushes/part.py") == sorted([one, two, three])
+    assert plan("src/rushes/part.py", other) == sorted([one, two, three, other])
+    for path in ("pyproject.toml", "uv.lock", "tests/conftest.py", ".github/workflows/x.yml", "gone", "src/rushes/gone.py"):
+        assert not plan(one, path)
+    assert affected.decide("tests", [one], PR | {"FULL_CI": "true"}, tmp_path)[0] == "only=all"
+    assert affected.decide("tests", [one], {}, tmp_path)[0] == "only=all"
+    assert not plan("README.md")  # the reader list is stale in this miniature tree
+    (tmp_path / "tests/conftest.py").write_text("from rushes import api")
+    assert not plan("src/rushes/part.py")
+    (tmp_path / "tests/helpers.py").write_text("invalid syntax")
+    assert not plan(one)
+
+
+@pytest.mark.parametrize(("change", "slices"), [("README.md", 1), ("uv.lock", 3)])
+def test_the_plan_reports_the_choice_and_sizes_the_matrix(tmp_path, monkeypatch, capsys, change, slices):
+    out, summary = tmp_path / "out", tmp_path / "summary"
+    monkeypatch.setattr(affected, "changed", lambda: [change])
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("FULL_CI", "false")
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    assert affected.main(["tests"]) == 0
+    line, size = out.read_text().splitlines()
+    assert line == ("files=" + " ".join(sorted(outside.READERS)) if slices == 1 else "only=all")
+    assert size == f"slices={slices}"
+    reason = summary.read_text().strip().removeprefix("tests: ")
+    assert reason and reason in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("trigger", ["ci.yml", "windows.yml"])
