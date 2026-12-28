@@ -2018,8 +2018,10 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy, pictures, offers}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, playing, words, captions, files, log, approval, strategy, pictures, offers}"
       description: |
+        playing gives the parts in order after chat and Review cuts. Its seconds are an estimate until a finished
+        video matches the current edits and approval.
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->

@@ -22,7 +22,7 @@ import numpy as np
 
 from .exposure import _crop, _luma, apply_lut, clip_table, filter_for, headroom
 from .holds import split
-from .media import fps_rational
+from .media import fps_rational, source_frame
 from .timeline import Piece
 from .util import any_of
 
@@ -570,7 +570,7 @@ def _lookup(record: dict) -> Callable[[float], tuple]:
 
 
 def _source_runs(piece: Piece, role: str, offset: float, fps: float) -> list[tuple[int, int, int, bool]]:
-    start = max(0, round((piece.src0 + offset) * fps))
+    start = source_frame(piece.src0, offset, fps)
     return split(start, piece.frames, piece.held(role))
 
 

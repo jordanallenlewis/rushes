@@ -67,11 +67,15 @@ def _bold(text: str) -> int:
     return 2 * bool(_facts(text)) + bool(_REAL_SUPER.search(text))
 
 
+Play = Callable[[list[dict]], None]
+
+
 class Sheet:
     """The storyboard as it stands, and who changed what on it."""
 
-    def __init__(self, doc: dict, words: dict[str, dict], history: dict):
+    def __init__(self, doc: dict, words: dict[str, dict], history: dict, play: Play | None = None):
         self.doc, self.words, self.history = doc, words, history
+        self.playback = play
         self.state = edit_log.add_up(**history)
         self.entries: dict[str, Any] = self.state["entries"]
         self.beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
@@ -84,7 +88,7 @@ class Sheet:
         self.n = {r["id"]: r["n"] for r in self.kept}
 
     def play(self, entries: dict) -> list[dict]:
-        return edits.resolve(self.doc, self.words, entries)["parts"]
+        return edits.resolve(self.doc, self.words, entries, play=self.playback)["parts"]
 
     def text(self, key: str) -> str:
         return self.beats[key]["heard"]["text"]
@@ -158,7 +162,7 @@ class Sheet:
                 row = {**row, "set": [c for c in row["set"] if c["entry"] in own]}
             if row["set"]:
                 rows.append(row)
-        return Sheet(self.doc, self.words, {"start": self.history["start"], "operations": rows})
+        return Sheet(self.doc, self.words, {"start": self.history["start"], "operations": rows}, self.playback)
 
     def changes(self, what: str, wanted: dict[str, Any]) -> tuple[list[dict], list[str]]:
         """The entries that bring ``wanted`` about, with the edits of the earlier answer taken back, and the names of the
@@ -408,7 +412,11 @@ def _out(s: Sheet, held: set[str]) -> dict | None:
             f"drop:{k}", f"Leave out “{s.name(k)}”", why, {f"beats/{k}/keep": {"keep": False}}, now=choice == f"drop:{k}", show=k
         )
     flags = set(FLAG_WHY.values())
-    gone = [r for r in base.rows if not r["keep"] and not s.touched_by_hand(r["id"]) and s.beats[r["id"]].get("why") not in flags]
+    gone = [
+        r
+        for r in base.rows
+        if not r["keep"] and not r.get("removed") and not s.touched_by_hand(r["id"]) and s.beats[r["id"]].get("why") not in flags
+    ]
     gone = [r for r in gone if r["s"] >= 1.5 and not s.beats[r["id"]].get("again")]
     if s.speech:
         gone = [r for r in gone if len(s.text(r["id"]).split()) >= 4]
@@ -611,9 +619,9 @@ def _asked(s: Sheet) -> list[dict]:
     return out
 
 
-def decisions(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> list[dict]:
+def decisions(doc: dict, words: dict[str, dict], history: dict, prof: Any = None, *, play: Play | None = None) -> list[dict]:
     """Every choice there is, in the order they are best made. See the module for what one holds."""
-    s = Sheet(doc, words, history)
+    s = Sheet(doc, words, history, play)
     if not s.kept:
         return []
     named = lambda what: str((s.entries.get(f"strategy/{what}") or {}).get("choice", ""))  # noqa: E731
@@ -638,12 +646,12 @@ def ask(rows: list[dict], entries: dict) -> dict[str, list[str]]:
     return {"hands-off": [], "guided": unknown, "hands-on": [r["id"] for r in open_]}
 
 
-def rest(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> list[dict]:
+def rest(doc: dict, words: dict[str, dict], history: dict, prof: Any = None, *, play: Play | None = None) -> list[dict]:
     """The changes of "Decide the rest for me": what Rushes suggests for every open decision, one after the other."""
     out: dict[str, dict] = {}
     history = {"start": history["start"], "operations": list(history["operations"])}
     for k in range(20):
-        row = next((r for r in decisions(doc, words, history, prof) if r["state"] == "open"), None)
+        row = next((r for r in decisions(doc, words, history, prof, play=play) if r["state"] == "open"), None)
         if row is None:
             break
         changes = handed(row)
@@ -662,10 +670,10 @@ def handed(row: dict) -> list[dict]:
     return _answer(row["id"], changes, {e: None for e in own}, pick["id"], "rushes")
 
 
-def view(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> dict:
+def view(doc: dict, words: dict[str, dict], history: dict, prof: Any = None, *, play: Play | None = None) -> dict:
     """What the page needs: ``{decisions, ask, rest, again, unfit}``. ``again``: whether a new purpose is worth making the
     storyboard again for; ``unfit``: changes that do not fit the storyboard shown now, as the history calls them."""
-    rows = decisions(doc, words, history, prof)
+    rows = decisions(doc, words, history, prof, play=play)
     state = edit_log.add_up(**history)
     lost = set(edits.resolve(doc, words, state["entries"])["lost"])
     off = {*state["undone"], *state["waiting"]}
@@ -679,7 +687,7 @@ def view(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> 
     return {
         "decisions": rows,
         "ask": ask(rows, state["entries"]),
-        "rest": rest(doc, words, history, prof),
+        "rest": rest(doc, words, history, prof, play=play),
         "again": bool(doc.get("waiting")) or doc["made"]["by"] != "rules" or not any(b["heard"]["text"] for b in doc["beats"]),
         "unfit": list(dict.fromkeys(unfit)),
     }  # fmt: skip

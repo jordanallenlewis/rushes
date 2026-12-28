@@ -1,1 +1,1 @@
-In the studio's chat you can remove a part again after you brought it back. Before, the chat said that the edit already did that.
+The studio and chat agree on part numbers and length after a removal. You can bring a part back and remove it again, even when the transcript gives times in milliseconds.

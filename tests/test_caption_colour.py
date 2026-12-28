@@ -523,15 +523,16 @@ def test_the_large_words_that_a_line_meets_are_found():
         assert box == pytest.approx([0.1, 0.3 - up, 0.5, 0.2 + up]), first
 
 
-def test_the_large_box_covers_tall_letters_in_the_poster_font():
+@pytest.mark.parametrize("text", ["fjord", "sea?", "sea!", "groß"])
+def test_the_large_box_covers_tall_letters_in_the_poster_font(text):
     from rushes.bigtype import draw
     from rushes.stages.captions import large_boxes
 
     size, top = 0.24, 0.3
-    word = {"text": "fjord", "line": 0, "size": size}
+    word = {"text": text, "line": 0, "size": size}
     group = {"w0": 0, "w1": 0, "f0": 0, "f1": 30, "box": [0.1, top, 0.5, size], "words": [word]}
     (box,) = large_boxes(0, [None], [(0, 30)], {}, [group], 0)
-    ink = draw.sprite(draw.face("poster", "big"), "fjord", 0, (top + 0.76 * size) * 1080, size * 1080)
+    ink = draw.sprite(draw.face("poster", "big"), text, 0, (top + 0.76 * size) * 1080, size * 1080)
     assert box[1] * 1080 <= ink.y + np.nonzero(ink.mask)[0].min()
     assert box[1] + box[3] == pytest.approx(top + size)
 

@@ -333,6 +333,7 @@ Rules first and deterministic (`src/rushes/trims.py`):
   when it means "not" in another language. In "We drove no- north." the direction ends the sentence, so "no-" counts as a stutter.
   In "We flew no- North Atlantic routes", "We had no- notice" or "There was no- noise" the edit keeps "no-" in the sound and captions and says why.
   In "no- It's a normal day" the "no" stays.
+  If Rushes cuts "sin-" in "That was a sin- It was a single word", it warns you because "sin" could be a whole word.
   A common word of negation ("not-", "never-", "nicht-") is no such piece: before any other word, or a new sentence, it stays, also when the
   storyboard did not show it. Only `cut.false_starts = "remove"` still cuts one: when the speaker went on after an "uh" ("I do not- uh,
   eat meat"), went back or said a longer word ("not- notable"). The edit then warns with the word and its time, even for

@@ -13,12 +13,13 @@ rushes storyboard edit harbour --do '[
 ```
 
 `part` is the number of a part as `rushes storyboard view` shows it before the call, or its id. A part that was left out
-has only an id.
+has only an id. The studio and the command count the same parts after chat and Review cuts.
+The length is an estimate until a finished video matches the edits and approval.
 
 | `do` | Needs | What it does |
 | --- | --- | --- |
 | `leave_out` | `part` | Takes the part out of the video. |
-| `bring_back` | `part` | Puts a part back, including one removed in Review. If the same cut extends outside the part, it stays as it is. |
+| `bring_back` | `part` | Puts a part back, including one removed in chat or Review. A cut shared with another part stays in place. |
 | `move` | `part`, and `after` or `before` another part, or `to`: `first`, `last` | Moves the part. |
 | `start_at` | `part`, `word` | The part starts with this word or phrase. |
 | `end_at` | `part`, `word` | The part ends with this word or phrase. |

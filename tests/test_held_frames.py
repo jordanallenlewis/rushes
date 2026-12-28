@@ -165,6 +165,23 @@ def test_a_short_held_piece_gets_its_blur_with_its_cut_out(ctx_factory, tmp_path
     assert len(tb._yuv(ctx.w("bokeh") / "0000.mkv", card + person)) == card + person
 
 
+@pytest.mark.parametrize("layer", ["exposure", "type"])
+def test_exposure_and_type_start_on_the_same_half_frame(layer, monkeypatch):
+    from rushes import exposure_match
+    from rushes.stages import spokentype
+    from rushes.timeline import Piece
+
+    piece = Piece("main", 0.8, 1.8, 0, 1, 0, 30)
+    if layer == "exposure":
+        assert exposure_match._source_runs(piece, "main", 0.15, 30) == [(0, 28, 30, False)]
+    else:
+        under = types.SimpleNamespace(pieces=[piece], off=0.15, fps=30, rush=None, tail=0)
+        starts = []
+        monkeypatch.setattr(spokentype, "decode_range", lambda path, start, *a, **kw: starts.append(start) or [])
+        list(spokentype.Under.colours(under, 0, 1, (2, 2)))
+        assert starts == [28]
+
+
 def test_picture_layers_agree_at_half_a_frame(ctx_factory, tmp_path, asked):
     """(0.8 + 0.15) * 30 is exactly 28.5. Starting at 29 would put the last frame beyond the two allowed clones."""
     ctx, _ = _take(ctx_factory, tmp_path, 24, 38, hold=[], **{"skin.enabled": True, "depth.engine": "depth/red"})

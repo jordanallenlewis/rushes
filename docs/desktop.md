@@ -4,21 +4,18 @@ The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux
 need no terminal and no Python. Your footage stays where it is. It leaves the computer only through something you set up or start: another
 computer of yours, a hosted AI service or an upload ([the full list](../SECURITY.md#what-can-use-the-network)).
 
-**Status:** new with Rushes 0.4. The installers are on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases). Test versions are marked Pre-release there.
-
 ## Install
 
-These links give the newest finished version, from Rushes 0.4 on. Every version, with its notes and checksums, is on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases). If a link finds nothing, take the file of the same
-name from the newest version there.
+Choose a version with desktop installers on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). Test versions are marked Pre-release.
+Download the file for your computer.
 
 | Computer | Download | How |
 |---|---|---|
-| Windows 10 or 11 | [Rushes-windows-x64.msi](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64.msi) | Open it and press Install. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it, drag Rushes to Applications, then [open it the first time](#on-a-mac) |
-| Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
-| Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
+| Windows 10 or 11 | `Rushes-windows-x64.msi` | Open it and press Install. It installs for you only and asks for no administrator |
+| Mac with Apple silicon, macOS 15 or newer | `Rushes-macos-arm64.dmg` | Open it, drag Rushes to Applications, then [open it the first time](#on-a-mac) |
+| Linux from 2022 or newer (glibc 2.35) | `Rushes-linux-x86_64.AppImage` | Allow it to run (see below), then double-click it. Updates itself |
+| Debian, Ubuntu | `Rushes-linux-x86_64.deb` | Double-click it. Does not update itself |
 
 There is no app for Intel Macs: several packages the engine needs no longer come for them. On Linux older than
 Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the default one needs nothing extra.

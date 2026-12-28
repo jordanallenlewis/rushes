@@ -9,6 +9,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- Chat and the page play the same parts. Test: tests/test_storyboard_steer.py::test_the_page_plays_the_same_parts_as_chat
 - The sound and words come from the board's chosen track. Test: tests/test_serve_storyboard.py::test_the_page_plays_the_microphone_it_shows
 - A board made before track selection keeps its original recording. Test: tests/test_serve_storyboard.py::test_an_edited_board_from_before_track_selection_can_open_and_switch
 - What an older Rushes kept of a recording still counts for the boards made from it. Test: tests/test_serve_storyboard.py::test_a_board_from_before_the_update_keeps_its_words_sound_and_picture
@@ -40,7 +41,7 @@ from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, steer, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -443,7 +444,17 @@ def _shown(seen: dict) -> list[dict]:
 
 def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE, run / "work/storyboard" / large_type.FILE):
+    for path in (
+        take / edit_log.LOG,
+        take / "edits.json",
+        run / approve.FILE,
+        run / "work/storyboard" / large_type.FILE,
+        run / "out/master.mp4",
+        run / "out/master.json",
+        run / ".stages/last.json",
+        run / "work/sentences.json",
+        run / "work/ingest.json",
+    ):
         try:
             st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
@@ -497,6 +508,10 @@ def view(
     captions = _captions_on(prof, dirs)
     why: dict[str, str] = {}
     frame = _frame(p, entries, _first(doc, files))
+    approval = approve.state(run, doc, entries, said)
+    play = steer.Playback(take, run, p, doc, said, files, entries)
+    if p and approval["state"] == "approved" and (seconds := play.master_seconds()):
+        play.now["seconds"] = seconds
     return {
         "state": "ready",
         "stamp": rev_of(
@@ -524,8 +539,9 @@ def view(
             "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in plays},
         },
         "log": history,
-        "approval": approve.state(run, doc, entries, said),
-        "strategy": strategy.view(doc, said, history, p),
+        "approval": approval,
+        "playing": play.now,
+        "strategy": strategy.view(doc, said, history, p, play=play),
     }
 
 
@@ -733,6 +749,14 @@ def edit(
             if dirs is None and profile is not None:  # steer.change also takes back the review cut that hid a part
                 changes = [c for c in changes if not (c.get("drop") and c["entry"].startswith(("cut/", "cut_spans/")))]
             edits.check(doc, said, {**row, "set": changes})
+            if dirs is not None and any(k.startswith(("cut/", "cut_spans/")) for k in entries):
+                for c in list(changes):
+                    if c.get("to") == {"keep": True} and (match := re.fullmatch(r"beats/([^/]+)/keep", c["entry"])):
+                        play = steer.Playback(take, run, profile, doc, said, files, entries)
+                        if drops := play.restore(match[1]):
+                            changes.extend(drops)
+                            state.update(edit_log.add_up(**history))
+                            entries = state["entries"]
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)
             if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):

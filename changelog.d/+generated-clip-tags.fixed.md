@@ -1,1 +1,1 @@
-Generated clips keep their comment and the languages of their sound, but not the title, owner or timecode their maker wrote into them. A clip with a timecode track or a very long comment is marked as generated too.
+When copying a generated clip into MP4, Rushes keeps its comment and track languages and drops the title, owner and timecode. If an extra track prevents the copy, it retries with the first video and audio tracks.

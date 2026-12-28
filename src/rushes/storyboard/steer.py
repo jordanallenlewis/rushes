@@ -212,6 +212,85 @@ def _left_out(run: Path, entries: dict, files: set[str]) -> tuple[dict, dict]:
     return local({f"cut/{s['id']}": (s["t0"], s["t1"]) for s in sents if s["id"] in cut}), local(silent)
 
 
+class Playback:
+    """The parts the edit plays, shared by the page, questions and chat."""
+
+    def __init__(self, take: Path, run: Path, prof: Any, doc: dict, said: dict, files: dict, entries: dict):
+        self.take, self.run, self.prof, self.entries = take, run, prof, entries
+        self.doc, self.said, self.files = doc, said, files
+        self.beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
+        self.cuts = _left_out(run, entries, {b["at"]["file"] for b in self.beats.values()})
+        self.now = edits.resolve(doc, said, entries, play=self)
+
+    def restore(self, key: str) -> list[dict]:
+        """Take back only cuts confined to this part. The board rounds sentence times to hundredths."""
+        rows = self.now["parts"]
+        row = next(r for r in rows if r["id"] == key)
+        removed = row.get("removed", {})
+        for entry, (a, b) in removed.items():
+            shared = any(entry in other.get("removed", {}) for other in rows if other is not row)
+            tolerance = 0.02 if entry.startswith("cut/") else edits.EPS
+            if shared or a < row["t0"] - tolerance or b > row["t1"] + tolerance:
+                raise RushesError("usage", "I left this cut alone because it also covers material outside the part.")
+        return [{"entry": entry, "drop": True} for entry in removed]
+
+    def __call__(self, rows: list[dict]) -> None:
+        """Show the edit over the approved plan. Never rewrite what somebody signed."""
+        gone, silent = self.cuts
+        spelling = {s["heard"]: s["write"] for s in self.doc.get("spelling", [])}
+        last = True
+        for r in reversed(rows):  # only the last surviving part gets the closing pause
+            key = r["id"]
+            b = self.beats[key]
+            name, said = b["at"]["file"], self.said.get(key)
+            if said and (words := approve.said_in(r, said, b["heard"]["trims"])):
+                out = gone.get(name, {})
+                kept = [w for w in words if not any(a <= (w[1] + w[2]) / 2 < z for a, z in out.values())]
+                if not kept:
+                    r["removed"] = {e: (a, z) for e, (a, z) in out.items() if any(a <= (w[1] + w[2]) / 2 < z for w in words)}
+                    r["keep"] = False
+                if not r["keep"]:
+                    continue
+                if kept != words:
+                    r.update(cut=True, t0=kept[0][1], t1=kept[-1][2])
+                r["text"] = spell(" ".join(w[0] for w in kept), spelling)
+                times = [(a, b) for _, a, b in said["words"]]
+                chosen = {tuple(w) for w in kept}
+                idx = [i for i, w in enumerate(said["words"]) if tuple(w) in chosen]
+                duration = self.files.get(name, {}).get("duration")
+                r["spans"] = speech_spans(times, idx, self.prof or {}, last, duration, said["before"], said["after"])
+                r["quiet"] = [edits.r3(times[idx[0]][0] - r["spans"][0][0]), edits.r3(r["spans"][-1][1] - times[idx[-1]][1])]
+            elif silent.get(name):
+                spans = [(a, b) for a, b in cut_spans.minus(r["spans"], silent[name].values()) if b - a >= cut_spans.SHORTEST_S]
+                if not spans:
+                    r["removed"] = {e: (a, z) for e, (a, z) in silent[name].items() if a < r["t1"] and z > r["t0"]}
+                    r["keep"] = False
+                    continue
+                if spans != [(a, b) for a, b in r["spans"]]:
+                    r.update(cut=True, t0=spans[0][0], t1=spans[-1][1], spans=spans)
+            r["s"] = edits.r3(sum(b - a for a, b in r["spans"]))
+            if r["keep"]:
+                last = False
+
+    def master_seconds(self) -> float | None:
+        """Use the measured duration only for a finished video made with these edits and this approval."""
+        from .. import agent_rights, kept  # noqa: PLC0415
+        from ..pipeline import Ctx  # noqa: PLC0415
+
+        # by its name: it reaches the draft and the command line, which no step's result depends on (cache.fingerprint_modules)
+        project_desk = importlib.import_module("rushes.project_desk")
+
+        if not (self.run / "out/master.mp4").is_file():
+            return None
+        ctx = Ctx(take=self.take, outdir=self.run, profile=self.prof, apply_take_profile=False)
+        last, approved = kept.last(ctx), approve.load(self.run)
+        if not last or not approved or last[1].get("qa") != [approve.said_rev(approved)]:
+            return None
+        if edit_log._entries(last[0]) != edit_log.file_part(self.entries) and not project_desk._put_back(ctx):
+            return None
+        return agent_rights.recorded(self.run, "out/master.json").get("runtime")
+
+
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
@@ -250,69 +329,10 @@ class Table:
         self.files = self.boards.recorded(self.take, self.looked, self.doc)
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.large()
-        self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
-        self.text: dict[str, str] = {}
-        self.removed: dict[str, dict] = {}
-        now = edits.resolve(self.doc, self.said, self.entries, play=self._playing)
-        self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
-        self.plan = self.doc | {k: [b for b in self.doc[k] if b["id"] not in self.removed] for k in ("beats", "left_out")}
+        self.play = Playback(self.take, self.run, self.prof, self.doc, self.said, self.files, self.entries)
+        self.beats, self.rows = self.play.beats, self.play.now["parts"]
+        self.unclean = [edits.edge_text(n, self.said) for n in self.play.now.get("edges", [])]
         self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
-
-    def _playing(self, rows: list[dict]) -> None:
-        """Show the edit over the approved plan. Never rewrite what somebody signed."""
-        gone, silent = _left_out(self.run, self.entries, {b["at"]["file"] for b in self.beats.values()})
-        spelling = {s["heard"]: s["write"] for s in self.doc.get("spelling", [])}
-        last = True
-        for r in reversed(rows):  # only the last surviving part gets the closing pause
-            key = r["id"]
-            b = self.beats[key]
-            name, said = b["at"]["file"], self.said.get(key)
-            if said and (words := approve.said_in(r, said, b["heard"]["trims"])):
-                out = gone.get(name, {})
-                kept = [w for w in words if not any(a <= (w[1] + w[2]) / 2 < z for a, z in out.values())]
-                if not kept:
-                    self.removed[key] = {e: (a, z) for e, (a, z) in out.items() if any(a <= (w[1] + w[2]) / 2 < z for w in words)}
-                    r["keep"] = False
-                if not r["keep"]:
-                    continue
-                if kept != words:
-                    r.update(cut=True, t0=kept[0][1], t1=kept[-1][2])
-                self.text[key] = spell(" ".join(w[0] for w in kept), spelling)
-                times = [(a, b) for _, a, b in said["words"]]
-                chosen = {tuple(w) for w in kept}
-                idx = [i for i, w in enumerate(said["words"]) if tuple(w) in chosen]
-                duration = self.files.get(name, {}).get("duration")
-                r["spans"] = speech_spans(times, idx, self.prof, last, duration, said["before"], said["after"])
-                r["quiet"] = [edits.r3(times[idx[0]][0] - r["spans"][0][0]), edits.r3(r["spans"][-1][1] - times[idx[-1]][1])]
-            elif silent.get(name):
-                spans = [(a, b) for a, b in cut_spans.minus(r["spans"], silent[name].values()) if b - a >= cut_spans.SHORTEST_S]
-                if not spans:
-                    self.removed[key] = {e: (a, z) for e, (a, z) in silent[name].items() if a < r["t1"] and z > r["t0"]}
-                    r["keep"] = False
-                    continue
-                if spans != [(a, b) for a, b in r["spans"]]:
-                    r.update(cut=True, t0=spans[0][0], t1=spans[-1][1], spans=spans)
-            r["s"] = edits.r3(sum(b - a for a, b in r["spans"]))
-            if r["keep"]:
-                last = False
-
-    def master_seconds(self) -> float | None:
-        """Use the measured duration only for a finished video made with these edits and this approval."""
-        from .. import agent_rights, kept  # noqa: PLC0415
-        from ..pipeline import Ctx  # noqa: PLC0415
-
-        # by its name: it reaches the draft and the command line, which no step's result depends on (cache.fingerprint_modules)
-        project_desk = importlib.import_module("rushes.project_desk")
-
-        if not (self.run / "out/master.mp4").is_file():
-            return None
-        ctx = Ctx(take=self.take, outdir=self.run, profile=self.prof, apply_take_profile=False)
-        last, approved = kept.last(ctx), approve.load(self.run)
-        if not last or not approved or last[1].get("qa") != [approve.said_rev(approved)]:
-            return None
-        if edit_log._entries(last[0]) != edit_log.file_part(self.entries) and not project_desk._put_back(ctx):
-            return None
-        return agent_rights.recorded(self.run, "out/master.json").get("runtime")
 
     def look_at_numbers(self) -> list[dict]:
         """Draw what the parts show of numbers, to know what is wrong with it; the scenes as the storyboard plays them."""
@@ -504,8 +524,8 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     speaker = speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     t.look_at_numbers()
-    parts = [_part(t, r, t.text.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
-    plan, everything = strategy.view(t.plan, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
+    parts = [_part(t, r, r.get("text", t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
+    plan, everything = strategy.view(t.doc, t.said, t.history, t.prof, play=t.play), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
     _no_flash([pic for p in parts for pic in p.get("pictures", [])], clips)
     used: dict[str, list[int]] = {}
@@ -537,9 +557,9 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     ]
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
-    master = t.master_seconds() if state["state"] == "approved" else None
+    master = t.play.master_seconds() if state["state"] == "approved" else None
     return {
-        "title": everything["title"], "point": t.doc["point"], "seconds": master or edits.r3(sum(r["s"] for r in t.rows if r["keep"])),
+        "title": everything["title"], "point": t.doc["point"], "seconds": master or t.play.now["seconds"],
         "estimated": master is None,
         "brief": t.entries.get("brief", ""), "music": everything["music"], "sound": everything.get("sound", {}),
         "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
@@ -897,7 +917,7 @@ def _large(t: Table, c: dict, row: dict) -> list[dict]:
 def _answer(t: Table, c: dict) -> list[dict]:
     """An option as the page sends it, or the person's own words where the question takes them."""
     _need(c, "question")
-    rows = strategy.decisions(t.plan, t.said, t.history, t.prof)
+    rows = strategy.decisions(t.doc, t.said, t.history, t.prof, play=t.play)
     d = next((r for r in rows if r["id"] == c["question"]), None)
     if d is None:
         raise _no(f"There is no question {c['question']!r}.", f"the questions are {', '.join(r['id'] for r in rows)}")
@@ -936,12 +956,8 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         if do in ("leave_out", "bring_back"):
             keep = do == "bring_back"
             changes = _set(t, f"beats/{key}/keep", {"keep": keep})
-            if keep and key in t.removed:
-                for entry, (a, b) in t.removed[key].items():
-                    shared = any(entry in cuts for other, cuts in t.removed.items() if other != key)
-                    if shared or a < row["t0"] - edits.EPS or b > row["t1"] + edits.EPS:
-                        raise RushesError("usage", "I left this cut alone because it also covers material outside the part.")
-                    changes += _set(t, entry, None)
+            if keep:
+                changes += t.play.restore(key)
             return changes, f"{'Brought back' if keep else 'Left out'} “{name}”"
         if do == "move":
             return _move(t, c, row), f"Moved “{name}”"
@@ -989,7 +1005,7 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
     if do == "answer":
         return _answer(t, c), f"Answered {strategy.clip(c['question'], 40)}"
     if do == "decide_rest":
-        return strategy.rest(t.plan, t.said, t.history, t.prof), "Left the open questions to Rushes"
+        return strategy.rest(t.doc, t.said, t.history, t.prof, play=t.play), "Left the open questions to Rushes"
     pin = f"storyboard/{t.prof.name}"
     if t.newest == (t.entries.get(pin) or {}).get("rev", t.rev):
         raise _no("This is the newest storyboard.", "make it again for a newer one")
@@ -1038,10 +1054,10 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
     with origin.acting(by):
         edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start}, profile=prof)
     now = Table(take, run, prof)
-    plan = strategy.view(now.plan, now.said, now.history, prof)
+    plan = strategy.view(now.doc, now.said, now.history, prof, play=now.play)
     return {
         "changed": said,
-        "seconds": edits.r3(sum(r["s"] for r in now.rows if r["keep"])),
+        "seconds": now.play.now["seconds"],
         "parts": len([r for r in now.rows if r["keep"]]),
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "seen": approve.state(now.run, now.doc, now.entries, now.said)["seen"],

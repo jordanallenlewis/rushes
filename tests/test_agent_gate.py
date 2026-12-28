@@ -245,6 +245,14 @@ def test_style_answers_hide_patterns_even_inside_words(tmp_path, monkeypatch, to
     assert env["ok"] and "blue" not in json.dumps(env).lower(), env.get("error")
 
 
+def test_only_the_hidden_parts_of_a_line_are_blank():
+    assert gate.hide_text("Show bluebirds here", ["blue ?bird", "birds"]) == f"Show {gate.HIDDEN} here"
+
+
+def test_a_pattern_without_a_visible_match_cannot_expose_a_hidden_word():
+    assert gate.hide_text("bluebird", ["(?=bluebird)"]) == gate.HIDDEN
+
+
 def test_bad_hidden_pattern_withholds_the_style(tmp_path, monkeypatch):
     from .test_signoff import _styles
 
@@ -374,6 +382,12 @@ def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):
     assert "bluebird" not in json.dumps(named).lower()
     monkeypatch.setattr(gate, "hidden_words", lambda *a: 1 / 0)
     assert _withheld(listed(), "could not run (ZeroDivisionError)")
+
+
+def test_a_hidden_word_in_a_style_name_does_not_hide_a_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "hidden_words", lambda takes: ["king"])
+    row = {"take": "bay", "name": "trip", "profile": "talking-head", "trash_id": "talking-head~20260101T000000"}
+    assert gate.hide_names({"data": {"trash": [row]}}, tmp_path)["data"]["trash"] == [row]
 
 
 def test_the_session_trash_hides_project_names_and_take_names(tmp_path, monkeypatch):

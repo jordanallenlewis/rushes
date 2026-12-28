@@ -136,6 +136,13 @@ def test_vertical_captions_in_a_wide_video(tmp_path, script, px):
     assert kind["value"] != "none" or (kind["sure"] < R.SURE and kind["at"]), kind
 
 
+def test_a_small_sharp_shape_on_flat_grey_is_not_soft():
+    pic = np.random.default_rng(5).integers(127, 130, (540, 960), dtype=np.uint8)
+    pic[50:150, 50:150] = 240
+    edge = R.picture.soft(cv2.cvtColor(pic, cv2.COLOR_GRAY2RGB))
+    assert edge is None or edge <= 1
+
+
 @pytest.mark.parametrize("blur", [6, 8])
 def test_very_blurred_words_on_flat_grey(tmp_path, blur):
     kind = _drawn(tmp_path, [(0.4, 3.2), (4.2, 7.4)], 8, px=44, blur=blur)

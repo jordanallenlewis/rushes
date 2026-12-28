@@ -841,6 +841,8 @@ def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: t
         if piece not in _NEGATIONS or repeated(k):
             continue
         after = [norm(words[j]["w"]) for j in _after(words, k, lang, extra)[:_BROKEN_REACH]]
+        if piece == "sin":  # also an English noun: only "sin- single" is a clear completion
+            after = after[:1]
         if _english_start(piece, lang) and any(w != piece and w.startswith(piece) for w in after):
             continue
         if piece in {"no", "nie"} and after and after[0] != piece and after[0].startswith(piece):

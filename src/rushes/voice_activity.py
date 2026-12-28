@@ -11,7 +11,8 @@ Invariants:
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
-- Without alignment a short answer next to speech stays. Test: tests/test_voice_activity.py::test_a_short_answer_beside_speech_survives_a_missed_detection
+- A second listen decides on short replies when available. Test: tests/test_voice_activity.py::test_the_second_listen_can_reject_an_invented_thank_you
+- Without alignment or a second listen a short answer next to speech stays. Test: tests/test_voice_activity.py::test_a_short_answer_beside_speech_survives_a_missed_detection
 - A detection shorter than the words gets a second listen. Test: tests/test_made_up_words.py::test_every_line_with_too_little_voice_is_checked_again
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
@@ -110,8 +111,8 @@ def spoken(
     """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
     two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause. So was
     a line in which the aligner found the letters of most words. Without alignment a short answer ("Ja.") can also
-    be missed in full: keep it within a normal pause of a word heard in the voice.
-    ``stays``: which of the lines without a voice were said all the same (``Ear.stays``); without it none was. It is asked
+    be missed in full: without a second listen keep it within a normal pause of a word heard in the voice.
+    ``stays``: which of the lines without a voice were said all the same (``Ear.stays``). It is asked
     about lines without letters that stand among lines with letters too: their places are in the second argument."""
     if spans is None:
         return words
@@ -159,7 +160,7 @@ def spoken(
             return True
         return j + 1 < len(out) and id(after := out[j + 1][0]) in there and after["t0"] - line[-1]["t1"] <= LINE_GAP_S
 
-    gone = {j for j, yes in zip(lost, said) if not yes and not answer(j)}
+    gone = {j for j, yes in zip(lost, said) if not yes and (stays is not None or not answer(j))}
     return [w for j, line in enumerate(out) if j not in gone for w in line]
 
 

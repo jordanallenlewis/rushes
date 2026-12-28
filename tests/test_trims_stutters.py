@@ -366,12 +366,13 @@ def test_a_piece_that_could_be_a_word_goes_only_with_a_second_witness():
         ("I do not- uh, not everyone agrees.", '"not-"'),
         ("It is not- it is notable.", '"not-"'),
         ("It is not- nothing.", '"not-"'),
+        ("That was a sin- It was a single word.", '"sin-"'),
     ],
 )
 def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
     """The cut of a piece the speaker went on from stays as it was, but nobody has to find out by listening."""
     edl, heard, _, _ = edit(tmp_path, said)
-    assert "not-" not in heard
+    assert gone.strip('"') not in heard
     (note,) = [w for w in edl["warnings"] if "opposite" in w]
     assert gone in note and "keep_trims" in note
 

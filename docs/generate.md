@@ -114,13 +114,15 @@ model, prompt, seed or generation id, cache key, native size, whether resizing o
 paths are relative to the run or cache directory. With a pipeline context, the same provenance is listed in
 `work/decisions.json`. A metadata-write failure becomes a result notice rather than being silently ignored.
 
-A generated clip, music or voice file carries a short note inside too (`comment=rushes.generate: clip`, `music` or
-`voice`). Of what the generator wrote into a clip, Rushes keeps the comment, below the note, and the languages of the
-tracks. A title, an owner, chapters and a timecode track are left out. For an MP4 with signed content credentials or an
-XMP label, Rushes leaves the file untouched and uses the record beside it to identify
-[generated media](stages/package.md#generated-media).
+Rushes marks generated clips, music and voices with a comment (`rushes.generate: clip`, `music` or `voice`).
+When it copies a clip into MP4, it keeps the original comment and track languages. It drops the title, owner,
+chapters and timecode. If an extra track prevents the copy, Rushes tries again with the first video and audio tracks.
 
-Every provider result, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and
+Rushes keeps an MP4 unchanged if it has signed content credentials or an XMP label, or if the copy fails.
+Keep its `.json` file with it. Without a Rushes record or mark, a labelled MP4 counts as
+[unknown](stages/package.md#generated-media).
+
+Every generated image, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and
 Lanczos-resized to the exact requested dimensions before caching.
 
 ## Shader backdrops (LUMEN)

@@ -88,18 +88,20 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **When it looks.** Once, when a file is finished: the render notes it in `out/master.json`, the Shorts step in `out/shorts.json` and the thumbnail step in `out/thumbnails.json`. Later only these notes are read. Switching a step off, moving the take or cleaning `work/` changes nothing about a video that is already made. If you replace one of the finished files yourself, the answer is "not known" (a video is told apart by its size).
 
-**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video, a generated PNG, clip, voice or music file also carries a note inside, and so do a sting and a montage with something generated in them. A shorter or converted copy of a video or sound file keeps that note when the program that made it does (ffmpeg does for most formats, such as MP4, MOV, MP3 and WAV; many video editors do not); a picture saved as JPEG loses it.
+**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video, a generated PNG, clip, voice or music file usually carries a note inside, and so do a sting and a montage with something generated in them. A shorter or converted copy of a video or sound file keeps that note when the program that made it does (ffmpeg does for most formats, such as MP4, MOV, MP3 and WAV; many video editors do not); a picture saved as JPEG loses it.
+
+Rushes leaves MP4 files with signed content credentials or XMP labels untouched. Without a matching record or a Rushes mark, these count as "not known". A damaged record that still identifies itself as a Rushes record also counts as "not known".
 
 **A changed copy without that note.** A cut, resized or converted copy cannot be matched with its original. When a picture, clip, sound or voice that Rushes generated lies in the same folder (or its record is left there), another file of the same type that you put into the video is "not known", and so is a picture beside a generated clip. A recording that plays longer than a generated clip is not asked about because of it, and no recording is because of generated music. Beside a generated voice, any file whose sound is used is "not known", because the voice may be mixed into it.
 
 **What does not count.** Drawn graphics, the backgrounds Rushes draws itself, a shader backdrop behind a card, and sound effects. A shader picture as the background of a thumbnail does count. Generated music gives "not known", because video sites do not agree on it.
 
-**What it cannot see.** Rushes treats the following as your own.
+**What it can miss.** Without a record, mark or label, Rushes can mistake these for your own work.
 
 - A file from another program.
 - An edited or converted copy of a generated picture in a different folder from the original.
 - A frame taken from a generated clip and saved in another folder. The picture carries no record of the clip.
-- A generated clip, voice or music file in another folder without its `.json` or a note inside. Older files may have no note, a program may remove it, and Rushes leaves MP4 files with signed content credentials or XMP labels untouched.
+- A generated clip, voice or music file in another folder without its `.json` or a note inside. Older files may have no note, and a program may remove it.
 - A video that another program made from a generated picture or with a generated clip in it, and a sound taken out of a generated clip.
 - A finished Rushes video copied into another project.
 

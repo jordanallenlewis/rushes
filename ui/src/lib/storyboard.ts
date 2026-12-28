@@ -73,6 +73,8 @@ export interface BoardAnswer {
   /** The tables of the project, and per part the picture of numbers it shows (src/rushes/storyboard/numbers.py). */
   numbers?: NumbersAnswer;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
+  /** Parts and timing after review cuts, including changes made in chat. */
+  playing?: Resolved;
   approval?: Approval;
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
@@ -198,6 +200,8 @@ export const STEP_S = 0.5;
 export interface Part {
   id: string; keep: boolean; t0: number; t1: number; spans: [number, number][]; s: number; rank: number;
   moved: boolean; cut: boolean;
+  /** Review cuts that took the whole part out. */
+  removed?: Record<string, [number, number]>;
   /** Where it starts in the video; for a part that is out: where it would. */
   from: number;
   /** Its number in the video; null while it is out. */

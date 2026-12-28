@@ -238,9 +238,7 @@ def _known_names() -> frozenset[str]:
 
 
 def hide_text(value: Any, words: list[str]) -> Any:
-    """Blank strings and user-chosen names that match any scan.words pattern, even when matches overlap."""
-    from ..detect import scan_text  # noqa: PLC0415
-
+    """Blank the matching parts of strings and user-chosen names, even when patterns overlap."""
     if not words:
         return value
     if isinstance(value, dict):
@@ -249,7 +247,15 @@ def hide_text(value: Any, words: list[str]) -> Any:
         return [hide_text(v, words) for v in value]
     if not isinstance(value, str):
         return value
-    return HIDDEN if scan_text(value, False, False, words) else value
+    spans = sorted(m.span() for pattern in words for m in re.finditer(pattern, value, re.I))
+    out, end = [], 0
+    for a, b in spans:
+        if a == b:
+            return HIDDEN  # a lookahead gives no span to blank
+        if a >= end:
+            out.extend((value[end:a], HIDDEN))
+        end = max(end, b)
+    return "".join(out) + value[end:]
 
 
 def hide_in_style(env: dict, args: dict) -> dict:
@@ -287,7 +293,7 @@ def hide_names(env: dict, root: Path) -> dict:
 
     if data.get("folder") and said(data["folder"]):
         env = {**env, "data": (data := {**data, "folder": HIDDEN})}
-    kept = [t for t in rows if not any(said(v) for v in t.values() if isinstance(v, str))]
+    kept = [t for t in rows if not any(said(t[k]) for k in ("take", "name") if t.get(k))]
     if len(kept) == len(rows):
         return env
     note = f"{len(rows) - len(kept)} project(s) are left out: their names hold words the person hid. Ask them which to work on."

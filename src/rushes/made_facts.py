@@ -15,6 +15,7 @@ the person's own; Rushes cannot see that another program made it.
 
 Invariants:
 - A damaged Rushes record is unsure and never clean. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- An unmarked MP4 with XMP or signed credentials needs a record. Test: tests/test_generated_media.py::test_a_generated_clip_with_content_credentials_or_xmp_is_kept
 - Unrelated sidecars say nothing. Test: tests/test_generated_media.py::test_another_programs_sidecar_does_not_mark_or_block_an_upload
 - A copy of a generated file that was cut, resized or converted is not clean while the original or its record lies beside
   it. Test: tests/test_generated_media.py::test_a_changed_copy_beside_its_original_is_not_clean
@@ -150,11 +151,14 @@ def _entry(row: dict | None, kind: str, file: Path, speaks: bool = False) -> _Re
 
 def _sidecar(path: Path) -> dict | None:
     """A Rushes record, even if damaged. Neither a media file's name nor a 'generated' key identifies one."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     try:
-        doc = jload(path)
-    except json.JSONDecodeError as e:
+        doc = json.loads(read_text_shared(path, encoding="utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
         # A truncated record may still say whose it is. Never take an answer from it.
-        doc = dict(re.findall(r'"(schema|capability)"\s*:\s*"([^"]+)"', e.doc))
+        text = e.doc if isinstance(e, json.JSONDecodeError) else e.object.decode("utf-8", errors="replace")
+        doc = dict(re.findall(r'"(schema|capability)"\s*:\s*"([^"]+)"', text))
     except (ValueError, RecursionError):
         doc = None
     except OSError:
@@ -259,6 +263,11 @@ def _marked(path: Path) -> str | None:
                 if said.startswith(f"{MARK}: "):
                     named = said.splitlines()[0].removeprefix(f"{MARK}: ").split("+")
                     return "+".join(k if k in (*KINDS, "music") else UNKNOWN for k in named)
+            if path.suffix.lower() == ".mp4":
+                from .generate import _labelled  # noqa: PLC0415
+
+                if any(k.lower() == "xmp" for k in info.get("format", {}).get("tags", {})) or _labelled(path):
+                    return UNKNOWN  # Rushes leaves these files untouched
     except Exception:  # noqa: BLE001 - a file that does not open says nothing; the stage that uses it reports it
         return None
     return None
@@ -423,9 +432,10 @@ def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = Fals
             if counts.found and r.sha and r.sha != sha256_of(file):  # another file now; made from that one, perhaps
                 return Facts(unsure=[f"{name} was changed after it was generated"])
             return counts
-    if (kind := _marked(file)) is not None:
-        return _counted(kind, name, shown, heard)
-    out = Facts()
+    kind = _marked(file)
+    out = _counted(kind, name, shown, heard) if kind is not None else Facts()
+    if kind not in (None, UNKNOWN):
+        return out
     size, digest = file.stat().st_size, None
     for r in records:
         counts = _counted(r.kind, name, shown, heard)

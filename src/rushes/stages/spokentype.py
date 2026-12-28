@@ -58,7 +58,7 @@ from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
 from ..engines.ports import EngineError
 from ..ffpipe import Pipe
 from ..made_facts import sha256_of
-from ..media import count_frames, fps_rational
+from ..media import count_frames, fps_rational, source_frame
 from ..pipeline import Ctx, StageFailed, stage
 from ..render.camera import ease, moved_box, rect, transform_at
 from ..render.moves_io import load_segments
@@ -571,7 +571,7 @@ class Under:
             a, b = max(f0, p.f0), min(f1, p.f1)
             if b <= a:
                 continue
-            s0 = max(0, round((p.src0 + self.off) * self.fps)) + a - p.f0
+            s0 = source_frame(p.src0, self.off, self.fps) + a - p.f0
             got, last = 0, np.zeros((size[1], size[0], 3), np.uint8)
             for last in decode_range(self.rush, s0, s0 + b - a, self.fps, tail_clone=self.tail, size=size):
                 yield a + got, last

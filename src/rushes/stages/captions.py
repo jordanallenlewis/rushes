@@ -2358,7 +2358,7 @@ def large_boxes(
                 continue
             if marked(t["text"]):
                 up = max(up, ACCENT_EM * t["size"])
-            elif re.search("[A-Z0-9bdfhijklt]", t["text"]):
+            elif re.search("[A-Z0-9bdfhijkltß?!]", t["text"]):
                 up = max(up, ASCENDER_EM * t["size"])
         out.append([x, y - up, w, h + up])
     return out

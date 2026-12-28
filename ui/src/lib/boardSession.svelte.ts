@@ -59,7 +59,17 @@ export class BoardSession {
   });
   readonly doc = $derived(this.answer?.state === 'ready' ? sb.fitted(sb.pictured(this.answer.board, this.entries), this.answer.words, this.entries) : null);
   readonly offers = $derived(sb.openOffers(this.answer?.offers ?? [], this.entries));
-  readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
+  readonly now: sb.Resolved | null = $derived.by(() => {
+    if (!this.doc || !this.answer) return null;
+    const playing = this.answer.playing;
+    if (playing && !this.draft && this.settled) return playing;
+    // While a local change is pending, keep the cuts that still apply.
+    const entries = { ...this.entries };
+    for (const p of playing?.parts ?? []) {
+      if (p.removed && Object.keys(p.removed).some((k) => k in entries)) entries[`beats/${p.id}/keep`] = { keep: false };
+    }
+    return sb.resolve(this.doc, this.answer.words, entries);
+  });
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
   readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
   readonly steps = $derived(sb.nextSteps(this.operations, this.state.undone));

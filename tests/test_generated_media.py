@@ -745,6 +745,18 @@ def test_another_programs_sidecar_does_not_mark_or_block_an_upload(tmp_path, sen
     assert sent(run.make(), "publish") == NO
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_a_bad_byte_in_a_rushes_record_leaves_the_answer_unknown(tmp_path, monkeypatch, platform):
+    from rushes import cache
+
+    monkeypatch.setattr(cache, "_on_windows", lambda: platform == "win32")
+    monkeypatch.setattr(cache.locale, "getencoding", lambda: "cp1252")
+    clip = tmp_path / "clip.mp4"
+    clip.touch()
+    (tmp_path / "clip.mp4.json").write_bytes(b'{"schema":"rushes.generated-asset/1","generated":true,"note":"\xff"}')
+    assert F.look(clip).generated is None
+
+
 def test_files_that_are_not_records_say_nothing(tmp_path, sent):
     """The sidecars of other programs, the person's own notes and an unused made clip are no reason to ask."""
     run = Run(tmp_path)
@@ -1045,6 +1057,25 @@ def test_a_generated_clip_leaves_its_makers_tags_and_timecode_behind(tmp_path, e
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("ext", [".mov", ".mkv"])
+def test_a_generated_clip_survives_an_incompatible_extra_track(tmp_path, ext):
+    from rushes import generate as G
+    from rushes.media import probe
+    from tests.test_generate_wangp import _ff
+
+    source, out = tmp_path / f"in{ext}", tmp_path / "out.mp4"
+    extra = ["-map", "1", "-c:a:1", "pcm_mulaw"] if ext == ".mov" else ["-map", "0", "-c:v:1", "ffv1"]
+    _ff("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1:r=8000",
+        "-map", "0", "-map", "1", "-c:v:0", "libx264", "-c:a:0", "aac", *extra,
+        "-metadata:s:a:0", "language=eng", "-metadata", "comment=original", source)  # fmt: skip
+    G._normalise_media(source, out, G.Capability.VIDEO_CLIP)
+    made = probe(out)
+    assert [s["codec_name"] for s in made["streams"]] == ["h264", "aac"]
+    assert made["streams"][1]["tags"]["language"] == "eng"
+    assert made["format"]["tags"]["comment"].splitlines() == ["rushes.generate: clip", "original"]
+
+
+@ffmpeg_only
 def test_a_long_comment_of_a_generated_clip_is_kept_whole(tmp_path):
     """Some makers write their whole recipe into it, more than a command line can take."""
     from rushes import generate as G
@@ -1108,6 +1139,9 @@ def test_a_generated_clip_with_content_credentials_or_xmp_is_kept(tmp_path, labe
     assert G._labelled(large)
     G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
     assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
+    assert F.look(tmp_path / "out.mp4").generated is None
+    _record(source, "video-clip")
+    assert F.look(tmp_path / "out.mp4").generated is True  # exact copy beside its original
     source.write_bytes(box(b"ftyp", b"isom") + box(b"uuid", b"another kind of box") + b"\0" * 9)
     assert not G._labelled(source)
 
@@ -1127,14 +1161,16 @@ def test_the_notes_a_mac_leaves_beside_a_file_are_no_records(tmp_path):
 
 
 def test_long_transcripts_are_read_once(tmp_path, monkeypatch):
+    from rushes import cache
+
     for n in range(4):
         (tmp_path / f"c{n}.mp4").write_bytes(b"%d" % n)
         (tmp_path / f"c{n}.json").write_text('{"words": []}')
     note = tmp_path / "c0.mp4.json"
     note.write_text('{"generated": true, "capability": "video-clip"}')
     read = []
-    real = F.jload
-    monkeypatch.setattr(F, "jload", lambda path: read.append(path) or real(path))
+    real = cache.read_text_shared
+    monkeypatch.setattr(cache, "read_text_shared", lambda path, **kw: read.append(path) or real(path, **kw))
     for n in range(4):
         F.beside(tmp_path / f"c{n}.mp4")
     assert len(read) == 5  # one read of each transcript and the sidecar for the whole folder

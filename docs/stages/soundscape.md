@@ -108,10 +108,6 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
 
     `qa` measures these rules on the finished mix (`sfx_family`, with the numbers of every sound in `qa.json`
     `info.sfx_family`). `sound.sfx = "off"` stays without any sound, and without a family nothing changes.
-
-    In one blind comparison, all three families played the same cues alone and alongside the sample take's voice.
-    `soft` was the preference under speech. Its clicks and pops stayed distinct. `clean` sounded sharper, and
-    `deep` had a fuller sweep but less distinct short sounds.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider

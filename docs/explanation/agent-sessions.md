@@ -105,8 +105,8 @@ A withheld result is a `gate_failed` error with `data.withheld: true` and the re
 the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
 command in a terminal to see them. `scan.words` entries are blanked in every result, also in the message about an entry
-that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a project whose folder name holds one is left
-out of the list of projects.
+that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a take whose name matches one is left
+out of the project list. The trash list checks both take and project names. In style text, Rushes hides the match, or the whole line if the pattern matches no characters.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
 that too. If it cannot read it (`rushes[ocr]` is not installed), or finds private text in one of them, the result names

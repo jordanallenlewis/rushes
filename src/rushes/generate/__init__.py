@@ -627,13 +627,23 @@ def _labelled(path: Path) -> bool:
     return False
 
 
+def _clip_options(streams: list[dict]) -> list[str]:
+    from ..source_tags import DROP  # noqa: PLC0415
+
+    codec = ["-c", "copy", "-movflags", "+faststart", *DROP]
+    for i, s in enumerate(streams):
+        codec += ["-map", f"0:{s['index']}"]
+        if lang := s.get("tags", {}).get("language"):
+            codec += [f"-metadata:s:{i}", f"language={lang}"]
+    return [*codec, "-map_metadata", "1"]  # the comment
+
+
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
     """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
     mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). Of what the
     maker wrote into a clip only its comment and the languages stay. A clip with signed content credentials or XMP stays
-    as it is."""
-    from ..media import probe  # noqa: PLC0415
-    from ..source_tags import DROP  # noqa: PLC0415
+    as it is. If MP4 rejects an extra track, retry with the first picture and sound."""
+    from ..media import audio_streams, probe, video_stream  # noqa: PLC0415
 
     output.parent.mkdir(parents=True, exist_ok=True)
     comment = f"rushes.generate: {MEDIA_MARK[capability]}"
@@ -651,14 +661,13 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             comment += "\n" + tags["comment"]
         # a timecode track, or subtitles of another kind, cannot be copied into an MP4
         streams = [s for s in pr.get("streams", []) if s["codec_type"] in ("video", "audio") or s.get("codec_name") == "mov_text"]
-        codec = ["-c", "copy", "-movflags", "+faststart", *DROP]
-        for i, s in enumerate(streams):
-            codec += ["-map", f"0:{s['index']}"]
-            if lang := s.get("tags", {}).get("language"):
-                codec += [f"-metadata:s:{i}", f"language={lang}"]
-        codec += ["-map_metadata", "1"]  # the comment
+        attempts = [_clip_options(streams)]
+        if streams and (picture := video_stream(pr)):
+            primary = [picture, *audio_streams(pr)[:1]]
+            if len(primary) < len(streams):
+                attempts.append(_clip_options(primary))
     else:
-        codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le", "-metadata", f"comment={comment}"]
+        attempts = [["-vn", "-ar", "48000", "-c:a", "pcm_s16le", "-metadata", f"comment={comment}"]]
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
         inputs = ["-i", str(source)]
@@ -667,20 +676,22 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             # no line end after it: some versions of ffmpeg add that to a comment that ends in a backslash
             note.write_text(f";FFMETADATA1\ncomment={_escaped(comment)}", encoding="utf-8", newline="\n")
             inputs += ["-f", "ffmetadata", "-i", str(note)]
-        done = subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", *inputs, *codec, str(temp)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if done.returncode or not temp.is_file():
-            if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":  # it plays: keep it without a mark
-                with atomic_write(output) as kept:
-                    shutil.copyfile(source, kept)
+        for codec in attempts:
+            done = subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", *inputs, *codec, str(temp)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if not done.returncode and temp.is_file():
+                shutil.move(str(temp), output)
                 return
-            raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
-        shutil.move(str(temp), output)
+        if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
+            with atomic_write(output) as kept:
+                shutil.copyfile(source, kept)
+            return
+        raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
 
 
 def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:

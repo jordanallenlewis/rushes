@@ -74,7 +74,7 @@ Random second tries start from a fixed seed, and the number of processor threads
 The storyboard and the cut use the same track (`ingest.audio_track`). Each microphone keeps its own sound and words
 so another style can use a different track without changing the first storyboard. Before the mix is ready, the live
 preview plays the track chosen for that cut. Even a short countdown counts as talking.
-Without the aligner, an answer of one or two words within a second of a word the detector heard stays too.
+Without alignment or a second listen, Rushes keeps a short answer within a second of speech.
 A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
 voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
 when the evidence is unclear. A line goes only when all of these hold.

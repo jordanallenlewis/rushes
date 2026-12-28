@@ -37,6 +37,19 @@ describe('proposal + edits', () => {
 });
 
 describe('playing', () => {
+  it('uses the parts and duration from the edit, including chat removals', () => {
+    const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
+    const playing = { ...sb.resolve(board, words, { [`beats/${B}/keep`]: { keep: false } }), seconds: 32.6 };
+    playing.parts.find((p) => p.id === B)!.removed = { 'cut/1': [7, 10.5] };
+    b.answer = {
+      state: 'ready', stamp: '', making: null, newest: '', rev: '', board, words, playing,
+      log: { start: { 'cut/1': 1 }, operations: [] }, files, captions: {},
+    };
+    expect(b.now?.parts.filter((p) => p.keep).map((p) => [p.id, p.n])).toEqual([[A, 1], [C, 2], [D, 3]]);
+    expect(b.now?.seconds).toBe(32.6);
+    b.shorten(A, 'start', 3, null);
+    expect(b.now?.parts.filter((p) => p.keep).map((p) => p.id)).toEqual([A, C, D]);
+  });
   it('plays the track this storyboard was made with', () => {
     for (const track of [0, 1]) {
       const clips = { ...files, 'harbour.mov': { ...files['harbour.mov'], track } };

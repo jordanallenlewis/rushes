@@ -67,7 +67,7 @@ def test_storyboard_counts_the_quiet_the_cut_keeps_around_speech(it):
     assert part(got, C)["at"] == pytest.approx(part(got, A)["seconds"] + part(got, B)["seconds"])
 
 
-def _remove_second_part(it):
+def _remove_second_part(it, *, milliseconds=False):
     from rushes import review_pack, thread
     from rushes.pipeline import Ctx
 
@@ -81,6 +81,8 @@ def _remove_second_part(it):
         for w, a, b in p["words"]:
             words.append({"i": len(words), "w": w, "t0": a, "t1": b})
         sentences.append({"id": n, "t0": p["t0"], "t1": p["t1"], "w0": start, "w1": len(words) - 1, "text": p["text"]})
+    if milliseconds:  # the proposal rounds the sentence edges to hundredths
+        sentences[1].update(t0=6.996, t1=10.504)
     _write_run(it.run, (words, sentences, 21.0, 30.0, 30.0, [0, 1, 2, 3], [], []))
     ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
     before = it.view()
@@ -102,9 +104,59 @@ def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
     assert it.view()["parts"] == before["parts"]
 
 
+def test_bring_back_allows_rounding_to_hundredths(it):
+    before, _ = _remove_second_part(it, milliseconds=True)
+    it.do({"do": "bring_back", "part": B})
+    assert it.view()["parts"] == before["parts"]
+
+
+def test_the_page_plays_the_same_parts_as_chat(it):
+    _remove_second_part(it)
+    shown = page(Boards(), it.take, it.run, it.prof.name, [], None, None, "")
+    playing, chat = shown["playing"], it.view()
+    assert [(p["id"], p["n"], p["from"], p["s"]) for p in playing["parts"] if p["keep"]] == [
+        (p["id"], p["n"], p["at"], p["seconds"]) for p in chat["parts"]
+    ]
+    assert playing["seconds"] == chat["seconds"]
+    assert "Keep these 4 parts" not in json.dumps(shown["strategy"])
+
+
+def test_the_page_can_restore_a_part_removed_by_chat(it):
+    from rushes.serve.storyboard import edit
+
+    before, _ = _remove_second_part(it, milliseconds=True)
+    row = {"op": "restore", "set": [{"entry": f"beats/{B}/keep", "to": {"keep": True}}]}
+    edit(Boards(), it.take, it.run, it.prof.name, {"operations": [row]}, dirs=[])
+    assert it.view()["parts"] == before["parts"]
+
+
+def test_the_page_updates_when_the_approved_video_finishes(it, monkeypatch):
+    from rushes import agent_rights, kept
+
+    _, doc = _remove_second_part(it)
+    boards = Boards()
+    stamp = page(boards, it.take, it.run, it.prof.name, [], None, None, "")["stamp"]
+    monkeypatch.setattr(kept, "last", lambda ctx: ({"cut": [1]}, {"qa": [approve.said_rev(doc)]}))
+    monkeypatch.setattr(agent_rights, "recorded", lambda *_: {"runtime": 32.6})
+    (it.run / "out").mkdir(exist_ok=True)
+    (it.run / "out/master.mp4").touch()
+    assert it.view()["seconds"] == 32.6
+    shown = page(boards, it.take, it.run, it.prof.name, [], None, None, stamp)
+    assert shown["playing"]["seconds"] == 32.6
+
+
+def test_questions_keep_the_edits_of_a_removed_part(it):
+    it.do({"do": "camera", "part": B, "to": "push-in"})
+    _remove_second_part(it)
+    assert "does not fit the storyboard" not in json.dumps(it.view())
+
+
 def test_questions_use_the_parts_still_in_the_video(it):
     _remove_second_part(it)
-    assert "Keep these 4 parts" not in json.dumps(it.view()["questions"])
+    got = it.view()
+    assert "Keep these 4 parts" not in json.dumps(got["questions"])
+    current = [o["seconds"] for q in got["questions"] for o in q["options"] if o["now"]]
+    assert current and set(current) == {got["seconds"]}
 
 
 @pytest.mark.parametrize("other", [[], [2]])

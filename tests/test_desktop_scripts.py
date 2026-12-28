@@ -148,18 +148,18 @@ def test_the_files_have_one_name_per_platform(files):
     ]
 
 
-def test_every_download_link_names_a_file_of_the_release(files):
-    """The buttons in the docs point at the newest release, so a renamed file would break them for everyone."""
-    links = set()
-    for page in ("README.md", "docs/desktop.md"):
-        links |= set(re.findall(r"releases/latest/download/([\w.-]+)", (dm.ROOT / page).read_text(encoding="utf-8")))
-    assert {n for n in links if n.startswith("Rushes-")} == {
+def test_every_installer_named_in_the_docs_is_in_the_release(files):
+    docs = (dm.ROOT / "docs/desktop.md").read_text(encoding="utf-8")
+    assert "releases/latest/download/" not in docs  # the stable release may predate the desktop app
+    assert "/releases)" in docs
+    installers = set(re.findall(r"^\| [^|]+ \| `(Rushes-[\w.-]+)`", docs, re.M))
+    assert installers == {
         "Rushes-windows-x64.msi",
         "Rushes-macos-arm64.dmg",
         "Rushes-linux-x86_64.AppImage",
         "Rushes-linux-x86_64.deb",
     }
-    assert all((files / n).is_file() for n in links if n.startswith("Rushes-"))
+    assert all((files / n).is_file() for n in installers)
 
 
 def test_an_unsigned_build_has_installers_only(tmp_path):

@@ -119,12 +119,18 @@ def test_a_short_answer_beside_speech_survives_a_missed_detection(answer):
     words = [{"w": w, "t0": k * 0.9, "t1": k * 0.9 + 0.3} for k, w in enumerate(f"Fertig? {answer} Weiter.".split())]
     spans = [(0.0, 0.3), (words[-1]["t0"], words[-1]["t1"])]
     missed = lambda lines, doubt: [False] * len(lines)  # noqa: E731
-    assert spoken(words, spans, missed) == words
+    assert spoken(words, spans) == words
     assert spoken(words, [], missed) == []
     assert spoken([w | {"aligned": False} for w in words], spans, missed) == [words[j] | {"aligned": False} for j in (0, -1)]
     distant = {"w": "Danke.", "t0": 8.0, "t1": 8.4}
-    assert spoken([*words[:-1], distant], spans[:1], missed) == words[:-1]
-    assert spoken(words[1:], spans[1:], missed) == words[1:]
+    assert spoken([*words[:-1], distant], spans[:1]) == words[:-1]
+    assert spoken(words[1:], spans[1:]) == words[1:]
+
+
+def test_the_second_listen_can_reject_an_invented_thank_you():
+    words = [{"w": w, "t0": i * 0.9, "t1": i * 0.9 + 0.3} for i, w in enumerate("Done. Thank you.".split())]
+    assert spoken(words, [(0, 0.3)], lambda lines, doubt: [False]) == words[:1]
+    assert spoken(words, [(0, 0.3)], lambda lines, doubt: [True]) == words
 
 
 def test_a_line_too_quiet_for_the_detector_stays_when_the_aligner_found_it():
