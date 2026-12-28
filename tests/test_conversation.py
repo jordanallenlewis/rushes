@@ -610,6 +610,17 @@ def test_previous_cuts_count_even_before_the_display_updates(coast, local, earli
     assert (coast.take / "edits.json").read_bytes() == before
 
 
+def test_removals_that_wait_for_apply_count_too(coast):
+    from rushes import feedback, review_pack, thread
+
+    first = next(p for p in review_pack.build(coast.outdir, take=coast.take)["cuts"] if p["n"] == 1)
+    waiting = {"schema": "rushes.feedback/1", "decisions": [{"id": first["id"], "rev": first["rev"], "action": "reject"}]}
+    feedback.save(coast.take, coast.outdir, waiting, coast.profile)
+    got = thread.say(coast, coast.profile, "Remove pieces 2, 3 and 4")
+    assert "Keep at least one piece" in got["reply"]["text"] and not got["next"]
+    assert not (coast.take / "edits.json").exists()
+
+
 def test_words_of_an_already_cut_sentence_cannot_keep_a_piece_alive(coast):
     from rushes import directions
 

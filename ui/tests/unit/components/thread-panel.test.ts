@@ -44,6 +44,7 @@ describe('ThreadPanel', () => {
     await vi.waitFor(() => expect(box).toHaveFocus());
     expect(box.value).toBe(suggestion);
     expect([box.selectionStart, box.selectionEnd]).toEqual([0, suggestion.length]);
+    await fireEvent.keyDown(box, { key: 'Enter', repeat: true }); // still held from the message before
     expect(say).toHaveBeenCalledOnce();
     await fireEvent.input(box, { target: { value: 'Remove piece 3' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));

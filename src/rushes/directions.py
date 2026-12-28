@@ -674,6 +674,8 @@ def _leaves_piece(ctx: Any, pack: dict, changes: list) -> bool:
 
     edits = ctx.edits()
     gone = {c["decision"]["id"] for c in changes}
+    # Removals that are saved and not applied yet go into the same edit.
+    gone |= {d["id"] for d in fb.read_doc(ctx.take)["decisions"] if d.get("action") == "reject"}
     out = set()
     if edits.get("cut_words") and ctx.w("words.json").exists():
         words = read_artifact(ctx.w("words.json"), "words")
