@@ -41,11 +41,16 @@ test('a test makes one request and says what came back', async ({ page }) => {
   await page.goto('#/ai');
   await page.getByRole('button', { name: 'Test Local model server' }).click();
   await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
-  // a profile that names its own service shows the lines for its file, and can be tested from there
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await page.goto('#/profiles/podcast-2cam');
-  await page.getByRole('button', { name: 'AI services for this profile' }).click();
-  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
+});
+
+test('a serve that cannot write the choice shows the lines for the file', async ({ page }) => {
+  await page.route(/\/api\/ai(\?|$)/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    delete body.data.own; delete body.data.here; delete body.data.can_choose;
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.goto('#/ai');
   await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();
   await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');

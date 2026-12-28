@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..llm import TierBudget, ask_tiers
+from ..llm import TierBudget, ask_tiers, service
 from ..phrases import FUNCTION_WORDS
 from ..util import log
 from .creative import (
@@ -303,12 +303,10 @@ def write_concepts(cfg: dict[str, Any], request: CreativeRequest) -> ConceptResu
     """Share three calls and one timeout across proposals, repairs and tier failover."""
     started = time.monotonic()
     settings = _creative_settings(cfg)
-    provider = str(settings.get("provider", "auto"))
-    routed = _llm_settings(cfg, 0).get("routing")
-    if routed and provider != "none":
-        provider = "auto"
+    provider = service(_llm_settings(cfg, 0), thumbnail=settings.get("provider", "auto"))
     if provider == "none":
-        return ConceptResult([], "none", [], "thumbnails.creative.provider is none")
+        own = settings.get("provider") == "none"
+        return ConceptResult([], "none", [], "thumbnails.creative.provider is none" if own else "No AI is chosen")
     budget = TierBudget(3, started + max(1.0, float(settings.get("timeout_s", 300.0))))
     target = min(MAX_CONCEPTS, int(cfg.get("thumbnails.count", (cfg.get("thumbnails") or {}).get("count", 3))))
     kept: list[dict] = []

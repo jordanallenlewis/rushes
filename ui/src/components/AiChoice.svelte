@@ -2,7 +2,6 @@
   // The AI services as rows, for the first run and the settings page. "No AI" is a row like the others.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { shell } from '../lib/shell.svelte';
   import type { AiServices, AiTestResult } from '../lib/types';
   import { SENDS_TEXT, serviceGroups, testText, type ServiceRow } from '../lib/aiServices';
   import { AGENTS_DOCS_URL, profileName } from '../lib/home';
@@ -11,10 +10,10 @@
   import Icon from './Icon.svelte';
 
   // `setup`: the first run, where the choice is for every profile, the next step tests it, and what is not ready stays behind a disclosure.
-  let { setup = false, current = $bindable(null) }: { setup?: boolean; current?: string | null } = $props();
+  // `profile`: the choice for this one, saved in its file. Without it, it is for every profile that names none.
+  let { setup = false, profile, current = $bindable(null), onchange }: { setup?: boolean; profile?: string; current?: string | null; onchange?: (now: AiServices) => void } = $props();
   let data = $state<AiServices | null>(null); let failed = $state(false); let loading = $state(false);
-  // the settings show one profile's service: the default one, or the one the profile editor asked about
-  const profile = $derived(setup ? 'talking-head' : shell.aiProfile);
+  const whose = $derived(profile ? 'This profile only' : 'All profiles');
   let open = $state<string | null>(null); let copied = $state<string | null>(null);
   let testing = $state<string | null>(null); let results = $state<Record<string, AiTestResult>>({});
   let saving = $state(false); let said = $state(''); let models = $state<Record<string, string>>({});
@@ -26,7 +25,7 @@
 
   async function load() {
     loading = true;
-    try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
+    try { data = await app.client.aiServices(profile); failed = false; results = {}; onchange?.(data); } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
   onMount(() => { void load(); });
 
@@ -50,21 +49,27 @@
     testing = r.id;
     try { results = { ...results, [r.id]: await app.client.aiTest(r.test, profile) }; } catch (e) { app.error(e, `Could not test ${r.name}`); } finally { testing = null; }
   }
+  /** Save the choice where it belongs, and say when it reaches other profiles. */
+  async function save(service: string, model?: string) {
+    if (!profile) return void (await app.client.aiChoose(service, model));
+    const { off_too: off = [] } = await app.client.aiChooseFor(profile, service, model);
+    if (off.length) app.toast('info', `AI is now off for ${off.map(profileName).join(', ')} too`, `Built on ${profileName(profile)}. A choice of its own wins.`);
+  }
   async function choose(r: ServiceRow) {
     if (!r.step.choose || saving) return;
     saving = true;
     try {
-      await app.client.aiChoose(r.step.choose, r.step.kind === 'model' ? (models[r.id] ?? '').trim() : undefined);
-      open = null; said = `${r.name} is now in use.`;
+      await save(r.step.choose, r.step.kind === 'model' ? (models[r.id] ?? '').trim() : undefined);
+      open = null; said = r.id === 'none' ? 'AI is off.' : `${r.name} is now in use.`;
       await load();
       document.getElementById(`name-${dom(r.id)}`)?.focus(); // the pressed button is gone: stay on its row
     } catch (e) { app.error(e, `Could not use ${r.name}`); } finally { saving = false; }
   }
   /** In the settings a model service has a switch: on is "in use", and turning the one in use off is "No AI". */
   const switched = (r: ServiceRow) => !setup && (r.id === 'local' || r.id.startsWith('provider:'));
-  const canFlip = (r: ServiceRow) => !saving && data?.own === false && (r.step.kind === 'choose' || r.step.kind === 'model' || r.step.kind === 'test');
+  const canFlip = (r: ServiceRow) => !saving && (data?.own === false || !!data?.can_choose) && (r.step.kind === 'choose' || r.step.kind === 'model' || r.step.kind === 'test');
   function fixedWhy(r: ServiceRow): string {
-    if (data?.own !== false) return data?.own ? `The profile ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the profile.';
+    if (data?.own !== false && !data?.can_choose) return data?.own ? `The profile ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the profile.';
     return `${r.state}: ${r.step.label.toLowerCase()} first.`;
   }
   async function flip(r: ServiceRow) {
@@ -73,10 +78,16 @@
     if (r.step.kind === 'choose') return void choose(r);
     saving = true; // the one in use: off is "No AI"
     try {
-      await app.client.aiChoose('none');
+      await save('none');
       said = 'AI is off. Every step uses its own rules.';
       await load();
     } catch (e) { app.error(e, 'Could not turn AI off'); } finally { saving = false; }
+  }
+  /** Take this profile's own choice out again. */
+  async function follow() {
+    if (saving) return;
+    saving = true;
+    try { await save('inherit'); said = 'Removed this profile’s choice.'; await load(); } catch (e) { app.error(e, 'Could not change the choice'); } finally { saving = false; }
   }
   async function toggle(r: ServiceRow) {
     open = open === r.id ? null : r.id;
@@ -122,7 +133,8 @@
           <button class="btn sm ghost" aria-expanded={open === r.id} aria-controls="step-{k}" aria-label="{r.step.label}: {r.name}" onclick={() => toggle(r)}>{r.step.label}<Icon name="chevron-down" size={14} /></button>
         {/if}
         {#if switched(r)}
-          <button class="switch" role="switch" aria-checked={r.tone === 'on'} aria-label="Use {r.name}" aria-disabled={!canFlip(r)} aria-expanded={r.step.kind === 'model' ? open === r.id : undefined} aria-controls={r.step.kind === 'model' ? `step-${k}` : undefined} title={canFlip(r) ? undefined : fixedWhy(r)} onclick={() => flip(r)}></button>
+          <small class="whose" id="whose-{k}">{whose}</small>
+          <button class="switch" role="switch" aria-describedby="whose-{k}" aria-checked={r.tone === 'on'} aria-label="Use {r.name}" aria-disabled={!canFlip(r)} aria-expanded={r.step.kind === 'model' ? open === r.id : undefined} aria-controls={r.step.kind === 'model' ? `step-${k}` : undefined} title={canFlip(r) ? undefined : fixedWhy(r)} onclick={() => flip(r)}></button>
         {/if}
       {/if}
     </div>
@@ -162,20 +174,21 @@
   <EmptyState icon="warn" title="Could not list the AI services"><button class="btn" onclick={load}>Try again</button></EmptyState>
 {:else if groups && data}
   {#if !setup}
-    {#if data.routing && data.own === false}
+    {#if !profile && data.routing && data.own === false}
       {#key data}<JobChoice routing={data.routing} reload={load} />{/key}
     {/if}
     <section class="current set-row" aria-labelledby="current-title">
       <div class="set-what">
-        <span id="current-title">In use for {profileName(data.profile)}</span>
-        {#if data.routing?.mode}
+        <span id="current-title">In use for {profile ? profileName(profile) : 'all profiles'}</span>
+        {#if data.routing?.mode && !data.none.in_use}
           <small class="now">Job choices are active. Choosing a single service below replaces them.</small>
         {:else}<small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
       </div>
-      <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another profile in Profiles">Open the profile</a>
+      {#if !profile}<a class="btn" href="#/profiles" title="A profile can have a choice of its own">Choose for one profile</a>
+      {:else if data.here}<button class="btn" disabled={saving} title="Take this profile’s own choice out again" onclick={follow}>Follow the settings</button>{/if}
     </section>
     <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
-    <p class="hint">{#if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for every profile that does not name its own.{/if} Rushes never asks for a key or a password.</p>
+    <p class="hint">{#if profile && data.can_choose}{data.here ? 'Saved in this profile.' : `It follows ${data.own ? 'the profile this one builds on' : 'the choice for all profiles'}.`} Profiles based on this one also inherit No AI unless they have their own choice. A running edit keeps its original choice.{:else if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for all profiles that have none of their own.{/if} Rushes never asks for a key or a password.</p>
   {/if}
   <ul class="rows" class:panel={setup} class:flat={!setup}>{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
   {#if setup}
@@ -211,6 +224,7 @@
   .flat .detail { font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .flat .act { display: flex; align-items: center; gap: var(--s-4); }
   .flat .sends { margin-top: 0; }
+  .whose { color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .head { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
   .head h3 { font-size: var(--fs-md); }
   .detail { overflow-wrap: anywhere; }

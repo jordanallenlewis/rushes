@@ -487,20 +487,21 @@ def build_app(cfg: Config) -> Starlette:
 
         body = await _body(request)
         if "answers" in body:
-            unknown = sorted(set(body) - {"answers", "overwrite", "set"})
+            unknown = sorted(set(body) - {"answers", "overwrite", "set", "copy_of"})
             if unknown:
                 raise RushesError(
-                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite and set only"
+                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite, set and copy_of only"
                 )
         answers = body.get("answers", body)
         keys = body.get("set") if "answers" in body else None
+        copy_of = checked_name(body["copy_of"]) if "answers" in body and body.get("copy_of") is not None else None
         overwrite = body.get("overwrite", False)
         if not isinstance(overwrite, bool):
             raise RushesError("usage", "overwrite must be true or false", fix='send "overwrite": true or false')
         if answers is body and "overwrite" in answers:
             answers = {key: value for key, value in answers.items() if key != "overwrite"}
         try:
-            path = save_profile(answers, overwrite=overwrite, keys=keys)
+            path = save_profile(answers, overwrite=overwrite, keys=keys, search=profile_dirs(), copy_of=copy_of)
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
@@ -2252,25 +2253,30 @@ def build_app(cfg: Config) -> Starlette:
 
     # -------------------------------------------------------------------------------- AI services
 
-    def llm_section(value: str | None) -> tuple[str, dict, bool]:
-        """(profile, its [llm], whether the profile names its own provider, which then wins over the settings)."""
+    def llm_section(value: str | None) -> tuple[str, dict, bool, bool]:
+        """(profile, its [llm], whether the profile names its own provider, which then wins over the settings, and whether
+        its own file does). Without a profile: what holds for all of them."""
         from .. import settings  # noqa: PLC0415
         from ..profiles import BUILTIN, load  # noqa: PLC0415
 
         prof = profile_of(value)
-        p = load(prof, extra=profile_flags()[1::2])
+        p = load(prof if value else "builtin:base", extra=profile_dirs())
         shared = (str((BUILTIN / "base.toml").resolve()), str(settings.path()))
         keys = ("llm.provider", "llm.routing", "llm.frames", "llm.pins", "llm.services")
-        return prof, p.section("llm"), any(p.source.get(key) not in shared for key in keys)
+        sources = {p.source.get(key) for key in keys}
+        return prof, p.section("llm"), not sources <= set(shared), bool(value) and str(p.path) in sources
 
     @handle("serve ai")
     async def ai_ep(request: Request) -> Response:
         from . import ai  # noqa: PLC0415
 
-        prof, llm_cfg, own = await anyio.to_thread.run_sync(llm_section, request.query_params.get("profile"))
+        asked = request.query_params.get("profile")
+        prof, llm_cfg, own, here = await anyio.to_thread.run_sync(llm_section, asked)
         if request.query_params.get("job") == "copilot":
             return _ok("serve ai", {"copilot": await anyio.to_thread.run_sync(ai.copilot_available, llm_cfg)})
-        return _ok("serve ai", {**await anyio.to_thread.run_sync(ai.services, llm_cfg, prof), "own": own})
+        got = await anyio.to_thread.run_sync(ai.services, llm_cfg, prof)
+        can = bool(asked) and await anyio.to_thread.run_sync(ai.can_choose, prof, profile_dirs())
+        return _ok("serve ai", {**got, "own": own, "here": here, "can_choose": can})
 
     @handle("serve ai choose")
     async def ai_choose_ep(request: Request) -> Response:
@@ -2280,16 +2286,21 @@ def build_app(cfg: Config) -> Starlette:
         if body.get("service") == "jobs" and set(body) == {"service", "jobs"}:
             await anyio.to_thread.run_sync(ai.choose_jobs, body["jobs"])
             return _ok("serve ai choose", {"service": "jobs"})
-        unknown = sorted(set(body) - {"service", "model"})
+        unknown = sorted(set(body) - {"service", "model", "profile"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and, for a provider, "model"')
+        prof = checked_name(_text(body["profile"], "profile")) if "profile" in body else None  # never "for all" by mistake
         service, model = body.get("service"), body.get("model")
-        known = ("none", *ai.TEST_SERVICES)
+        known = ("none", *ai.TEST_SERVICES, *(("inherit",) if prof else ()))
         if service not in known:
             raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(known)}')
         if model is not None and (not isinstance(model, str) or len(model) > 200 or not model.isprintable()):
             raise RushesError("usage", "model is not a model name", fix="one line of text, at most 200 characters")
-        await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
+        model = (model or "").strip() or None
+        if prof:
+            off = await anyio.to_thread.run_sync(ai.choose_for, prof, profile_dirs(), service, model)
+            return _ok("serve ai choose", {"service": service, "profile": prof, "off_too": off})
+        await anyio.to_thread.run_sync(ai.choose, service, model)
         return _ok("serve ai choose", {"service": service})
 
     signing_in = threading.Lock()
@@ -2319,7 +2330,7 @@ def build_app(cfg: Config) -> Starlette:
         service = body.get("service")
         if service not in ai.TEST_SERVICES:
             raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(ai.TEST_SERVICES)}')
-        prof, llm_cfg, _own = await anyio.to_thread.run_sync(llm_section, body.get("profile"))
+        prof, llm_cfg, *_ = await anyio.to_thread.run_sync(llm_section, body.get("profile"))
         if not ai_testing.acquire(blocking=False):
             raise _Answer(429, "usage", "another test is running", "wait for it to finish, then test again")
         try:

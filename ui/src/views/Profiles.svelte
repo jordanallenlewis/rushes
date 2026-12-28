@@ -13,6 +13,7 @@
   import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
   import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
+  import AiChoice from '../components/AiChoice.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -25,7 +26,7 @@
 
   type Kind = 'builtin' | 'own' | 'draft';
   interface Entry { id: string; kind: Kind; label: string; about: string; editable: boolean }
-  type Tab = 'preview' | 'questions' | 'file' | 'style';
+  type Tab = 'preview' | 'questions' | 'file' | 'style' | 'ai';
 
   let questions = $state<ProfileQuestion[] | null>(null); let rows = $state<ProfileRow[] | null>(null);
   let failed = $state(false); let saving = $state(false); let looking = $state(false); let said = $state('');
@@ -60,9 +61,9 @@
   const canSet = $derived(!!app.caps.profile_keys);
   // the style panel (#397) reads and writes a saved profile, so a draft has none
   const styled = $derived(!!app.caps.style && !!current && current.kind !== 'draft');
-  const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : [])]);
+  const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : []), ...(ai?.can_choose ? ['ai'] as Tab[] : [])]);
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0]);
-  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style' };
+  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style', ai: 'AI' };
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'Built in. It cannot be changed here.';
@@ -222,7 +223,7 @@
     return () => { dead = true; clearTimeout(timer); };
   });
 
-  // which AI service a saved profile uses (the choice itself is in the settings)
+  // which AI service a saved profile uses
   $effect(() => {
     const entry = current;
     ai = null;
@@ -233,7 +234,7 @@
   });
   function openAi() {
     if (!current) return;
-    shell.aiProfile = current.id;
+    if (ai?.can_choose) { tab = 'ai'; requestAnimationFrame(() => document.getElementById('pf-tab-ai')?.focus()); return; }
     app.go({ view: 'settings', take: null, section: 'ai' });
   }
 
@@ -323,8 +324,8 @@
       <section class="aisec" aria-labelledby="pf-ai">
         <h3 class="label" id="pf-ai">AI service</h3>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
-        <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings, which is for every profile that does not name its own service.'}</p>
-        <button class="btn" onclick={openAi}>{ai.own ? 'AI services for this profile' : 'AI services for all profiles'}</button>
+        <p class="note">{ai.here ? 'Chosen in this profile.' : ai.own ? 'It comes from the profile this one builds on.' : 'It follows the choice in the settings, which is for every profile that does not name its own service.'}{ai.can_choose || !builtIn.length ? '' : ' To choose for one profile only, duplicate this one and save the copy.'}</p>
+        <button class="btn" onclick={openAi}>{ai.can_choose ? 'AI services for this profile' : 'AI services for all profiles'}</button>
       </section>
     {/if}
   </div>
@@ -421,6 +422,8 @@
           </form>
         {:else if shownTab === 'style' && current.kind !== 'draft'}
           {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} />{/key}
+        {:else if shownTab === 'ai'}
+          {#key current.id}<div class="ai"><AiChoice profile={current.id} onchange={(now) => { if (current?.id === now.profile) ai = now; }} /></div>{/key}
         {:else if shownTab === 'file'}
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
@@ -463,7 +466,7 @@
   {/if}
 </div>
 
-{#if saving && work}<SaveProfile draft={work} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
+{#if saving && work}<SaveProfile draft={work} from={current?.kind === 'own' ? current.id : undefined} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
 {#if looking}<LookOfVideo bases={builtIn.length ? builtIn : ['talking-head']} {taken} onclose={() => (looking = false)} onsaved={lookSaved} />{/if}
 
 <style>
@@ -505,6 +508,7 @@
   .form .input { flex: none; width: 240px; }
   .form .text { flex: none; display: flex; align-items: center; gap: var(--s-3); }
   .swatch { flex: none; width: var(--s-6); height: var(--s-6); border-radius: 50%; box-shadow: inset 0 0 0 1px var(--c-line-strong); }
+  .ai { max-width: 720px; margin: 0 auto; padding: var(--s-6); }
   .filed { max-width: 720px; margin: 0 auto; padding: var(--s-6); }
   .toml { margin: 0 0 var(--s-5); padding: var(--s-5) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); font-size: var(--fs-sm); line-height: var(--lh-md); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .note { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }

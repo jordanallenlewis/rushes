@@ -673,6 +673,8 @@ def _key_values(values: dict) -> dict:
     generated = str(values.get("audio.music_generate") or "").strip()
     if generated or values.get("audio.music"):
         values["music bed"] = "measured"  # a bed that falls silent is made good (rushes#1080)
+    if values.pop("llm.provider", None) == "none":
+        values["generate.no_ai"] = True
     if generated and not values.get("audio.music"):
         return values
     return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
@@ -781,6 +783,7 @@ def _unended(facts: dict) -> list[str]:
         ),
         *("intro.place", "render.intro", *J.reads("bumper")),
         "generate",
+        "llm.provider",
     ],
     key_values=lambda ctx, values: _key_values(values),
     inputs=_inputs,

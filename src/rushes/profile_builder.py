@@ -21,6 +21,7 @@ from typing import Any
 
 from . import profiles
 from .cache import read_text_shared, rename_shared, replace_shared
+from .profile_edit import toml_value
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -524,10 +525,44 @@ def save_profile(
     directory: Path | None = None,
     keys: dict[str, Any] | None = None,
     search: list[str] | None = None,
+    copy_of: str | None = None,
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
-    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles).
+
+    The questions do not ask about the AI service, so saving keeps what the replaced file says about it. Saved under another
+    name (``copy_of``: the profile the draft was made from) only No AI comes along: a service gets nobody's words unasked."""
     text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    folder = (directory or user_profiles_dir()).expanduser()
+    path = folder / f"{slug}.toml"
+    dirs = [*(search or []), str(folder)]
+    old = {}
+    if overwrite and path.is_file() and not path.is_symlink():
+        try:
+            old = profiles._read(path)
+        except profiles.ProfileError as exc:
+            if "llm" in read_text_shared(path):
+                raise ProfileBuilderError(f"Cannot read the AI settings in '{slug}'. Please save under another name.") from exc
+    # The builder replaces the extends chain. Keep an inherited No AI, including for styles built on this one.
+    llm = dict(old.get("llm") or {})
+    notes = {k: v for k, v in old.get("provenance", {}).items() if k.startswith("llm.")}
+    if old.get("extends"):
+        for parent in list(profiles.links(path, dirs))[1:]:
+            inherited = profiles._for_what_builds_on_it(profiles._read(parent)).get("llm", {})
+            if "provider" in inherited:
+                if inherited["provider"] == "none":
+                    llm.setdefault("provider", "none")
+                    if profiles.one_profile_only(old):
+                        notes["llm.provider"] = profiles.ONE_PROFILE_ELSE_OFF
+                break
+    if copy_of and copy_of != slug and profiles.load(copy_of, dirs).get("llm.provider") == "none":
+        llm = {k: v for k, v in llm.items() if k not in profiles.SERVICE_KEYS}
+        llm["provider"] = "none"
+        notes = {k: v for k, v in notes.items() if k.removeprefix("llm.") not in profiles.SERVICE_KEYS}
+    if llm:
+        text += "\n[llm]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in llm.items())
+    if notes:
+        text += "\n[provenance]\n" + "".join(f"{toml_value(k)} = {toml_value(v)}\n" for k, v in notes.items())
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
 
 

@@ -114,6 +114,18 @@ def api_key(cfg: dict[str, Any]) -> str | None:
     return os.environ.get(env) if env else None
 
 
+def service(cfg: dict, *, thumbnail: str | None = None, default: str = "auto") -> str:
+    """The permitted service for an [llm] section. For thumbnail jobs, auto uses the normal tiers.
+    A job may opt out. Its old program applies only without a specific service or job routing.
+    """
+    provider = cfg.get("provider", default)
+    if provider == "none" or thumbnail == "none":
+        return "none"
+    if thumbnail is None:
+        return provider
+    return thumbnail if provider == "auto" and not cfg.get("routing") else "auto"
+
+
 class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
@@ -129,7 +141,7 @@ class Provider:
 
     @property
     def enabled(self) -> bool:
-        p = self.cfg.get("provider", "none")
+        p = service(self.cfg, default="none")
         if self.cfg.get("routing"):
             return p != "none"
         if p == "auto":
@@ -140,7 +152,7 @@ class Provider:
         """The reply text. With ``schema`` the reply is constrained to it when the provider can (see
         ``structured_mode``); ``self.constraint`` records the mode used and why. ``take_free``: the payload is a fixed
         sentence holding nothing from any take (the studio's connection test), so there is no take to check it against."""
-        p = self.cfg.get("provider", "none")
+        p = service(self.cfg, default="none")
         if (
             self.cfg.get("routing") == "local"
             and p not in ("none", "auto")
@@ -739,7 +751,7 @@ def local_cfg(cfg: dict[str, Any], url: str, model: str | None) -> dict[str, Any
 
 def local_endpoint(cfg: dict[str, Any]) -> str | None:
     """The local tier's base URL for a stage key: the configured openai-compatible URL, the detected one, or None."""
-    p = cfg.get("provider", "auto")
+    p = service(cfg)
     if p == "none":
         return None
     if p == "openai-compatible":
@@ -757,7 +769,7 @@ class Tier:
 
 def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
     """(model tiers in the order they may propose, why there is no local tier or no tier at all)."""
-    p = cfg.get("provider", "auto")
+    p = service(cfg)
     if p == "none":
         return [], "llm.provider = none"
     if cfg.get("routing"):

@@ -3,21 +3,25 @@
 ``services`` reports only: the local model server ``llm.provider = "auto"`` would use, the agent programs on ``PATH``
 (``rushes.agent.detect``) and the API providers in ``PROVIDERS``. For a key it says whether the named environment
 variable is set, never its value; no other program's login is read. ``test`` sends one short text request. ``choose``
-writes the choice to this computer's settings (`rushes.settings`) as the same ``llm.*`` keys a profile uses.
+writes the choice to this computer's settings (`rushes.settings`) as the same ``llm.*`` keys a profile uses, and
+``choose_for`` writes it into one profile's file.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from .. import llm, procs, roles, settings
+from .. import llm, origin, procs, profile_edit, profiles, roles, settings
 from ..agent import detect
 from ..contract import RushesError
 from ..util import is_loopback
@@ -166,7 +170,7 @@ def signin(body: dict) -> dict:
 
 def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
-    provider = cfg.get("provider", "auto")
+    provider = llm.service(cfg)
     # an explicit endpoint is used as given, never detected, so `detect = false` does not switch it off
     off = provider == "none" or (provider != "openai-compatible" and cfg.get("detect", True) is False)
     # also looked for when it is switched off, so it can be switched on again; `in_use` says whether a run would ask it
@@ -189,30 +193,120 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
 
 
 def choose(service: str, model: str | None = None) -> dict[str, Any]:
-    """Select rules, local detection, a signed-in program or an API. An API provider needs its key in
-    the environment and a model name; only the variable's name is written."""
-    clear = dict.fromkeys(("llm.routing", "llm.frames", "llm.services", "llm.pins"))
+    """Select rules, local detection, a signed-in program or an API for every profile that names none of its own."""
+    return settings.write(_choice(service, model, {k.removeprefix("llm."): v for k, v in settings.read().items()}))
+
+
+def _choice(service: str, model: str | None, cfg: dict[str, Any]) -> dict[str, Any]:
+    """What choosing ``service`` writes; None takes a key out. An API provider needs its key in the environment and a
+    model name; only the variable's name is written."""
+    new: dict[str, Any] = dict.fromkeys(f"llm.{k}" for k in profiles.SERVICE_KEYS)
     if service in detect.TEXT_PROGRAMS:
         # detect = false, as for an API below: a local model server would answer before the program you chose
-        return settings.write({**clear, "llm.provider": service, "llm.model": None, "llm.api_key_env": None, "llm.detect": False})
+        return {**new, "llm.provider": service, "llm.detect": False}
     if service in ("none", "local"):
-        new = {"llm.provider": "none" if service == "none" else "auto"}
-        return settings.write({**clear, "llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
+        return {**new, "llm.provider": "none" if service == "none" else "auto"}
     p = next(x for x in PROVIDERS if x.id == service)
-    env = _key_env(p, {k.removeprefix("llm."): v for k, v in settings.read().items()})
+    env = _key_env(p, cfg)
     if not os.environ.get(env):
         raise RushesError("usage", f"{env} is not set", fix=f"put your key in {env} before you start Rushes")
     if not model:
         raise RushesError("usage", f"{p.label} needs a model name", fix="send the model you want to use")
     # detect = false: a local model server would be asked before the service you chose
-    return settings.write({**clear, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False})
+    return {**new, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False}
+
+
+# A profile names every one of these, or the choice for all profiles (its jobs, its pictures) would show through.
+_UNSET = {"model": "", "api_key_env": "", "detect": True, "routing": "", "services": [], "pins": [], "frames": False}
+_CHOOSING = threading.Lock()
+
+
+def _own_file(name: str, dirs: list[str]) -> Path:
+    """The file of a profile the person may change here."""
+    path = profiles.find(name, dirs)
+    if path.is_relative_to(profiles.BUILTIN.resolve()):
+        raise RushesError(
+            "usage", f"{name} comes with Rushes, so it holds no choice of its own", fix="duplicate it, save the copy, then choose"
+        )
+    if profiles.shared_file(path) or not any(path.parent == d.resolve() for d in profiles.search_path(dirs)):
+        raise RushesError("usage", f"{name} cannot be changed here", fix="make a copy of it, then choose for the copy")
+    return path
+
+
+def can_choose(name: str, dirs: list[str]) -> bool:
+    """Whether the studio can save a service in the profile ``name``."""
+    try:
+        return not origin.guarded() and _own_file(name, dirs).is_file()
+    except (profiles.ProfileError, RushesError, OSError):
+        return False
+
+
+def _built_on(path: Path, dirs: list[str]) -> list[str]:
+    """The profiles this studio sees that build on the file ``path``."""
+    out = []
+    for name, file, _ in profiles.list_profiles(dirs):
+        with contextlib.suppress(profiles.ProfileError, RushesError, OSError, ValueError):
+            if file.resolve() != path and path in list(profiles.links(file.resolve(), dirs)):
+                out.append(name)
+    return out
+
+
+_OFF = ("none",)
+
+
+def _asked(name: str, dirs: list[str]) -> tuple:
+    """Who gets the words of a run with this profile: ``_OFF``, or everything that decides it. A profile that cannot be
+    read runs no video, so nobody."""
+    try:
+        cfg = profiles.load(name, dirs, validate_it=False).section("llm")
+    except (profiles.ProfileError, RushesError, OSError, ValueError):
+        return _OFF
+    return _OFF if llm.service(cfg) == "none" else tuple(cfg.get(k) for k in profiles.SERVICE_KEYS)
+
+
+def choose_for(name: str, dirs: list[str], service: str, model: str | None = None) -> list[str]:
+    """Save the choice in the file of one profile, and only there; ``inherit`` takes it out again, so that what holds for
+    all profiles holds. Returns the profiles built on it for which AI is off from now on. Refuses, and writes nothing, when
+    the choice would turn a service on for a profile built on this one."""
+    if origin.guarded():
+        raise RushesError("usage", "an agent session chooses no AI service", fix="choose it yourself in the studio")
+    with _CHOOSING:
+        path = _own_file(name, dirs)
+        data = profiles._read(path)
+        there = tuple(f"llm.{k}" for k in profiles.SERVICE_KEYS if k in (data.get("llm") or {}))
+        changes: list[tuple[str, Any, str]] = []
+        if service == "none":
+            changes = [("llm.provider", "none", "chosen in the studio")]
+        elif service != "inherit":
+            mark = profiles.ONE_PROFILE
+            if there and not (profiles.one_profile_only(data) and data["provenance"]["llm.provider"] == mark):
+                mark = profiles.ONE_PROFILE_ELSE_OFF  # what this file said to the profiles built on it is replaced
+            new = _choice(service, model, profiles.load(name, dirs).section("llm"))
+            changes = [
+                (f"llm.{k}", _UNSET[k] if new[f"llm.{k}"] is None else new[f"llm.{k}"], mark) for k in profiles.SERVICE_KEYS
+            ]
+        if not changes and not there:
+            return []
+        gone = tuple(k for k in there if k not in {c[0] for c in changes})
+        text = profile_edit.edited(path, changes, remove=gone, lock=False)
+        children = _built_on(path, dirs)
+        before = {n: _asked(n, dirs) for n in children}
+        with profiles.as_if({path: text}):
+            profiles.load(name, dirs)  # a run could use it
+            after = {n: _asked(n, dirs) for n in children}
+        if on := [n for n in children if after[n] not in (before[n], _OFF)]:
+            raise RushesError(
+                "usage",
+                f"{', '.join(on)} {'builds' if len(on) == 1 else 'build'} on {name} and would start to use another AI service",
+                fix=f"choose for {on[0]} first",
+            )
+        profile_edit.put(path, text, "the AI service for this profile")
+        return [n for n in children if after[n] == _OFF != before[n]]
 
 
 def check_row() -> dict[str, Any]:
     """The AI line of the setup check (`rushes.devices.check`): one short request to the service in use, if any."""
-    from ..profiles import load  # noqa: PLC0415
-
-    cfg = load("talking-head").section("llm")
+    cfg = profiles.load("builtin:base").section("llm")
     s = services(cfg, "talking-head")
     used = "local" if s["local"]["in_use"] else next((p["id"] for p in s["providers"] if p["in_use"]), None)
     if used is None and s["provider"] in detect.TEXT_PROGRAMS:

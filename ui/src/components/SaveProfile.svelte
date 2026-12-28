@@ -9,7 +9,8 @@
   import { nameProblem, profileSlug, type ProfileDraft } from '../lib/profileStyle';
   import Icon from './Icon.svelte';
 
-  let { draft, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
+  // `from`: the saved profile the draft was made from. Under another name the copy keeps its "No AI".
+  let { draft, from, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; from?: string; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
   // svelte-ignore state_referenced_locally
   let name = $state(String(draft.answers.name ?? ''));
   let saving = $state(false); let said = $state(''); let clash = $state(false);
@@ -30,7 +31,7 @@
     saving = true; said = '';
     const next: ProfileDraft = { answers: { ...draft.answers, name: name.trim() }, set: draft.set };
     try {
-      const r = await app.client.profileSave(next.answers, replaces, next.set);
+      const r = await app.client.profileSave(next.answers, replaces, next.set, from === slug ? undefined : from);
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;

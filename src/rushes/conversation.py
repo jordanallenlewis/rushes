@@ -63,7 +63,11 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
     kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
-        return "Choose a service in Settings to ask questions. You can still request simple edits."
+        where = "Choose a service in Settings"
+        source = ctx.profile.source.get("llm.provider")
+        if provider.cfg.get("provider") == "none" and source in {str(f) for f in ctx.profile.chain[:-1]}:
+            where = "AI is off for this profile. Choose a service for it in Profiles"
+        return f"{where} to ask questions. You can still request simple edits."
     rows = []
     for section in feedback.KINDS:
         for item in pack.get(section) or []:
