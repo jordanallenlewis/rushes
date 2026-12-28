@@ -120,7 +120,8 @@ computer. Rushes Cloud is a hosted service that edits on rented computers. Rushe
 [Every case is listed](SECURITY.md#what-can-use-the-network). Rushes itself sends no usage data.
 
 **Do I need an AI model or an API key?** No. If you want AI suggestions, use a local model, an API or a program you are
-already signed in to ([models](docs/models.md)).
+already signed in to ([models](docs/models.md)). You can [edit the storyboard in words](docs/how-to/agent-panel.md#change-the-storyboard-in-words)
+without a model. Try “Open with part 3 and leave out part 2.”
 
 **Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
 rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for

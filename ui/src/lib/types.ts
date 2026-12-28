@@ -865,7 +865,8 @@ export interface ThreadMessage {
   t?: number | null;
   decision?: string | null;
   reply_to?: string;
-  /** applied: the edit changed; noted: kept as a note, NOT applied; unchanged: the edit already was so. */
+  /** An edit to undo on the storyboard. */
+  op?: string;
   status?: 'applied' | 'noted' | 'unchanged';
   changes?: string[];
   decisions?: string[];
@@ -874,6 +875,8 @@ export interface ThreadMessage {
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
+  /** A cut direction needs the usual estimate first. */
+  elsewhere?: boolean;
   message: ThreadMessage;
   reply: ThreadMessage;
   /** Said while a run works: the run picks it up, and the message and its answer come then. */

@@ -205,7 +205,15 @@ def _undo(ctx: Any, reply: dict) -> None:
 
 
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    *,
+    seen: dict | None = None,
 ) -> dict:
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -242,7 +250,13 @@ def turn(
             _undo(ctx, target)
             reply["text"] = "Undone. Run again to update the video."
         elif selected and selected.startswith("board:"):
-            reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
+            from .storyboard import words as plain  # noqa: PLC0415
+
+            fallback = selected == "board:" and (ctx.outdir / "work/edl.json").is_file()
+            result = plain.say(take, ctx.outdir, profile, words or text, seen=seen, fallback=fallback)
+            if result is None:  # Let the page estimate the cut change before sending it.
+                return {"elsewhere": True}
+            reply.update(result)
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:

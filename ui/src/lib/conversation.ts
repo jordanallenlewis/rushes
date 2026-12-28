@@ -10,6 +10,7 @@ import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
 export interface Pending {
+  board?: import('./thread').ThreadSay['board'];
   text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
   /** the question this answers, so it is not asked again while the answer waits */
   about?: string;
@@ -339,7 +340,9 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
  *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. `join` makes one row of two that follow each other, or says null. */
 export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[], join?: (last: T, row: T) => T | null): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
   const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) + (message.status === 'noted' ? ' (not applied)' : '') }));
-  const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
+  // A storyboard reply already has the edit's Undo button.
+  const shown = new Set(messages.filter(m => m.op).map(m => 'op-' + m.op));
+  const all = [...items.filter(item => !shown.has(item.key)).map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
   const out: typeof all = [];
   for (const row of all) {
     const last = out.at(-1);
@@ -361,7 +364,7 @@ export function plain(text: string) {
 
 // Messages that wait in line are kept in the tab's own storage, so a reload keeps them and a second tab never sends
 // them too. Not in a cookie: other local servers can read those (lib/prefs.ts).
-export interface Waiting { queue: Pending[]; undecided: { text: string; point: Point | null } | null }
+export interface Waiting { queue: Pending[]; undecided: Pick<Pending, 'text' | 'point' | 'board'> | null }
 const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${profile}`;
 export function readWaiting(take: string, profile: string): Waiting {
   try {
