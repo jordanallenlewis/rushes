@@ -110,8 +110,10 @@ def test_current_version_as_of_a_commit(tmp_path):
 JOBS = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
 
 
-def test_every_slice_of_the_linux_suite_runs_and_gates_publishing():
+def test_every_slice_of_the_suite_runs_on_every_system_and_gates_publishing():
     matrix = JOBS["test"]["strategy"]["matrix"]
+    assert matrix["os"] == ["ubuntu-latest", "macos-latest", "windows-latest"] and matrix["python"] == ["3.11", "3.13"]
+    assert "continue-on-error" not in str(JOBS), "a failure turns the night red"
     count = len(matrix["shard"])
     assert matrix["shard"] == list(range(1, count + 1))
     assert JOBS["test"]["name"].endswith(f"${{{{ matrix.shard }}}}/{count})")
