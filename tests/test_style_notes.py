@@ -242,7 +242,13 @@ def test_the_model_question_has_one_time_limit_and_a_failure_is_a_plain_sentence
     monkeypatch.setattr(llm.Provider, "complete", slow)
     _d, prof = _mine(tmp_path)
     d = sn.propose(prof, "warm, no music", llm.Provider({"provider": "openai-compatible", "base_url": "http://127.0.0.1:9/v1"}))
-    assert seen["calls"] == 1 and 0 < seen["timeout"] <= sn.MODEL_SECONDS <= 60 and seen["max_tokens"] == sn.MODEL_TOKENS
+    # the time left is a difference of two clock readings: its last digits are rounded
+    assert (
+        seen["calls"] == 1
+        and 0 < seen["timeout"] <= sn.MODEL_SECONDS + 1e-6
+        and sn.MODEL_SECONDS <= 60
+        and seen["max_tokens"] == sn.MODEL_TOKENS
+    )
     assert [r["key"] for r in d["rows"]] == ["sound.music"] and d["unmapped"] == ["warm"]
     assert d["ai"]["state"] == "failed" and not any(c in d["ai"]["message"] for c in "{}[]_")
 

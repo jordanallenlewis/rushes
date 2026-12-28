@@ -699,7 +699,7 @@ def test_python_fetch_pins_the_connection_to_the_validated_ip_during_rebinding()
     assert got.body == b"public response"
     assert resolutions == [("example.com", 443)]
     assert backend.stream.connections == [("93.184.216.34", 443)]
-    assert 2.0 < backend.stream.timeouts[0] <= 4.0  # what is left of the deadline: less on a busy machine, never more
+    assert 2.0 < backend.stream.timeouts[0] <= 4.0 + 1e-6  # what is left of the deadline: less on a busy machine, never more
 
 
 def test_python_fetch_refuses_an_oversize_response_before_reading_its_body():
