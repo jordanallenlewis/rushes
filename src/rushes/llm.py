@@ -119,6 +119,7 @@ class Provider:
         self.cfg = cfg
         self.version: str | None = None
         self.sent = False
+        self.reply_limit: int | None = None
         self.skills: list[dict] = []
         self.system = ""
         self.user = ""  # what was sent after the system message, with the earlier turns of a conversation
@@ -152,14 +153,12 @@ class Provider:
         if schema is not None and p in TEXT_PROGRAMS:
             user += in_words(schema)  # before the skills are fitted and the privacy check, so both see all that is sent
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
-            from .skill_guides import matches_assignment, select, with_talk  # noqa: PLC0415
+            from .skill_guides import matches_assignment, select  # noqa: PLC0415
 
-            block, skills = select(self.cfg, system, user, schema)
+            block, skills, user, self.reply_limit = select(self.cfg, system, user, schema)
             if not block or not matches_assignment(self.cfg["job"], skills):
                 raise NoRoom("incomplete editing skills", skills)
             self.skills = skills
-            if self.cfg.get("talk"):  # only the talk is shortened, never the skills or the rules
-                user = with_talk(self.cfg, system, block, user, schema)
             system = f"{system}\n\n{block}"
             self.system, self.user = system, user
         if not take_free and (
@@ -255,7 +254,7 @@ class Provider:
         req_body: dict[str, Any] = {
             "model": self.cfg.get("model") or "local",
             "temperature": 0.1,
-            "max_tokens": int(self.cfg.get("max_tokens", 1500)),
+            "max_tokens": self.reply_limit or int(self.cfg.get("max_tokens", 1500)),
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": self._content(user)}],
         }
         if p == "openai-compatible":
@@ -311,8 +310,12 @@ class Provider:
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         calls = msg.get("tool_calls") or []
+        if self.cfg.get("job") == "notes" and len(calls) > 1:
+            return ""
         if self.constraint["mode"] == "tool" and calls:
             content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
+        if choice.get("finish_reason") == "length" and self.cfg.get("job") == "notes":
+            return ""  # never act on a prefix, even if the first object happens to parse
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -363,6 +366,10 @@ class Provider:
             raise LLMError(f"anthropic request failed: {e}") from e
         if msg.stop_reason == "refusal":
             raise LLMError("anthropic declined the request (stop_reason=refusal)")
+        if self.cfg.get("job") == "notes" and (
+            msg.stop_reason == "max_tokens" or sum(getattr(b, "type", "") == "tool_use" for b in msg.content) > 1
+        ):
+            return ""
         for b in msg.content:
             if getattr(b, "type", "") == "tool_use" and getattr(b, "name", "") == REPLY_TOOL:
                 return json.dumps(b.input)
@@ -501,14 +508,18 @@ def ask_json_detail(
     """``ask_json`` with how it went: the number of tries and the constraint used."""
     asks = [user]
     last: list[str] = []
+    editing = getattr(provider, "cfg", {}).get("job") == "notes"
     for attempt in range(retries + 1):
         txt = _first_that_fits(provider, system, asks, schema, last)
+        details = []
         try:
-            data = extract_json(txt)
+            # Accept exactly one answer for an edit. Taking just the first object can silently drop extra actions.
+            data = json.loads(txt) if editing else extract_json(txt)
             problems = schema_problems(data, schema)
             if check:
                 try:  # the code rules too, so one repair round can fix everything at once
-                    problems += check(data)
+                    details = check(data)
+                    problems += details
                 except (KeyError, TypeError, AttributeError, IndexError, ValueError):
                     if not problems:
                         raise
@@ -519,6 +530,17 @@ def ask_json_detail(
             return JsonAnswer(data, attempt + 1, dict(getattr(provider, "constraint", None) or {"mode": "none", "why": ""}))
         last = problems
         log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
+        if editing:
+            # Keep repairs short, without quoting a cut-off reply.
+            hint = (details or problems)[0]
+            if data is None:
+                hint = "Incomplete JSON. Give a shorter, complete answer without explanations."
+            elif "unknown decision id" in hint:
+                hint = "Unknown decision id. Copy an id exactly from the list."
+            elif "not valid under any" in hint:
+                hint = "Use a listed id and the required field for its action."
+            asks = [f"{user}\n\nReply rejected by the validator. {hint[:140]} Reply with JSON only."]
+            continue
         fix = "\n\nFix these and reply with JSON only:\n- " + "\n- ".join(problems[:10])
         rejected = "\n\nYour previous reply was rejected by the validator"
         asks = [f"{user}{rejected}:\n{txt.strip()[:4000]}{fix}", f"{user}{rejected}.{fix}"]
@@ -608,8 +630,9 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
             ids = [m["id"] for m in items if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
             for item in items:
                 if isinstance(item, dict) and isinstance(item.get("id"), str):
-                    for attr in ("max_model_len", "context_length", "n_ctx"):
-                        size = item.get(attr)
+                    meta = item.get("meta")
+                    nested = meta.get("n_ctx") if isinstance(meta, dict) else None
+                    for size in (nested, item.get("n_ctx"), item.get("max_model_len"), item.get("context_length")):
                         if type(size) is int and size > 0:
                             windows[item["id"]] = size
                             break
@@ -686,11 +709,31 @@ def forget_down(base_url: str) -> None:
 
 
 def model_window(cfg: dict) -> int:
-    """The selected model's advertised capacity, if included in the detection response."""
+    """The selected model's window. Ollama reports the loaded size in /api/ps, not its training limit."""
     base = cfg["base_url"].rstrip("/")
     _, first = probe(base, detect_timeout(cfg), strict=False)
+    model = cfg.get("model") or first
+    if model == "local" and first:
+        model = first
     with _PROBE_LOCK:
-        return _MODEL_WINDOWS.get(base, {}).get(cfg.get("model") or first, 0)
+        window = _MODEL_WINDOWS.get(base, {}).get(model, 0)
+    if window or not model or not is_loopback(base):
+        return window
+    try:
+        req = urllib.request.Request(base.removesuffix("/v1") + "/api/ps")
+        with _DIRECT.open(req, timeout=detect_timeout(cfg)) as r:
+            doc = json.loads(r.read(1 << 16))
+        for item in doc.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("model") or item.get("name")
+            size = item.get("context_length")
+            if isinstance(name, str) and name.removesuffix(":latest") == model.removesuffix(":latest"):
+                if type(size) is int and size > 0:
+                    return size
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return 0
 
 
 def detect_timeout(cfg: dict[str, Any]) -> float:

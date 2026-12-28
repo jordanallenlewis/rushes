@@ -92,7 +92,7 @@ def test_the_model_path_is_told_the_shape_and_what_it_was_drawn_on():
     p, _ga, _g, twin = _twins()
     mark = _mark(shape="box", decisions=[twin["id"]])
     fa = {"notes": [{"t": 0.5, "text": "hold this a bit", "near": [twin["id"]], "mark": mark}], "text": None}
-    llm = _Replies(json.dumps({"decisions": []}), json.dumps({"decisions": []}))
+    llm = _Replies(json.dumps({"decisions": []}))
     fb.propose(llm, p, fa)
     assert f"drawn: a box from (0.10, 0.70) to (0.40, 0.90) on {twin['id']}" in llm.prompts[0][1]
 

@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends { key: string; time: number }">
   // The conversation with the agent: one log, newest at the bottom, and one box to talk in. The box decides by itself
-  // whether a message is a question or a change; only a request phrased as a question ("could you cut the intro?")
+  // whether a message is a question or a change; only a request phrased as a question ("should we cut the intro?")
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
   import { tick, untrack, type Snippet } from 'svelte';
@@ -282,7 +282,8 @@
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
-      if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
+      if (said.proposal) s?.reviewProposal(said.proposal);
+      else if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
     } catch {
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');

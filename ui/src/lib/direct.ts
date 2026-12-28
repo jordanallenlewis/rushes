@@ -3,7 +3,7 @@
 // applied only on Apply; the profile's language model reads the rest when one is set up. What neither understands
 // stays a note, and the toast says it was NOT applied.
 import { app } from './app.svelte';
-import { fromDirection } from './changes';
+import { pendingDirection } from './changes';
 import type { Session } from './session.svelte';
 
 const asNote = (s: Session, text: string) =>
@@ -22,9 +22,7 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
   try {
     const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
     if (a.understood && a.changes.length) {
-      const got = fromDirection(a);
-      const ids = new Set(got.map((c) => c.id));
-      s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
+      s.edit((fb, changes) => ({ fb, changes: pendingDirection(changes, a) }));
       return say('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
     }
     if (!a.refused) asNote(s, clean);

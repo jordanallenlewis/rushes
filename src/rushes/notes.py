@@ -25,32 +25,33 @@ from typing import Any
 
 SCOPES = ("video", "always")
 
-# (intent, pattern): the first match wins, so specific phrases come before general ones.
+# A saved note can be replayed after a typed direction fell through. Match
+# the whole note here too, so no part of a longer request runs on its own.
+_HOLD = (
+    r"(?:hold|keep|leave|show|stay) (?:this |that |it )?(?:on screen )?"
+    r"(?:(?:a little|a bit|(?:\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten) ?(?:s|secs?|seconds?)) )?"
+)
 PHRASES: tuple[tuple[str, str], ...] = (
-    ("no_music", r"\b(no|cut|drop|remove|lose|kill|without)( the)? music\b"),
-    ("music_quieter", r"\bmusic\b.*\b(too loud|louder than|quieter|down)\b|\b(quieter|lower) music\b"),
-    ("music_louder", r"\bmusic\b.*\b(too quiet|too soft|louder|up)\b|\blouder music\b|\bcan'?t hear (the )?music\b"),
-    ("no_sfx", r"\bno (sound effects|sfx)\b|\b(drop|remove|lose|cut) (the |all )?(sound effects|sfx)\b"),
-    ("fewer_sfx", r"\b(too many|fewer|less) (sound effects|sfx)\b"),
-    ("fewer_zooms", r"\b(too many|fewer|less) (zooms|zooming|punch[- ]ins)\b|\bzooms? too often\b"),
-    ("captions_smaller", r"\bcaptions?\b.*\btoo (big|large)\b|\bsmaller captions?\b|\bcaptions?\b.*\bsmaller\b"),
-    ("captions_bigger", r"\bcaptions?\b.*\btoo (small|tiny)\b|\b(bigger|larger) captions?\b|\bcaptions?\b.*\b(bigger|larger)\b"),
-    ("captions_higher", r"\bcaptions?\b.*\b(higher|up)\b"),
-    ("captions_lower", r"\bcaptions?\b.*\b(lower|down)\b"),
-    ("hide_caption", r"\b(hide|remove|drop|no|lose)\b.*\bcaption\b"),
-    ("no_zoom", r"\b(no|don'?t|remove|drop|lose|kill)\b.*\b(zoom|punch[- ]in)\b"),
-    ("no_broll", r"\b(no|remove|drop|lose|kill)\b.*\bb[- ]?roll\b"),
-    ("no_graphic", r"\b(no|remove|drop|lose|kill|hide)\b.*\b(graphic|lower third|title card|card)\b"),
-    ("hold_longer", r"\b(hold|keep|leave|show|stay)s?\b.*\blonger\b"),
-    ("hold_shorter", r"\b(hold|keep|leave|show|stay)s?\b.*\bshorter\b"),
-    ("keep_this", r"\b(put|bring) (this|that|it) back\b|\bkeep (this|that|it)\b|\brestore\b|\bdon'?t cut\b"),
-    ("tighter", r"\btoo slow\b|\bpauses? (are |is )?too long\b|\btighter\b|\bspeed (it |this )?up\b|\bdrags\b"),
-    ("looser", r"\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
-    (
-        "cut_this",
-        r"^(cut|remove|drop|lose|delete)\b|\b(cut|remove|drop|lose|delete) (this|that|it|the (sentence|line|bit|part))\b"
-        r"|\b(don'?t|do not) need (this|that|it)\b|\bunnecessary\b",
-    ),
+    ("no_music", r"(no|cut|drop|remove|lose|kill|without) (the )?music"),
+    ("music_quieter", r"music (is )?(too loud|quieter|down)|(quieter|lower) music|turn (the )?music down"),
+    ("music_louder", r"music (is )?(too quiet|too soft|louder|up)|louder music|can'?t hear (the )?music|turn (the )?music up"),
+    ("no_sfx", r"(no|drop|remove|lose|cut) (the |all )?(sound effects|sfx)"),
+    ("fewer_sfx", r"(too many|fewer|less) (sound effects|sfx)"),
+    ("fewer_zooms", r"(too many|fewer|less) (zooms|zooming|punch[- ]ins)|zooms? too often"),
+    ("captions_smaller", r"(make )?(the )?captions? ((are |is )?too (big|large)|smaller)|smaller captions?"),
+    ("captions_bigger", r"(make )?(the )?captions? ((are |is )?too (small|tiny)|bigger|larger)|(bigger|larger) captions?"),
+    ("captions_higher", r"(move )?(the )?captions? (higher|up)( a bit)?"),
+    ("captions_lower", r"(move )?(the )?captions? (lower|down)( a bit)?"),
+    ("hide_caption", r"(hide|remove|drop|no|lose) (this |that |the )?caption"),
+    ("no_zoom", r"(no|remove|drop|lose|kill) (this |that |the )?(zoom|punch[- ]in)"),
+    ("no_broll", r"(no|remove|drop|lose|kill) (this |that |the )?b[- ]?roll"),
+    ("no_graphic", r"(no|remove|drop|lose|kill|hide) (this |that |the )?(graphic|lower third|title card|card)"),
+    ("hold_longer", _HOLD + "longer"),
+    ("hold_shorter", _HOLD + "shorter"),
+    ("keep_this", r"(put|bring) (this|that|it) back|keep (this|that|it)|restore( this| that| it)?"),
+    ("tighter", r"too slow|pauses? (are |is )?too long|tighter|speed (it |this )?up|(it |this )?drags"),
+    ("looser", r"too (fast|tight|rushed)|(feels )?rushed|(more )?breathing room|pauses? (are |is )?too short"),
+    ("cut_this", r"(cut|remove|drop|lose|delete)( this| that| it| the (sentence|line|bit|part))?|unnecessary"),
 )
 _COMPILED = tuple((i, re.compile(p)) for i, p in PHRASES)
 
@@ -94,22 +95,60 @@ def normal(text: str) -> str:
     return " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
 
 
+_POLITE = re.compile(r"^(?:please|kindly),? |,? (?:please|thanks|thank you)$")
+_PREFIX = re.compile(r"^(can we|could you|can you|let's|i'd like to|i want to|go ahead and)\b,? ")
+_NEGATED = re.compile(r"\b(?:don'?t|do not|didn'?t|did not|never|not|wouldn'?t|shouldn'?t)\b")
+
+
+def request_words(text: str) -> tuple[str, bool]:
+    """Common to directions, replayed notes and model calls. Strip only known wrappers.
+    A polite request may end in a question mark. A real question cannot trigger an edit."""
+    s = normal(text)
+    question = s.rstrip(".! ").endswith("?")
+    s = s.rstrip(".!? ")
+    while (shorter := _POLITE.sub("", s).strip()) != s:
+        s = shorter
+    if m := _PREFIX.match(s):
+        question = question and m[1] not in ("can we", "could you", "can you")
+        s = _POLITE.sub("", s[m.end() :]).strip()
+    return s, question or bool(
+        re.match(
+            r"^(?:what|why|how|when|who|where|which|should|would|could|is|are|did|do you|can |explain|tell me|describe)\b", s
+        )
+    )
+
+
+def leave_alone(text: str) -> bool:
+    s, question = request_words(text)
+    return question or bool(
+        _NEGATED.search(s)
+        or re.search(r"\b(?:maybe|perhaps|possibly|unsure|uncertain|wondering|doubt|what if|if|whether)\b", s)
+        or re.search(
+            r"\b(?:as[- ](?:it is|they are|is|they were)|(?:the way|how) (?:it is|they are)|unchanged|untouched|alone)\b", s
+        )
+        or re.search(r"\b(?:no need to|no reason to|no changes?|leave it be)\b", s)
+        or re.fullmatch(r"(?:just )?(?:leave (?:it|this|that|things|everything)(?: be)?|keep it)|no changes?(?: needed)?", s)
+        or re.match(
+            r"^(?:(?:i )?(?:really )?(?:like|love|enjoy)|i(?:'m| am) (?:happy|pleased|fine) with|looks? good|well done)\b", s
+        )
+        or re.search(
+            r"\b(?:(?:look|sound|feel|work)s?|is|are|was|were|that's|it's) (?:really |so |just )?"
+            r"(?:perfect|good|great|fine|nice|right|awesome|fantastic|amazing|excellent|lovely)\b",
+            s,
+        )
+        or re.fullmatch(r"(?:great|perfect|awesome|excellent|nice|amazing)(?: .*)?", s)
+    )
+
+
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
-    t = normal(text)
-    if re.search(r"\b(?:not|don'?t|never)\b", t):
-        if re.search(
-            r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
-            r"(?:(?:this|that|it)(?: (?:bit|line|sentence|part))?|the (?:sentence|line|bit|part))[.!?]*$",
-            t,
-        ):
-            return "keep_this"
-        if re.search(r"\b(?:don'?t|do not) need (?:this|that|it)[.!?]*$", t):
-            return "cut_this"
-        if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
-            return "no_zoom"
-        return "negated" if any(p.search(t) for _, p in _COMPILED) else None
-    return next((i for i, p in _COMPILED if p.search(t)), None)
+    t, _ = request_words(text)
+    if leave_alone(text):
+        return "negated" if _NEGATED.search(t) and (re.search(r"\bneed\b", t) or any(p.search(t) for _, p in _COMPILED)) else None
+    for i, pattern in _COMPILED:
+        if pattern.fullmatch(t) or (i not in ("no_music", "no_sfx") and pattern.fullmatch(t.removesuffix(" here"))):
+            return i
+    return None
 
 
 def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float | None, float | None] = (None, None)) -> Any:

@@ -37,6 +37,7 @@ OUTBOUND = {
     "rushes.llm:Provider._anthropic": "gated:rushes.llm:Provider.complete",
     "rushes.reply_cache:_props": "no take data: GET <url>/props",
     "rushes.skill_guides:_tokens": "loopback only: count the request with the selected local model",
+    "rushes.llm:model_window": "loopback only, GET /api/ps carries no take data",
     "rushes.llm:probe": "no take data: GET <url>/models",
     "rushes.wake:Model._load": "no take data: GET <url>/models, answered when the model is there",
     "rushes.wake:Model._one_token": "no take data: one fixed word, so that a sleeping model loads",

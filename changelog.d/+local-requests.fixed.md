@@ -1,0 +1,1 @@
+Typed requests understand more ways to select clips, trim ranges and change captions, music or camera settings. Model requests check each piece and setting separately. Cuts that would remove the whole video or all speech are refused. Model cuts over half the running time wait for review.

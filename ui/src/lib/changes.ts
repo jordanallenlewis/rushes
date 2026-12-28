@@ -158,6 +158,13 @@ export function fromDirection(a: DirectionAnswer): Change[] {
   });
 }
 
+/** A typed proposal is one undoable group in the existing review list. */
+export function pendingDirection(changes: Change[], answer: DirectionAnswer): Change[] {
+  const got = fromDirection(answer);
+  const ids = new Set(got.map(c => c.id));
+  return [...changes.filter(c => !ids.has(c.id)), ...got];
+}
+
 /** Free text the reviewer wrote that is not a proposed change (kept as it was). */
 export function plainText(f: Feedback | null | undefined): string {
   return (f?.text ?? '')

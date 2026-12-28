@@ -399,39 +399,37 @@ def test_propose_turns_a_style_note_into_a_checked_profile_proposal(tmp_path):
     prof = _take_profile(tmp_path)
     cur = prof.get("captions.position")
     want = 0.5 if cur != 0.5 else 0.6
-    llm = _Replies(
-        json.dumps({"decisions": [], "profile": {"captions.position": want, "cut.max_pause": prof.get("cut.max_pause")}})
-    )
-    props, values, warns = fb.propose(llm, p, {"notes": [], "text": "captions higher up please"}, prof)
-    # only the value that changes something; the one equal to the current value is left out
+
+    def proposal(value):
+        return _Replies('{"kind":"setting"}', '{"setting":"caption height on the frame"}', json.dumps({"value": value}))
+
+    llm = proposal(want)
+    request = {"notes": [], "text": "captions higher up please"}
+    props, values, warns = fb.propose(llm, p, request, prof)
     assert props == [] and values == {"captions.position": want} and not warns
-    system, user = llm.prompts[0]
-    assert '"profile"' in system and f"captions.position={json.dumps(cur)}" in user  # safe keys with current values
+    assert str(cur) in llm.prompts[-1][1]
+    assert fb.propose(proposal(cur), p, request, prof) == ([], {}, [])
 
 
-@pytest.mark.parametrize(
-    "bad_profile",
-    [{"llm.base_url": "http://evil"}, {"captions.position": "very high"}],  # not a safe key; a value the schema refuses
-)
-def test_propose_profile_unsafe_key_or_bad_value_is_repaired_then_dropped(tmp_path, bad_profile):
+@pytest.mark.parametrize("bad", [{"setting": "llm.base_url"}, {"setting": "caption height on the frame", "extra": 1}])
+def test_propose_profile_unsafe_key_or_bad_value_is_repaired_then_dropped(tmp_path, bad):
     p, _ = _fixed()
     prof = _take_profile(tmp_path)
-    reply = json.dumps({"decisions": [], "profile": bad_profile})
-    llm = _Replies(reply, reply)
-    props, values, warns = fb.propose(llm, p, {"notes": [], "text": "make it pop"}, prof)
+    reply = json.dumps(bad)
+    llm = _Replies('{"kind":"setting"}', reply, reply)
+    props, values, warns = fb.propose(llm, p, {"text": "make it pop"}, prof)
     assert props == [] and values == {} and "no valid proposal" in warns[0]
-    assert len(llm.prompts) == 2 and "rejected by the validator" in llm.prompts[1][1]  # one repair round, then dropped
-    fixed = {"decisions": [], "profile": {"cut.max_pause": 0.2 if prof.get("cut.max_pause") != 0.2 else 0.3}}
-    props, values, warns = fb.propose(_Replies(reply, json.dumps(fixed)), p, {"notes": [], "text": "tighter"}, prof)
-    assert values == fixed["profile"] and not warns  # the repair round's valid reply is kept
+    assert len(llm.prompts) == 3 and "rejected by the validator" in llm.prompts[2][1]
+    llm = _Replies('{"kind":"setting"}', reply, '{"setting":"longest pause kept (s)"}', '{"value":0.2}')
+    props, values, warns = fb.propose(llm, p, {"text": "tighter"}, prof)
+    assert values == {"cut.max_pause": 0.2} and not warns
 
 
 def test_propose_profile_ignored_without_a_take_profile_or_provider(tmp_path):
     p, _ = _fixed()
-    reply = json.dumps({"decisions": [], "profile": {"cut.max_pause": 0.2}})
-    llm = _Replies(reply)
+    llm = _Replies('{"kind":"setting"}')
     assert fb.propose(llm, p, {"notes": [], "text": "tighter"}) == ([], {}, [])
-    assert "Profile keys" not in llm.prompts[0][1]
+    assert len(llm.prompts) == 1
     props, values, warns = fb.propose(type("N", (), {"enabled": False})(), p, {"notes": [], "text": "x"}, _take_profile(tmp_path))
     assert values == {} and "no LLM provider" in warns[0]
 
@@ -747,7 +745,7 @@ def test_propose_uses_the_base_profile_llm_not_the_take_layer(tmp_path, monkeypa
     take, run, p = _synthetic_run(tmp_path)
     (take / "feedback.json").write_text(json.dumps(_doc(text="tighter")))
     seen = []
-    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: seen.append(self.cfg) or '{"decisions": []}')
+    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: seen.append(self.cfg) or '{"kind":"nothing"}')
     base = Profile(
         name="t", path=tmp_path / "t.toml", values={"llm.provider": "openai-compatible", "llm.base_url": "http://base"}
     )
@@ -819,18 +817,15 @@ def test_apply_errors_name_the_real_feedback_path(tmp_path, capsys):
 
 
 def test_propose_schema_reuses_the_feedback_decision_schema():
-    import inspect
-
     from rushes.artifacts import SCHEMA_DIR
 
     item = json.loads((SCHEMA_DIR / "feedback.json").read_text())["properties"]["decisions"]["items"]
-    got = fb.proposal_schema()["properties"]["decisions"]["items"]
-    assert {k: v for k, v in got["properties"].items() if k != "why"} == {
-        k: v
-        for k, v in item["properties"].items()
-        if k != "words"  # a model is not shown the words' refs
-    }
-    assert "proposal_schema" in inspect.getsource(fb.propose)
+    ids = [f"{name}:0123456789" for name in fb.SECTION]
+    got = fb.decision_schema(ids)["properties"]["decisions"]["items"]["anyOf"]
+    fields = {k: v for option in got for k, v in option["properties"].items()}
+    assert fields.keys() == {"id", "action", "why", *fb.ALL_CHANGE_FIELDS} - {"words", "edges"}
+    for key in ("text", "title", "hold", "place", "time", "move", "sid"):
+        assert fields[key] == {k: v for k, v in item["properties"][key].items() if k != "description"}
 
 
 def test_contract_help_says_conflicts_exit_zero():

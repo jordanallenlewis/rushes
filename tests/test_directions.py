@@ -224,7 +224,6 @@ NOT_UNDERSTOOD = [
     "not 2 seconds longer",
     # questions
     "remove this?",
-    "can you remove this?",
     "should I remove this",
     "is this 2 seconds longer?",
     "why is the camera at the top left?",
@@ -327,6 +326,7 @@ UNDERSTOOD = [
     ("keep the map on screen for 5 seconds", BROLL, {"id": BROLL, "hold": 5.0}),
     ("make the lower third one second shorter", BROLL, {"id": THIRD, "hold": 3.0}),
     ("remove this", BROLL, {"id": BROLL, "action": "reject"}),
+    ("can you remove this?", BROLL, {"id": BROLL, "action": "reject"}),
     ("Delete it.", BROLL, {"id": BROLL, "action": "reject"}),
     ("get rid of the map", None, {"id": BROLL, "action": "reject"}),
     ("take this out", BROLL, {"id": BROLL, "action": "reject"}),

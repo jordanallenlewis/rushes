@@ -55,3 +55,17 @@ it('saves a draft caption suggestion as a revision-checked feedback change', asy
   expect(change && withChanges(base,[change]).decisions).toEqual([{...d,note:'Missing letter'}]);
   expect(draftCorrection({kind:'cut',time:1,reason:'Abrupt join'})).toBeNull();
 });
+
+it('keeps all the pieces and settings of a chat proposal together for Apply', async () => {
+  const { pendingDirection } = await import('../../src/lib/changes');
+  const old = { id: 'cut:abcdef12', label: 'Earlier choice' };
+  const pending = pendingDirection([old, { id: 'other', label: 'Other' }], {
+    understood: true, via: 'model', message: 'Proposal', changes: [
+      { decision: { id: old.id, rev: '12345678', action: 'reject' }, say: 'Remove piece 1', stage: 'cut', t: 0 },
+      { profile: { 'sound.music': 'none' }, say: 'Turn off music', stage: 'audio', t: null },
+    ],
+  });
+  expect(pending.map(c => c.label)).toEqual(['Other', 'Remove piece 1', 'Turn off music']);
+  expect(withChanges(base, pending).decisions?.at(-1)).toEqual({ id: old.id, rev: '12345678', action: 'reject', note: PROPOSED + 'Remove piece 1' });
+  expect(withChanges(base, pending).profile).toEqual({ 'sound.music': 'none' });
+});

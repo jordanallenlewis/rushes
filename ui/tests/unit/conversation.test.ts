@@ -34,7 +34,9 @@ describe('Agent conversation', () => {
     expect(intent('Why this music')).toBe('ask');
     expect(intent('Remove this')).toBe('change');
     expect(intent('No music')).toBe('change');
-    expect(intent('Could you cut the intro?')).toBe('unsure');
+    expect(intent('Could you cut the intro?')).toBe('change');
+    expect(intent('Can we start on clip three?')).toBe('change');
+    expect(intent('What if we skipped the middle bit?')).toBe('ask');
     expect(intent('Should we drop the second part')).toBe('unsure');
     expect(intent('Can you explain the opening?')).toBe('ask');
   });

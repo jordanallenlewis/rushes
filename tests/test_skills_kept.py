@@ -165,7 +165,7 @@ def test_notes_in_parts(tmp_path, monkeypatch):
 
     _, _, pack = _synthetic_run(tmp_path)
     notes = [{"t": float(i), "text": f"look {i} " + "word " * 300, "near": []} for i in range(8)]
-    server = Server(monkeypatch, 9000, lambda user: {"decisions": [], "profile": {}})
+    server = Server(monkeypatch, 9000, lambda user: {"kind": "nothing"})
     provider = llm.Provider({**LOCAL, "job": "notes"})
     assert feedback.propose(provider, pack, {"notes": notes})[2] == []
     _guided(server, "notes")
@@ -299,7 +299,7 @@ def test_wrong_assignment_fails_proof(job):
 
 def test_incomplete_selection_never_sent(monkeypatch):
     server = Server(monkeypatch, 5000, lambda user: {})
-    monkeypatch.setattr(skill_guides, "select", lambda *a: ("house", _row("plan", "short")["skills"][1:]))
+    monkeypatch.setattr(skill_guides, "select", lambda *a: ("house", _row("plan", "short")["skills"][1:], "u", 200))
     with pytest.raises(llm.NoRoom):
         llm.Provider({**LOCAL, "job": "plan"}).complete("s", "u")
     assert not server.sent

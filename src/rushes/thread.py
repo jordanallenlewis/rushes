@@ -4,7 +4,7 @@ what Rushes did with each message.
 A message is never a second way to edit. ``say`` reads it like ``rushes feedback parse`` (the direction grammar, and
 with ``llm`` the profile's language model, ADR 0002), turns it into normal ``feedback.json`` entries (a decision entry
 or a per-take profile value) or, when nothing reads it, a note at the playhead (the phrasebook of ``rushes.notes`` may
-still apply it; the rest stays listed for whoever drives Rushes), then applies the feedback file like ``rushes
+still apply it; the rest stays listed for whoever drives Rushes), then applies just this message like ``rushes
 feedback apply``. The answer says in the past tense what changed, the decision ids it touched and the earliest stage
 that reads them (``rerun_from``): a plain ``rushes run`` afterwards re-runs that stage and what depends on it, and the
 cache keeps every stage before it.
@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import directions, origin
+from . import directions
 from . import feedback as fb
 
 FILE = "thread.json"
@@ -66,11 +66,40 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     return doc
 
 
+def _apply(ctx: Any, profile: Any, parsed: dict, note: dict | None, *, take_choice=None, record=True) -> dict:
+    """A turn never applies unrelated pending feedback. Save its entries only after the safety checks."""
+    if not parsed.get("refused"):
+        try:
+            return fb.apply_to_run(
+                ctx,
+                profile,
+                direction=_merge({}, parsed, note),
+                take_choice=take_choice,
+                record_direction=_merge(fb.read_doc(ctx.take), parsed, note) if record else None,
+                via=parsed.get("via") or "rules",
+            )
+        except fb.UnsafeCut as error:
+            parsed.update(refused=True, message=error.message, changes=[])
+    return {
+        "applied": [],
+        "changes": [],
+        "notes": [],
+        "conflicts": [],
+        "edits_changed": False,
+        "warnings": [],
+        "rerun_from": None,
+        "next": None,
+    }
+
+
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
     if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
+    if res.get("review"):
+        items = [line.split(" (proposed by")[0] for line in said]
+        return "unchanged", "Proposed changes would remove more than half the video. " + ". ".join(items) + ".", items
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
         what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
@@ -83,7 +112,9 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         return "unchanged", "Nothing changed: the edit already does that.", said
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
-    if why and why not in msg:
+    if note and (mine or {}).get("status") == "not_understood":
+        msg = f"Your request was {directions.NOT_APPLIED} and is saved as a note — {directions.suggestion(note['text'])}."
+    elif why and why not in msg:
         msg += f" (the note: {why})"
     return "noted", msg, []
 
@@ -107,7 +138,7 @@ def say(
     clean = (text or "").strip()
     if not clean:
         raise RushesError("usage", "the message is empty", fix='rushes thread say <take> --text "cut the long pause"')
-    take, run = Path(ctx.take), Path(ctx.outdir)
+    take = Path(ctx.take)
     with file_lock(take / LOCK):
         thread = load(take)
         said_before = thread["messages"]
@@ -117,10 +148,7 @@ def say(
             if parsed.get("understood") or parsed.get("refused")
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
-        # what a language model read into the message is the model's choice, not the person's
-        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-        res = fb.apply_to_run(ctx, base_profile)
+        res = _apply(ctx, base_profile, parsed, note)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0
@@ -135,6 +163,7 @@ def say(
     return {
         "message": mine,
         "reply": reply,
+        **({"proposal": parsed} if res.get("review") else {}),
         "apply": {k: res[k] for k in ("applied", "changes", "notes", "conflicts", "edits_changed", "warnings")},
         "rerun_from": res["rerun_from"],
         "next": res["next"],

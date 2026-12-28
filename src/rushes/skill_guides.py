@@ -266,47 +266,47 @@ def _tokens(cfg: dict, text: str) -> int:
     return len(text.encode())
 
 
-def _free(cfg: dict, size: int) -> int:
-    """Tokens for the request itself: the reply, the chat framing and the image patches are taken off first."""
-    return size - int(cfg.get("max_tokens", 1500)) - 128 - 1024 * len(cfg.get("images") or [])
-
-
 def _request(system: str, block: str, user: str, schema: dict | None) -> str:
     return "\n\n".join((system, block, user, json.dumps(schema, ensure_ascii=False)))
 
 
-def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool = True) -> tuple[str, list[dict]]:
-    """The job's skills in the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
+def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool = True) -> tuple[str, list[dict], str, int]:
+    """The job's skills, fitted user message and reply limit, all sized against the same window.
+    Choose the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
     does: a job never runs without its skills. ``anew``: look again at a server that was not there."""
     from .llm import NoRoom, forget_down  # noqa: PLC0415
 
     if anew:
         forget_down(cfg.get("base_url") or "")
     size = context(cfg)
-    job = cfg["job"]
-    if size is None:
-        return guidance(job, "full")
-    if not size:
-        return guidance(job)
-    free = _free(cfg, size)
-    for form in ("full", "short"):
+    job, limit = cfg["job"], int(cfg.get("max_tokens", 1500))
+    overhead = 128 + 1024 * len(cfg.get("images") or [])  # framing and image patches
+    available = (size or 0) - overhead
+    for form in ("short",) if size == 0 else ("full", "short"):
         block, rows = guidance(job, form)
-        need = _tokens(cfg, _request(system, block, user, schema))
-        if free > 0 and need <= free:
-            return block, rows
+        if size:
+            need = _tokens(cfg, _request(system, block, user, schema))
+            # A short editing request can use less than the configured maximum, but leave
+            # enough for a complete decision. Prefer smaller input to a sliver of an answer.
+            if job == "notes" and form == "short" and available - need >= min(limit, 512):
+                limit = min(limit, available - need)
+            if need + limit > available:
+                continue
+        if cfg.get("talk"):
+            user = with_talk(cfg, system, block, user, schema, size, available - limit)
+        return block, rows, user, limit
     why = f"the editing skills do not fit into the local model's context ({size} tokens)"
     missing = [dict(row, form="none", reason="insufficient context for short guidance") for row in rows]
-    raise NoRoom(why, missing, size - free + need)
+    raise NoRoom(why, missing, overhead + need + limit)
 
 
 TALK_CHARS = 24_000  # the most earlier talk one request carries where the context is no limit
 TALK_CHARS_UNKNOWN = 2_000  # and to a local server that does not say how much it can read
 
 
-def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None) -> str:
+def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None, size: int | None, free: int) -> str:
     """``user`` after the newest lines of ``cfg["talk"]`` (oldest first) that still fit beside it. Only the talk is ever
     shortened: the skills keep the form they have without any talk, and the system message is not touched."""
-    size = context(cfg)  # ``select`` has just looked, and both go by the same answer
     talk = [str(line) for line in cfg["talk"]]
     most = TALK_CHARS if size != 0 else TALK_CHARS_UNKNOWN
 
@@ -320,7 +320,7 @@ def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None
     def fits(n: int) -> bool:
         if len(text(n)) - len(user) > most:
             return False
-        return not size or _tokens(cfg, _request(system, block, text(n), schema)) <= _free(cfg, size)
+        return not size or _tokens(cfg, _request(system, block, text(n), schema)) <= free
 
     low, high = 0, len(talk)
     while low < high:

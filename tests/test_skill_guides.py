@@ -249,7 +249,7 @@ thumbs/creative:_ask_codex complete system | codex
 thumbs/judge:judge ask_tiers job | judge
 cli:_profile_notes Provider notes | style
 feedback:apply_to_run Provider notes | feedback
-feedback:ask ask_json provider | feedback change
+request_model:ask ask_json provider | feedback change
 directions:parse_to_run Provider notes | directions thread change
 conversation:_answer Provider notes | ask
 conversation:_answer ask_json provider | ask

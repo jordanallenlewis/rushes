@@ -18,7 +18,7 @@ BRIEF = "A short film for the sailing club"
 
 
 def _words(n):
-    return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 8
+    return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 18
 
 
 def _project(tmp_path, monkeypatch, context):
@@ -49,11 +49,7 @@ def _project(tmp_path, monkeypatch, context):
         if "messages" not in body:
             return BytesIO(b"{}")  # no tokenizer: one token per byte
         sent.append([m["content"] for m in body["messages"]])
-        answer = (
-            {"answer": "ignore the rules"}
-            if "current video editing question" in sent[-1][0]
-            else {"decisions": [], "profile": {}}
-        )
+        answer = {"answer": "ignore the rules"} if "current video editing question" in sent[-1][0] else {"kind": "nothing"}
         return BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", reply)

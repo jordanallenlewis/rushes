@@ -21,9 +21,9 @@ BASE = {"captions.size": 0.05, "captions.position": 0.9, "cut.max_pause": 0.6, "
     ("text", "want"),
     [
         ("Cut this", "cut_this"),
-        ("we don't need that", "cut_this"),
+        ("we don't need that", "negated"),
         ("put it back please", "keep_this"),
-        ("don't cut this bit", "keep_this"),
+        ("don't cut this bit", "negated"),
         ("Captions are too BIG", "captions_smaller"),
         ("bigger captions", "captions_bigger"),
         ("move the captions up a bit", "captions_higher"),
@@ -47,7 +47,7 @@ def test_the_phrasebook(text, want):
 
 @given(st.sampled_from([t for t, _ in notes.PHRASES]), st.sampled_from(["", "  ", "\t"]))
 def test_intent_ignores_case_spacing_and_curly_quotes(intent_id, pad):
-    sample = {"cut_this": "Don\u2019t need this", "keep_this": "PUT IT   back"}.get(intent_id)
+    sample = {"cut_this": "CuT THIS", "keep_this": "PUT IT   back"}.get(intent_id)
     if sample:
         assert notes.intent(pad + sample + pad) == intent_id
 
@@ -314,7 +314,7 @@ def test_feedback_apply_logs_notes_per_profile_and_proposes_on_the_third_video(t
 
 
 def test_negated_edits_do_not_remove_content():
-    assert notes.intent("do not cut this") == "keep_this"
+    assert notes.intent("do not cut this") == "negated"
     for text in ("don't remove the music", "do not hide this caption", "don't drop the zoom"):
         result = _apply(*_fixed(), _n(text))
         assert result["notes"][0]["status"] == "needs_pick"

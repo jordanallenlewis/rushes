@@ -2,10 +2,10 @@
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, type Change } from './changes';
+import { changesFrom, pendingDirection, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
+import type { DirectionAnswer, Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, ThreadSaid, WordsOut } from './types';
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
@@ -466,13 +466,22 @@ export class Session {
     await this.dropApplied(ids, r.changes ?? []);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
   }
+  reviewProposal(proposal: DirectionAnswer): void {
+    this.edit((fb, changes) => ({ fb, changes: pendingDirection(changes, proposal) }));
+    app.toast('info', 'Review the proposed changes before pressing Apply.');
+  }
+
   /** A run took a change that was made while it worked, or could not. */
   private async pickedUp(w: Waiting): Promise<void> {
     if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     void this.edits.refresh();
-    if (w.kind === 'chat') await this.loadFeedback();
+    if (w.kind === 'chat') {
+      const proposal = (w.result as ThreadSaid | null)?.proposal;
+      if (proposal) this.reviewProposal(proposal);
+      else await this.loadFeedback();
+    }
   }
 
   /** #352: the run's profile is not installed here, so the run is read-only (it shows; it does not re-run). */

@@ -114,13 +114,32 @@ it('says each decision in one message and asks about the unsure one inside its o
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Remove zoom at 0:21', id: 'move:7a2f10c3d4', mode: 'change' })));
 });
 
+it('keeps a proposed cut for review without applying it', async () => {
+  const { s } = open();
+  const text = 'Could you lose the slow bits?';
+  const decision = { id: 'cut:0123456789', action: 'reject' as const };
+  vi.mocked(app.client.say).mockResolvedValueOnce({
+    message: { id: 'm1', from: 'you', text, at },
+    reply: { id: 'm2', from: 'rushes', text: 'Proposed removing piece 1.', at, status: 'unchanged' },
+    proposal: { understood: true, message: 'Remove piece 1', via: 'model',
+      changes: [{ decision, say: 'Remove piece 1', stage: 'cut', t: 0 }] },
+    next: null, rerun_from: null, run: null,
+  });
+  await send(text);
+  await waitFor(() => expect(s.changes).toMatchObject([decision]));
+  expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text, mode: 'change' }));
+  expect(s.loadFeedback).not.toHaveBeenCalled();
+  s.undo();
+  expect(s.changes).toHaveLength(0);
+});
+
 it('asks once whether to do or explain a request phrased as a question', async () => {
   open();
-  await send('Could you cut the intro?');
+  await send('Should we cut the intro?');
   expect(await screen.findByText('Do it or explain it?')).toBeVisible();
   expect(app.client.say).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Explain it' }));
-  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Should we cut the intro?', mode: 'ask' })));
 });
 
 it('uses the selected storyboard part and the existing board undo log', async () => {

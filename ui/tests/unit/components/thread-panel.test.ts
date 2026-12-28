@@ -60,7 +60,7 @@ describe('ThreadPanel', () => {
       await screen.findByText(/Say what to change/);
       await write('No music');
       await write('Bigger captions');
-      await write('Could you cut the intro?', 'Queue');
+      await write('Should we cut the intro?', 'Queue');
       first.unmount();
 
       const { rerender } = render(ThreadPanel, { take: 't', profile: 'p', active: true });

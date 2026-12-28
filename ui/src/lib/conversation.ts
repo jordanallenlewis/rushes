@@ -116,13 +116,14 @@ export function nextTurn(queue: Pending[], active: boolean, sending: boolean, du
   return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
 }
 
-/** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you
- *  cut the intro?") ask the person once whether to do it or explain it. */
+/** What one message box does with a message: answer it, make the change, or (an ambiguous question,
+ *  "should we cut the intro?") ask the person once whether to do it or explain it. */
 export type Intent = 'ask' | 'change' | 'unsure';
-const REQUEST = /^(?:(?:can|could|would|will) (?:you|we)|(?:should|shall) (?:we|i)|(?:what|how) about|what if)\b/i;
+const REQUEST = /^(?:(?:can|could|would|will) (?:you|we)|(?:should|shall) (?:we|i)|(?:what|how) about)\b/i;
 const EXPLAIN = /\b(?:explain|tell me|describe|why|what does|what is|what's)\b/i;
 export function intent(text: string): Intent {
   const clean = text.trim();
+  if (/^(?:please,? )?(?:can we|can you|could you)\b/i.test(clean)) return EXPLAIN.test(clean) ? 'ask' : 'change';
   if (REQUEST.test(clean) && !EXPLAIN.test(clean)) return 'unsure';
   return question(clean) ? 'ask' : 'change';
 }

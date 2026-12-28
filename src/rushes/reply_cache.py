@@ -230,7 +230,8 @@ def _guidance_key(cfg: dict, prompt: tuple[str, str, dict]) -> str:
     from .skill_guides import select  # noqa: PLC0415
 
     try:
-        return hashlib.sha256(canonical(select(cfg, *prompt, anew=False))).hexdigest()
+        block, rows, *_ = select(cfg, *prompt, anew=False)
+        return hashlib.sha256(canonical((block, rows))).hexdigest()
     except NoRoom:
         return "no room"  # this tier is passed over: nothing is sent to it
 

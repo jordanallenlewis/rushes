@@ -230,11 +230,14 @@ def turn(
         }
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
+        proposal = None
         if mode == "ask":
             try:
                 reply["text"] = _answer(ctx, text, msgs, at, selected)
-            except NoRoom as error:
-                reply.update(status="noted", text=error.notice)
+            except NoRoom:
+                reply.update(
+                    status="noted", text="The editing skills do not fit with this question, so try asking about one piece."
+                )
         elif mode == "undo":
             target = next((m for m in msgs if m["id"] == undo and m.get("status") == "applied"), None)
             if not target:
@@ -246,41 +249,47 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
-            note = {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
+            parsed: dict
+            try:
+                parsed = directions.parse_to_run(
+                    ctx, profile, text, at=at, selected=selected, llm=not pick, structure_only=True, messages=msgs
+                )
+            except NoRoom:
+                parsed = {"understood": False, "changes": []}
+                reply.update(
+                    status="noted", text=f"The editing skills do not fit, so I saved a note — {directions.suggestion(text)}."
+                )
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
                 parsed = {"understood": True, "changes": []}
-            refused = bool(parsed.get("refused"))
-            if refused:  # understood, and it would spoil the picture: the answer says what works instead
-                reply.update(status="unchanged", text=parsed["message"])
-            if not parsed["understood"] and not refused:
-                probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
-                if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
-                    try:
-                        parsed = directions.parse_to_run(
-                            ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
-                        )
-                    except NoRoom as error:
-                        reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
-            if parsed["understood"] or refused:
-                note = None
+            note = (
+                None if parsed["understood"] or parsed.get("refused") else {"text": text, "scope": "video", "t": float(at or 0)}
+            )
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
-            scoped = thread._merge({}, parsed, note)
-            if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+            result = thread._apply(
+                ctx,
+                profile,
+                parsed,
+                note,
+                record=not pick and not unavailable,
+                take_choice=(int(pick[1]), int(pick[2])) if pick else None,
+            )
+            if result.get("review"):
+                proposal = parsed
             if "status" not in reply:
-                result = feedback.apply_to_run(
-                    ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
-                )
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
                 if status == "noted":
-                    answer = "I can't change that yet. Saved as a note. The video has not changed."
-                elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
+                    answer = directions.noted(text)
+                elif (
+                    not result["edits_changed"]
+                    and (not parsed.get("refused") or parsed.get("message") == directions.UNCHANGED)
+                    and not proposal
+                    and (pick or unavailable or result["conflicts"] or words)
+                ):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
                 reply.update(
                     text=answer,
@@ -298,4 +307,11 @@ def turn(
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True
-        return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}
+        return {
+            "message": mine,
+            "reply": reply,
+            "rerun_from": reply.get("rerun_from"),
+            "next": next_run,
+            "run": None,
+            **({"proposal": proposal} if proposal else {}),
+        }
