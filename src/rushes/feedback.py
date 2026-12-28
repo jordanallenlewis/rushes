@@ -946,6 +946,7 @@ def apply(
     scoped: bool = False,
     by: dict[str, str] | None = None,
     requested: frozenset[str] = frozenset(),
+    undone: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -953,7 +954,8 @@ def apply(
     Usage errors (nothing is applied): an unknown id, a pinned ``key`` that differs from the pack's (the error names
     the decision), the same id twice, a change field the decision does not take. A pinned ``rev`` that differs from
     the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors.
-    ``by``: who made each entry (``authors``). ``requested``: entries the latest message asked for again."""
+    ``by``: who made each entry (``authors``). ``requested``: entries the latest message asked for again.
+    ``undone``: operations taken back in History, even when a word or edge no longer matches the saved decision."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
     missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
@@ -970,7 +972,7 @@ def apply(
         seen[i] = n
         fp = entry_fp(entry)
         if fp in done:
-            if i not in index:
+            if i not in index or done[fp].get("edit") in undone:
                 continue
             again = fp in requested and index[i][0] in ("cuts", "removed")
             if not again and (not entry.keys() & {"edges", "words"} or _superseded(fp, decisions, log)):
@@ -1109,7 +1111,8 @@ def apply(
                     changes.append(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
                     )
-                    remember(changes[-1:], fp)
+                    r["changes"] = changes[-1:]
+                    remember(r["changes"], fp)
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]
@@ -1426,10 +1429,16 @@ def apply_to_run(
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
-        # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
+        # Applying one entry again is deliberate. In a saved batch only the latest request can repeat an undone edit.
         undone = edit_history.undone(take)
         every = log.get("applied") or []
-        log["applied"] = [r for r in every if r.get("edit") not in undone]
+        batch = bool(undone) and decisions is None and len(_entry_keys(doc)) > 1
+        log["applied"] = [r for r in every if r.get("edit") not in undone or (batch and r["entry"] not in requested)]
+        if batch and doc.get("profile"):
+            # Direct settings have no decision row. Their last applied value is recorded per key.
+            last = {s["key"]: s["value"] for s in log.get("settings", []) if s["source"] == "profile"}
+            values = {k: v for k, v in doc["profile"].items() if last.get(k) != v or setting_fp(k, v) in requested}
+            doc = {**doc, "profile": values}
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
         if copilot_action == "undo":
@@ -1459,7 +1468,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by, requested=requested,
+            by=by, requested=requested, undone=undone,
         )  # fmt: skip
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.

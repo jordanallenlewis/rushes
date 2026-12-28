@@ -272,8 +272,7 @@ def turn(
             if not pick and not unavailable and not refused:
                 feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
             if "status" not in reply:
-                asked: Any = parsed["changes"]
-                again = frozenset(feedback.entry_fp(c["decision"]) for c in asked if "decision" in c)
+                again = frozenset(feedback._entry_keys(scoped))
                 choice = (int(pick[1]), int(pick[2])) if pick else None
                 result = feedback.apply_to_run(ctx, profile, direction=scoped, take_choice=choice, requested=again)
                 if pick and result["edits_changed"]:

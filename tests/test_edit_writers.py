@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from rushes import conversation, edit_history, edit_log, feedback, kept, origin
+from rushes import conversation, edit_history, edit_log, feedback, kept, origin, thread
 from rushes.artifacts import read_artifact
 from rushes.pipeline import STAGE_NAMES, STATE_SCHEMA, Ctx
 from rushes.profiles import load
@@ -60,6 +60,49 @@ def test_an_undone_decision_can_be_applied_again(project):
     assert [r["state"] for r in shown(ctx)] == ["undone", "on"]
 
 
+@pytest.mark.parametrize("door", ["thread", "conversation", "feedback"])
+@pytest.mark.parametrize("first", ["cut", "word", "caption", "setting", "note", "style note"])
+def test_an_unrelated_change_keeps_the_undo(project, door, first):
+    ctx, pack = project
+    a, b = pack["cuts"][0], pack["cuts"][-1]
+    text, selected = {
+        "cut": ("remove this", a["id"]),
+        "word": (f"take out the word {a['words'][0]['text']} at 0:00", None),
+        "caption": ('change this caption to "New words"', pack["captions"][0]["id"]),
+        "setting": ("Captions: off", None),
+        "note": ("hide this distracting caption", None),
+        "style note": ("no music please", None),
+    }[first]
+
+    def change(message, target):
+        if door == "conversation":
+            return conversation.turn(ctx, "change", message, 0.2, target, None)["reply"]["status"]
+        return thread.say(ctx, ctx.profile, message, at=0.2, selected=target)["reply"]["status"]
+
+    assert change(text, selected) == "applied"
+    if first in ("note", "style note"):
+        assert feedback.read_doc(ctx.take)["notes"][0]["text"] == text
+    original = ctx.edits()
+    for action in ("undo",) if first == "cut" else ("undo", "redo", "undo"):
+        assert edit_history.act(ctx.take, action, by="person")["changed"]
+        assert ctx.edits() == (original if action == "redo" else {"schema": "rushes.edits/2"})
+
+    if door == "feedback":
+        doc = feedback.read_doc(ctx.take)
+        doc["decisions"].append({"id": b["id"], "action": "reject"})
+        feedback.save(ctx.take, ctx.outdir, doc, ctx.profile)
+        preview = feedback.apply_to_run(ctx, ctx.profile, dry_run=True)
+        assert [r["id"] for r in preview["applied"]] == [b["id"]]
+        assert all(n["status"] == "already" for n in preview["notes"])
+        assert feedback.apply_to_run(ctx, ctx.profile)["edits_changed"]
+    else:
+        assert change("remove this", b["id"]) == "applied"
+    assert ctx.edits() == {"schema": "rushes.edits/2", "cut": b["sids"]}
+    assert not feedback.apply_to_run(ctx, ctx.profile)["edits_changed"]
+    assert [r["state"] for r in shown(ctx)] == ["undone", "on"]
+    assert change(text, selected) == "applied"  # explicitly asked for again
+
+
 def test_the_agents_change_says_so(project):
     ctx, pack = project
     save(ctx, decided(pack)[1:])
@@ -69,11 +112,14 @@ def test_the_agents_change_says_so(project):
 
 
 def test_a_message_and_its_undo_are_in_the_history(project):
-    ctx, _ = project
+    ctx, pack = project
     conversation.turn(ctx, "change", "no music", None, None, None)
     assert [r["state"] for r in shown(ctx)] == ["on"]
     conversation.turn(ctx, "undo", "Undo", None, None, "m2")
     assert [r["state"] for r in shown(ctx)] == ["undone"]  # its own change taken back, not a new one
+    cut = pack["cuts"][0]
+    conversation.turn(ctx, "change", "remove this", None, cut["id"], None)
+    assert ctx.edits() == {"schema": "rushes.edits/2", "cut": cut["sids"]}
 
 
 def test_a_dry_run_says_what_is_made_again_and_writes_nothing(project):

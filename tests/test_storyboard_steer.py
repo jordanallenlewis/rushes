@@ -104,6 +104,22 @@ def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
     assert it.view()["parts"] == before["parts"]
 
 
+def test_storyboard_undo_survives_the_next_cut(it):
+    from rushes import review_pack, thread
+    from rushes.pipeline import Ctx
+    from rushes.serve.storyboard import edit
+
+    _remove_second_part(it)
+    undo = {"op": "restore", "undo": it.ops()[-1]["op"]}
+    edit(Boards(), it.take, it.run, it.prof.name, {"operations": [undo]}, dirs=[])
+    assert [p["id"] for p in it.view()["parts"]] == [A, B, C, D]
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    cut = review_pack.build(it.run, take=it.take)["cuts"][2]
+    assert thread.say(ctx, it.prof, "remove this", selected=cut["id"])["reply"]["status"] == "applied"
+    assert json.loads((it.take / "edits.json").read_text())["cut"] == [2]
+    assert [p["id"] for p in it.view()["parts"]] == [A, B, D]
+
+
 def test_bring_back_allows_rounding_to_hundredths(it):
     before, _ = _remove_second_part(it, milliseconds=True)
     it.do({"do": "bring_back", "part": B})
@@ -316,6 +332,8 @@ def test_one_undo_takes_the_whole_call_back(it):
     assert "say" not in pin and "Another" in row["say"] and row["by"] == origin.who()
     edit_log.append(it.take, edit_history.row("person", undo=row["op"]))
     assert it.view()["parts"] == before
+    it.do({"do": "leave_out", "part": 3})
+    assert [p["id"] for p in it.view()["parts"]] == [A, B, D]
 
 
 def test_a_title_an_agent_wrote_is_not_the_persons(it, monkeypatch):

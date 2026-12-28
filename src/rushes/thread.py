@@ -17,6 +17,7 @@ Invariants:
 - Messages are appended under ``<take>/.thread.lock``; ids are ``m1``, ``m2``, ... in writing order.
 - A refused request never applies pending feedback. Test: tests/test_thread.py::test_an_unmatched_sentence_leaves_pending_feedback_alone
 - A new request can remove a restored part again. Test: tests/test_storyboard_steer.py::test_a_restored_part_can_be_removed_again_without_repeating_other_cuts
+- A new request leaves unrelated undos intact. Test: tests/test_edit_writers.py::test_an_unrelated_change_keeps_the_undo
 """
 
 from __future__ import annotations
@@ -134,7 +135,7 @@ def say(
             # what a language model read into the message is the model's choice, not the person's
             with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
                 fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-            requested = frozenset(fb.entry_fp(c["decision"]) for c in parsed.get("changes") or [] if "decision" in c)
+            requested = frozenset(fb._entry_keys(_merge({}, parsed, note)))
             res = fb.apply_to_run(ctx, base_profile, requested=requested)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
