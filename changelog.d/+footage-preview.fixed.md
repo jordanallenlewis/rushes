@@ -1,0 +1,1 @@
+The command line and MCP can save a playable footage preview and suggest stretches before editing the storyboard. In the studio you can choose a later start even when a clip is shorter than its part. Rushes keeps the CC0 label when a maker asks for credit and verifies that a Prelinger result belongs to that collection.

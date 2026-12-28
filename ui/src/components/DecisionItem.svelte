@@ -14,10 +14,11 @@
   import CaptionText from './CaptionText.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import KeptWords from './KeptWords.svelte';
   import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
-  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onkept }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; onkept?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
@@ -55,9 +56,11 @@
       <h2>{d.label}</h2>
       <p class="when"><span>{KIND_WORD[d.kind]}</span><span class="mono num">{fmtTime(d.t0, true)}{#if d.t1 > d.t0}{' – '}{fmtTime(d.t1, true)}{/if}</span>{#if voted !== 'open'}<span class="state {voted}">{voted}</span>{/if}</p>
     </header>
+    {#if d.kind === 'cut' && d.cutWhy}<p>{d.cutWhy}</p>{/if}
     {#if caption}<CaptionText {s} {d} {caption} />{/if}
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
+    {#if d.kept && onkept}<KeptWords kept={d.kept} seek={onkept} />{/if}
     {#if track}<MusicTrack {s} {track} span={d.t1 - d.t0} />{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
@@ -69,7 +72,7 @@
         <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
       </div>
     {/if}
-    {#if a}
+    {#if a && !d.cutWhy}
       {@const words = spoken(a)}
       <div class="why"><p>{words.did} {words.why}</p></div>
     {/if}
@@ -106,8 +109,8 @@
         <dt>Decision</dt><dd class="mono">{d.id}</dd>
         {#if d.rev}<dt>Revision</dt><dd class="mono">{d.rev}</dd>{/if}
         {#if a?.stage}<dt>Step</dt><dd>{stepName(a.stage)}</dd>{/if}
-        {#if a?.why || d.reason}<dt>Original reason</dt><dd>{a?.why || d.reason}</dd>{/if}
-        {#if a?.raw}<dt>Edit plan</dt><dd class="mono">{a.raw}</dd>{/if}
+        {#if !d.cutWhy && (a?.why || d.reason)}<dt>Original reason</dt><dd>{a?.why || d.reason}</dd>{/if}
+        {#if !d.cutWhy && a?.raw}<dt>Edit plan</dt><dd class="mono">{a.raw}</dd>{/if}
       </dl>
     </details>
   {/if}

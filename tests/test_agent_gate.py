@@ -25,9 +25,11 @@ TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES)
 NEEDS = {  # what a call must have beside its take
     "rushes_run_stage": {"stage": "plan"},
     "rushes_footage": {"action": "list"},
+    "rushes_export_timeline": {"format": "premiere"},
     "rushes_storyboard_edit": {"changes": [{"do": "title", "text": "A title"}]},
     **dict.fromkeys(("rushes_edits", "rushes_versions"), {"action": "list"}),
     "rushes_project": {"action": "show"},
+    "rushes_storyboard_picture": {"action": "list"},
     "rushes_signoff": {"action": "status"},
     "rushes_say": {"text": "shorter"},
     "rushes_feedback": {"action": "show"},

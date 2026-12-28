@@ -77,6 +77,8 @@ const RULES: Rule[] = [
   // first: it starts with the name of a file, which may read like anything below
   { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
   // the picture
+  { on: /^This style crops about (\d+%) of the picture from the (top and bottom|left and right) /, say: (m) =>
+    `This style cuts off about ${m[1]} of your picture at the ${m[2]}. Choose a blurred border to keep the whole picture${m.input?.includes('--profile short-vertical') ? ', or make the video upright' : ''}.` },
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
   { on: /^no camera moves/, say: 'I kept the framing still.' },

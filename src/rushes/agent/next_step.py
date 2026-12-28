@@ -494,6 +494,28 @@ class Guide:
             step("rushes_edits", {**own, "action": "undo"}, "Take these changes back."),
         ]
 
+    def done_storyboard_picture(self, args: dict, d: dict) -> list[dict]:
+        own = self._own(args)
+        if args.get("action") == "plan" and args.get("part"):
+            make = {**own, "action": "make", "part": args["part"], "background": True}
+            return [
+                step(
+                    "rushes_storyboard_picture",
+                    make,
+                    "Choose a ready, allowed service and check the request first.",
+                    ("service", "request"),
+                )
+            ]
+        if rows := d.get("pictures"):
+            return [
+                *(
+                    step("rushes_look", {**own, "file": row["file"]}, "Compare this version and check its doubts.")
+                    for row in rows[-4:]
+                ),
+                step("rushes_storyboard_edit", own, "Use do picture with the chosen file, part and starting word.", ("changes",)),
+            ]
+        return [step("rushes_storyboard", own, "Read the storyboard and see what each part shows.")]
+
     def done_storyboard_page(self, args: dict, d: dict) -> list[dict]:
         why = f"Show it: do page with page {d['id']}, the part, the words of the line to mark and the word it lands on."
         return [step("rushes_storyboard_edit", self._own(args), why, ("changes",))]
@@ -517,7 +539,24 @@ class Guide:
                 )
                 for r in d["results"][:2]
             ]
-            return [*use, step("rushes_footage", find, "Or search with other words.", ("words",))]
+            previews = [
+                step(
+                    "rushes_footage",
+                    {**find, "action": "preview", "id": r["id"], "video": bool(r.get("preview"))},
+                    "Save a preview without changing the storyboard.",
+                )
+                for r in d["results"][:2]
+            ]
+            return [*use, *previews, step("rushes_footage", find, "Or search with other words.", ("words",))]
+        if do == "preview":
+            save = {**find, "action": "save", "id": args["id"]}
+            return [step("rushes_footage", save, "Keep this file and see which seconds fit.", () if save["part"] else ("part",))]
+        if do == "save":
+            use_it = {**find, "action": "use", "id": args["id"], "word": args.get("word"), "seconds": args.get("seconds")}
+            return [
+                step("rushes_footage", {**use_it, "start": s.get("from")}, "Show it on the part with its source.")
+                for s in d["stretches"] or [{}]
+            ]
         if do == "use":
             look = step(
                 "rushes_look", {**own, "of": "storyboard", "part": args["part"]}, "Look at the part with its new picture."

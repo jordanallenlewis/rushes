@@ -83,6 +83,9 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** Make a clip or a picture for a part of the storyboard (#1099). */
+  storyboard_pictures?: boolean;
+  agent_services?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
   /** Find free footage for a part of the storyboard (#1100). */
@@ -664,6 +667,7 @@ export interface CutEntry extends EntryBase {
   text?: string;
   /** A piece without words: why it is in the edit, in plain words. */
   reason?: string;
+  why_before?: string;
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
@@ -688,7 +692,10 @@ export interface PackWord {
   trim?: string;
   sid?: number;
 }
+export interface KeptWords { text: string; src0: number; out0: number }
 export interface RemovedEntry extends EntryBase {
+  why?: string;
+  kept?: KeptWords;
   /** Absent for a stretch without words that a person left out. */
   sid?: number;
   src0: number;
@@ -698,6 +705,7 @@ export interface RemovedEntry extends EntryBase {
 }
 /** trim: a word-level trim inside a kept sentence (W1): filler, repeat or false start, cut or kept. Take time. */
 export interface TrimEntry extends EntryBase {
+  kept?: KeptWords;
   rush?: string;
   reason: string;
   text: string;
@@ -1136,3 +1144,6 @@ export interface StylePlan {
   style: string; version: number; base: number; seen: string; file: string; licence: string; changed_settings: string[]; done: boolean; created?: boolean; note?: string;
   settings: { key: string; label: string; value: unknown; usual: unknown }[]; left_out: { key: string; class: string; why: string }[]; lock_says_you_set: string[];
 }
+
+/** A service that makes pictures on one of the person's own computers (src/rushes/agent_services.py). */
+export interface AgentService { key: string; id: string; name: string; computer: string; address: string; styles: string[]; allowed: boolean }

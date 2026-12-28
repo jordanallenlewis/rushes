@@ -108,10 +108,12 @@ def test_a_long_moment_is_held_to_its_limit_and_the_rest_is_listed(tmp_path):
     assert 6.9 <= event["src1"] - 13.0 <= 8.1
     (rest,) = edl["left_out"]
     assert (rest["src0"], rest["src1"]) == pytest.approx((event["src1"], 28.0), abs=0.1)
-    assert any(w.startswith("Left out") and "without words" in w for w in edl["warnings"])
     pack = _pack(ctx, edl)
     (row,) = [x for x in pack["removed"] if "sid" not in x]
     assert row["reasons"] == [rest["why"]]
+    assert row["why"] == "Cut: the loud sound goes on too long"
+    assert any(w.startswith(row["why"]) and "without words" in w for w in edl["warnings"])
+    assert row["why"] in rp.markdown(pack)
     back = fb.apply(pack, {"schema": "rushes.feedback/1", "decisions": [{"id": row["id"], "action": "reject"}]}, {})["edits"]
     _, whole = _cut(tmp_path, [(13.0, 28.0)], edits={"schema": "rushes.edits/2", **back})
     (event,) = _silent(whole)

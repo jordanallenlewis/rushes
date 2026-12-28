@@ -7,7 +7,8 @@ copy, never what was sent. A photo is drawn anew from its pixels in the same way
 
 Invariants:
 - What is not a video or a photo by content is refused and nothing is left. Test: tests/test_footage_fetch.py::test_what_is_not_media_is_refused
-- The picture is copied, not encoded again, unless it does not lie as it is seen. Test: tests/test_footage_fetch.py::test_the_picture_keeps_its_quality
+- The kept picture is copied unless it does not lie as it is seen. Test: tests/test_footage_fetch.py::test_the_picture_keeps_its_quality
+- MP4 previews use H.264 with 8-bit 4:2:0 colour. Test: tests/test_footage_fetch.py::test_a_browser_can_play_the_preview_of_an_old_film
 - A file is brought in once. Test: tests/test_footage_fetch.py::test_a_file_comes_once
 - A found file is never there without its source. Test: tests/test_footage_fetch.py::test_never_a_file_without_its_source
 - A photo keeps its greys and colours, and nothing in it turns to black. Test: tests/test_footage_fetch.py::test_a_scan_in_sixteen_bit_grey_keeps_its_greys
@@ -37,7 +38,7 @@ from ..source_tags import DROP
 from ..util import now
 from . import sources
 from . import terms as T
-from .libraries import PHOTO, SPOILT, Library
+from .libraries import PHOTO, PREVIEW_MOST, SPOILT, Library
 from .net import Progress, Refused, Stopped, download, no_room, room
 from .work import budget, run
 
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
 
 VIDEO_MOST, VIDEO_S = 2 << 30, 30 * 60.0
 PHOTO_MOST, PHOTO_S = 200 << 20, 5 * 60.0
-PREVIEW_MOST, PREVIEW_S = 120 << 20, 3 * 60.0
+PREVIEW_S = 3 * 60.0
 PICTURE_MOST, PICTURE_S = 8 << 20, 30.0
 SIDE_MOST, PIXELS_MOST = 8192, 120_000_000
 STILL_SIDE = 7680  # a kept photo is at most this long
@@ -102,7 +103,8 @@ def clean_video(src: Path, dst: Path, form: str = "matroska", stop: Stop | None 
     if upright is None:
         raise bad
     seconds = budget(src.stat().st_size)
-    same = not upright and _ffmpeg([*head, "-c", "copy", *tail], seconds, stop) and _opens(dst, stop)
+    playable = form != "mp4" or (vs.get("codec_name") == "h264" and vs.get("pix_fmt") == "yuv420p")
+    same = playable and not upright and _ffmpeg([*head, "-c", "copy", *tail], seconds, stop) and _opens(dst, stop)
     if not same:  # or an old container without times of its own: written once more, as near to it as the eye can tell
         dst.unlink(missing_ok=True)
         fit = f"scale=w='min(iw,{ANEW_SIDE})':h='min(ih,{ANEW_SIDE})':force_original_aspect_ratio=decrease:force_divisible_by=2"
@@ -267,7 +269,7 @@ def look(
         if what == "picture":
             clean_photo(raw, new, side=640, quality=85)
         else:
-            clean_video(raw, new, "mp4")
+            clean_video(raw, new, "mp4", stop)
         replace_shared(new, dst)
     finally:
         raw.unlink(missing_ok=True)

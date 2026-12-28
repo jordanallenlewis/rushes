@@ -18,6 +18,7 @@ from .test_serve_api import make_client, root  # noqa: F401 - the fixture
 
 CALLS = {
     "rushes_projects": [{}],
+    "rushes_export_timeline": [{"format": "fcp", "check": True}, {"format": "resolve"}],
     "rushes_project": [
         *({"action": a} for a in ("show", "new", "example", "delete", "trash", "hide", "unhide")),
         {"action": "add", "file": ["a.mp4", "b.mp4"]}, {"action": "rename", "name": "--trip"}, {"action": "restore", "id": "x1"},
@@ -26,11 +27,17 @@ CALLS = {
     "rushes_storyboard_make": [{}, {"hands_on": False, "sketch": True, "background": True}],
     "rushes_footage": [
         {"action": "words", "part": "2"}, {"action": "find", "words": "old boat", "kind": "photo"}, {"action": "list"},
-        {"action": "preview", "id": "0123456789abcdef"},
+        {"action": "preview", "id": "0123456789abcdef", "video": True},
+        {"action": "save", "part": "2", "id": "0123456789abcdef", "seconds": 3},
         {"action": "use", "part": "2", "id": "0123456789abcdef", "start": 1.5, "seconds": 3, "word": "boat"},
     ],
     "rushes_storyboard_edit": [{"changes": [{"do": "title", "text": "--force"}]}],
     "rushes_storyboard_page": [{"address": "--fresh", "look": "light"}, {"screenshot": "a.png", "fresh": True}],
+    "rushes_storyboard_picture": [
+        {"action": "plan", "part": "2"}, {"action": "list"}, {"action": "stop", "job": "a123456789ab"}, {"action": "delete", "file": "made-001-a.mp4"},
+        {"action": "make", "part": "2", "kind": "still", "request": "--a wall", "like": "made-001-a.mp4", "versions": 2,
+         "seconds": 3, "service": "local:wangp", "background": True},
+    ],
     "rushes_storyboard_approve": [{"seen": "0123abcd"}, {"action": "withdraw"}],
     "rushes_signoff": [{"action": "status"}, {"action": "cut", "note": "--no-signoff"}],
     "rushes_edits": [{"action": "list"}, {"action": "undo", "together": True}, {"action": "compare", "what": ["start", "one"]}],

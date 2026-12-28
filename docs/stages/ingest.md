@@ -6,6 +6,8 @@
 
 Finds the media files in the take folder, probes the main video, and extracts the master audio as 48 kHz mono float WAV. If there is a separate camera file or a separate audio recorder file, it measures how far each is offset from the master audio by cross-correlation and records the offset. It also measures picture-only capture latency on the presenter rush when the face-landmarker model is present. Every later stage works on the master audio's clock; only picture reads receive the picture correction.
 
+AVI stores no display times for H.264. For a main or camera recording in this format, ingest starts the first picture at zero and times the rest at the recording's frame rate. It saves a lossless FFV1 copy with the original audio tracks in `work/clips/`. This can take considerable disk space. If the recording was cut off, the copy ends at the last readable packets. Motion JPEG recordings are read directly.
+
 ## Status
 
 **Full.** Same-clock sync (files that share a timeline, such as one recording with several tracks) and cross-correlation sync are implemented. A multi-device drift check (measure the offset at the start and at the end of the take, then correct for clock drift) with audalign is on the roadmap. Today the offset is measured on the first 180 seconds only and treated as constant.
@@ -70,7 +72,7 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - `work/voice.wav`: the master audio, 48 kHz mono.
-- `work/clips/`: the joined recording, when `ingest.clips` matched more than one file.
+- `work/clips/` holds H.264 AVI working copies and the joined recording when `ingest.clips` matches multiple files. The `clips` list in `ingest.json` identifies the original recording or recordings behind a working copy of the main video.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 
 A confidence below 1.5 prints a "weak peak" warning in the log. Check such an offset by ear before trusting it.

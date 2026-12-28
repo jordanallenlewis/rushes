@@ -517,6 +517,66 @@ def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
     assert abs(out[20] - out[120]).max() <= 4  # light and colour
 
 
+def test_matching_keeps_the_window_white_and_the_shirt_blue(tmp_path):
+    """#1101: compare the same patches across the cut in the rendered picture, including their colour (CIE76)."""
+    import cv2
+
+    from rushes.look.read import apart
+
+    rgb, faces = dimmed(0.64)
+    rgb[:60, :16, 14:20] = (150, 166, 166)  # green and blue reach the limit before red
+    rgb[60:, :16, 14:20] = 255
+    shirt = np.array([160, 198, 232])
+    rgb[:60, 26:, 22:42] = np.rint(shirt * 0.64)
+    rgb[60:, 26:, 22:42] = shirt
+    pieces, p, rec, _ = plan(rgb, [(0, 6), (6, 16)], faces=faces)
+    assert rec["stretches"][0]["start"][4] > 1
+    path = video(tmp_path, rgb)
+    raw = pixels(path)
+    graph = video_graph(pieces, FPS, p, None, None, False)
+    out = pixels(path, graph)
+    # The VAAPI encoder receives the same pictures with interleaved chroma just before upload.
+    assert np.array_equal(out, pixels(path, graph.removesuffix("[v]") + ",format=nv12[v]"))
+    assert np.array_equal(out[60:], raw[60:])
+    before, after, target = (cv2.cvtColor(frame, cv2.COLOR_YUV2RGB_I420) for frame in (raw[59], out[59], out[60]))
+    patches = {"window": (8, 16), "wall": (28, 50), "shirt": (30, 32), "grey": (4, 4), "skin": (14, 32)}
+    for name, (y, x) in patches.items():
+        a, b, ref = (frame[y - 2 : y + 2, x - 2 : x + 2].mean(axis=(0, 1)) for frame in (before, after, target))
+        old, new = apart(a, ref), apart(b, ref)
+        print(f"{name} ΔE76 {old:.2f} before, {new:.2f} after")
+        assert old > 10 and new < 3, (name, a, b, ref)
+        if name in ("window", "grey"):
+            assert np.ptp(b) <= 1
+
+
+@pytest.mark.parametrize(("pix", "scale", "dtype"), [("yuv420p", 1, "u1"), ("yuv420p10le", 4, "<u2")])
+@pytest.mark.parametrize(("params", "chroma"), [((0.4, 1, 2, -2), 10), ((0, 1, 0, 0, 1.55), 12.4)])
+def test_lift_rolls_colour_off_only_near_white(pix, scale, dtype, params, chroma):
+    from rushes.exposure_match import _level
+
+    # Identical chroma from shadow to white. Each 4:2:0 sample covers one step.
+    levels = np.arange(16, 236)
+    frame = np.tile(levels.repeat(2), (4, 1))
+    raw = np.r_[frame.ravel(), np.full(frame.size // 4, 136), np.full(frame.size // 4, 120)]
+    vf = filters([(0, 1, params)], 0, 2)[1:]
+    got = subprocess.check_output(
+        [*FF, "-f", "rawvideo", "-pix_fmt", pix, "-s", f"{frame.shape[1]}x4", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"],
+        input=(raw * scale).astype(dtype).tobytes() * 2,
+    )
+    codes, untouched = np.frombuffer(got, dtype).reshape(2, -1) / scale
+    assert np.array_equal(untouched, raw)
+    y = codes[: frame.shape[1] : 2]
+    # The plan uses 8-bit codes. The last code below white is 234 in the plan and 234.75 at 10 bits.
+    assert np.allclose(y, [_level(v, params) for v in levels], atol=0.75)
+    if len(params) == 5:
+        assert 231 < y[levels == 157].item() < 234  # straight 1.55x gain would round to white at 8 bits
+    assert np.all(np.diff(y) >= 0)
+    uv = codes[frame.size :].reshape(2, 2, -1)[:, 0] - 128
+    assert np.allclose(uv[:, y <= 190], [[chroma], [-chroma]], atol=0.5 / scale)
+    assert abs(uv[:, y >= 232]).max() <= 1 / scale
+    assert np.max(abs(np.diff(uv))) <= 2  # no hard switch to grey
+
+
 def test_a_person_who_moves_does_not_keep_the_faded_part_dark():
     """Measured on a real interview: the fade is even, but the darkest share of the picture (hair, trousers) sits a few
     codes off, because it follows how the person sits."""

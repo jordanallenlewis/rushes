@@ -99,6 +99,22 @@ def test_where_nobody_is_heard_at_all_no_line_stays(tmp_path, monkeypatch):
     assert Ear(_sound(tmp_path / "a.wav", _around(0.005)), []).spoken(_rows(LINE)) == []
 
 
+def test_a_faint_voice_on_the_second_listen_is_not_silence(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.25)
+    ear = Ear(_sound(tmp_path / "a.wav", _around(0.005)), [])
+    assert ear.spoken(_rows(LINE)) == _rows(LINE)
+    assert ear.spoken(_rows(AT_ONCE)) == []
+    assert ear.spoken(_rows(AGAIN)) == []
+
+
+@pytest.mark.parametrize(("level", "stays"), [(0.005, True), (0.4, False)])
+def test_a_voice_found_on_the_second_listen_sets_the_level(tmp_path, monkeypatch, level, stays):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 1.5 if a < 3 else 0.0)
+    words = _rows([("One.", 1.0, 3.0), *LINE])
+    ear = Ear(_sound(tmp_path / "a.wav", _around(level)), [])
+    assert ear.spoken(words) == (words if stays else words[:1])
+
+
 def test_a_click_that_sounds_like_a_voice_saves_no_line_said_in_no_time(tmp_path, monkeypatch):
     monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.2)
     spans = [(1.0, 3.0), (5.02, 5.15)]
@@ -120,6 +136,21 @@ def test_a_line_in_no_time_does_not_borrow_the_voice_of_the_sentence_beside_it(t
     said = _rows([("One", 1.0, 1.6), ("two", 1.7, 2.3), ("three.", 2.4, 3.0)])
     invented = _rows([(w, 3.3 + 0.02 * k, 3.32 + 0.02 * k) for k, (w, _, _) in enumerate(LINE)])
     assert Ear(_sound(tmp_path / "a.wav", _around(0.4)), [(1.0, 3.0)]).spoken(said + invented) == said
+
+
+def test_the_countdown_does_not_confirm_words_at_the_start_of_the_roar(tmp_path, monkeypatch):
+    def detect(samples):
+        # Once the detector hears the low countdown tone it mistakes the roar for more speech.
+        tone = np.count_nonzero(np.diff(np.signbit(samples[:512]))) < 30
+        return np.full(len(samples) // 512, float(tone))
+
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", types.SimpleNamespace(get_vad_model=lambda: detect))
+    wav = _sound(tmp_path / "launch.wav", _noise([(3, 9)], 10, [(1, 3)]))
+    said = _rows([("Three", 1, 1.6), ("two", 1.7, 2.3), ("one.", 2.4, 3)])
+    words = _rows([("Use", 3, 3.3), ("data.", 3.4, 3.7)])
+    assert Ear(wav, [(1, 3.1)]).spoken(said + words) == said
+    fast = _rows([(w, a - 2, b - 2) for w, a, b in AT_ONCE])
+    assert Ear(wav, [(1, 3), (3.2, 3.55)]).spoken(said + fast) == said
 
 
 def test_a_real_sentence_written_into_one_instant_beside_its_voice_stays(tmp_path, monkeypatch):
@@ -193,10 +224,12 @@ def test_the_detector_does_not_take_a_machine_for_a_voice(tmp_path):
     t = np.arange(20 * RATE) / RATE
     noise = np.random.default_rng(5).standard_normal(len(t))
     engine = np.convolve(noise, np.ones(40) / 40, "same") + 0.1 * sum(np.sin(2 * np.pi * f * t) for f in (55, 110, 165))
+    line = "We use the data that comes from the satellite to measure how far the harbour has moved since last spring."
+    words = _rows([(w, 5 + i / 2, 5.5 + i / 2) for i, w in enumerate(line.split())])
     for y in (0.3 * noise, engine, 0.3 * noise * (0.3 + np.abs(np.sin(t)))):
         for level in (1.0, 0.01):
             wav = _sound(tmp_path / "a.wav", level * y / np.abs(y).max())
-            assert Ear(wav, []).heard(5.0, 15.0) < voice_activity.LOOK_S
+            assert Ear(wav, []).spoken(words) == []
 
 
 # ------------------------------------------------------------------------------------------------ the whole edit
@@ -258,7 +291,11 @@ def _edit(ctx):
     return build_edl(ctx.for_stage("cut"))
 
 
-def test_an_edit_plays_writes_and_names_none_of_them(take):
+@pytest.mark.parametrize(
+    "invented", [INVENTED, [("satellite", 25.0, 25.4), ("data", 25.5, 25.9)]], ids=["lines", "two words without a stop"]
+)
+def test_an_edit_plays_writes_and_names_none_of_them(take, monkeypatch, invented):
+    monkeypatch.setitem(globals(), "INVENTED", invented)
     edl = _edit(take)
     spoken_parts = [p for p in edl["pieces"] if p["sids"]]
     assert spoken_parts and all(p["src1"] < ROAR[0] or p["src0"] > ROAR[1] for p in spoken_parts)

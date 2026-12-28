@@ -8,8 +8,9 @@
   the rendered overlay clips each stage registered (``work/overlays/*.json``) at their frames, box and alpha fades.
   Overlapping clips of one family spill onto a second track of that family (``V2 B-roll 2``).
 - ``Captions``: the cues of ``out/captions.srt`` (master time) as text clips, the same file as a sidecar.
+- ``V6 styled captions`` in a ZIP is a disabled transparent picture of the caption artwork.
 - ``A1 voice``: the processed voice (``work/voice_bus.wav``), else the source audio of the cut.
-- ``A2 music``: each music run of ``work/audio.json`` with its fades (looped beds as back-to-back clips), or the
+- ``A2 music``: each music run of ``work/audio.json`` with its speech envelope and fades (looped beds as back-to-back clips), or the
   explicit ``audio.music`` bed.
 - ``A3 SFX``: each placed sound of ``work/sfx.json`` at its frame, with its gain.
 
@@ -18,10 +19,12 @@ Resolve and Kdenlive read it) and ``xmeml`` (Final Cut Pro 7 XML, version 5, wri
 description: Premiere Pro and Resolve import it; keyframed Basic Motion for moves, Opacity and Audio Levels keyframes
 for fades) and ``fcpxml`` (FCPXML 1.9 for Final Cut Pro, from Apple's public format description: the cut as the
 primary storyline, every other track a lane of connected clips, captions as caption elements). ``export_zip`` packs
-one of them with every media file under ``media/`` (relative paths) and the caption
-sidecar. What each format keeps is listed in docs/how-to/nle-export.md.
+the timeline, media with relative paths and the caption sidecar. The Kdenlive ZIP includes a native MLT project
+for editable subtitles, volume automation and disabled layers. What each format keeps is listed in docs/how-to/nle-export.md.
 
 Invariants:
+- Each music loop takes the speech envelope at its own edit frames. Test: tests/test_nle_export.py::test_music_ducks_across_loops
+- The styled captions start disabled, alongside editable text. Test: tests/test_nle_export.py::test_caption_picture
 - Delivery holds, bumpers and overlapping beds retain master frames across formats. Test: tests/test_nle_export.py::test_finished_master_round_trip
 - Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
@@ -33,10 +36,13 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
+import tempfile
 import zipfile
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,14 +53,21 @@ from .contract import RushesError
 from .footage import owed
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
-from .timeline import from_dicts, master_offset_s, output_fps
-from .util import put_in_place
+from .timeline import edited_words, from_dicts, master_offset_s, output_fps
+from .util import jload, put_in_place
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
+    from .profiles import Profile
 
 LAYERED = "timeline-layered.otio"  # out/: written by the render with render.export_timeline = "layered"
-FORMATS = {"premiere": "xmeml", "resolve": "otio", "fcp": "fcpxml", "kdenlive": "otio"}  # privacy.EXPORTS: their zips
+FORMATS = {"premiere": "xmeml", "resolve": "xmeml", "fcp": "fcpxml", "kdenlive": "otio"}  # privacy.EXPORTS: their zips
+OPEN = {
+    "premiere": "In Premiere Pro, choose File → Import and select timeline.xml.",
+    "resolve": "In DaVinci Resolve, choose File → Import → Timeline and select timeline.xml.",
+    "fcp": "In Final Cut Pro, choose File → Import → XML and select timeline.fcpxml.",
+    "kdenlive": "In Kdenlive, open timeline.kdenlive.",
+}
 # overlay owner -> (track order, family name); unknown owners are graphics
 FAMILIES = {"broll": (2, "B-roll"), "camoverlay": (3, "inserts"), "layout": (3, "inserts")}
 GRAPHICS = (4, "graphics")
@@ -72,6 +85,7 @@ class Clip:
     fade_in: int = 0  # frames
     fade_out: int = 0
     gain_db: float = 0.0
+    volume: list[tuple[int, float]] = field(default_factory=list)  # clip frame, dB including section gain
     keyframes: list[tuple[int, float, float, float]] = field(default_factory=list)  # (clip frame, scale, cx, cy)
     box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)  # x, y, w, h of the frame
 
@@ -96,6 +110,8 @@ class Layered:
     tracks: list[Track]
     captions: Path | None = None  # the SRT sidecar
     notes: list[str] = field(default_factory=list)
+    edit_start: int = 0
+    edit_frames: int = 0
 
     @property
     def frames(self) -> int:
@@ -150,7 +166,8 @@ def _moves(ctx: Ctx, cut: list[Clip], off: int) -> int:
     def key(f: int, value: tuple[float, float, float]) -> None:
         c = next((c for c in cut if c.start <= off + f < c.end and "piece" in c.meta), None)
         if c is not None:
-            c.keyframes.append((off + f - c.start, *(round(v, 5) for v in value)))
+            scale, x, y = value
+            c.keyframes.append((off + f - c.start, round(scale, 5), round(x, 5), round(y, 5)))
 
     for s in segs:
         for f in sorted({*range(s.f0, s.f1, KEY_STEP), s.f1 - 1}):
@@ -227,26 +244,85 @@ def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: di
     return out
 
 
+def _duck(ctx: Ctx, edl: dict, clips: list[Clip], levels: dict, fps: float, off: int, *, own: bool) -> None:
+    """Replay the mixer's speech control on the edit clock, before splitting it at loops and crossfades."""
+    import numpy as np  # noqa: PLC0415
+
+    from .audio import chain, soundrun, soundscape  # noqa: PLC0415
+
+    if not clips:
+        return
+    depth = float(levels.get("duck_db", ctx.p("audio.duck_db", 12)))
+    if depth <= 0:
+        return
+    source = soundrun.transcript(ctx.w("words.json"))
+    words = (
+        edited_words(source, edl["pieces"], set(edl.get("trimmed_words") or []))
+        if source is not None
+        else _read(ctx, "words_out.json")
+    )
+    end = max(c.end for c in clips) - off
+    if words:
+        # speech_activity needs only the length with known words, one sample per control block suffices.
+        sr = round(1 / chain.STEP_S)
+        act = chain.speech_activity(np.empty(math.ceil(end / fps * sr)), sr, [(a, b) for a, b, *_ in words])
+    elif source != [] and ctx.w("voice_bus.wav").is_file():
+        import soundfile as sf  # noqa: PLC0415
+
+        voice, sr = sf.read(ctx.w("voice_bus.wav"), dtype="float32", always_2d=True)
+        if not voice.any():
+            return
+        act = chain.speech_activity(voice.mean(axis=1), sr, None)
+        act = np.pad(act, (0, max(0, math.ceil(end / fps / chain.STEP_S) - len(act))))
+    else:
+        return
+    attack, release = float(ctx.p("audio.duck_attack", 0.05)), float(ctx.p("audio.duck_release", 0.5))
+    hold = float(levels.get("duck_hold", ctx.p("audio.duck_hold", 1.2)))
+    pad = chain.SPEECH_PAD if words or not own else 0.0
+    blocks = round(max(0.0, hold - 2 * pad) / chain.STEP_S) - 1
+    if own:
+        env = chain.ballistics(np.where(chain.hold_gaps(act, blocks), -depth, 0.0), chain.STEP_S, attack, release)
+    else:
+        env = soundscape.duck_env(act, depth, attack, release, blocks)
+    curve = np.interp(np.arange(end + 1) / fps, (np.arange(len(env)) + 0.5) * chain.STEP_S, env)
+    for c in clips:
+        db = np.round(curve[c.start - off : c.end - off + 1] + c.gain_db, 2)
+        # Keep both ends of a flat stretch, so interpolation never starts a duck early.
+        edges = np.flatnonzero(np.diff(db))
+        c.volume = [(int(i), float(db[i])) for i in np.unique(np.r_[0, edges, edges + 1, c.frames])]
+
+
 def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip]:
     aj = _read(ctx, "audio.json")
-    runtime = round(float(edl.get("runtime") or 0) * fps)
+    runtime = round(float(edl.get("runtime") or 0) * fps) + round(float((aj.get("tail") or {}).get("s", 0)) * fps)
     decided = ((aj.get("sound") or {}).get("asked") or {}).get("music")  # for this one video, instead of the profile's
     if ctx.p("audio.music") and not decided:
         p = Path(str(ctx.p("audio.music"))).expanduser()
         laid = ctx.w("music_bed.wav")
-        if aj.get("music_bed") and laid.exists():  # cut or moved to fit this video: that sound, not the file
-            return _looped(p.name, laid, off, runtime, fps, {"bed": "audio.music"})
-        skip = float((aj.get("music_bed") or {}).get("start_s") or 0.0)
-        return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"}, skip)
-    levels = ((aj.get("sound") or {}).get("levels") or {}).get("music") or {}
+        levels = (aj.get("stages") or {}).get("music") or {}
+        fitted = aj.get("music_bed") and laid.exists()
+        skip = 0.0 if fitted else float(levels.get("start_s") or (aj.get("music_bed") or {}).get("start_s") or 0.0)
+        clips = _looped(p.name, laid if fitted else p, off, runtime, fps, {"bed": "audio.music"}, skip)
+        for c in clips:
+            c.gain_db = float(levels.get("gain_db", 0))
+        if clips and (fade := levels.get("fade_out")):
+            clips[-1].fade_out = min(clips[-1].frames, max(0, runtime - round(float(fade[0]) * fps)))
+        _duck(ctx, edl, clips, levels, fps, off, own=True)
+        return clips
+    sound = aj.get("sound") or {}
+    files = {a["id"]: a["file"] for a in sound.get("assets") or [] if a.get("id") and a.get("file")}
+    levels = (sound.get("levels") or {}).get("music") or {}
     fades = levels.get("fades") or []
     out = []
     for r in levels.get("runs") or []:
-        a = assets.get(str(r.get("track")))
-        if a is None:
+        if not (track := r.get("track")):  # a section with no music
             continue
+        a = assets.get(track)
+        path = a.path if a else ctx.w("missing") / Path(files.get(track, track)).name
         f0, f1 = round(float(r["t0"]) * fps), round(float(r["t1"]) * fps)
-        clips = _looped(a.path.name, a.path, off + f0, f1 - f0, fps, {"track": a.id})
+        if f1 <= f0:
+            continue
+        clips = _looped(path.name, path, off + f0, f1 - f0, fps, {"track": track}, float(r.get("start_s", 0)))
         for c in clips:
             c.gain_db = float(r.get("gain_db") or 0.0)
         for fd in fades:  # a run starts where its fade (or crossfade) in starts and ends where its fade out ends
@@ -256,6 +332,7 @@ def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip
             if (fd["kind"] == "crossfade" and abs(g1 - f1) <= 1) or (fd["kind"] == "out" and f0 < g0 < f1):
                 clips[-1].fade_out = min(clips[-1].frames, max(clips[-1].fade_out, f1 - g0))
         out += clips
+    _duck(ctx, edl, out, levels, fps, off, own=False)
     return out
 
 
@@ -274,6 +351,8 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
             path = (
                 next(iter(sorted(ctx.w("generate").rglob(files[str(e["asset"])]))), None) if ctx.w("generate").is_dir() else None
             )
+        if path is None:
+            path = ctx.w("missing") / Path(files.get(str(e["asset"])) or str(e["asset"])).name
         span = e.get("span") or [float(e["t"]), float(e["t"]) + 0.5]
         f0, f1 = round(float(span[0]) * fps), round(float(span[1]) * fps)
         meta = {k: e[k] for k in ("id", "kind", "ref", "asset", "t") if e.get(k) is not None}
@@ -287,12 +366,30 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     return out
 
 
+def _held_picture(cut: list[Clip], pieces: list[dict], picture: str) -> list[Clip]:
+    """Use the actual held frames within a piece too. Its sound still plays straight through."""
+    out = []
+    for c in cut:
+        spans = pieces[c.meta["piece"]].get("hold") if "piece" in c.meta else None
+        if not spans:
+            out.append(c)
+            continue
+        at = 0
+        for a, b in [*spans, (c.frames, c.frames)]:
+            if at < a:
+                out.append(Clip(c.name, c.media, c.start + at, a - at, c.src_in + at, c.meta))
+            if b > a:
+                out.append(Clip("Hold", picture, c.start + a, b - a, c.start + a, {"hold": "piece"}))
+            at = b
+    return out
+
+
 def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     """The run's decisions as tracks, every clip at its master-time frame."""
     edl, ing = _read(ctx, "edl.json"), _read(ctx, "ingest.json")
     master = read_artifact(ctx.o("master.json"), "master") if ctx.o("master.json").exists() else None
     fps = float(fps_rational(output_fps(edl, ing)))
-    off = round(master_offset_s(edl, master) * fps)
+    off = int(master["intro_frames"]) if master and "intro_frames" in master else round(master_offset_s(edl) * fps)
     W = int((master or {}).get("width") or ctx.p("render.width") or 1920)
     H = int((master or {}).get("height") or ctx.p("render.height") or 1080)
     cut = _cut(ctx, edl, ing, fps, off)
@@ -308,10 +405,13 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
         if tail:
             cut.append(Clip("Tail hold", picture, at, tail, at, {"hold": "tail"}))
             at += tail
-        outro = ctx.p("render.outro")
-        if outro and master["frames"] > at:
-            path = Path(outro).expanduser()
-            cut.append(Clip(path.name, str(path), at, master["frames"] - at, 0, {"outro": True}))
+        if master["frames"] > at:
+            outro = ctx.p("render.outro")
+            path = Path(outro).expanduser() if outro else Path(picture)
+            cut.append(Clip(path.name, str(path), at, master["frames"] - at, 0 if outro else at, {"outro": True}))
+    sound_cut = cut
+    if master and master.get("frames"):
+        cut = _held_picture(cut, edl["pieces"], str(ctx.o("master.mp4")))
     notes = []
     if n := _moves(ctx, cut, off):
         notes.append(f"{n} camera move(s) as scale/centre keyframes on V1")
@@ -333,7 +433,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     bus = voice.exists()
     dialogue = [
         Clip(c.name, c.media, c.start + a, c.frames - a + b, c.src_in + a, dict(c.meta))
-        for c in cut
+        for c in sound_cut
         for a, b in [heard_at.get(c.meta.get("piece"), (0, 0))]  # where a join is split the sound changes beside the picture
         if "hold" not in c.meta and (not bus or c.meta.get("intro") == "start" or c.meta.get("outro"))
     ]
@@ -351,7 +451,12 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     sfx = _sfx(ctx, fps, off, assets)
     if sfx:
         tracks += _lanes(sfx, 3, "SFX", "audio")
-    return Layered(fps, W, H, tracks, srt, notes)
+    if master and master.get("frames"):
+        for t in tracks:
+            t.clips = [c for c in t.clips if c.start < master["frames"]]
+            for c in t.clips:
+                c.frames = min(c.frames, master["frames"] - c.start)
+    return Layered(fps, W, H, tracks, srt, notes, off, runtime)
 
 
 # ------------------------------------------------------------------------------------------------ OpenTimelineIO JSON
@@ -363,7 +468,7 @@ def _tr(a: int, n: int, fps: float) -> dict:
     return {"OTIO_SCHEMA": "TimeRange.1", "start_time": _rt(a, fps), "duration": _rt(n, fps)}
 
 
-def _item(schema: str, name: str, rng: dict, meta: dict) -> dict:
+def _item(schema: str, name: str, rng: dict | None, meta: dict) -> dict:
     return {
         "OTIO_SCHEMA": schema,
         "metadata": meta,
@@ -420,11 +525,14 @@ def otio_json(tl: Layered, urls: dict[str, str] | None = None) -> str:
                 r |= {"fade_in_frames": c.fade_in, "fade_out_frames": c.fade_out}
             if c.gain_db:
                 r["gain_db"] = round(c.gain_db, 2)
+            if c.volume:
+                r["volume_keyframes"] = [{"frame": f, "gain_db": db} for f, db in c.volume]
             if c.keyframes:
                 r["keyframes"] = [{"frame": f, "scale": s, "center": [x, y]} for f, s, x, y in c.keyframes]
             if c.box != (0.0, 0.0, 1.0, 1.0):
                 r["box"] = dict(zip("xywh", c.box, strict=True))
             clip = _item("Clip.2", c.name, _tr(c.src_in, c.frames, tl.fps), {"rushes": r})
+            clip["enabled"] = t.enabled
             clip["media_references"] = {"DEFAULT_MEDIA": _ref(c, urls.get(c.media, c.media) if c.media else None)}
             clip["active_media_reference_key"] = "DEFAULT_MEDIA"
             items.append(clip)
@@ -476,8 +584,8 @@ def _motion(c: Clip) -> str:
     """Basic Motion: scale in percent, centre with (0, 0) the frame centre and +-0.5 its edges. A move zooms by
     ``s`` about the source point (cx, cy), which lands in the frame centre: the picture shifts by (0.5 - c) * s."""
     if c.keyframes:
-        sk = [(f, f"{s * 100:.3f}") for f, s, _x, _y in c.keyframes]
-        ck = [(f, _point((0.5 - x) * s, (0.5 - y) * s)) for f, s, x, y in c.keyframes]
+        sk = [(c.src_in + f, f"{s * 100:.3f}") for f, s, _x, _y in c.keyframes]
+        ck = [(c.src_in + f, _point((0.5 - x) * s, (0.5 - y) * s)) for f, s, x, y in c.keyframes]
         f0, s0, x0, y0 = c.keyframes[0]
         return _effect(
             "Basic Motion",
@@ -502,17 +610,31 @@ def _motion(c: Clip) -> str:
     return ""
 
 
+def _levels(c: Clip) -> list[tuple[int, float]]:
+    """One linear gain envelope for editors where fades and ducking share the same parameter."""
+    db = dict(c.volume)
+    frames = set(db)
+    if c.fade_in:
+        frames.update(range(c.fade_in + 1) if c.volume else (0, c.fade_in))
+    if c.fade_out:
+        frames.update(range(c.frames - c.fade_out, c.frames + 1) if c.volume else (c.frames - c.fade_out, c.frames))
+    out = []
+    gain = c.gain_db
+    for f in sorted(frames):
+        if 0 <= f <= c.frames:
+            gain = db.get(f, gain)
+            up = min(1, f / c.fade_in) if c.fade_in else 1
+            down = min(1, (c.frames - f) / c.fade_out) if c.fade_out else 1
+            out.append((f, 10 ** (gain / 20) * up * down))
+    return out
+
+
 def _fades(c: Clip, audio: bool) -> str:
-    if not (c.fade_in or c.fade_out or (audio and c.gain_db)):
+    if not (c.fade_in or c.fade_out or (audio and (c.gain_db or c.volume))):
         return ""
     full = 10 ** (c.gain_db / 20) if audio else 100.0
-    keys = []
-    if c.fade_in:
-        keys += [(0, 0.0), (c.fade_in, full)]
-    if c.fade_out:
-        keys += [(c.frames - c.fade_out, full), (c.frames, 0.0)]
     fmt = (lambda v: f"{v:.5f}") if audio else (lambda v: f"{v:g}")
-    kv = [(w, fmt(v)) for w, v in keys]
+    kv = [(c.src_in + w, fmt(v if audio else 100 * v)) for w, v in _levels(c)]
     if audio:
         return _effect(
             "Audio Levels",
@@ -533,7 +655,7 @@ def xmeml(tl: Layered, urls: dict[str, str] | None = None) -> str:
     files: dict[str, str] = {}
     n = 0
 
-    def item(c: Clip, audio: bool) -> str:
+    def item(c: Clip, audio: bool, enabled: str) -> str:
         nonlocal n
         n += 1
         src = c.media or ""
@@ -549,14 +671,16 @@ def xmeml(tl: Layered, urls: dict[str, str] | None = None) -> str:
             fdef = f'<file id="{fid}"/>'
         meta = escape(json.dumps(c.meta, sort_keys=True))
         return (
-            f'<clipitem id="clipitem-{n}"><name>{escape(c.name)}</name><enabled>TRUE</enabled>{rate}'
+            f'<clipitem id="clipitem-{n}"><name>{escape(c.name)}</name><enabled>{enabled}</enabled>{rate}'
             f"<start>{c.start}</start><end>{c.end}</end><in>{c.src_in}</in><out>{c.src_in + c.frames}</out>"
             f"{fdef}{'' if audio else _motion(c)}{_fades(c, audio)}<comments><mastercomment1>{meta}</mastercomment1>"
             f"</comments></clipitem>"
         )
 
     def track(t: Track, audio: bool) -> str:
-        return f"<track><name>{escape(t.name)}</name>" + "".join(item(c, audio) for c in t.clips if c.media) + "</track>"
+        enabled = str(t.enabled).upper()
+        items = "".join(item(c, audio, enabled) for c in t.clips if c.media)
+        return f"<track><name>{escape(t.name)}</name>{items}<enabled>{enabled}</enabled></track>"
 
     video = "".join(track(t, False) for t in tl.tracks if t.kind == "video")
     audio = "".join(track(t, True) for t in tl.tracks if t.kind == "audio")
@@ -656,17 +780,23 @@ def fcpxml(tl: Layered, urls: dict[str, str] | None = None, lang: str = "en") ->
         return f'<adjust-blend amount="1"><param name="amount"><keyframeAnimation>{k}</keyframeAnimation></param></adjust-blend>'
 
     def volume(c: Clip) -> str:
-        if not (c.fade_in or c.fade_out or c.gain_db):
+        if not (c.fade_in or c.fade_out or c.gain_db or c.volume):
             return ""
         fades = (f'<fadeIn type="easeIn" duration="{tm(c.fade_in)}"/>' if c.fade_in else "") + (
             f'<fadeOut type="easeIn" duration="{tm(c.fade_out)}"/>' if c.fade_out else ""
         )
+        if c.volume:
+            keys = "".join(f'<keyframe time="{tm(c.src_in + f)}" value="{db:g}dB"/>' for f, db in c.volume if f <= c.frames)
+            fades += f"<keyframeAnimation>{keys}</keyframeAnimation>"
         param = f'<param name="amount">{fades}</param>' if fades else ""
         return f'<adjust-volume amount="{round(c.gain_db, 2):g}dB">{param}</adjust-volume>'
 
     def clip(t: Track, c: Clip, offset: int, lane: int | None, inner: str = "") -> str:
+        assert c.media is not None  # text cues use caption()
         audio = t.kind == "audio"
         a = f' lane="{lane}"' if lane is not None else ""
+        if not t.enabled:
+            a += ' enabled="0"'
         a += f' audioRole="{AUDIO_ROLES.get(t.name.split()[0], "effects")}"' if audio else ""
         return (
             f'<asset-clip ref="{uses[c.media]["id"]}"{a} offset="{tm(offset)}" name="{_attr(c.name)}" '
@@ -728,7 +858,11 @@ def restricted(ctx: Ctx) -> str | None:
     """Why no editable timeline may be written (it references the original media), or None."""
     from . import privacy  # noqa: PLC0415
 
-    return privacy.restricted(ctx)
+    why = privacy.restricted(ctx)
+    if why:
+        return why
+    scan = _read(ctx, "scan.json")
+    return "the scan hid material" if scan.get("dropped_sentences") or scan.get("redacted") else None
 
 
 def _relative(media: str, base: Path) -> str | None:
@@ -759,22 +893,156 @@ def _tagged(media: str) -> bool:
         return False
 
 
-def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
-    """A zip for ``fmt`` (``FORMATS``): the timeline, every media file under ``media/`` (relative paths, stored, not
-    recompressed) and ``captions.srt``. A recording goes in as a stream copy without its location, device and time data
-    (`rushes.source_tags`), or not at all. The credits that pictures of others ask for go along as ``credits.txt``.
-    Returns what went in."""
-    kind = FORMATS[fmt]
-    if why := restricted(ctx):
-        from . import privacy  # noqa: PLC0415
+def project(take: Path, run: Path, profile: Profile) -> Ctx:
+    """Use the settings that made the cut (including one-off bumper files), even if the style has changed since."""
+    from .pipeline import Ctx  # noqa: PLC0415
 
-        raise RushesError("usage", f"no editable-timeline export: the project is restricted ({why})", fix=privacy.EXPORT_FIX)
-    tl = build(ctx, bake_moves=kind == "otio")
-    urls, names, missing, withheld = {}, set(), [], []
+    if not (run / "work/edl.json").is_file():
+        raise RushesError("usage", "This project has no cut yet.", fix="Run the edit first.")
+    state = run / "state.json"
+    values = jload(state).get("profile_values") if state.is_file() else None
+    if values:
+        explicit = {k: v for k, v in profile.values.items() if profile.source.get(k) == "--set"}
+        profile = replace(profile, values=profile.values | values | explicit)
+    return Ctx(take, run, profile, apply_take_profile=not bool(values))
+
+
+def _confine(ctx: Ctx, tl: Layered, profile: Profile) -> None:
+    """A project record cannot ask the studio or a tool to copy unrelated files into a downloadable zip."""
+    from .audio.soundpack import pack_dir  # noqa: PLC0415
+
+    roots = [ctx.take.resolve(), pack_dir().resolve()]
+    if lib := profile.get("sound.library"):
+        roots.append(Path(lib).expanduser().resolve())
+    allowed = {Path(v).expanduser().resolve() for k in ("render.intro", "render.outro", "audio.music") if (v := profile.get(k))}
+    for p in [*(Path(m) for m in tl.media()), ctx.w("captions.ass"), ctx.o("captions.srt")]:
+        path = p.resolve()
+        if path not in allowed and not any(path.is_relative_to(root) for root in roots):
+            raise RushesError("usage", f"{p.name} is outside this project.", fix="Use the local export command on this computer.")
+
+
+def _caption_picture(ctx: Ctx, tl: Layered, folder: Path) -> Track:
+    """ASS is in edit time, SRT in master time. Render the same styles and fonts onto transparent black."""
+    from .render.compose import ass_filter  # noqa: PLC0415
+    from .render.ff import ffmpeg  # noqa: PLC0415
+    from .stages.render import burn_fontsdir  # noqa: PLC0415
+
+    ass = ctx.w("captions.ass")
+    dst = folder / "captions.mov"
+    if ass.is_file():
+        start, end = tl.edit_start, min(tl.frames, tl.edit_start + tl.edit_frames)
+    else:
+        import pysubs2  # noqa: PLC0415
+
+        cues = pysubs2.load(str(tl.captions))
+        caps = next(t for t in tl.tracks if t.kind == "caption")
+        start, end = caps.clips[0].start, caps.clips[-1].end
+        cues.shift(ms=-min(cues[0].start, round(start * 1000 / tl.fps)))
+        ass = folder / "captions.ass"
+        cues.save(str(ass))
+    frames = end - start
+    source = f"color=black@0:s={tl.width}x{tl.height}:r={fps_rational(tl.fps)},format=rgba"
+    style = ass_filter(ass, burn_fontsdir(ctx, folder / "fonts")) + ":alpha=1"
+    result = ffmpeg(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-filter_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            source,
+            "-vf",
+            style,
+            "-frames:v",
+            frames,
+            "-c:v",
+            "qtrle",
+            "-pix_fmt",
+            "argb",
+            "-threads",
+            "1",
+            dst,
+        ]
+    )
+    if result.returncode:
+        raise RushesError(
+            "stage_failed", "Could not draw the caption layer.", fix="Use FFmpeg with libass and the qtrle encoder."
+        )
+    clip = Clip("Styled captions", str(dst), start, frames, meta={"captions": "picture"})
+    return Track("V6 styled captions", "video", [clip], enabled=False)
+
+
+def _instructions(ctx: Ctx, fmt: str, tl: Layered) -> dict:
+    steps = ["Unzip the project and keep the media folder beside the timeline.", OPEN[fmt]]
+    limits = ["Rushes limits loud peaks in the finished video only."]
+    if tl.captions:
+        if fmt in ("premiere", "resolve"):
+            steps.append("Import captions.srt at the start of the timeline to edit the words.")
+            limits.append("Editable captions come in a separate subtitle file.")
+        else:
+            steps.append("Edit the subtitle text, or hide it and turn on V6 for the finished look.")
+        if not ctx.w("captions.ass").is_file():
+            limits.append("The original caption style is missing. The picture layer uses plain text.")
+    if fmt == "kdenlive":
+        limits.append("Check the position of small graphics. Picture fades and camera moves are not editable.")
+        if any(t.name.startswith("V5") for t in tl.tracks):
+            limits.append("Optional move clips include all visible layers.")
+    if any("hold" in c.meta for c in tl.tracks[0].clips):
+        limits.append("Held frames include everything visible in the finished video.")
+    if any("intro" in c.meta or "outro" in c.meta for c in tl.tracks[0].clips):
+        limits.append("Intros and outros keep their timing. Any transition at the join is left out.")
+    return {"steps": steps, "limits": limits}
+
+
+def export_zip(
+    ctx: Ctx,
+    fmt: str,
+    dst: Path,
+    *,
+    check: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+    confine_to: Profile | None = None,
+) -> dict:
+    """Check the same plan that will be packed. Only the write draws captions, cleans media and replaces the zip."""
+    if fmt not in FORMATS:
+        raise RushesError("usage", "Unknown editor.", fix="Choose an editor from " + ", ".join(FORMATS))
+    if restricted(ctx):
+        raise RushesError(
+            "usage",
+            "This project is restricted. The original recordings would reveal parts you hid or the scan removed.",
+            fix="Save the finished video instead. It keeps the hidden parts out.",
+        )
+    tl = build(ctx, bake_moves=FORMATS[fmt] == "otio")
+    if confine_to is not None:
+        _confine(ctx, tl, confine_to)
+    shown = owed.of_run(ctx.outdir, ctx.p)
+    owed.refuse_unknown(shown)
+    missing = [m for m in tl.media() if not Path(m).is_file()]
+    info = _instructions(ctx, fmt, tl) | {"format": fmt, "missing": missing, "captions": tl.captions is not None}
+    if check:
+        return info
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".timeline-") as scratch:
+        folder = Path(scratch)
+        if any(t.kind == "caption" and t.clips for t in tl.tracks):
+            tl.tracks.append(_caption_picture(ctx, tl, folder))
+        part = folder / "project.zip"
+        info.update(_pack(ctx, fmt, tl, part, missing, owed.block(shown, 1 << 30), progress))
+        if restricted(ctx):
+            raise RushesError("usage", "The project now contains hidden material.", fix="Save the finished video instead.")
+        info.update(file=str(dst), size=part.stat().st_size)
+        put_in_place(part, dst)
+    return info
+
+
+def _pack(ctx: Ctx, fmt: str, tl: Layered, part: Path, missing: list, credits: str, progress: Callable | None) -> dict:
+    kind = FORMATS[fmt]
+    urls, names, withheld = {}, set(), []
     for m in tl.media():
         p = Path(m)
-        if not p.is_file():
-            missing.append(m)
         name = p.name
         i = 1
         while name.casefold() in names:
@@ -789,24 +1057,25 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         text, timeline = xmeml(tl, urls), "timeline.xml"
     else:
         text, timeline = otio_json(tl, urls), "timeline.otio"
-    shown = owed.of_run(ctx.outdir, ctx.p)
-    owed.refuse_unknown(shown)
-    credits = owed.block(shown, 1 << 30)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    part = dst.with_name(dst.name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
         z.writestr(timeline, text)
+        if kind == "otio":
+            from . import kdenlive  # noqa: PLC0415
+
+            kdenlive.write(z, tl, urls)
         if credits:
             z.writestr("credits.txt", credits + "\n")
         if tl.captions is not None:
             z.write(tl.captions, "captions.srt")
-        for m, rel in urls.items():
+        for i, (m, rel) in enumerate(urls.items()):
+            if progress:
+                progress(i, len(urls))
             if m in missing:
                 continue
             if not _tagged(m):
                 z.write(m, rel, compress_type=zipfile.ZIP_STORED)
                 continue
-            clean = dst.with_name(f".{dst.stem}.media{Path(m).suffix}")  # one recording at a time: they are large
+            clean = part.with_name(f"clean{Path(m).suffix}")
             try:
                 if clean_copy(Path(m), clean):
                     z.write(clean, rel, compress_type=zipfile.ZIP_STORED)
@@ -814,18 +1083,13 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
                     withheld.append(m)
             finally:
                 clean.unlink(missing_ok=True)
-    put_in_place(part, dst)
     return {
-        "file": str(dst),
-        "format": fmt,
         "timeline": timeline,
         "tracks": {t.name: len(t.clips) for t in tl.tracks},
         "frames": tl.frames,
         "fps": tl.fps,
         "media": len(urls) - len(missing) - len(withheld),
-        "missing": missing,
         "withheld": withheld,
-        "captions": tl.captions is not None,
         "credits": credits,
         "notes": tl.notes,
     }

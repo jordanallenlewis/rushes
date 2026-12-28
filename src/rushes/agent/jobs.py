@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 import jsonschema
 
-from ..contract import RushesError
+from ..contract import RushesError, envelope
 from . import procs, studio_tools, tools
 
 STOP_S = procs.GRACE_S + 4.0  # a stop answers when the run is over, so the next call finds the project free
@@ -54,6 +54,7 @@ def _steps(path: Path) -> dict:
     except OSError:
         return {}
     of, over, now = 0, set(), {}
+    pictures = None
     for line in lines:
         try:
             e = json.loads(line)
@@ -62,6 +63,14 @@ def _steps(path: Path) -> dict:
         kind, name = e.get("type"), e.get("stage")
         if kind == "run_start":
             of, over, now = len(e.get("stages") or []), set(), {}
+        elif kind == "storyboard" and e.get("step") == "picture":
+            if isinstance(e.get("versions"), int) and isinstance(e.get("now"), int):
+                current = {"step": "picture"}
+                if isinstance(e.get("share"), (int, float)):
+                    current["part_done"] = round(e["share"], 2)
+                ended = e.get("state") in ("done", "stopped", "failed")
+                count = e.get("finished") if isinstance(e.get("finished"), int) else max(0, e["now"] - 1)
+                pictures = {"steps_done": count, "steps": e["versions"], "now": [] if ended else [current]}
         elif name not in STAGE_NAMES:
             continue
         elif kind == "start":
@@ -74,7 +83,7 @@ def _steps(path: Path) -> dict:
             over.add(name)
         elif kind == "held":  # it waits for a person: neither under way nor over
             now.pop(name, None)
-    return {"steps_done": len(over), "steps": of, "now": list(now.values())}
+    return pictures or {"steps_done": len(over), "steps": of, "now": list(now.values())}
 
 
 class Jobs:
@@ -108,8 +117,12 @@ class Jobs:
 
         # a draft has steps of its own and streams none: its view is the state and the time
         extra = () if job.args.get("tier") == "draft" else (f"--events={job.events}",)
-        env = tools.call_tool(job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra)
-        text = self.beside(job.tool, job.args, env)
+        try:
+            env = tools.call_tool(job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra)
+            text = self.beside(job.tool, job.args, env)
+        except Exception as e:  # noqa: BLE001 - whatever it was, the job is over: nobody may wait for it for ever
+            error = RushesError("internal", f"it could not be run ({type(e).__name__})", fix="run the same command in a terminal")
+            env, text = envelope(job.tool, False, {}, error), ""
         with job.lock:
             job.result, job.ended = (env, text), time.monotonic()
             if job.state != "stopped":

@@ -8,6 +8,7 @@ addresses are in docs/how-to/find-footage.md.
 Invariants:
 - What is sent is the search words, nothing else. Test: tests/test_footage_libraries.py::test_only_the_words_are_sent
 - A row without a file, a kind or allowed terms never comes out. Test: tests/test_footage_libraries.py::test_every_row_can_be_used
+- A video has a playable preview, using the original only within the preview limit. Test: tests/test_footage_libraries.py::test_a_photo_needs_a_picture_and_a_video_needs_a_preview
 - Its page is an https address at that library, its files are at the library's hosts. Test: tests/test_footage_libraries.py::test_a_page_somewhere_else_is_no_source
 """
 
@@ -31,6 +32,7 @@ ROWS = 8  # of each library
 AT_ONCE = 4  # requests to one library at a time (what the third one asks for)
 NAME_MOST = 300  # a credit longer than this cannot be shown whole; it is never cut
 VIDEO, PHOTO = "video", "photo"
+PREVIEW_MOST = 120 << 20
 Get = Callable[[str], Any]
 # what reading an answer that is not as its library describes it can raise
 SPOILT = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError, struct.error)
@@ -113,22 +115,27 @@ class Library:
         out = self.ask(words, kind, get)
         rows, out.found = out.found, []
         for f in rows:
-            if why := self._unsound(f):
+            if why := self._unsound(f, kind):
                 out.without(why)
             else:
                 out.found.append(f)
         return out
 
-    def _unsound(self, f: Found) -> str:
+    def _unsound(self, f: Found, kind: str) -> str:
         try:
             "".join(str(v) for v in vars(f).values()).encode()
         except UnicodeEncodeError:
             return "its entry is damaged"
+        if f.library != self.id or f.kind != kind or kind not in self.kinds or not f.key:
+            return "its entry is damaged"
         if not T.address(f.page) or not f.page.startswith(self.pages):
             return "nobody says where it is from"
-        if not T.allowed(f.terms):
+        if (terms := T.whole(f.terms)) is None:
             return T.NOT_KNOWN
-        if f.terms["credit"] and len(f.maker) > NAME_MOST:
+        f.terms = terms
+        if terms["credit"] and (not plain(f.maker) or f.maker == "Not named"):
+            return "nobody says whom to credit"
+        if terms["credit"] and len(f.maker) > NAME_MOST:
             return "its credit is too long to show"
         if not self._here(f.best):
             return "its file is somewhere else"
@@ -137,8 +144,11 @@ class Library:
         for k in ("picture", "preview", "captions"):
             if not self._here(getattr(f, k)):
                 setattr(f, k, "")
-        usable = f.picture if f.kind == PHOTO else f.preview or (f.picture and f.seconds)
-        if not usable:
+        if kind == VIDEO and not f.preview and f.picture and f.seconds:
+            f.preview = f.best  # fetch.bring keeps the checked original for later use
+        if kind == VIDEO and f.preview == f.best and (f.bytes or 0) > PREVIEW_MOST:
+            return "the original is too large to preview"
+        if not (f.picture if kind == PHOTO else f.preview):
             return "there is no usable preview"
         return ""
 
@@ -305,11 +315,9 @@ class Commons(Library):
         )
         maker = plain(facts.get("Attribution") or facts.get("Artist"), 5000)  # how the maker wants to be named goes first
         if got is not None and str(facts.get("AttributionRequired") or "").lower() == "true" and not got["credit"]:
-            got = T.named()
+            got = T.named() if got["id"] == T.PUBLIC else {**got, "credit": True}
         if got is not None and got["id"] == T.PUBLIC and re.search(r"\bNASA\b", maker):
             got = dict(Space.TERMS)  # it asks for the same wherever its pictures are kept
-        if got is not None and got["credit"] and not maker:
-            got, why = None, "nobody says whom to credit"
         if got is None:
             out.without(why)
             return None
@@ -363,9 +371,14 @@ class OldFilms(Library):
         if out.restricted(item):
             return None
         about = item["metadata"]
+        collection = about.get("collection")
+        collections = collection if isinstance(collection, list) else [collection]
+        if about.get("identifier") != key or "prelinger" not in collections:
+            out.without("its entry is damaged")
+            return None
         got, why = T.of("", plain(about.get("licenseurl"), 2000), plain(about.get("rights")))
-        if got is None:
-            out.without(why)
+        if got is None or got["id"] not in (T.PUBLIC, T.CC0):
+            out.without(why or T.NOT_KNOWN)
             return None
         at = lambda name: f"https://archive.org/download/{key}/{quote(name)}"  # noqa: E731
         films = [

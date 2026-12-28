@@ -113,6 +113,25 @@ def test_a_command_is_said_as_a_tool(said, want):
     assert tool_words.plain(said, {"take": "harbour"}) == want
 
 
+@pytest.mark.parametrize(
+    ("command", "action", "more"),
+    [
+        ("picture <take> --part 2", "make", {"part": "2"}),
+        ("picture <take> --part 2 --plan", "plan", {"part": "2"}),
+        ("picture <take> --suggest --part 2", "suggest", {"part": "2"}),
+        ("pictures", "list", {}),
+        ("pictures <take> --stop --job abcdefabcdef", "stop", {"job": "abcdefabcdef"}),
+        ("pictures <take> --delete=made-001.png", "delete", {"file": "made-001.png"}),
+        ("pictures <take> --restore made-002.mp4", "restore", {"file": "made-002.mp4"}),
+    ],
+)
+def test_storyboard_picture_commands_keep_their_action(command, action, more):
+    said = tool_words.plain(f"`rushes storyboard {command}`", {"take": "harbour"})
+    tool, raw = said.split(" ", 1)
+    assert tool == "rushes_storyboard_picture"
+    assert json.loads(raw) == {"take": "harbour", "action": action, **more}
+
+
 def test_after_a_look_was_read_the_unsure_rows_go_to_the_person(ways):
     rows = [{"id": "letters", "ask": True}, {"id": "ink", "ask": False}]
     args = {"video": "a.mp4"}
@@ -131,15 +150,22 @@ def test_footage_leads_from_its_words_to_the_picture_on_the_part(ways):
     after = lambda args, d: ways().after("rushes_footage", {**own, **args}, envelope("footage", True, d))  # noqa: E731
     words = after({"action": "words", "part": "2"}, {"words": "old boat"})
     assert words[0]["args"] == {**own, "action": "find", "part": "2", "words": "old boat"}
-    found = after(words[0]["args"], {"results": [{"id": key}]})
+    found = after(words[0]["args"], {"results": [{"id": key, "preview": True}]})
     assert found[0]["args"] == {**own, "action": "use", "part": "2", "id": key} and "fill" not in found[0]
+    assert found[1]["args"] == {**own, "action": "preview", "part": "2", "id": key, "video": True}
+    preview = after(found[1]["args"], {"preview": "preview.mp4"})
+    assert preview[0]["args"] == {**own, "action": "save", "part": "2", "id": key}
+    got = after({**preview[0]["args"], "seconds": 2}, {"stretches": [{"from": 5}, {"from": 0}]})
+    assert [s["args"] for s in got] == [{**found[0]["args"], "start": start, "seconds": 2} for start in (5, 0)]
+    photo = after(preview[0]["args"], {"stretches": []})
+    assert photo[0]["args"] == found[0]["args"]
     loose = after({"action": "find", "words": "boat"}, {"results": [{"id": key}]})
     assert loose[0]["fill"] == ["part"]
     none = after({"action": "words", "part": "2"}, {"words": ""}) + after({"action": "find", "part": "2"}, {"results": []})
     assert [s["fill"] for s in none] == [["words"], ["words"]]
     used = after(found[0]["args"], {"file": "x.mkv"})
     assert used[0]["tool"] == "rushes_look" and used[0]["args"]["part"] == "2"
-    for steps in (words, found, loose, none, used):
+    for steps in (words, found, preview, got, photo, loose, none, used):
         _can_be_called(steps)
 
 
@@ -171,6 +197,8 @@ KINDS = ("usage", "bad_input", "profile_invalid", "missing_tool", "stage_failed"
 ARGS = {
     "rushes_project": [{"take": "harbour", "action": a} for a in ("show", "new", "example", "add", "rename", "delete", "trash", "restore", "hide", "unhide")],
     "rushes_storyboard_edit": [{"take": "harbour", "changes": [{"do": "title", "text": "x"}]}],
+    "rushes_storyboard_picture": [{"take": "harbour", "action": "plan", "part": "2"}],
+    "rushes_export_timeline": [{"take": "harbour", "format": "kdenlive"}],
     "rushes_footage": [{"take": "harbour", "action": "find", "words": "old boat"}, {"take": "harbour", "action": "words", "part": "2"},
                        {"take": "harbour", "action": "use", "part": "2", "id": "0123456789abcdef"}, {"take": "harbour", "action": "list"}],
     "rushes_signoff": [{"take": "harbour", "action": a} for a in ("cut", "look", "package", "status")],
@@ -201,7 +229,7 @@ def test_every_answer_has_a_next_step_that_can_be_called(ways, tool):
             answers.append(gate.withheld(envelope(tool, True, {}), "a phone number"))
             for env in answers:
                 _can_be_called(ways(unread=unread).after(tool, args, env))
-    for wrong in ({}, {"take": 5}, {"tak": "harbour", "action": "sho"}, {"nonsense": True}):
+    for wrong in ({}, {"take": "harbour"}, {"take": 5}, {"tak": "harbour", "action": "sho"}, {"nonsense": True}):
         if not next_step.Guide._valid(tool, wrong):
             _can_be_called(ways().after(tool, wrong, envelope(tool, False, {}, RushesError("usage", "no"))))
 
@@ -222,6 +250,7 @@ def test_a_withheld_answer_says_only_what_the_agent_knows(ways, tmp_path):
     for tool in sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES):
         env = gate.withheld(envelope(tool, True, {"text": "secret"}), "local discovery found personal data")
         args = ARGS.get(tool, [{"take": "harbour"}])[0]
+        assert next_step.Guide._valid(tool, args), tool  # only a valid call can have a result withheld
         got = json.dumps(ways().after(tool, args, env))
         assert "ask_person" in got and "private name" not in got and "secret" not in got
     for why, first in ((gate.UNREAD, "make"), (gate.HALF_READ + gate.OF_BOARD, "make"), (gate.HALF_READ, "run")):
@@ -398,6 +427,10 @@ REAL = {  # the part of each good answer that the next step is read from, as the
         for s in ("none", "approved", "changed")
     ],
     "rushes_storyboard_edit": [({"take": "harbour", "changes": [{"do": "brief", "text": "x"}]}, {"make_again": a}) for a in (True, False)],
+    "rushes_storyboard_picture": [
+        ({"take": "harbour", "action": "plan", "part": "2"}, {}),
+        ({"take": "harbour", "action": "make", "part": "2"}, {"pictures": [{"file": "made-001-boat.mp4"}]}),
+    ],
     "rushes_storyboard_page": [({"take": "harbour", "address": "https://example.org/"}, {"id": "0123456789abcdef"})],
     "rushes_storyboard_approve": [({"take": "harbour", "action": "withdraw"}, {}), ({"take": "harbour", "seen": "0123abcd"}, {})],
     "rushes_run": [({"take": "harbour"}, {"stages": {}}), ({"take": "harbour", "tier": "draft"}, {"tier": "draft"})],

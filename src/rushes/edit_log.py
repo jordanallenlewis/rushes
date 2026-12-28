@@ -28,6 +28,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -48,6 +49,7 @@ from .util import now
 
 SCHEMA = schema_id("edit_log")
 LOG = "edit-log.ndjson"
+LOCK = ".edit-log.lock"
 
 
 AUTOMATIC = re.compile(r"beats/[^/]+/fit")  # written with an edit, by Rushes: two edits that both write it do not meet there
@@ -520,7 +522,7 @@ def _update(
     write: bool = False,
 ) -> tuple[dict, dict]:
     path = take / LOG
-    lock = take / ".edit-log.lock"
+    lock = take / LOCK
     if lock.is_symlink():
         raise _error("The edit log lock cannot be a link.")
     with nullcontext() if read_only and not lock.exists() else file_lock(lock):
@@ -612,6 +614,23 @@ def _append(path: Path, rows: list[dict], raw: bytes, end: int, separator: bytes
 def snapshot(take: Path) -> dict:
     """Read the current entries without importing or repairing the log during a run."""
     return _update(take, read_only=True)[0]["entries"]
+
+
+def held(take: Path) -> contextlib.AbstractContextManager:
+    """While this is held nobody else changes the edits: for a decision that must still be true when it is carried out. Only
+    ``peek`` reads them inside."""
+    return file_lock(Path(take) / LOCK)
+
+
+def peek(take: Path) -> tuple[dict, list[dict]]:
+    """The start and every operation since, oldest first, as ``add_up`` takes them: what the log has now, without its lock and
+    without a hand change it has not seen. For a question that is asked while an edit is being checked, which holds the lock.
+    The log only ever grows, so this is a state it had."""
+    path = Path(take) / LOG
+    if path.is_symlink() or not path.is_file():
+        return {}, []
+    rows, _, _ = _read(path.read_bytes())
+    return (rows[0].get("start") or {}, [r for r in rows[1:] if "wrote" not in r]) if rows else ({}, [])
 
 
 def load(take: Path) -> dict:

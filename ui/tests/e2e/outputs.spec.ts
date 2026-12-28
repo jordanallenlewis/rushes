@@ -19,12 +19,14 @@ test('outputs: the words for the upload say what is generated in the video', asy
   const text = 'Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail.';
   await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: {
     snippet: { title: 'Welcome to the sample take', description: 'A short sample.', tags: ['talking head'] },
-    generated: { answer: 'yes', asked: 'auto', video: ['clip'], thumbnail: true, text },
+    generated: { answer: 'yes', asked: 'auto', video: ['clip'], thumbnail: true, text, pictures: [{ file: 'boat.mp4', kind: 'clip', service: 'local:studio', request: 'A boat', seed: 0 }] },
   } }));
   await page.goto('#/take/sample-take/talking-head/outputs');
   await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
   await expect(page.getByTestId('generated-media')).toContainText('Generated media');
   await expect(page.getByText(text)).toBeVisible();
+  await expect(page.getByTestId('generated-media')).toContainText('A boat');
+  await expect(page.getByTestId('generated-media')).toContainText('boat.mp4 · local:studio · Seed 0');
 });
 
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
@@ -92,4 +94,49 @@ test('run switcher: every run of the take with its profile, status and time, new
   await expect(opts.nth(1)).toContainText(/Stopped · .*ago/);
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
+});
+
+test('outputs: continue in another editor checks first, reports progress and saves the zip', async ({ page }) => {
+  let complete!: () => void;
+  const ready = new Promise<void>((resolve) => { complete = resolve; });
+  await page.route(/\/api\/takes\/sample-take\/export\?/, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const send = (data: object) => route.fulfill({ json: { ok: true, data } });
+    const plan = {
+      steps: ['Unzip the project and keep the media folder beside the timeline.', 'Import timeline.xml into Resolve.'],
+      limits: ['Editable captions come in a separate subtitle file.'], missing: ['intro.mov'], withheld: [],
+    };
+    if (query.has('progress')) return send({ done: 1, total: 3 });
+    if (route.request().method() === 'GET') return send(query.get('format') === 'resolve' ? plan : { ...plan, steps: ['Open Premiere Pro.'] });
+    expect(route.request().postDataJSON()).toEqual({ format: 'resolve' });
+    await ready;
+    return send({ ...plan, file: 'out/timeline-resolve.zip', size: 2048 });
+  });
+  await page.route(/\/file\/timeline-resolve\.zip/, (route) => route.fulfill({ contentType: 'application/zip', body: 'project' }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('menuitem', { name: 'Continue in another editor' }).press('Enter');
+  const editor = page.getByRole('combobox', { name: 'Editor' });
+  await expect(editor).toBeFocused();
+  await expect(editor.locator('option')).toHaveText(['Premiere Pro', 'DaVinci Resolve', 'Final Cut Pro', 'Kdenlive']);
+  await editor.selectOption('resolve');
+  await expect(page.getByText(/intro\.mov/)).toBeVisible();
+  await expect(page.getByText('Import timeline.xml into Resolve.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save project' }).click();
+  await expect(page.getByRole('progressbar', { name: 'Files packed' })).toHaveAttribute('value', '1');
+  const download = page.waitForEvent('download');
+  complete();
+  expect((await download).suggestedFilename()).toBe('timeline-resolve.zip');
+  await expect(page.getByText(/2 KB/)).toBeVisible();
+});
+
+test('outputs: the editor export explains how to keep hidden material out', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(/\/api\/takes\/sample-take\/export\?/, (route) => route.fulfill({ status: 400, json: {
+    ok: false, error: { kind: 'usage', message: 'The recordings would reveal hidden parts.', fix: 'Save the finished video instead.' },
+  } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByText('Continue in another editor').click();
+  await expect(page.getByRole('alert')).toContainText('hidden parts. Save the finished video instead.');
+  await expect(page.getByRole('button', { name: 'Save project' })).toBeDisabled();
 });

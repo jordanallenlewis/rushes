@@ -37,6 +37,12 @@ describe('the words of a piece', () => {
     expect(setWords([], [cut()[4]], true)).toEqual([]);
     expect(setWords([], [cut()[4]], true, true)[0].fb!.words).toEqual({ out: ['word:main:13020-13200'] });
   });
+  it('gives a removed word the same reason as its trim', () => {
+    const x = cut()[1];
+    const w = { ...x.w, out: 'trim' as const, trim: 'trim:main:10800-11000' };
+    const trims = [{ ref: w.trim, text: 'uh,', reason: 'filler', action: 'cut', why: null }];
+    expect(about({ ...x, w, out: true }, { ...pack, trims } as ReviewPack)).toBe('Cut: filler word · “uh”');
+  });
   it('stands beside a dragged edge, and survives a reload', () => {
     const edge: Change = { id: 'cut:3589f21b9f', rev: '1', label: 'Piece 1 ends sooner', fb: { edges: { src1: 12.7 } }, value: { out: 'Piece 1 ends sooner' } };
     const both = setWords([edge], [cut()[1], cut()[2]], true);

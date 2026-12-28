@@ -337,6 +337,7 @@ def test_cut_removes_filler_and_writes_trims(tmp_path):
     tr = read_artifact(ctx.w("trims.json"), "trims")
     (item,) = tr["items"]
     assert item["reason"] == "filler" and item["action"] == "cut" and item["anchor"] == "trim:main:1850-1900"
+    assert item["why"] == "Cut: filler word"
     assert 1.2 < item["cut0"] <= 1.45 and 1.92 <= item["cut1"] < 2.3  # the whole vowel goes, both words stay whole
     assert not edl["reject"] and len(edl["pieces"]) == 2
     assert edl["runtime"] < 4.5 - 0.4
@@ -805,6 +806,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.stages.cut",
         "rushes.lint",
         "rushes.trims",
+        "rushes.cut_reasons",  # the sentences the cut writes to trims.json
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.word_cuts",  # the words a person took out: where the cut lands refingerprints cut
         "rushes.word_over_scene",  # a word that sounds on over a scene cut keeps its end
@@ -1134,6 +1136,48 @@ def test_cut_removes_a_restart_across_a_sentence_end_it_ran_through(tmp_path):
     assert not edl["reject"]
     assert text == ["We're", "seeing", "those", "impacts", "in", "heat", "waves."]
     assert r.gates["edit_no_repeats"] is True, r.info["disfluency"]
+
+
+def test_restart_says_why_and_links_to_the_words_that_stayed_even_on_an_old_run(tmp_path, capsys, monkeypatch):
+    from rushes import review, review_pack
+    from rushes.agent.tools import draft_tool
+    from rushes.cli import main
+    from rushes.stages.cut import build_edl
+
+    ctx = _ran_on_ctx(tmp_path)
+    build_edl(ctx)
+    why = "Cut: starts the sentence again"
+    file = ctx.w("trims.json")
+    doc = json.loads(file.read_text())
+    assert doc["items"][0]["why"] == why
+    (trim,) = draft_tool("rushes_review_pack", ctx, ctx.profile)["trims"]
+    assert trim["why"] == why
+    assert trim["kept"] == {"text": "We're seeing", "src0": 3.34, "out0": pytest.approx(0.0067)}
+
+    for legacy in ({"why": None}, {}):
+        doc["items"][0].pop("why", None)
+        doc["items"][0].update(legacy)
+        file.write_text(json.dumps(doc))
+        p = review_pack.build(ctx.outdir)
+        assert p["trims"] == [trim]  # includes the same id and revision for existing feedback
+    md = review_pack.markdown(p)
+    assert why in md and "“We're seeing” at 0:00.007" in md and "false_start" not in md
+    capsys.readouterr()
+    assert main(["review-pack", str(ctx.take), "--out", str(ctx.outdir)]) == 0
+    cli = capsys.readouterr().out
+    assert why in cli and "Kept “We're seeing” at 0:00.007" in cli and "false_start" not in cli
+
+    out = ctx.outdir / "out"
+    out.mkdir(exist_ok=True)
+    (out / "master.mp4").touch()
+    (out / "contact.jpg").touch()
+    monkeypatch.setattr(review, "probe", lambda _: {"format": {"duration": 3.5}})
+    index = review.build(ctx.outdir)
+    assert index["cut_reasons"] == review_pack.cut_lines(p, offset=p["master_offset_s"])
+    assert "at 0:00.273" in index["cut_reasons"][0]  # the finished video holds its first picture for eight frames
+    assert why in (out / "review/transcript.md").read_text()
+    report = (out / "review/review.md").read_text()
+    assert why in report and "false_start" not in report
 
 
 def test_qa_reads_sentences_like_the_cut(tmp_path):

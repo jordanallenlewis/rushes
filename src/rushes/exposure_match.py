@@ -7,6 +7,7 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
+- A lift rolls colour off towards neutral at white and keeps midtone colour. Test: tests/test_exposure_match.py::test_matching_keeps_the_window_white_and_the_shirt_blue
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ TOLERANCE = np.array([12, 13, 6, 6])
 IDENTITY = (0.0, 1.0, 0, 0, 1.0)
 DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
+EVEN_KNEE = 0.04  # ease an even gain into white over the last 4% of the range and as far again above it
+HIGHLIGHT = 204  # start fading chroma here in 8-bit video codes
 SAME = float(
     TOLERANCE[0]
 )  # codes: what the planner calls the same light; a person who moves shifts the darkest share by this much
@@ -282,7 +285,13 @@ def _full(params: tuple) -> tuple:
 def _level(y: float, params: tuple) -> float:
     stops, gamma, _, _, even = _full(params)
     if 16 < y < 235 and even != 1:
-        return min(235.0, 16 + 219 * even * 2**stops * ((y - 16) / 219) ** gamma)
+        gain = even * 2**stops
+        x = gain * ((y - 16) / 219) ** gamma
+        # A parabola joins the straight gain (slope one) to white (slope zero).
+        k = min(EVEN_KNEE, gain - 1)
+        if k > 0 and x > 1 - k:
+            x = 1 - max(0, 1 + k - x) ** 2 / (4 * k)
+        return 16 + 219 * x
     if not 16 < y < 235 or (stops == 0 and gamma == 1):
         return y
     x = ((y - 16) / 219) ** gamma
@@ -537,10 +546,14 @@ def _lut(params: tuple) -> str:
     # lutyuv supplies the actual format's black and white (including 10-bit).
     # Protect superwhites and cap deep shadow lift at five 8-bit codes.
     if even != 1:
-        # One gain for light and colour, so nothing shifts in hue; the range ends where the camera's did.
         even *= gain
-        y = f"if(between(val,minval+1,maxval-1),min(maxval,floor(minval+(maxval-minval)*{even}*{x}+0.5)),val)"
-        u, v = (f"clip(8*minval+(val-8*minval)*{even}+({d})*minval/16,minval,maxval)" for d in (u, v))
+        x = f"{even}*{x}"
+        k = min(EVEN_KNEE, even - 1)
+        if k > 0:
+            x = f"if(lte({x},{1 - k}),{x},1-pow(max(0,{1 + k}-{x}),2)/{4 * k})"
+        y = f"if(between(val,minval+1,maxval-1),floor(minval+(maxval-minval)*{x}+0.5),val)"
+        # Round both chroma axes to nearest. Truncation biases pale colours towards green.
+        u, v = (f"clip(8*minval+(val-8*minval)*{even}+({d})*minval/16+0.5,minval,maxval)" for d in (u, v))
         return f"lutyuv=y='{y}':u='{u}':v='{v}'"
     headroom = 1 - 0.38 * gain
     shoulder = f"1-{headroom}*pow((1-{x})/0.62,{0.62 * gain / headroom})"
@@ -659,10 +672,20 @@ def filters(spans: list[tuple], at: int, frames: int) -> str:
         lo, hi = max(0, a - at), min(frames, b - at)
         if hi <= lo:
             continue
-        if lo == 0 and hi == frames:
-            return "," + _lut(params)
-        enabled.setdefault(params, []).append(f"between(n,{lo},{hi - 1})")
-    return "".join(f",{_lut(params)}:enable='{any_of(ranges)}'" for params, ranges in enabled.items())
+        ranges = enabled.setdefault(params, [])
+        if lo or hi < frames:
+            ranges.append(f"between(n,{lo},{hi - 1})")
+
+    def gate(ranges: list[str]) -> str:
+        return f":enable='{any_of(ranges)}'" if ranges else ""
+
+    chain = "".join(f",{_lut(params)}{gate(ranges)}" for params, ranges in enabled.items())
+    lifts = [ranges for params, ranges in enabled.items() if _level(HIGHLIGHT, params) > HIGHLIGHT]
+    if lifts:
+        # At zero saturation and value hsvhold measures distance from black in YUV.
+        # Fade both chroma axes together from about Y=204 to 230, once across all lifts.
+        chain += f",hsvhold=similarity={HIGHLIGHT / 255}:blend=0.1" + gate([r for ranges in lifts for r in ranges])
+    return chain
 
 
 def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1) -> str:

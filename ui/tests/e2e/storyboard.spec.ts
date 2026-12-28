@@ -35,12 +35,13 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
 interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
-async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
+async function open(page: Page, o: Partial<Board> & { footage?: boolean } = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
   await page.route('**/api/contract', async (r) => {
     const got = await (await r.fetch()).json();
     got.data.serve.capabilities.storyboard = true;
+    got.data.serve.capabilities.footage = !!o.footage;
     got.data.serve.capabilities.storyboard_approval = !!s.approves;
     await r.fulfill({ json: got });
   });
@@ -79,7 +80,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     return json(r, { data: { making: s.making } }, 202);
   });
   const media = { mp4: [readFileSync(join(dir, 'light.mp4')), 'video/mp4'], wav: [readFileSync(join(dir, 'voice.wav')), 'audio/wav'], jpg: [readFileSync(join(dir, 'still.jpg')), 'image/jpeg'] } as const;
-  await page.route('**/media/sample-take/@light/**', (r) => {
+  await page.route('**/media/sample-take/@{light,found}/**', (r) => {
     const [body, contentType] = media[new URL(r.request().url()).pathname.split('.').pop() as keyof typeof media];
     const range = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range ?? '');
     if (!range) return r.fulfill({ body, contentType, headers: { 'Accept-Ranges': 'bytes' } });
@@ -349,6 +350,47 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   await expect(line).toBeInViewport();
   expect(await page.locator('.last').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await context.close();
+});
+
+for (const width of [1280, 390]) test(`find footage plays a result and puts the chosen end of the clip on the part at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  const id = '0123456789abcdef', title = 'Old harbour', words = 'harbour';
+  const row = { id, title, kind: 'video', library: 'Commons', maker: 'Example', page: 'https://example.org/harbour', terms: { label: 'CC0' }, preview: true, seconds: 25, width: 640, height: 360 };
+  const clip = { id, file: 'harbour.mkv', kind: 'clip', seconds: 25, source: { title }, stretches: [{ from: 5, seconds: 3, why: 'a steady shot' }] };
+  const calls: string[] = [];
+  await page.route('**/api/takes/sample-take/footage**', (r) => {
+    const action = new URL(r.request().url()).pathname.split('/').pop()!;
+    calls.push(action);
+    const reply = action === 'find' ? { words, results: [row], problems: [], left_out: {} }
+      : action === 'get' ? { coming: { id, state: 'done', file: clip } }
+      : { words, private: false, asked: [{ name: 'Commons', kinds: ['video'] }] };
+    return r.fulfill({ json: { rushes_json: 1, ok: true, data: reply } });
+  });
+  const s = await open(page, { footage: true });
+  await (width < 700 ? page.locator('.line').nth(1) : part(page, TITLES[1])).click();
+  const find = page.getByRole('button', { name: 'Find footage' });
+  await find.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Search words')).toBeFocused();
+  expect(calls).toEqual(['footage']);
+  await page.keyboard.press('Enter');
+  await dialog.getByRole('button', { name: 'Play Old harbour' }).click();
+  const time = () => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
+  await expect.poll(time).toBeGreaterThan(0);
+  if (width === 390) expect((await dialog.locator('video').boundingBox())!.width).toBeGreaterThan(300);
+  await dialog.getByRole('button', { name: 'Use Old harbour' }).click();
+  await expect.poll(time).toBeGreaterThan(5);
+  expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  expect(s.posts).toBe(0);
+  await dialog.getByRole('slider').press('End');
+  await expect.poll(time).toBeGreaterThanOrEqual(24.5);
+  await dialog.getByRole('radio', { name: /steady shot/ }).click();
+  await expect(dialog.getByRole('slider')).toHaveValue('5');
+  await dialog.getByRole('slider').press('End');
+  await dialog.getByRole('button', { name: 'Put it in' }).click();
+  await expect(find).toBeFocused();
+  await expect.poll(() => s.posts).toBe(1);
+  expect(s.ops.at(-1)?.set?.[0]).toMatchObject({ entry: `beats/${data.board.beats[1].id}/seen`, to: { seen: { file: clip.file, from: 24.5, hold: 0.5 } } });
 });
 
 test('footage for a missing shot is added from the part that needs it', async ({ page }) => {
@@ -1054,4 +1096,120 @@ test('a page that was opened again since is not marked on its old line', async (
   })();
   await expect(sheet).toBeVisible();
   await expect(box.getByTestId('page-mark')).toHaveCount(0);
+});
+
+/** Makes pictures like the server: a job that goes on while it is asked for, then versions. */
+async function painter(page: Page) {
+  const service = { id: 'local:test', name: 'Test pictures', model: 'small', place: 'paired', computer: 'Studio PC', local: true, ready: true, why: '', each_s: 40, most_s: 1800, cost: { kind: 'free' }, style: false };
+  const kind = { look: 'Cold blue mornings, fog.', services: [service] };
+  const plan = { part: A, request: 'The boat under water.', seconds: 4, like: null, versions: 3, kinds: { clip: kind, still: { look: 'Calm.', services: [{ ...service, id: 'api:paid', name: 'Paid pictures', place: 'online', computer: '', local: false, each_s: null, cost: { kind: 'priced', each: 0.04, currency: 'EUR' } }] }, drawing: { look: 'Cut paper.', services: [] } } };
+  const s = { pictures: [] as Record<string, unknown>[], jobs: [] as Record<string, unknown>[], sent: [] as Record<string, unknown>[], polls: 0, hold: false, plan };
+  await page.route('**/api/contract', async (r) => {
+    const got = await (await r.fetch()).json();
+    Object.assign(got.data.serve.capabilities, { storyboard: true, storyboard_approval: false, storyboard_pictures: true });
+    await r.fulfill({ json: got });
+  });
+  await page.route(/storyboard\/pictures/, (r) => {
+    const reply = (d: unknown) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: d }) });
+    if (r.request().method() === 'POST') {
+      const b = r.request().postDataJSON() as Record<string, unknown>;
+      s.sent.push(b);
+      if (b.do === 'suggest') return reply({ request: 'A wooden boat on the sea bed.', by: 'model' });
+      if (b.do === 'delete') s.pictures = s.pictures.filter((p) => p.file !== b.file);
+      if (b.do === 'stop') s.jobs.at(-1)!.state = 'stopped';
+      if (b.do === 'make') { s.polls = 0; s.jobs.push({ id: `job-${s.jobs.length}`, part: b.part, title: 'x', kind: b.kind, request: b.request, versions: b.versions, name: 'Test pictures', place: 'paired', computer: 'Studio PC', each_s: 40, state: 'running', now: 2, share: 0.5, made: [], problems: [], error: '', started: 1 }); }
+    } else if (new URL(r.request().url()).searchParams.get('part')) return reply({ pictures: s.pictures, jobs: s.jobs, plan: s.plan });
+    else {
+      const j = s.jobs.at(-1);
+      if (j?.state === 'running' && !s.hold && ++s.polls > 1) {
+        const made = Array.from({ length: j.versions as number }, (_, i) => ({ file: `made-${s.pictures.length + i + 1}.mp4`, kind: j.kind, part: j.part, job: j.id, request: j.request, look: 'x', like: null, seed: i, name: 'Test pictures', model: 'small', computer: 'Studio PC', place: 'paired', at: '', by: 'person', seconds: 4, width: 640, height: 360, key: 'l', doubts: i === 1 ? [{ kind: 'impossible', say: 'The water runs up the hill.' }] : [], looked: { model: 'eyes', letters: true, why: '' } }));
+        Object.assign(j, { state: 'done', made: made.map((m) => m.file) });
+        s.pictures = [...s.pictures, ...made];
+      }
+    }
+    return reply({ pictures: s.pictures, jobs: s.jobs });
+  });
+  return s;
+}
+
+test('a clip is made for a part: asked for, compared, chosen, undone', async ({ page }) => {
+  const s = await open(page);
+  const p = await painter(page);
+  await page.reload();
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Make a picture' }).click();
+  const form = page.getByRole('region', { name: 'Make a picture' });
+  await expect(form.getByLabel('What is to be seen?')).toHaveValue('A wooden boat on the sea bed.'); // said better by a model
+  await expect(form).toContainText('Look: Cold blue mornings, fog.');
+  await expect(form).toContainText('Test pictures on Studio PC');
+  await expect(form).toContainText('About 2 min for 3. Free.');
+  await form.getByRole('button', { name: 'Photo' }).click();
+  await expect(form.getByRole('button', { name: /^Make 3/ })).toBeDisabled(); // nothing paid is chosen for a person
+  await expect(form).toContainText('Choose one to see what it costs.');
+  await form.getByLabel('Made by').selectOption({ label: 'Paid pictures on the internet' });
+  await expect(form.getByRole('button', { name: /^Make 3/ })).toBeEnabled();
+  await expect(form).toContainText('Costs 0.12 EUR.');
+  await form.getByRole('button', { name: 'Drawing' }).click();
+  await expect(form).toContainText('No service that makes pictures is set up yet.');
+  await expect(form.getByRole('button', { name: /^Make 3/ })).toBeDisabled();
+  await form.getByRole('button', { name: 'Clip' }).click();
+  await form.getByLabel('What is to be seen?').fill('A boat, seen from above');
+  p.hold = true;
+  await form.getByRole('button', { name: 'Make 3 clips' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'A boat, seen from above' })).toContainText('Making 2 of 3, 50%, about 60 s left');
+  expect(p.sent.at(-1)).toMatchObject({ do: 'make', part: A, kind: 'clip', request: 'A boat, seen from above', versions: 3, service: 'local:test' });
+  // the storyboard stays usable, and says so from any part
+  await part(page, TITLES[1]).click();
+  await expect(page.getByRole('button', { name: /^Making 2 of 3.*for “Eleven years/ })).toBeVisible();
+  p.hold = false;
+  await page.getByRole('button', { name: /^New pictures for “Eleven years/ }).click();
+  const made = page.getByRole('region', { name: 'Made for this part' });
+  await expect(made.locator('video')).toHaveCount(3);
+  await expect(made).toContainText('The water runs up the hill.');
+  await expect.poll(() => made.locator('video').evaluateAll((all) => all.every((x) => !(x as HTMLVideoElement).paused && (x as HTMLVideoElement).currentTime > 0))).toBe(true);
+  await made.getByRole('button', { name: 'Pause previews' }).click();
+  await expect.poll(() => made.locator('video').evaluateAll((all) => all.every((x) => (x as HTMLVideoElement).paused))).toBe(true);
+  await made.getByRole('button', { name: 'Play previews' }).click();
+  expect(s.ops).toHaveLength(0); // nothing changed yet
+  await made.getByRole('button', { name: 'Use version 2' }).click();
+  await expect(page.getByTestId('pictures').locator('.row').first()).toContainText('A boat, seen from above');
+  expect(chosen(s).map((x) => x.file)).toEqual(['made-2.mp4']);
+  await page.getByRole('button', { name: 'Made for this part' }).click(); // folded, now that one is in
+  await made.getByRole('button', { name: 'Use version 1' }).click();
+  await expect.poll(() => chosen(s).map((x) => x.file)).toEqual(['made-1.mp4']); // in its place, not beside it
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(made.getByText('In the video')).toHaveCount(1);
+  await made.getByRole('button', { name: 'Delete version 3' }).click();
+  await expect(made.locator('video')).toHaveCount(2);
+  await made.getByRole('button', { name: 'Change the request' }).click();
+  await expect(form.getByLabel('What is to be seen?')).toHaveValue('A boat, seen from above');
+});
+
+test('what is being made can be stopped, also on a phone, and a failure is said', async ({ page }) => {
+  await open(page);
+  const p = await painter(page);
+  p.hold = true;
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.reload();
+  await page.locator(`[data-part="${A}"]`).click();
+  await page.getByRole('button', { name: 'Make a picture' }).click();
+  await expect(page.getByRole('button', { name: 'Make 3 clips' })).toBeEnabled();
+  await expect.poll(() => page.getByRole('button', { name: 'Make 3 clips' }).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+  await page.getByRole('button', { name: 'Make 3 clips' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByText('Making 2 of 3')).toHaveCount(0);
+  expect(p.sent.at(-1)).toMatchObject({ do: 'stop' });
+  Object.assign(p.jobs.at(-1)!, { state: 'failed', error: 'The graphics card has too little memory for this.' });
+  await page.reload();
+  await page.locator(`[data-part="${A}"]`).click();
+  await expect(page.getByRole('alert')).toContainText('too little memory');
+  const goesOn = 'Paid pictures cannot take a request back. It may still finish the last version, and charge for it.';
+  Object.assign(p.jobs.at(-1)!, { state: 'stopped', error: '', problems: [goesOn] });
+  await page.reload();
+  await page.locator(`[data-part="${A}"]`).click();
+  await expect(page.getByText(`0 of 3 were made. ${goesOn}`)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

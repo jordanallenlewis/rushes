@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 
 from rushes import review_pack as rp
 from rushes.artifacts import SCHEMA_DIR
+from rushes.cut_reasons import CUT, KEEP, cut_reason
 from rushes.review_pack import Anchors, caption_cues, decision_key, ms, pack
 from rushes.stages.captions import Reading, _split_point, chunk_words, cue_frames, cue_records, output_words, source_indices
 from rushes.stages.cut import place, snap
@@ -713,7 +714,8 @@ def test_a_removed_sentence_takes_its_reason_from_the_record_that_knows_it(engin
     edl["warnings"] = [warning] if warning else []
     r = pack(edl, words=words, sentences=sents, **more)["removed"][0]
     assert (r["sid"], r["reasons"]) == (1, [code])
-    said = rp.WHY_REMOVED[code]
+    said = r["why"]
+    assert said == CUT[code]
     assert "engine" not in said and "_" not in said
 
 
@@ -727,12 +729,71 @@ def test_a_part_of_a_sentence_and_a_filler_say_so():
     assert p["removed"][0]["reasons"] == ["filler"]
 
 
-def test_the_studio_says_every_reason_in_the_same_words():
+def test_every_cut_producer_has_a_plain_sentence_in_the_table_the_studio_reads():
+    from rushes import loud_moments, trims, word_cuts
+    from rushes.stages.cut import CUT_FLAGS, TRIM_KEYS
+    from rushes.stages.retakes import LLM_LABELS
+    from rushes.storyboard.board import FLAG_WHY
+
+    props = json.loads((SCHEMA_DIR / "trims.json").read_text())["properties"]["items"]["items"]["properties"]
+    kinds = set(trims.KINDS) | {k for k, _ in TRIM_KEYS} | set(props["reason"]["enum"])
+    kinds.update(_schema()["properties"]["trims"]["items"]["properties"]["reason"]["enum"])
+    assert kinds | CUT_FLAGS | set(LLM_LABELS) <= CUT.keys()
+    assert all(cut_reason(flag) != CUT["unknown"] for flag in FLAG_WHY)
+    assert set(trims.NO_ROOM) | (set(props["why"]["anyOf"][1]["enum"]) - {None}) <= KEEP.keys()
+    for reason in [
+        loud_moments.AROUND_OUT,
+        loud_moments.MORE,
+        loud_moments.BLACK,
+        word_cuts.WORDS_GONE,
+        "left over from a removed sentence: and",
+    ]:
+        assert cut_reason(reason) != CUT["unknown"]
+    for kind, sentence in CUT.items():
+        assert sentence.startswith("Cut: ") and "_" not in sentence and sentence != f"Cut: {kind}"
     ui = (Path(__file__).parents[1] / "ui/src/lib/decisionText.ts").read_text(encoding="utf-8")
-    steps = json.loads((Path(__file__).parents[1] / "ui/src/lib/step-names.json").read_text())
-    ui = ui.replace("`${stepInSentence('scan')} left it out`", f"'the {steps['scan']['name'].lower()} left it out'")
-    for code, said in rp.WHY_REMOVED.items():
-        assert re.search(rf"(?:\b|'){re.escape(code)}'?: '{re.escape(said)}'", ui), (code, said)
+    assert "src/rushes/data/cut-reasons.json" in ui
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_a_repeat_points_to_the_copy_that_plays(second):
+    from rushes import trims
+
+    from .test_trims import detect, seq
+
+    words = seq("we go go now")
+    (tr,) = detect(words)
+    trims.annotate([tr], "main")
+    if second:
+        tr.update(moved="second", w0=2, w1=2, t0=words[2]["t0"], t1=words[2]["t1"])
+    tr.update(cut0=tr["t0"], cut1=tr["t1"])
+    pieces = place([{"src0": 0.3, "src1": tr["cut0"], "sids": []}, {"src0": tr["cut1"], "src1": 2.0, "sids": []}], 30.0)
+    edl = {"fps": 30.0, "pieces": pieces}
+    p = pack(edl, words=words, trims=[tr])
+    (row,) = p["trims"]
+    assert row["why"] == tr["why"] == p["cuts"][1]["why_before"] == "Cut: says it twice"
+    origin = words[1 if second else 2]["t0"]
+    assert row["kept"] == {"text": "go", "src0": origin, "out0": pytest.approx(to_output(from_dicts(pieces), origin))}
+    assert len(rp.cut_lines(p)) == 1
+    edl["trimmed_words"] = [1, 2]
+    assert "kept" not in pack(edl, words=words, trims=[tr])["trims"][0]
+
+
+def test_the_kept_words_can_follow_a_cut_aside():
+    words, sents = _two_piece_take()
+    words[4]["w"], sents[2]["text"] = "a", "a f."
+    pieces = make_pieces(sents, [2], 30.0, 4.0)
+    edl = {"fps": 30.0, "pieces": pieces, "kept_sentences": [2]}
+    restart, aside = pack(edl, words=words, sentences=sents, flags={"0": ["false_start"], "1": ["editor"]})["removed"]
+    assert restart["kept"]["text"] == "a" and restart["kept"]["src0"] == words[4]["t0"]
+    assert "kept" not in aside and aside["why"] == "Cut: an aside for the editor"
+
+
+def test_a_pause_has_a_reason_even_without_a_transcript():
+    pieces = place([{"src0": 0.0, "src1": 1.0, "sids": []}, {"src0": 2.0, "src1": 3.0, "sids": []}], 30.0)
+    p = pack({"fps": 30.0, "pieces": pieces})
+    assert rp.cut_lines(p) == ["0:01.000  Cut: shortens a pause"]
+    assert "Cut: shortens a pause" in rp.markdown(p)
 
 
 # ------------------------------------------------------------------------------------------------ schema and content

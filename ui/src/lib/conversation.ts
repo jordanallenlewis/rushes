@@ -6,6 +6,7 @@ import { edgeEffect } from './cutEdges';
 import { stretches } from './words';
 import { isUnsure as unsure } from './reviewFilters';
 import { groupDecisions, type DecisionGroup } from './decisionGroups';
+import { isCutReason } from './decisionText';
 import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
@@ -249,6 +250,7 @@ const reasons: [RegExp, string][] = [
 ];
 
 export function spoken(d: Choice): { did: string; why: string } {
+  if (isCutReason(d.why)) return { did: d.why, why: d.choice.startsWith('“') ? d.choice : '' };
   const did = action(d);
   const reason = reasons.find(([pattern]) => pattern.test(d.why.trim()))?.[1];
   if (/keeps breaths/i.test(d.why)) return { did: sentence(did), why: 'I left room for natural breaths.' };

@@ -9,6 +9,7 @@
   import type { Decision, FeedbackState } from '../lib/reviewModel';
   import { outdated, tally } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
+  import KeptWords from './KeptWords.svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -20,6 +21,7 @@
     worth = new Set(),
     picture,
     onseek,
+    onkept,
     onvote,
   }: {
     list: Decision[];
@@ -34,6 +36,7 @@
     /** The address of a picture for a decision without words; null when there is none to show. */
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
+    onkept?: (t: number) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
   } = $props();
 
@@ -84,7 +87,7 @@
         {@const state = rowState(fb, d)}
         {@const a = agent.get(d.id)}
         {@const still = d.shot ? picture?.(d) ?? null : null}
-        <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
+        <li class="dec" class:explained={!!d.cutWhy} class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
           <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
@@ -96,6 +99,7 @@
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
+            {#if d.kind === 'cut' && d.cutWhy}<span class="text">{d.cutWhy}</span>{/if}
             <span class="text">{d.text}</span>
           </button>
           <span class="acts">
@@ -104,6 +108,9 @@
               <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
           </span>
+          {#if d.kept && onkept && d.id === currentId}
+            <div class="kept"><KeptWords kept={d.kept} seek={onkept} /></div>
+          {/if}
         </li>
       {/each}
     </ol>
@@ -140,6 +147,10 @@
   .tag { padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 600; }
   .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
   .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
+  .explained { flex-wrap: wrap; padding-block: var(--s-3); }
+  .explained .top + .text { white-space: normal; overflow-wrap: anywhere; }
+  .explained .acts { position: static; padding-left: 0; padding-right: var(--s-3); background: none; }
+  .kept { flex-basis: 100%; min-width: 0; padding-inline: var(--s-6) var(--s-4); }
   /* large text: what is decided wraps instead of being cut */
   @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text { overflow-wrap: anywhere; white-space: normal; } }
   .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }

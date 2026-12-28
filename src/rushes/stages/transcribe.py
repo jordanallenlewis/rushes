@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- With a voice detector, never reuse words saved without it. Test: tests/test_hearing.py::test_an_unchecked_transcript_is_not_reused_with_a_voice_detector
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
@@ -264,8 +265,11 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     else:
         blocked = align.readiness() is not None
     engine = asr_engine(ctx)
-    if engine in ("whisper.cpp", "faster-whisper") and (said := _storyboard_said(ctx, engine, blocked)):
-        values = {**values, "storyboard.said": said}
+    if engine in ("whisper.cpp", "faster-whisper"):
+        if not voice_activity.has_detector():
+            values = {**values, "transcribe.voice_unchecked": True}
+        if said := _storyboard_said(ctx, engine, blocked):
+            values = {**values, "storyboard.said": said}
     if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
         return values
     side = _sidecar(ctx.take)
@@ -851,7 +855,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -859,7 +863,7 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
     model = Path(_whisper_cpp_model(ctx)).name if engine == "whisper.cpp" else faster_whisper_model(ctx)
     context = asr_context(verbatim_prompt(ctx, amode) or style_prompt(ctx), asr_vocabulary(ctx)[0])
     asked = [str(ctx.p("transcribe.language", "en")), str(ctx.p("transcribe.batched", "auto"))]
-    return vhash([HEAR, engine, model, amode, context, *asked])[:12]
+    return vhash([HEAR, engine, model, amode, context, *asked, voice_activity.has_detector()])[:12]
 
 
 def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False) -> dict:

@@ -12,26 +12,29 @@ Goal: a part of your storyboard shows real footage or a photo that you may use, 
 4. Look at the small picture or play a video. The result shows the maker and terms, and the length and size when known.
 5. Press **Use**. Rushes brings the file in at its best quality and checks it. **Stop** cancels the download or check
    without adding the file to your project.
-6. Choose which seconds show. Rushes suggests up to three places. Then press **Put it in**. One undo takes it off again.
-   The part then shows who made the picture and its terms.
+6. Pick a suggested stretch or drag **Starts at** to set your own starting point. If the clip ends before the part does,
+   the recording returns. Press **Put it in**. The part shows the maker and terms. One undo takes it off again.
 
 ## From the command line
 
 ```bash
 rushes footage words harbour --part 3                  # what to search with; asks nobody
 rushes footage find harbour --part 3 --words "glacier"  # --kind photo for photos
-rushes footage preview harbour --id 0123456789abcdef   # a small picture and the library page
-rushes footage use harbour --part 3 --id 0123456789abcdef
+rushes footage preview harbour --id 0123456789abcdef --video
+rushes footage save harbour --part 3 --id 0123456789abcdef
+rushes footage use harbour --part 3 --id 0123456789abcdef --start 2.5
 rushes footage list harbour                            # what was found, and where it is from
 ```
 
-`preview` saves a small JPEG without changing the storyboard. With `--json`, `picture` gives its path from the take
-folder and `page` links to the library entry. When the preview uses the original file, Rushes checks it and keeps it
-for `use` so it only downloads once.
+`preview` saves a small JPEG by default. Add `--video` for a playable MP4. With `--json`, `picture` or `preview` gives
+the path from the take folder and `page` links to the library entry. If a library has only the original video, Rushes
+can preview it up to 120 MB and keeps the checked copy for reuse.
 
-`use` chooses a stretch for the words you searched for and the time available. Set `--seconds` to limit its length or
-`--word` to start it on a word of the part. Set `--start` to choose the starting second of the clip yourself.
-The same actions are available through `rushes_footage`.
+`save` keeps the full file and its source and suggests stretches for the search words, best first. Neither step changes
+the storyboard. You can also go straight to `use`. It chooses the best stretch unless you give a starting second with
+`--start`. Both `save` and `use` accept `--seconds` to limit the length and `--word` to start on a word of the part.
+The same actions are available through `rushes_footage`. Set `video` to `true` for an MP4 preview. Pass the `from`
+value of a suggested stretch as `start` to use it.
 
 ## Which libraries, and which terms
 

@@ -27,6 +27,7 @@
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
   // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
   // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
+  import KeptWords from './KeptWords.svelte';
   import { untrack } from 'svelte';
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
@@ -60,7 +61,7 @@
     skimming = false,
     oncutdrag,
     ongone,
-    partOf,
+    onkept,
     onback,
     onmarker,
     onskim,
@@ -97,8 +98,7 @@
     oncutdrag?: (pieceIndex: number, edge: 'in' | 'out', t: number) => void;
     /** A press on a left-out part in source time; null when its note closes. */
     ongone?: (part: SourceBlock | null) => void;
-    /** Why a left-out part is out, and what was said in it. */
-    partOf?: (part: SourceBlock) => { why: string; said: string };
+    onkept?: (t: number) => void;
     /** Brings a left-out part back; without it the note only explains. */
     onback?: (part: SourceBlock) => void;
     onmarker?: (id: string) => void;
@@ -345,7 +345,7 @@
     ongone?.(null);
   }
   function askAt(e: PointerEvent) {
-    if (!inSrc || !source || !over || !partOf) return;
+    if (!inSrc || !source || !over) return;
     const r = over.getBoundingClientRect();
     const at = ((e.clientX - r.left) / r.width) * source.duration;
     const part = source.blocks.find((b) => b.kind === 'gone' && at >= b.src0 && at <= b.src1);
@@ -458,11 +458,12 @@
   onresize={closeNote}
 />
 
-{#if asked && partOf}
-  {@const say = partOf(asked.part)}
+{#if asked}
+  {@const say = asked.part}
   <div class="why" bind:clientWidth={noteW} role="dialog" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
     <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
     {#if say.said}<p class="said">“{say.said}”</p>{/if}
+    {#if say.kept && onkept}<KeptWords kept={say.kept} seek={(t) => { closeNote(); onkept?.(t); }} />{/if}
     {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
   </div>
 {/if}
@@ -484,7 +485,7 @@
         <!-- the same blocks in both views: in edit time a removed span has no width, so toggling animates it open or shut -->
         <div class="blocks" aria-hidden={!inSrc}>
           {#each source.blocks as b, i (i)}
-            <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>
+            <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.why}</span>{/if}</i>
           {/each}
           <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
         </div>

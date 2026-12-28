@@ -290,12 +290,11 @@ test('the overview in source time shows the removed spans with their reason, and
   const gone = over.locator('.blk.gone');
   // the sample take: two retakes (the second with a filler and an aside to the editor in the same gap) and pauses
   expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-reason')))).toEqual(['pause', 'pause', 'retake', 'retake', 'pause', 'pause', 'pause', 'pause', 'pause']);
-  const retake = gone.filter({ hasText: 'retake' }).first();
-  await expect(retake).toHaveAttribute('title', /^retake, \d+\.\d s: “The first thing you need to kn/);
-  expect((await retake.boundingBox())!.width).toBeGreaterThan(10);
+  const retake = gone.filter({ hasText: 'Cut: you said it again later' }).first();
+  await expect(retake).toHaveAttribute('title', /^Cut: you said it again later, \d+\.\d s: “The first thing you need to kn/);
+  await expect.poll(async () => (await retake.boundingBox())?.width ?? 0).toBeGreaterThan(10);
   // a click in a removed span seeks to the join it closes into (piece 3 starts at 7.6 s of the edit)
-  const b = (await retake.boundingBox())!;
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await retake.click(); // waits for the span to finish opening
   await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:07\.6/);
   await toggle.click();
   await expect(over).toHaveAttribute('data-view', 'edit');
@@ -599,4 +598,35 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await page.getByRole('slider', { name: 'Playhead' }).press('ArrowRight'); // the keys still move the playhead in the video's own time
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
   });
+});
+
+test('a cut explains the restart in Review, Agent and History and jumps to the matching words', async ({ page }) => {
+  await page.route('**/review-pack*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const p = json.data;
+    // The sample restarts with the same words in piece 3. Model an older run with a word trim.
+    const [r] = p.removed.splice(0, 1);
+    const kept = { text: 'The first thing you need to know', src0: 12.86, out0: 7.8933 };
+    p.trims = [{ ...r, id: 'trim:fac181517e', reason: 'false_start', why: null, action: 'cut', cut0: r.src0, cut1: r.src1, kept }];
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  await page.getByRole('tab', { name: 'Cuts', exact: true }).click();
+  const trim = page.locator('li[data-id="trim:fac181517e"]');
+  await trim.locator('.body').click();
+  const why = 'Cut: starts the sentence again';
+  await expect(trim).toContainText(why);
+  await expect(page.locator('[aria-label="Selected decision"]')).toContainText(why);
+  const proof = 'Kept “The first thing you need to know” at 0:07.89';
+  await trim.getByRole('button', { name: proof }).press('Enter');
+  await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', '0:07.89');
+  for (const name of ['Agent', 'History']) {
+    await page.getByRole('tab', { name }).click();
+    const reasons = page.locator('details:visible').filter({ hasText: 'Why these cuts were made' });
+    await reasons.locator('summary').click();
+    await expect(reasons).toContainText(why);
+    await expect(reasons).not.toContainText('false_start');
+    await expect(reasons.getByRole('button', { name: proof })).toBeVisible();
+  }
 });

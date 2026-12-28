@@ -117,7 +117,7 @@
   let pastSheet = $state<HTMLDialogElement>();
   let pastOpen = $state(false);
   const hasHistory = $derived(!!app.caps.edits && !onBoard && !s.loadError);
-  const historyTab = $derived(hasHistory && (!!s.edits.view?.total || shell.tab(undefined, 'agent') === 'history'));
+  const historyTab = $derived(hasHistory && (!!s.edits.view?.total || s.review?.list.some(d => d.cutWhy) || shell.tab(undefined, 'agent') === 'history'));
   $effect(() => {
     if (!app.caps.edits) return;
     void s.active?.run_id; // a run took the changes, or is over and the video shows them

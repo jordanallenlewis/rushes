@@ -11,6 +11,7 @@ Invariants:
 - A piece starts on the frame the render reads, and holds its frames where the render holds them. Test: tests/test_live_plan.py::test_pieces_are_the_frames_the_render_reads
 - A layer from an older cut is never shown: it is "coming" until its step ran on this cut. Test: tests/test_live_plan.py::test_an_old_layer_is_not_shown_on_a_new_cut
 - A copy missing from this plan keeps the player polling even if it finishes during the build. Test: tests/test_live_plan.py::test_a_copy_that_arrives_during_the_plan_gets_another_poll
+- Left-out words and colours stay in take time until the player brings them back. Test: tests/test_live_plan.py::test_left_out_words_and_colours
 - Nothing here writes a file the run reads. Test: tests/test_live_plan.py::test_the_early_captions_leave_the_run_alone
 """
 
@@ -27,13 +28,14 @@ import struct
 import subprocess
 import threading
 import time
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import exposure_match, holds, overlays
+from .. import cut_spans, exposure_match, holds, overlays
 from ..artifacts import read_artifact
 from ..bigtype.saved import is_on
 from ..compute import affinity_cpus
@@ -45,7 +47,7 @@ from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
 from ..source_tags import DROP
 from ..storyboard import read
-from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
+from ..timeline import Piece, from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log
 
 EARLY = "early"  # work/early/<cut>: the captions step run before the slow picture steps, for the player only
@@ -223,6 +225,14 @@ def _chain(pre: list[str]) -> str:
     return ",".join(f for f in pre if not re.match(r"(hqdn3d|nlmeans|unsharp|cas|bm3d|deband|atadenoise|vaguedenoiser)\b", f))
 
 
+def _shades(plan: dict, pieces: list[Piece], fps: float, pre: str) -> list:
+    shades = []
+    for a, b, params in exposure_match.timeline(plan, "main", pieces, fps):
+        chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
+        shades.append([a, b, grade(",".join(x for x in (pre, chain) if x)) or {}])
+    return shades
+
+
 # ----------------------------------------------------------------------------------------------------------- captions
 def _alpha(v: str) -> float:
     return round(1 - int(v, 16) / 255, 4)
@@ -291,7 +301,10 @@ def captions(path: Path, fonts: Callable[[str, bool], str], metrics: Callable[[s
     event on the frames whose time lies in ``[t0, t1)``, as libass does."""
     import pysubs2  # noqa: PLC0415
 
-    subs = pysubs2.load(str(path))
+    return _letters(pysubs2.load(str(path)), fonts, metrics)
+
+
+def _letters(subs: Any, fonts: Callable[[str, bool], str], metrics: Callable[[str], list[float]]) -> dict:
     styles = {}
     for name, st in subs.styles.items():
         used = any(e.style == name for e in subs.events)
@@ -317,6 +330,39 @@ def captions(path: Path, fonts: Callable[[str, bool], str], metrics: Callable[[s
         events.append({"t0": e.start / 1000, "t1": e.end / 1000, "layer": e.layer, "style": e.style, "spans": spans})
     info = subs.info
     return {"w": int(info.get("PlayResX", 0)), "h": int(info.get("PlayResY", 0)), "styles": styles, "events": events}
+
+
+def _left_out_subs(ctx: Ctx, gaps: list[Piece], fps: float, width: int, height: int) -> Any:
+    """Caption the missing phrases in take time, in memory. Never group words from opposite sides of a kept piece."""
+    from ..stages import captions as step  # noqa: PLC0415
+
+    words = read_artifact(ctx.w("words.json"), "words")
+    mids = [(w["t0"] + w["t1"]) / 2 for w in words]
+    sentences = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").is_file() else []
+    starts = {s["w0"] for s in sentences if "w0" in s}
+    cfg = step.caption_cfg(ctx, width, height)
+    c = cfg["captions"]
+    rules = step.reading_rules(c, fps)
+    chunks, cards = [], []
+    for p in gaps:
+        lo, hi = bisect_left(mids, p.src0), bisect_left(mids, p.src1)
+        # Two sentences in one gap can come back independently.
+        ends = [k for k in range(lo + 1, hi) if k in starts]
+        candidates = []
+        for end in [*ends, hi]:
+            said = step.output_words(words[lo:end], [vars(p)])
+            lo = end
+            if c["mode"] == "emphasis":
+                candidates.extend(step.emphasis_candidates(said))
+            elif said:
+                chunks.extend(step.chunk_words(said, c["max_chars"], c["lines"], rules))
+        if candidates:
+            cards.extend(
+                step.select_emphasis(candidates, p.src1, max_per_min=c["emphasis_max_per_min"], min_gap_s=c["emphasis_min_gap"])
+            )
+    if c["mode"] == "emphasis":
+        return step.build_emphasis_subs(cards, cfg, width, height)
+    return step.build_subs(chunks, cfg, width, height, rules=rules)
 
 
 class EarlyCtx(Ctx):
@@ -449,10 +495,9 @@ class Plans:
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
         pre = _chain(list(plan.get("pre") or []))
         colour = grade(pre)
-        shades = []
-        for a, b, params in exposure_match.timeline(plan, "main", cut, fps) if plan else []:
-            chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
-            shades.append((a, b, grade(",".join(x for x in (pre, re.sub(r":enable='[^']*'", "", chain)) if x))))
+        # A change can open either edge of a gap, or put a sentence back on its own. Keep its frames in take time.
+        left = cut_spans.minus([(0.0, float(ing["duration"]))], ((p.src0, p.src1) for p in cut if not p.copy))
+        gaps = [Piece("main", a, b, a, b, round(a * f), round(b * f)) for a, b in left]
         if colour is None:
             stand_ins.append({"id": "colour", "say": "The colours are the recording's own here.", "ready": False})
 
@@ -539,10 +584,17 @@ class Plans:
                 lettering = 1
                 if burn and ass is None:
                     stand_ins.append({"id": "captions", "say": "The captions come in a moment.", "ready": False})
-        letters = None
-        if burn and ass is not None and ass.is_file():
-            brand = str(ctx.p("brand_values.font_dir") or "")
-            letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
+        letters = source_letters = None
+        if burn:
+            fonts = functools.partial(self.font, folder=str(ctx.p("brand_values.font_dir") or ""))
+            if ass is not None and ass.is_file():
+                letters = captions(ass, fonts, self.metrics)
+            if gaps and (work / "words.json").is_file():
+                try:
+                    subs = _left_out_subs(ctx, gaps, f, width, height)
+                    source_letters = _letters(subs, fonts, self.metrics)
+                except (OSError, RushesError) as e:
+                    log(f"live edit: no captions for left-out parts ({e})")
 
         # -- everything laid over the picture
         layers = []
@@ -637,7 +689,8 @@ class Plans:
         doc = {
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],
-            "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
+            "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": _shades(plan, cut, fps, pre),
+            "source_shades": _shades(plan, gaps, fps, pre), "source_captions": source_letters,
             "moves": moves, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
                 "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],

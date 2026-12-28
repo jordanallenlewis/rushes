@@ -12,6 +12,9 @@ Invariants:
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
 - A detection shorter than the words gets a second listen. Test: tests/test_made_up_words.py::test_every_line_with_too_little_voice_is_checked_again
+- A pause separates even one or two unpunctuated words from the next sentence. Test: tests/test_made_up_words.py::test_an_edit_plays_writes_and_names_none_of_them
+- Speech just before a roar cannot confirm words over it. Test: tests/test_made_up_words.py::test_the_countdown_does_not_confirm_words_at_the_start_of_the_roar
+- A voice missed on the first listen still sets the level. Test: tests/test_made_up_words.py::test_a_voice_found_on_the_second_listen_sets_the_level
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
@@ -26,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import edges
+from . import edges, loud_moments
 from .cut_spans import minus
 from .trims import envelope_file
 from .util import log
@@ -45,10 +48,12 @@ LOOK_ROOM_S = 1.5  # the detector needs some sound before a word to find its fee
 LOOK_LEVEL = 0.1  # the loudest twentieth of the stretch is raised or lowered to this level (-20 dBFS)
 LOOK_RUMBLE_HZ = (0, 150, 300)  # and the detector asked again without the rumble under these
 LOOK_SURE, LOOK_S = 0.2, 0.3  # a voice is there when it is at least this sure for this long in all
+MAYBE_S = 0.2  # a possible speaker on the second listen (0.128 s measured on noise, 0.256 s on distant speech under a fan)
 LOUDER_DB = 1.0  # a sound this far over the take's voice, with no voice in it, is what a recogniser makes words up over
 STILL_DB, UNDER_DB = 3.0, 10.0  # a stretch whose level stays within this, this far under the voice, is an empty room
 NOTHING_DB = -100.0  # there is no sound at all: even the last bit of a 16-bit file is louder
 NO_TIME_S, LEAST_S = 0.04, 0.06  # nobody says a word in the first; and the voice of a line lasts the second for every word
+FAST_S = 0.1  # at more than ten words a second, check a line with impossible times again
 MANY = 5  # words from which on impossible times and repeats say something
 LINE_GAP_S = 1.0  # a longer pause ends a line, also without a full stop
 
@@ -119,7 +124,7 @@ def spoken(
         short = {
             id(w)
             for line in lines(words)
-            if any(id(w) in there for w in line) and too_little_voice(line, spans, words)
+            if not any(id(w) in there for w in line) or too_little_voice(line, spans, words)
             for w in line
         }
         there -= short
@@ -181,11 +186,15 @@ def too_little_voice(line: list[dict], spans: list[tuple[float, float]], words: 
     """A brief sound can put every word nearby without lasting long enough for the line."""
     duration = sum(w["t1"] - w["t0"] for w in line)
     if in_no_time(line):
-        return voice_beside(line, spans, words) < max(duration, LEAST_S * len(line))
+        return voice_beside(line, spans, words) < max(duration, FAST_S * len(line))
     a, b = line[0]["t0"], max(w["t1"] for w in line)
     first = bisect_right(spans, a, key=lambda s: s[1])
     end = bisect_left(spans, b, key=lambda s: s[0])
-    heard = sum(y - x for x, y in spans[first:end])
+    # Do not credit the preceding or following sentence's voice to this one. At the
+    # ends of the transcript a voice can extend past the recogniser's word times.
+    lo = 0.0 if line[0] is words[0] else a
+    hi = np.inf if line[-1] is words[-1] else b
+    heard = sum(min(y, hi) - max(x, lo) for x, y in spans[first:end])
     return heard + 1e-6 < duration
 
 
@@ -245,8 +254,13 @@ class Ear:
         except ImportError:
             return 0.0
         model, frame, best = get_vad_model(), 512, 0.0
-        first = int(max(0.0, a - LOOK_ROOM_S) * RATE)
-        part = self.y[first : int((b + LOOK_ROOM_S) * RATE)]
+        # A sudden roar carries the detector's last speech decision well into the noise.
+        # Listen to the loud line on its own so the preceding sentence cannot confirm it.
+        levels = self._levels(a, b)
+        alone = self.voice() > NOTHING_DB and len(levels) and np.median(levels) >= self.voice() + loud_moments.OVER_DB
+        room = 0.0 if alone else LOOK_ROOM_S
+        first = int(max(0.0, a - room) * RATE)
+        part = self.y[first : int((b + room) * RATE)]
         if len(part) < frame:
             return 0.0
         i, j = (max(0, int((t * RATE - first) / frame)) for t in (a - pad, b + pad))
@@ -263,11 +277,20 @@ class Ear:
         """Which of these lines without a voice were said all the same. ``doubt``: the places of those that stand among lines
         the aligner found: a voice too quiet for the detector is there, so only sound louder than the voice takes them out."""
         heard = [self.heard(line[0]["t0"], max(w["t1"] for w in line)) for line in found]
-        nobody = not self.spans and max(heard, default=0.0) < LOOK_S
         long = [s >= max(LOOK_S, LEAST_S * len(line)) for s, line in zip(heard, found)]  # long enough for its words
-        loud = [self._level(line) >= self.voice() + LOUDER_DB for line in found]
-        gone = [not _found(line) and (loud[n] if n in doubt else nobody or self._made_up(line)) for n, line in enumerate(found)]
-        if self.spans and self.voice() <= NOTHING_DB:
+        levels = [self._level(line) for line in found]
+        voice = self.voice()
+        if not self.spans:
+            # A little speech can establish the speaker's level without confirming the whole line.
+            again = [level for level, s in zip(levels, heard) if s >= MAYBE_S]
+            if again:
+                voice = float(np.median(again))
+        nobody = not self.spans and voice == -np.inf
+        gone = [
+            not _found(line) and (level >= voice + LOUDER_DB if n in doubt else nobody or self._made_up(line, voice))
+            for n, (line, level) in enumerate(zip(found, levels))
+        ]
+        if self.spans and voice <= NOTHING_DB:
             gone = [out and not near(line, self.spans, pad=0) for line, out in zip(found, gone)]
         if any(not yes and not out for yes, out in zip(long, gone)):
             log("Some words were hard to hear, so they were kept.")
@@ -277,7 +300,7 @@ class Ear:
         level = self._levels(line[0]["t0"], max(w["t1"] for w in line))
         return float(np.median(level)) if len(level) else -np.inf
 
-    def _made_up(self, line: list[dict]) -> bool:
+    def _made_up(self, line: list[dict], voice: float) -> bool:
         """What says of a line without a voice that nobody said it."""
         if any("aligned" in w for w in line) or in_no_time(line) or over_and_over(line):  # most letters were not found
             return True
@@ -285,8 +308,8 @@ class Ear:
         if not len(level):
             return False
         mid, even = float(np.median(level)), np.percentile(level, 95) - np.percentile(level, 5) <= STILL_DB
-        empty = np.percentile(level, 95) <= NOTHING_DB or (even and mid <= self.voice() - UNDER_DB)
-        return bool(empty or mid >= self.voice() + LOUDER_DB)
+        empty = np.percentile(level, 95) <= NOTHING_DB or (even and mid <= voice - UNDER_DB)
+        return bool(empty or mid >= voice + LOUDER_DB)
 
 
 def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:

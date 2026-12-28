@@ -19,7 +19,7 @@ Key facts:
   LM Studio, or a hosted API); cuts, captions, loudness and quality gates are deterministic code.
 - One TOML profile per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
   news-explainer, voiceover-essay), plus platform presets (YouTube, Shorts, TikTok, Reels, Vimeo, LinkedIn).
-- Exports an editable timeline (OTIO or EDL) for DaVinci Resolve, Premiere Pro or Kdenlive.
+- Exports a layered project from the studio, CLI or MCP for DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive.
 - Status: beta (0.x); breaking changes between minor releases are possible.
 
 ## Start

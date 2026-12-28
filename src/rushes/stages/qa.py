@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
@@ -122,6 +123,7 @@ from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..cache import read_text_shared
+from ..canvas import crop_notice
 from ..caption_band import Band
 from ..contract import RushesError
 from ..exposure import decide as exposure_decide
@@ -3806,6 +3808,13 @@ NOTICE_SOURCES: list[StageGates] = [
 
 
 def notice_family(r: QARun) -> None:
+    picture = r.art("work/picture.json", "picture", {}) or {}
+    if picture.get("fit") == "crop":
+        from .moves import decoded_size  # noqa: PLC0415
+
+        src = decoded_size(r.art("work/ingest.json", "ingest", {}) or {})
+        if crop := crop_notice(src, (picture["width"], picture["height"])):
+            r.notices.append(crop)
     for e in NOTICE_SOURCES:
         f = r.ctx.w(f"{e.artifact}.json")
         if not f.exists():

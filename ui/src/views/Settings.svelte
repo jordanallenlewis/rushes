@@ -14,6 +14,7 @@
   import { updates } from '../lib/updates.svelte';
   import type { AiServices, Hardware, SetupCheck } from '../lib/types';
   import Account from '../components/Account.svelte';
+  import AgentServices from '../components/AgentServices.svelte';
   import AiChoice from '../components/AiChoice.svelte';
   import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
@@ -131,6 +132,7 @@
       {:else if section === 'ai'}
         <p class="lede">Rushes works without AI. A service you turn on gets only what its row says.</p>
         <AiChoice />
+        {#if app.caps.agent_services}<AgentServices />{/if}
 
       {:else if section === 'models'}
         <div class="set-rows">

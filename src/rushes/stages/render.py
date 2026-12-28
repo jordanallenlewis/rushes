@@ -7,6 +7,7 @@ lossless FFV1 parts joined with explicit durations, one delivery encode. Both ar
 ``sum(f1 - f0) = round(runtime * fps)`` frames, checked here (a mismatch fails the stage with ``gate_failed``).
 
 Invariants:
+- Only layered timelines depend directly on speech and music controls. Test: tests/test_nle_export.py::test_layered_rekeys_the_render_only
 - Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
 - Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
@@ -196,6 +197,8 @@ def load_framing(ctx: Ctx) -> list[Framing]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["edl.json", "picture.json", "captions.ass", "ingest.json", "redact.json"]
+    if ctx.p("render.export_timeline") == "layered":
+        fixed.extend(("audio.json", "words.json", "words_out.json", "voice_bus.wav", "scan.json"))
     master = master_audio(ctx, strict=False)  # sfx.json keys the render only when it carries SFX (mix_sfx.wav)
     audio = [master] + ([ctx.w("sfx.json")] if master != ctx.w("mix.wav") else [])
     if mezzanine_writer(ctx):  # keyed on the writer's manifest, never on what happens to sit in work/mezz
@@ -219,9 +222,23 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )  # edits.json: redaction boxes are scan's (redact.json), keyed above
 
 
+_LAYERED_KEYS = (
+    "audio.music",
+    "audio.duck_db",
+    "audio.duck_attack",
+    "audio.duck_release",
+    "audio.duck_hold",
+    "sound.library",
+    "plugins.allow",
+    "stages.skip",
+)
+
+
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """A picture nobody knew counts as unknown in the finished video until it is rendered with its source known; every
     other render keeps its key."""
+    if values.get("render.export_timeline") != "layered":
+        values = {k: v for k, v in values.items() if k not in _LAYERED_KEYS}
     lost = owed.lost(owed.of_run(ctx.outdir, ctx.p)) if ctx is not None else []
     return {**values, "lost": lost} if lost else values
 
@@ -763,6 +780,7 @@ def in_source_order(pieces: list[dict]) -> bool:
     reads=[
         *(
             "render",
+            *_LAYERED_KEYS,
             "hardware.accel",
             "hardware.encode",
             "hardware.codec",

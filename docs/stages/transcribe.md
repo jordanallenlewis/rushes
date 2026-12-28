@@ -83,10 +83,19 @@ when the evidence is unclear. A line goes only when all of these hold.
   same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
   empty room), or nobody is heard in the whole recording.
 
-Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
-enough to have said them they stay. A notice and `no_voice`
-in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
-(it comes with faster-whisper) everything stays.
+Even one or two words count as a separate line after a pause longer than a second. If most words last 0.04 s or less,
+Rushes checks again when the nearby voice has less than 0.1 s per word. When the sound is at least 8 dB
+louder than the voice, Rushes checks the line on its own so the end of a countdown cannot pass for speech in a roar.
+If the first pass missed every speaker, a line with at least 0.2 s of voice on the second pass helps set the voice
+level. Its words still need the same checks. A notice and `no_voice` in `transcribe.json` list the words left out.
+A voice far below the noise can be among them. Without the detector
+(it comes with faster-whisper) everything stays. Installing it makes Rushes check the transcript again.
+
+In a check without the aligner on five [LibriSpeech readers](https://huggingface.co/datasets/gilkeyio/librispeech-alignments)
+(the first five `dev_clean` clips), all 1,131 timed words stayed across 65 versions. Each recording was tested as recorded,
+20, 30, 35, 45 and 55 dB quieter, from across a simulated room, and with fan or engine noise 10, 5 or 0 dB below the
+voice. All the words also stayed when another speaker at normal level came first. This measures which timed words
+the filter keeps, independently of recognition accuracy.
 
 Earlier measurements without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
 they are and after a nearer voice, 35,910 words in all. Words of real speech left out:

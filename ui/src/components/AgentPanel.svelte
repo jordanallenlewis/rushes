@@ -14,6 +14,7 @@
   import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
   import type { Change, Operation } from '../lib/editLog';
+  import CutReasons from './CutReasons.svelte';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ThreadPanel from './ThreadPanel.svelte';
@@ -51,7 +52,7 @@
     considering: s.agent.considering && s.agent.considering.candidates.length > 1 &&
       !s.run.unneeded?.[s.agent.considering.stage ?? ''] ? s.agent.considering : null,
     uncertain: s.agent.uncertain.filter(q => !s.run.unneeded?.[q.stage ?? ''] && new Set(choices(q)).size > 1),
-    decisions: s.agent.decisions.filter(d => videoChoice(d, s.run.unneeded)),
+    decisions: s.agent.decisions.filter(d => !(s.review && d.decision?.startsWith('trim:')) && videoChoice(d, s.run.unneeded)),
   });
   const r = $derived(s.run);
   const runId = $derived(a.run);
@@ -495,6 +496,7 @@
 {/snippet}
 
 {#snippet tail()}
+  {#if s.review}<CutReasons review={s.review} {onclose} />{/if}
   {#if app.caps.copilot && !s.active && s.review}
     <CopilotPanel take={s.take} profile={s.profile} list={s.review.list} seek={s.review.seek} bind:hasCopilot={s.hasCopilot}
       readOnly={readOnly || !app.caps.feedback || s.fb.dirty || s.review.saving} />

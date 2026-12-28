@@ -51,7 +51,13 @@
           "t1": {"type": "number"},
           "words": {"type": "array", "items": {"type": "string"}},
           "action": {"enum": ["cut", "keep"]},
-          "why": {"enum": [null, "veto", "parallel_list", "profile", "min_trim", "min_piece", "tight", "unaligned", "approved"]},
+          "why": {
+            "description": "Cut explanation, null on older cuts, or the reason code for keeping these words.",
+            "anyOf": [
+              {"type": "string", "pattern": "^Cut: .+"},
+              {"enum": [null, "veto", "parallel_list", "profile", "min_trim", "min_piece", "tight", "unaligned", "approved"]}
+            ]
+          },
           "vetoed_by": {"type": "string", "description": "the keep_trims entry that kept this trim when it named the same words at a moved span (within 150 ms)"},
           "cut0": {"type": "number", "description": "source time the removal starts (cut only)"},
           "cut1": {"type": "number", "description": "source time the removal ends (cut only)"},
