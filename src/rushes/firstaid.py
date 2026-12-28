@@ -303,9 +303,9 @@ _PIP = re.compile(
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.| && playwright install \w+)?")
 _PLAYWRIGHT = re.compile(r" && playwright install\b")
-_ELSEWHERE = re.compile(
-    r"(?:\bOn [^\n]{1,80}, run|\bOn the other computer|\bremote worker): [^\n]*$"
-)  # what follows is for another computer
+_ELSEWHERE = re.compile(r"\b(?:On [^\n]{1,80}, run|On the other computer|remote worker): ")  # the rest of the line is for it
+_LINE_MAX = 4000  # characters: no line that Rushes writes is as long, so a longer one is somebody's text and stays
+_COMMANDS_MAX = 50  # different ones in one text, for the same reason
 
 
 def _python() -> str:
@@ -439,24 +439,42 @@ def _install(m: re.Match[str], how: str) -> str:
 
 
 def fit(text: str) -> str:
-    """``text`` with the ``pip install`` commands of Rushes in it as they work for this installation."""
+    """``text`` with the ``pip install`` commands of Rushes in it as they work for this installation. The text may come from
+    another computer: the time it takes grows only with its length."""
     if "pip install" not in text and "playwright install" not in text:
         return text
     how = method()
     if how not in ("pipx", "uv", "uvx", "docker", "pip") or (how == "pip" and _active()):
         return text  # a source checkout, the desktop app, or pip in its active environment: right as it is
+    made: dict[str, str] = {}
 
-    def here(m: re.Match[str], command: Callable[[], str]) -> str:
-        return m[0] if _ELSEWHERE.search(m.string, 0, m.start()) else command()
+    def line(said: str) -> str:
+        if len(said) > _LINE_MAX or ("pip install" not in said and "playwright install" not in said):
+            return said
+        other = _ELSEWHERE.search(said)
+        tail = len(said) - other.end() if other else 0  # at the end of the line, for another computer
 
-    text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
-    if how != "docker":
-        then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
-        if how == "uvx":
-            then = " --version" + then  # `rushes` alone, which is before it, ends with an error, and && would stop there
-        own = f"{_uvx(['cards'])} playwright install" if how == "uvx" else f"{_python()} -m playwright install"
-        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: then + own), text)
-    return text
+        def once(command: Callable[[re.Match[str]], str]) -> Callable[[re.Match[str]], str]:
+            def new(m: re.Match[str]) -> str:
+                if len(m.string) - m.start() <= tail:
+                    return m[0]
+                if m[0] not in made and len(made) < _COMMANDS_MAX:
+                    made[m[0]] = command(m)
+                return made.get(m[0], m[0])
+
+            return new
+
+        said = (_IN_IMAGE if how == "docker" else _PIP).sub(once(lambda m: _install(m, how)), said)
+        return said if how == "docker" else _PLAYWRIGHT.sub(once(lambda m: _then_playwright(how)), said)
+
+    return "\n".join(map(line, text.split("\n")))
+
+
+def _then_playwright(how: str) -> str:
+    then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
+    if how == "uvx":  # `rushes` alone, which is before it, ends with an error, and && would stop there
+        return f" --version{then}{_uvx(['cards'])} playwright install"
+    return f"{then}{_python()} -m playwright install"
 
 
 def fit_all(value: Any) -> Any:

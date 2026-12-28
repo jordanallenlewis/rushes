@@ -11,6 +11,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -536,6 +537,45 @@ def test_only_the_step_after_the_other_computers_line_is_changed(installed):
         firstaid.fit(text)
         == f'On mac-mini, run: {BOTH}\nfaster-whisper is not installed: pipx runpip rushes install "rushes[asr]"'
     )
+
+
+def test_a_command_before_the_other_computers_one_and_one_on_the_next_line_are_changed(installed):
+    installed("pipx")
+    mine = 'pipx runpip rushes install "rushes[asr]"'
+    assert firstaid.fit(f"{ASR}. On mac-mini, run: {ASR}\n{ASR}\r\n") == (
+        f"faster-whisper is not installed: {mine}. On mac-mini, run: {ASR}\nfaster-whisper is not installed: {mine}\r\n"
+    )
+    assert (
+        firstaid.fit('On the other computer: start it.\npip install "rushes[asr]"') == f"On the other computer: start it.\n{mine}"
+    )
+    text = 'pip install "rushes[asr]" or, On mac-mini, run: it on the worker'
+    assert firstaid.fit(text) == text, "the whole line says where"
+
+
+P = 'pip install "rushes[asr]" '
+HOSTILE = {
+    "one line": P * 20_000,
+    "many lines": (P + "\n") * 20_000,
+    "other computers": ("On x " * 4 + P) * 10_000,
+    "the word of another one": "remote worker : " * 20_000 + P * 5_000,
+    "short lines of it": ("On x " * 400 + P * 60 + "\n") * 150,
+    "other parts": "".join(f'pip install "rushes[a{n}]"\n' for n in range(20_000)),
+    "never closed": 'pip install "rushes[' * 20_000 + P,
+    "on the worker": "pip install " * 40_000 + " on the worker",
+    "the browser too": (P + "&& playwright install \n") * 10_000,
+    "full disks": "[Errno 28] No space left on device: 'a" * 10_000 + P,
+}
+
+
+@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
+@pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE)
+def test_a_hostile_text_does_not_hold_the_studio_up(how, text, installed, tmp_path):
+    """It may be the message of a paired computer. 69 KB took 27 s; these are 0.3 to 0.8 MB, and the limit leaves room for a busy computer."""
+    installed(how, extras=["serve"])
+    child = threading.Thread(target=lambda: (firstaid.in_log(text), firstaid.disk_full(RuntimeError(text))), daemon=True)
+    child.start()
+    child.join(5)
+    assert not child.is_alive()
 
 
 @pytest.mark.parametrize("how", ["pipx", "pip"])
