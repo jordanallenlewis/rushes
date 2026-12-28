@@ -28,6 +28,7 @@ def test_repair_word_ends_before_grouping(ctx_factory, monkeypatch, capsys, bad,
     from rushes import shorts_choice
     from rushes.artifacts import read_artifact
 
+    monkeypatch.setattr("rushes.util.QUIET", False)
     ctx = ctx_factory(**{"transcribe.engine": engine, "transcribe.align": "none"})
     starts = [0.1, 0.2, 1.1, 1.6]
     words = [

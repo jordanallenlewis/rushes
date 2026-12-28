@@ -2269,8 +2269,8 @@ def _run(
     inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
-        from . import relocate  # noqa: PLC0415
-
+        # Path repairs on an existing run do not change what a stage produces.
+        relocate = importlib.import_module(".relocate", __package__)
         relocate.before_run(ctx, check=not (force and "ingest" in names))
         # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
         # earlier result is still kept (an undone edit, #850)

@@ -329,7 +329,7 @@ def test_rejecting_ingest_never_removes_an_entry_through_a_swapped_parent(ctx_fa
         d.parent.symlink_to(outside, target_is_directory=True)
         return None
 
-    monkeypatch.setattr(stage_store.relocate, "restored", reject)
+    monkeypatch.setattr("rushes.relocate.restored", reject)
     assert stage_store.restore(ctx, "ingest", "k1") is None
     assert (outside / "k1/files/work/ingest.json").read_bytes() == b"{}"
 

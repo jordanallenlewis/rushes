@@ -308,7 +308,7 @@ def test_stage_fingerprints_leave_out_the_cli():
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
     assert "rushes.sdr" in names and len(names) <= 42
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
-    assert not {"rushes.roles", "rushes.draft_review"} & set(fingerprint_modules("rushes.stages.ingest"))
+    assert not {"rushes.roles", "rushes.draft_review", "rushes.relocate"} & set(fingerprint_modules("rushes.stages.ingest"))
     for stage in ("ingest", "audio"):
         assert not [m for m in fingerprint_modules(f"rushes.stages.{stage}") if m.startswith("rushes.generate")], stage
 

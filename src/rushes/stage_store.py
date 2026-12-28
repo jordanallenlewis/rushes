@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -27,7 +28,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import relocate
 from .cache import file_lock
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
@@ -353,6 +353,8 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
                 files = [rel for rel, _ in plan]
+                # As in pipeline, keep path repairs out of the stage's code fingerprint.
+                relocate = importlib.import_module(".relocate", __package__)
                 record = relocate.restored(ctx, man, tmp_path, files)
                 if record is None:
                     if name == "ingest":

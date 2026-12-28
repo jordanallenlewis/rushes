@@ -135,8 +135,8 @@ def restored(ctx: Ctx, manifest: dict, folder: Path, files: list[str]) -> dict |
         if not isinstance(ing, dict) or not ing.get("main"):
             return None
         for role in ("main", "cam"):
-            if ing.get(role) and (src := _path(ing[role])).parent.parts[-2:] == ("work", "clips"):
-                roots[src.parents[2]] = ctx.outdir
+            if ing.get(role) and (clips := _path(ing[role]).parent).parts[-2:] == ("work", "clips"):
+                roots[clips.parent.parent] = ctx.outdir
         roots[_path((ing.get("clip_files") or [ing["main"]])[0]).parent] = ctx.take
     if roots and any(str(old) != str(new) for old, new in roots.items()):
         for rel in files:

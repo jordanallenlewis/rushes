@@ -651,16 +651,23 @@ def test_a_typed_change_belongs_to_whoever_typed_it(world, monkeypatch, actor):
     ctx = world.take(prof="talking-head", accepted=False)
     with origin.acting(actor):
         conversation.turn(ctx, "change", "Move the captions to the top.", None, None, None)
+        assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"captions.position": 0.2}
+        assert not fb.read_doc(ctx.take).get("profile")
         read = {"understood": True, "via": "model", "changes": [{"profile": {"captions.bold": False}, "say": "Lighter letters"}]}
         monkeypatch.setattr(directions, "parse_to_run", lambda *a, **kw: read)
         conversation.turn(ctx, "change", "Make the letters calmer", None, None, None)
+    assert not fb.read_doc(ctx.take).get("profile")
+    assert not fb.apply_to_run(ctx, ctx.profile)["edits_changed"]
     sign(ctx.outdir)
     assert keys(ask(ctx)) == ({"captions.position": 0.2} if actor == "person" else {})
     history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
     assert history == {"profile/captions.position": actor, "profile/captions.bold": "model"}
-    authors = fb.authors(ctx.take)
-    assert authors[fb.setting_fp("captions.position", 0.2)] == actor
-    assert authors[fb.setting_fp("captions.bold", False)] == "model"
+    # Applied settings leave the pending feedback file. Keep reads their authors from the run's log.
+    log = read_artifact(ctx.outdir / fb.LOG_FILE, "feedback_log")
+    assert [(s["key"], s["value"], s["by"]) for s in log["settings"]] == [
+        ("captions.position", 0.2, actor),
+        ("captions.bold", False, "model"),
+    ]
 
 
 def test_the_history_names_the_author_of_each_saved_setting(world):
