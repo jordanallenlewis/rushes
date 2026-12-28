@@ -287,7 +287,7 @@ function startRun(take, profile, argvList, filter) {
     evs = [{ ...start, stages: filter }, ...body, end];
   }
   if (!filter && SCENARIO) {
-    const cutStage = SCENARIO === 'failed' ? 'qa' : SCENARIO === 'hold' ? 'render' : null;
+    const cutStage = SCENARIO === 'failed' ? 'qa' : SCENARIO === 'hold' ? 'render' : SCENARIO === 'hold-cut' ? (cutSigned(take, profile) ? 'render' : 'picture') : null;
     if (cutStage) {
       const at = evs.findIndex((e) => e.stage === cutStage);
       const kept = at >= 0 ? evs.slice(0, at) : evs.filter((e) => e.type !== 'run_end');
@@ -308,8 +308,8 @@ function startRun(take, profile, argvList, filter) {
         ];
       } else {
         evs = [...kept,
-          { type: 'start', stage: 'render', layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('render')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
-          { type: 'held', stage: 'render', ...HELD, secs: 0, t: base + .2 },
+          { type: 'start', stage: cutStage, layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf(cutStage)), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
+          { type: 'held', stage: cutStage, ...HELD, secs: 0, t: base + .2 },
           { type: 'run_end', stage: null, ok: false, failed: null, secs: 1, ...HELD, t: base + .3 },
         ];
       }
@@ -330,11 +330,13 @@ function startRun(take, profile, argvList, filter) {
     const out = schedFields({ ...rest, run: id, seq: run._i, t: Date.now() / 1000 });
     if (out.type === 'run_start') { out.take = take; out.profile = profile; }
     if (out.type === 'run_end' && filter) out.failed = null;
+    if (out.type === 'held' && out.stage === 'render') passedCut.add(`${take}/${profile}`);
+    if (out.waits_for && SCENARIO === 'hold-cut') out.group = signoffData(take, profile).groups.find((g) => g.state !== 'signed')?.group ?? out.group;
     emit(s, out);
     run.last_event = out;
     run._i++;
     const next = run._evs[run._i];
-    if (!next) return finish(run, 'done', out.ok !== false);
+    if (!next) return finish(run, out.waits_for ? 'waiting' : 'done', out.ok !== false);
     // _hold (fixture agent events): seconds of wall time to stay on this event, so a choice can be seen and answered.
     const dt = typeof e._hold === 'number' ? e._hold : Math.max(0, Math.min(next.t - e.t, 3)) / SPEED;
     run._timer = setTimeout(step, dt * 1000);
@@ -348,6 +350,11 @@ function finish(run, state, ok) {
   if (state === 'done') pastOf(run.take).video = new Set(pastView(run.take).changes.filter((c) => c.state === 'on').map((c) => c.op));
   run.ended = Date.now() / 1000;
   run.exit_code = ok ? 0 : 1;
+  if (state === 'waiting') {
+    const { waits_for, group } = run.last_event;
+    run.envelope = { ...env('run', { waits_for, group }), ok: false };
+    return;
+  }
   run.envelope = env('run', { take: run.take, profile: run.profile }, ok ? null : err(state === 'cancelled' ? 'interrupted' : 'stage_failed', `run ${state}`, 'run it again'));
 }
 const view = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('_')));
@@ -367,13 +374,17 @@ function defaultSignoff(take, profile) {
   }
   return signoffs.get(k);
 }
+// --scenario hold-cut: a run asks for the cut before the slow steps, so look and package cannot be signed before the next one
+const passedCut = new Set();
+const cutSigned = (take, profile) => defaultSignoff(take, profile)[0].state === 'signed';
 function signoffData(take, profile, signed = null) {
   const groups = defaultSignoff(take, profile);
+  if (SCENARIO === 'hold-cut') groups.slice(1).forEach((g) => (g.missing = passedCut.has(`${take}/${profile}`) ? [] : g.stages.slice(-1)));
   if (SCENARIO === 'hold' && !groups.some((group) => group.state === 'signed')) {
     Object.assign(groups.find((group) => group.group === 'cut'), { state: 'signed', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), missing: [] });
   }
-  groups.forEach((g, i) => (g.can_sign = groups.slice(0, i).every((x) => x.state === 'signed')));
-  return { path: path.join(runDir(take, profile), 'signoff.json'), enforced: SCENARIO === 'hold', signed, groups };
+  groups.forEach((g, i) => (g.can_sign = !g.missing.length && groups.slice(0, i).every((x) => x.state === 'signed')));
+  return { path: path.join(runDir(take, profile), 'signoff.json'), enforced: !!SCENARIO?.startsWith('hold'), signed, groups };
 }
 
 // ---------------------------------------------------------------- SCHED lanes (MOCK-ONLY until SCHED merges)
@@ -1764,6 +1775,7 @@ route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   const i = groups.findIndex((g) => g.group === p.group);
   if (i < 0) return fail(res, 404, 'signoff', 'usage', 'unknown group', 'cut, look or package');
   if (!groups.slice(0, i).every((g) => g.state === 'signed')) return fail(res, 400, 'signoff', 'usage', `sign ${groups[i - 1].group} first`, `rushes signoff ${groups[i - 1].group} ${p.take}`);
+  if (groups[i].missing.length) return fail(res, 400, 'signoff', 'usage', `${p.group} covers stages that have not finished: ${groups[i].missing.join(', ')}`, `rushes run ${p.take}`);
   Object.assign(groups[i], { state: 'signed', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), note: b.note ?? '', changed: [] });
   send(res, 200, env(`signoff ${p.group}`, signoffData(p.take, profile, p.group)));
 });

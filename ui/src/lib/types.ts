@@ -345,7 +345,7 @@ export interface Source {
   offset?: number | null;
 }
 
-export type RunState = 'running' | 'paused' | 'checking' | 'done' | 'failed' | 'cancelled';
+export type RunState = 'running' | 'paused' | 'checking' | 'waiting' | 'done' | 'failed' | 'cancelled';
 
 export interface Run {
   run_id: string;
@@ -845,6 +845,7 @@ export interface FeedbackDecision extends ChangeFields {
 }
 /** `rushes feedback parse` data: a typed direction as proposed changes (#453). Nothing is written. */
 export interface DirectionAnswer {
+  effect?: EditEffect | null;
   understood: boolean;
   /** rules: the deterministic parser; model: the profile's language model proposed it; null: not understood. */
   via: 'rules' | 'model' | null;

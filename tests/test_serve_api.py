@@ -516,6 +516,7 @@ def test_openapi_lists_every_route(root):
 
     spec = yaml.safe_load((Path(__file__).resolve().parents[1] / "docs" / "reference" / "serve-api.yaml").read_text())
     assert spec["openapi"].startswith("3.1")
+    assert {"checking", "waiting"} <= set(spec["components"]["schemas"]["Run"]["properties"]["state"]["enum"])
     app = make_client(root).app
     routes = {r.path for r in app.routes if hasattr(r, "path") and r.path not in ("/", "")}
     spec_paths = set(spec["paths"])

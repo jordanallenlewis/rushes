@@ -5,7 +5,7 @@
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
   import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, goesOnAsking, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
   import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
@@ -46,7 +46,7 @@
   let sending = $state<Pending | null>(null);
   let failed = $state<Pending | null>(null);
   let interrupted = $state(false);
-  let minutes = $state(0);
+  let minutes = $state<number | 'unknown'>(0);
   let unsure = $state(false);
   let understood = $state(''); // one line: what was read in the request, where, and what it does to the length
   let scroll = $state<HTMLElement>();
@@ -242,7 +242,7 @@
   }
   async function deliver(turn: Pending, confirmed = false) {
     sending = turn;
-    const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
+    const run = goesOnAsking(runRequestFor(profile, autonomy.level, app.caps.signoff), s?.run.waitsFor, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
@@ -256,16 +256,19 @@
           if (!text) text = turn.text;
           return;
         }
-        if (!confirmed && seconds >= 60 && s && !active) {
-          // Only count the steps downstream of a known change. Unknown directions
-          // use the last whole run as an upper estimate, before any write.
-          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
-          const stages = parsed?.changes.map(c => c.stage) ?? [];
-          const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
-          if (duration >= 60) {
+        const held = s?.run.waitsFor?.waits_for === 'signoff';
+        if (!confirmed && s && !active && (seconds >= 60 || held)) {
+          const parsed = await app.client.parseDirection(take, profile, body).catch(() => null);
+          let duration = parsed?.effect?.seconds ?? null;
+          // Older servers have no estimate. Only a complete run can supply one.
+          if (!held && parsed?.effect === undefined) {
+            const stages = parsed?.changes.map(c => c.stage) ?? [];
+            duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
+          }
+          if (!parsed?.refused && (duration === null ? run.no_signoff || seconds >= 60 : duration >= 60)) {
             const pack = parsed?.understood ? await app.client.reviewPack(take, profile).catch(() => null) : null;
             understood = understoodLine(parsed, pack);
-            minutes = Math.ceil(duration / 60);
+            minutes = duration === null ? 'unknown' : Math.ceil(duration / 60);
             unsure = parsed?.understood === false; // the server reads it again and may find a change
             return;
           }
@@ -358,7 +361,7 @@
       {#if !undecided && (failed || minutes)}
         <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
           {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
-          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : minutes === 'unknown' ? 'The run time is unknown. Make this change?' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
             <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : 0)}>Cancel</button>

@@ -186,6 +186,7 @@ MEZZANINE_KEYS = ["stages.skip", "matte.enabled", *(f"{n}.enabled" for n in MEZZ
 
 # One lock for every read-modify-write of state.json: stages run at once (ADR 0020).
 STATE_LOCK = threading.RLock()
+_PREPARE = threading.Lock()  # what the steps after the cut need is chosen and fetched once (``_prepared``)
 # An internal stage error keeps the innermost frames of its traceback (where it was raised, inside an engine or a
 # library), not the outermost ones, which only show how the pipeline reached the stage.
 _TRACEBACK_FRAMES = 16
@@ -732,7 +733,7 @@ def _standing(
     memo: dict[str, bool] = {}
 
     def finished(n: str) -> bool:
-        st, rec = stages[n], records.get(n) or {}
+        st, rec = stages[n], finished_record(records.get(n))  # also one that waits: its result is taken when it may start
         outputs = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
         try:
             return (
@@ -1471,14 +1472,20 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
 
 
 def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
-    """The render is about to run or to bring back an earlier video (in an agent session also the vertical cuts): with ``review.signoff`` on it needs cut, look and package signed for the current
-    stage keys (``rushes.signoff``), unless ``--no-signoff`` (noted, with what the gate would have said). A refusal
-    marks the render ``held`` and keeps its recorded key: the master on disk is still the one that key made."""
+    """``st`` is about to work, or to bring back an earlier result. With ``review.signoff`` on the render needs cut, look and
+    package signed for the current stage keys (in an agent session the vertical cuts too), every other step after the cut the
+    cut alone (``signoff.before``), unless ``--no-signoff`` (noted at the render, with what the gate would have said). A
+    refusal marks the step ``held`` and keeps its recorded key: the master on disk is still the one that key made. A draft is
+    what somebody looks at before signing, so nothing in it waits."""
     from . import signoff  # noqa: PLC0415
 
-    if st.name not in signoff.VIDEOS or not stage_enabled(ctx, st) or not signoff.enforced(ctx, st.name):
+    if type(ctx) is not Ctx or not (groups := signoff.before(ctx, st.name)):
+        return True
+    if groups == signoff.ORDER and not stage_enabled(ctx, st):  # vertical cuts that are switched off are no video
         return True
     if ctx.no_signoff:
+        if st.name != signoff.GATED_STAGE:
+            return True
         bad = signoff.holding(ctx)
         said = (
             f"the gate would have held it: {signoff.describe(bad)}"
@@ -1490,11 +1497,48 @@ def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
         return True
     err = signoff.gate(ctx, stage=st.name)
     if err is None:
-        return True
-    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix)
-    log(f"{st.name}: held: {err.message}")
-    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name)[0]["group"])
+        return _prepared(ctx, st)
+    old = load_state(ctx)["stages"].get(st.name)
+    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix, **_before(old, groups == signoff.ORDER))
+    if ctx._shared.get("said_held") != err.message:  # several steps may be ready to go on: the reason is said once
+        ctx._shared["said_held"] = err.message
+        log(f"{st.name}: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name, groups)[0]["group"])
     return False
+
+
+def _before(old: dict | None, last: bool = False) -> dict:
+    """What a step that waits for the cut had finished before: it stands again when nothing changed after all. The render
+    that waits for its own sign-offs (``last``) is made anew or brought back (``rushes.kept``)."""
+    return {"before": found} if not last and (found := finished_record(old)) else {}
+
+
+def _prepared(ctx: Ctx, st: Stage) -> bool:
+    """The run began without a signed cut, so nothing was chosen or fetched for the steps after it. It is signed by now (an
+    undone change, or somebody signed it meanwhile): that is done once, by the first of them. False: it failed, and says so."""
+    with _PREPARE:
+        prepare = ctx._shared.pop("after_the_cut", None)
+        if prepare is None:
+            return True
+        try:
+            prepare()
+            return True
+        except RushesError as e:
+            fields = failure_fields(st.name, e.envelope_kind, e)
+            _stage_failure(ctx, st.name, 0.0, e.message, {"kind": e.envelope_kind, "fix": e.fix, **fields})
+            return False
+
+
+def _rest_waits(ctx: Ctx, names: list[str]) -> None:
+    """The run stopped for the cut, so what it did not come to waits as well: a result that was made for the cut before can be
+    neither signed nor published until the run has been there again, and an earlier failure is no news."""
+    signoff = importlib.import_module(".signoff", __package__)
+    records = load_state(ctx)["stages"]
+    said = {k: records.get(ctx.failed or "", {}).get(k) for k in ("error", "kind", "fix")}
+    for n in names:
+        old = records.get(n)
+        if old and n not in signoff.GROUPS["cut"] and old.get("status") in ("done", "failed"):
+            mark(ctx, n, "held", **said, **_before(old))
 
 
 def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool = False, only: list[str] | None = None) -> bool:
@@ -2167,6 +2211,12 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
+    signoff = importlib.import_module(".signoff", __package__)
+    asks_cut = type(ctx) is Ctx and not ctx.no_signoff and signoff.asks_for_the_cut(ctx)
+    upto = {n for n in names if n in signoff.GROUPS["cut"]}
+    if asks_cut:  # the question comes when the whole cut is there, and before anything else works
+        deps = {n: d if n in upto else d | upto for n, d in deps.items()}
+    ctx._shared.pop("after_the_cut", None)
     workfiles = importlib.import_module(".workfiles", __package__)
     workfiles.before_run(ctx)  # what stopped and older runs left; the caller holds the folder's lock
     ctx.failed = None
@@ -2179,6 +2229,7 @@ def _run(
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
+    ctx._shared.pop("said_held", None)
     ctx._shared.pop("space_notice", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
@@ -2197,9 +2248,17 @@ def _run(
             if not force:
                 _bring_back(ctx, stages, names, deps)
             done = set() if force else _standing(ctx, stages, names, deps)
-        plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
+        if asks_cut:
+            stands = _standing(ctx, stages, names, deps, upto.__contains__) if upto and not force else set()
+            asks_cut = upto != stands or bool(signoff.holding(ctx, groups=("cut",)))
+        to_make = [n for n in names if n not in done]
+        if asks_cut:  # nothing is chosen, fetched or woken up for steps that may not start
+            later, to_make = [n for n in to_make if n not in upto], [n for n in to_make if n in upto]
+            now_names = [n for n in now_names if n in upto]
+            ctx._shared["after_the_cut"] = lambda: preflight_plan(ctx, stages, later)
+        plans = preflight_plan(ctx, stages, [n for n in now_names if n in to_make])
         if gate is not None:
-            gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
+            gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in to_make if n not in now_names])
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)
@@ -2338,6 +2397,8 @@ def _run(
         out = ex.run()
         ctx.failed = ctx.events.really_failed(out.failed)
         ok = out.ok
+        if not ok and (ctx.events.waits_for(ctx.failed) or {}).get("group") == "cut" and ctx.failed not in signoff.VIDEOS:
+            _rest_waits(ctx, [n for n in names if out.states.get(n) != "done"])
         from . import generated_media, job_report  # noqa: PLC0415
 
         with _still_made_by(ctx, "out/meta.json"):  # the video and the thumbnails came after it: now all is known

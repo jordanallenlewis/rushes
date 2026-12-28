@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { autonomy, runRequestFor, updateRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, goesOnAsking, runRequestFor, updateRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
@@ -225,7 +225,9 @@
       await autonomy.ready(app.client);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
+      const mode = opts?.from || opts?.retryModel ? 'off' : copilot;
+      const run = runRequestFor(profile, autonomy.level, app.caps.signoff, mode, app.caps.storyboard_approval);
+      await app.client.run(take, { ...goesOnAsking(run, s.run.waitsFor, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
@@ -378,7 +380,7 @@
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
-    {:else if app.route.view === 'review'}<ReviewView {s} />
+    {:else if app.route.view === 'review'}<ReviewView {s} {startRun} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
       <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
@@ -419,7 +421,7 @@
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
     {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Build</button>
+    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => void startRun()}><Icon name="play" />{summary.needsYou.resumes ? 'Continue' : 'Build'}</button>
     {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>

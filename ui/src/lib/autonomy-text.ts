@@ -6,7 +6,7 @@ const NAMES: Record<Autonomy, string> = { 'hands-off': 'Hands-off', guided: 'Gui
 export const startsLower = (level: Autonomy, mine: Autonomy): string => `This profile starts ${NAMES[level].toLowerCase()}. You usually work ${NAMES[mine].toLowerCase()}.`;
 export function describeAutonomy(level: Autonomy, profilePauses: boolean | null): { stops: Stop[]; text: string } {
   if (level === 'hands-off') return { stops: [], text: 'Never pauses: runs straight through to the render.' };
-  if (level === 'hands-on') return { stops: [...STOPS], text: 'Pauses for you to sign off cut, look and package before the render.' };
+  if (level === 'hands-on') return { stops: [...STOPS], text: 'Pauses after the cut for you to sign it off, and before the final video for look and package.' };
   if (profilePauses === true) return { stops: [...STOPS], text: 'Your profile pauses for cut, look and package.' };
   if (profilePauses === false) return { stops: [], text: "Your profile doesn't pause, so this runs straight through." };
   return { stops: [], text: 'Your profile decides where it pauses.' };

@@ -3063,6 +3063,18 @@ def cmd_style_match(args: argparse.Namespace) -> int:
     return 0
 
 
+def _direction_effect(ctx: Any, prof: Any, parsed: dict) -> dict | None:
+    """Estimate the proposed change without applying it."""
+    from . import feedback, thread  # noqa: PLC0415
+
+    if not parsed["understood"] or not parsed["changes"]:
+        return None
+    try:
+        return feedback.apply_to_run(ctx, prof, dry_run=True, peek=True, direction=thread._merge({}, parsed, None))["effect"]
+    except (RushesError, OSError, KeyError, ValueError):
+        return None
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -3102,6 +3114,7 @@ def cmd_feedback(args: argparse.Namespace) -> int:
                 fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
             )
         d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+        d["effect"] = _direction_effect(ctx, prof, d)
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0

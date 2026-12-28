@@ -2815,8 +2815,8 @@ SPEC: dict[str, dict[str, tuple]] = {
     "review": {
         "signoff": (
             B,
-            "Hold the final render until cut, look and package are signed off for the current stage keys "
-            "(`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run.",
+            "Ask for cut approval before picture and sound work. Wait for look and package approval before rendering "
+            "(`rushes signoff`, docs/how-to/sign-off.md). `rushes run --no-signoff` skips both stops for one run.",
             {},
         ),
         "storyboard": (

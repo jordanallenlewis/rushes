@@ -313,11 +313,12 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     from rushes.cli import main
 
     take, out = _cli_run_folder(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
     run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--set", "review.signoff=true", "--json"]
     assert main(run) == 1
     env = _env(capsys)
     assert env["ok"] is False and env["error"]["kind"] == "gate_failed" and env["error"]["stage"] == "render"
-    assert f"rushes signoff cut {take} --profile talking-head --out {out}" in env["error"]["fix"]
+    assert "rushes signoff cut take --profile talking-head --out run" in env["error"]["fix"]
     assert env["data"]["stages"]["render"] == "held"
     assert (env["data"]["waits_for"], env["data"]["group"]) == ("signoff", "cut")
     assert main(["status", str(take), "--out", str(out)]) == 0
@@ -1086,3 +1087,31 @@ def test_bad_signoff_file_cli_exit_2(tmp_path, monkeypatch, capsys):
     run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--set", "review.signoff=true", "--json"]
     assert main(run) == 2
     assert _env(capsys)["error"]["kind"] == "usage"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_cut_commands_quote_the_take_and_output(tmp_path, monkeypatch, platform):
+    import shlex
+    import sys
+
+    from rushes import signoff
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    monkeypatch.chdir(tmp_path)
+    ctx = Ctx(tmp_path / "Unpublished Take", tmp_path / "New Cut", load("talking-head", overrides=["review.signoff=true"]))
+    monkeypatch.setattr(sys, "platform", platform)
+    args = signoff.where(ctx)
+    if platform == "win32":
+        assert args == '"Unpublished Take" --profile talking-head --out "New Cut"'
+    for command in ("draft", "signoff cut"):
+        assert shlex.split(f"rushes {command} {args}") == [
+            "rushes",
+            *command.split(),
+            "Unpublished Take",
+            "--profile",
+            "talking-head",
+            "--out",
+            "New Cut",
+        ]
+        assert f"rushes {command} {args}" in signoff.gate(ctx, stage="matte").fix

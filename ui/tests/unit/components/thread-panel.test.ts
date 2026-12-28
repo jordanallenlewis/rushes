@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThreadPanel from '../../../src/components/ThreadPanel.svelte';
+import { autonomy } from '../../../src/lib/autonomy.svelte';
 import { app } from '../../../src/lib/app.svelte';
 import type { ThreadMessage } from '../../../src/lib/types';
 
@@ -32,6 +33,34 @@ describe('ThreadPanel', () => {
     expect(say.mock.calls[0][1]).toMatchObject({ profile: 'p', text: 'make it warmer' });
     expect(screen.getAllByTestId('thread-message')).toHaveLength(4);
     expect(onrun).toHaveBeenCalledOnce();
+  });
+
+  it.each([[true, 65], [true, null], [false, null]] as const)('checks the Hands-off run (held %s, estimate %s)', async (held, duration) => {
+    const caps = app.caps;
+    const level = autonomy.level;
+    app.caps = { ...caps, thread: true, signoff: true };
+    autonomy.set('hands-off');
+    try {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const say = vi.spyOn(app.client, 'say').mockReturnValue(new Promise(() => {}));
+      const parse = vi.spyOn(app.client, 'parseDirection').mockImplementation(async (_, __, body) => ({
+        changes: [{ stage: 'cut', say: 'Remove this' }], understood: true, effect: { seconds: body.no_signoff ? duration : 5 },
+      } as never));
+      vi.spyOn(app.client, 'reviewPack').mockRejectedValue(new Error());
+      const run = { order: ['cut', 'scan'], stages: {}, waitsFor: held ? { waits_for: 'signoff', group: 'cut' } : null };
+      const s = { run, lastSecs: { cut: held ? 4 : 70, scan: 1 } } as never;
+      render(ThreadPanel, { take: `take-${held}-${duration}`, profile: 'p', s });
+      await screen.findByText(/Say what to change/);
+      await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value: 'Remove this' } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await vi.waitFor(() => expect(parse.mock.calls[0]?.[2]).toMatchObject({ no_signoff: true }));
+      expect(await screen.findByRole('button', { name: 'Make change' })).toBeVisible();
+      if (duration === null) expect(screen.queryByText(/about .* min/)).toBeNull();
+      expect(say).not.toHaveBeenCalled();
+    } finally {
+      autonomy.set(level);
+      app.caps = caps;
+    }
   });
 
   it('has an empty and an error view, and the error retries', async () => {

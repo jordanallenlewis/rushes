@@ -1,8 +1,8 @@
 # Sign off cut, look and package before the final render
 
-The final render is the expensive pass. With sign-off turned on, Rushes holds it until you have approved three things
-in order: the **cut**, the **look** (look and sound) and the **package**. Each approval is recorded with the stage keys it covered, so
-a later change re-opens only the approvals it touched.
+With sign-off on, Rushes asks you to approve the **cut** after the scan, before cut-out, blur and grading.
+It asks for the **look** (picture and sound) and **package** before the final render.
+Each approval records the stage keys it covers.
 
 ## Turn it on
 
@@ -18,7 +18,7 @@ look first, so switching it can make the cut again.
 
 What you ask for once, there or by starting a run with **Hands-on** in the studio, also holds for every later run of an
 [agent program](mcp.md) on the same recordings and profile, and for everything it makes in the same run folder, whatever it
-sends: its final video waits for you. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
+sends. It waits after the cut and before the final render. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
 request back. In a profile that has `signoff = true` these two are about that one run: the next run waits again, and so does every run of an
 agent, whatever profile it sends to that folder. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
 let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
@@ -30,23 +30,25 @@ like the final video.
 
 ## The loop
 
+With sign-off enabled in the profile, run the same command after each stop.
+
 ```sh
-rushes run my-take --profile talking-head --to scan        # pieces and chapters exist
-rushes signoff cut my-take --profile talking-head --note "pieces and chapters ok"
-rushes run my-take --profile talking-head --to camoverlay  # the picture layer
-rushes signoff look my-take --profile talking-head --sample "pieces 2, 7 and 11 at full quality"
-rushes run my-take --profile talking-head --to captions    # graphics and captions
+rushes run my-take --profile talking-head
+rushes signoff cut my-take --profile talking-head
+rushes run my-take --profile talking-head
+rushes signoff look my-take --profile talking-head
 rushes signoff package my-take --profile talking-head
-rushes run my-take --profile talking-head                  # the render starts
+rushes run my-take --profile talking-head
 ```
 
-Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1). That is no failure: its
-events end with `held` and `waits_for: "signoff"` ([events](../reference/events.md#a-run-that-waits-for-a-person)), and the
-studio says what it waits for. The message names each sign-off that is missing or stale and the fix names the next command. The render is then `held` in
-`rushes status`: it keeps the stage key of the master already on disk (if any), so nothing about that master is
-forgotten, but `rushes publish` refuses while the render is held, because the current inputs no longer match it.
-`rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
-render, and why.
+At the first stop, open **Review** in Studio to watch the cut with the recorded sound. The mix comes later.
+You can also run `rushes draft my-take --profile talking-head` to make a preview.
+If you enabled sign-off with `--set review.signoff=true`, repeat that flag on each `rushes run`.
+
+Studio shows **Waiting for you**. The CLI exits with code 1 and `gate_failed` for compatibility.
+The [events](../reference/events.md#a-run-that-waits-for-a-person) say `held` and `waits_for: "signoff"`.
+An earlier master stays on disk. You cannot publish it while the render is held.
+`rushes run --no-signoff` skips the sign-offs for that run.
 
 `rushes signoff status my-take --profile talking-head` shows where you are:
 

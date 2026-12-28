@@ -11,7 +11,7 @@
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$; a profile holds no dot). Anything else is 404 (confinement; nothing is
 #     revealed), for a profile name 400.
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
-#     Run state is running | paused | checking | done | failed | cancelled (sketch: running | done | failed).
+#     Run state is running | paused | checking | waiting | done | failed | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with the run (run_id, state, pid and the rest of the Run schema).
 #  5. GET /qa reads out/qa.json: there is no `rushes qa` command (`rushes review` writes files), so it is serve-only.
 #  6. New read-only data for the waveform, words and cut points: /api/takes/{take}/data/{words|edl|peaks}.
@@ -1840,7 +1840,7 @@ paths:
                 stage: {type: string, description: one of `rushes stages`}
                 set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
                 no_signoff: {type: boolean}
-                signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+                signoff: {const: true, description: "Ask after the cut and before rendering. Do not combine with no_signoff."}
                 storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
       responses:
         "202": {$ref: "#/components/responses/RunStarted"}
@@ -1995,8 +1995,10 @@ paths:
   /api/takes/{take}/feedback/parse:
     post:
       tags: [cli]
-      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message}; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
+      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message, effect}; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
       description: >-
+        The optional effect estimates changed steps using past timings. The time can be unknown.
+        Use signoff for the next approval stop or no_signoff for the full run.
         A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
         the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
         A named place for the captions becomes the nearest line there that stays clear of faces; one that would cover
@@ -2010,7 +2012,7 @@ paths:
             schema:
               type: object
               required: [text]
-              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}}
+              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}, signoff: {type: boolean}, no_signoff: {type: boolean}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -3000,7 +3002,7 @@ components:
             properties:
               profile: {type: string}
               outdir: {type: string}
-              status: {type: string, description: "done | failed | partial | none: from state.json"}
+              status: {type: string, description: "done | waiting | failed | partial | none: from state.json"}
               master: {type: boolean}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
@@ -3023,7 +3025,7 @@ components:
         force: {type: boolean}
         retry_model: {type: boolean, description: "make again only the parts the built-in rules made because the local model did not answer (a stage's without_model in the status), and what is made from them"}
         no_signoff: {type: boolean}
-        signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+        signoff: {const: true, description: "Ask after the cut and before rendering. Do not combine with no_signoff."}
         storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
     Status:
       type: object
@@ -3062,7 +3064,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, checking, done, failed, cancelled]}
+        state: {enum: [running, paused, checking, waiting, done, failed, cancelled]}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

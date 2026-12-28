@@ -65,6 +65,15 @@ describe('StatusStrip', () => {
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });
     expect(screen.getByRole('button', { name: 'Sign off the look' })).toHaveClass('primary');
   });
+  it('opens Review without signing the cut', async () => {
+    const run = { ...emptyRun(), ended: true, ok: false, waitsFor: { waits_for: 'signoff', group: 'cut', message: '', fix: '' } as const };
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+    const onreview = vi.fn(), onsign = vi.fn();
+    render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks, onreview, onsign });
+    await fireEvent.click(screen.getByRole('button', { name: 'Watch the cut' }));
+    expect(onreview).toHaveBeenCalledOnce();
+    expect(onsign).not.toHaveBeenCalled();
+  });
   it('shows both plain-language repair choices for failure', () => {
     const action = { label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 10 };
     const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', eta: { text: '', finish: null }, failure: { title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
