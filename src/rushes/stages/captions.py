@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Both subtitle modes add the intro only to exported tracks. Test: tests/test_captions_edited_words.py::test_subtitle_tracks_follow_the_intro
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
@@ -2669,7 +2670,7 @@ def _slot(p: dict, C: dict, unread: Sequence[dict]) -> dict:
     return {"slot": "bottom", "slot_why": "the usual place"}
 
 
-def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
+def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict, offset_s: float = 0.0) -> None:
     """Sparse emphasis cues (or none) as the optional platform subtitle tracks."""
     if not cues:
         ctx.o("captions.srt").unlink(missing_ok=True)
@@ -2678,6 +2679,13 @@ def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
     plain = pysubs2.SSAFile()
     for c in cues:
         plain.append(pysubs2.SSAEvent(start=round(float(c["t0"]) * 1000), end=round(float(c["t1"]) * 1000), text=str(c["text"])))
+    _save_tracks(ctx, plain, C, offset_s)
+
+
+def _save_tracks(ctx: Ctx, plain: pysubs2.SSAFile, C: dict, offset_s: float) -> None:
+    """External subtitles follow the master, including any intro before the edit."""
+    if offset_s:
+        plain.shift(ms=round(offset_s * 1000))
     for key, name, fmt in (("srt", "captions.srt", None), ("vtt", "captions.vtt", "vtt")):
         p = ctx.o(name)
         if C.get(key, True):
@@ -2740,6 +2748,7 @@ def _emphasis_captions(
     H: int,
     pieces: list,
     ingest_exists: bool,
+    offset_s: float,
 ) -> None:
     plan = {}
     try:
@@ -2848,7 +2857,7 @@ def _emphasis_captions(
         }
         for c in cards
     ]
-    _plain_tracks(ctx, cues, C)
+    _plain_tracks(ctx, cues, C, offset_s)
     probs = lint_captions(
         [(c["t0"], c["t1"], c["text"]) for c in cues],
         int(C["max_chars"]),
@@ -2992,6 +3001,7 @@ def captions(ctx: Ctx) -> None:
     if mode == "off":
         _empty_captions(ctx, C)
         return
+    offset_s = master_offset_s(edl)
     if mode == "emphasis":
         _emphasis_captions(
             ctx,
@@ -3005,6 +3015,7 @@ def captions(ctx: Ctx) -> None:
             H,
             pieces,
             ing_ok,
+            offset_s,
         )
         return
     cut_at = [p.out1 for p in pieces[:-1]]
@@ -3115,17 +3126,7 @@ def captions(ctx: Ctx) -> None:
                 text="\\N".join(" ".join(x[2] for x in ln) for ln in split_lines(c, C["max_chars"], C["lines"])),
             )
         )
-    off_ms = round(master_offset_s(edl) * 1000)
-    if off_ms:  # the master starts with a held lead-in picture: external cue files are in master time
-        plain.shift(ms=off_ms)
-    if C["srt"]:
-        plain.save(str(ctx.o("captions.srt")))
-    else:  # one from before would be uploaded with this video
-        ctx.o("captions.srt").unlink(missing_ok=True)
-    if C["vtt"]:
-        plain.save(str(ctx.o("captions.vtt")), format_="vtt")
-    else:
-        ctx.o("captions.vtt").unlink(missing_ok=True)
+    _save_tracks(ctx, plain, C, offset_s)
     cues = [
         (times[ci][0], times[ci][1], "\n".join(" ".join(x[2] for x in ln) for ln in split_lines(c, C["max_chars"], C["lines"])))
         for ci, c in enumerate(chunks)

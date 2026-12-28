@@ -820,6 +820,14 @@
   ],
   "stages/transcribe.py::transcribe": [
    {
+    "message": "Repaired 1 word time.",
+    "say": "I fixed the end time of 1 word in the transcript."
+   },
+   {
+    "message": "Repaired 3 word times.",
+    "say": "I fixed the end times of 3 words in the transcript."
+   },
+   {
     "message": "The recording's sound is silent, so there are no words to read.",
     "say": "The recording is silent, so there are no words to read."
    },

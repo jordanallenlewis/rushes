@@ -98,6 +98,7 @@ const RULES: Rule[] = [
   { on: /^matte on the remote GPU/, say: 'Cutting you out of the background takes longer, because the other computer is short of graphics memory.' },
 
   // the words
+  { on: /^Repaired (\d+) word (times?)\.$/, say: (m) => `I fixed the end ${m[2]} of ${many(m[1], 'word')} in the transcript.` },
   { on: /^retakes: script line\(s\) (.+) never said in the recording/, say: (m) => { const n = m[1].split(', '); return `I couldn’t find ${n.length === 1 ? 'line' : 'lines'} ${and(n)} of the script in the recording.`; } },
   { on: /^retakes: script line/, say: 'I couldn’t find every line of the script in the recording.' },
   { on: /^(?:transcribe: no word alignment, so|cut:) filler, repeat and false-start cuts stay in/, say: 'I left filler words and repeats in, because I don’t know exactly when each word is said.' },

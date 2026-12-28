@@ -22,6 +22,59 @@ from .conftest import heard_voice
 PRIMER = tr.VERBATIM_PROMPTS["en"]
 
 
+@pytest.mark.parametrize("bad", [(0,), (0, 1), (3,)], ids=["one", "consecutive", "last"])
+@pytest.mark.parametrize("engine", ["sidecar", "faster-whisper"])
+def test_repair_word_ends_before_grouping(ctx_factory, monkeypatch, capsys, bad, engine):
+    from rushes import shorts_choice
+    from rushes.artifacts import read_artifact
+
+    ctx = ctx_factory(**{"transcribe.engine": engine, "transcribe.align": "none"})
+    starts = [0.1, 0.2, 1.1, 1.6]
+    words = [
+        {"w": text, "t0": start, "t1": start + (-0.05 if i in bad else 0.2)}
+        for i, (text, start) in enumerate(zip("We can go now.".split(), starts))
+    ]
+    heard_voice(ctx.w("voice.wav"), 1.7)
+    if engine == "sidecar":
+        (ctx.take / "transcript.json").write_text(json.dumps(words))
+    else:
+        monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
+        monkeypatch.setattr(tr, "faster_whisper", lambda *a, **kw: words)
+    tr.transcribe(ctx)
+    edl = {"pieces": [{"src0": 0, "src1": 1.7, "out0": 0, "out1": 1.7}]}
+    assert len(shorts_choice.edited_words(ctx.work, edl)) == 4
+    fixed = read_artifact(ctx.w("words.json"), "words")
+    assert [w["t0"] for w in fixed] == starts
+    assert [w["t1"] for w in fixed] == pytest.approx([0.2 if 0 in bad else 0.3, 0.4, 1.3, 1.7 if 3 in bad else 1.8])
+    assert read_artifact(ctx.w("sentences.json"), "sentences")[-1]["t1"] == fixed[-1]["t1"]
+    assert f"Repaired {len(bad)} word" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("end", ["NaN", "bad", None, 1.0])
+def test_unusable_word_time_names_the_first_word(ctx_factory, monkeypatch, end):
+    ctx = ctx_factory(**{"transcribe.engine": "sidecar"})
+    monkeypatch.setattr(tr, "align_mode", lambda *args: ("ctc", "ok"))
+    monkeypatch.setattr(tr, "align_ctc", lambda *args: pytest.fail("started alignment with unusable times"))
+    heard_voice(ctx.w("voice.wav"), 1.1)
+    words = [{"w": "Wait", "t0": 1.2, "t1": end}, {"w": "here.", "t0": 2.0, "t1": "Infinity"}]
+    (ctx.take / "transcript.json").write_text(json.dumps(words))
+    with pytest.raises(tr.StageFailed, match=r"Wait.*1\.2"):
+        tr.transcribe(ctx)
+    assert not ctx.w("words.json").exists() and not ctx.w("sentences.json").exists()
+
+
+def test_repair_without_a_measured_word_length(ctx_factory):
+    from rushes.artifacts import read_artifact
+
+    ctx = ctx_factory(**{"transcribe.engine": "sidecar"})
+    words = [{"w": "Go", "t0": 0.2, "t1": 0.2}, {"w": "now.", "t0": 0.5, "t1": 0.4}]
+    (ctx.take / "transcript.json").write_text(json.dumps(words))
+    tr.transcribe(ctx)
+    point, last = read_artifact(ctx.w("words.json"), "words")
+    assert point["t0"] == point["t1"] == 0.2
+    assert 0.5 < last["t1"] <= 1.0
+
+
 def _capture(monkeypatch, tmp_path):
     wav = tmp_path / "voice16.wav"
     sf.write(wav, np.zeros(1600, np.float32), 16000, subtype="PCM_16")

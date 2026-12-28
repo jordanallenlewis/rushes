@@ -111,6 +111,35 @@ def test_qa_harshness_gate_fails_a_brighter_master_and_logs_both_numbers(ctx_fac
     assert ok.gates["harshness"] is True
 
 
+@pytest.mark.parametrize("changed_voice", [False, True])
+def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice):
+    from rushes.artifacts import write_artifact
+
+    voice, words = speechlike(6.0, seed=8, level=0.03)
+    noise = _bright(np.random.default_rng(1).normal(0, 0.3, 8 * SR), -10)
+    ctx = ctx_factory()
+    write_artifact(ctx.w("words_out.json"), "words_out", [[a, b, "go"] for a, b in words])
+    source = np.concatenate([voice, noise])
+    finished = np.concatenate([_bright(voice, 6), noise] if changed_voice else [voice, _bright(noise, 6)])
+    r = _qa_run(ctx_factory, tmp_path, finished, source)
+    assert r.gates["harshness"] is not changed_voice
+    assert "harshness" not in r.warn_only
+    if not changed_voice:
+        assert r.gates["lowmid"] and r.gates["boom"]
+        assert r.info["tone"]["source"] == r.info["tone"]["voice"]
+
+
+def test_tone_skips_a_cut_that_keeps_no_words(ctx_factory, tmp_path):
+    from rushes.stages import qa
+
+    ctx = ctx_factory()
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    r._arts["work/words.json"] = [{"w": "go", "t0": 0.1, "t1": 0.4}]
+    r._arts["work/edl.json"] = {"pieces": [{"src0": 1.0, "src1": 4.0, "out0": 0.0, "out1": 3.0}]}
+    qa.harshness_check(r, tmp_path / "none.wav")
+    assert r.info["tone"] == "not checked (no speech in this edit)"
+
+
 def test_qa_harshness_passes_highpass_only(ctx_factory, tmp_path):
     t = np.arange(3 * SR) / SR
     source = np.sin(2 * np.pi * 60 * t) + np.sin(2 * np.pi * 800 * t) + 0.1 * np.sin(2 * np.pi * 6000 * t)

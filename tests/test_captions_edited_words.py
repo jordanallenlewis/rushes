@@ -288,6 +288,31 @@ def test_highlight_follows_voice_after_pause_only(caption_take):
     assert read_artifact(ctx.w("words_out.json"), "words_out")[1][0] == 1.2
 
 
+@pytest.mark.parametrize("mode", ["running", "emphasis"])
+def test_subtitle_tracks_follow_the_intro(caption_take, mode):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import captions
+
+    ctx = caption_take
+    ctx.profile.values["captions.mode"] = mode
+    words = read_artifact(ctx.w("words.json"), "words")
+    for word, text in zip(words, "We saved 42 percent.".split()):
+        word["w"] = text
+    write_artifact(ctx.w("words.json"), "words", words)
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    for intro in (0, 2):
+        write_artifact(ctx.w("edl.json"), "edl", edl | {"master_offset_s": intro})
+        captions(ctx)
+        tracks = [pysubs2.load(str(ctx.o(f"captions.{ext}"))) for ext in ("srt", "vtt")]
+        if not intro:
+            times = [(e.start, e.end) for e in tracks[0]]
+            assert times
+            burned = ctx.w("captions.ass").read_bytes()
+        assert ctx.w("captions.ass").read_bytes() == burned
+        for track in tracks:
+            assert [(e.start, e.end) for e in track] == [(a + intro * 1000, b + intro * 1000) for a, b in times]
+
+
 def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(caption_take):
     import json
 
