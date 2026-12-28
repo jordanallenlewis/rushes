@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Judge the delivered sound against the target used for the mix. Test: tests/test_audio_chain.py::test_limiter_fallback
 - Compare voice tone over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_tone_checks_only_the_words
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
@@ -691,7 +692,8 @@ def sound_gates(r: QARun) -> None:
     cuts_on_beat_gate(r, wav)
     sting_clear_of_speech_gate(r, env)
     wav.unlink()
-    target = float(ctx.p("audio.target_lufs"))
+    aj = r.art("work/audio.json", "audio", {}) or {}
+    target = float(aj.get("target_lufs", ctx.p("audio.target_lufs")))
     r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
         "target": target
     }
@@ -702,7 +704,6 @@ def sound_gates(r: QARun) -> None:
     r.gates["true_peak"] = m["TP"] <= float(Q["max_true_peak"])
     r.gates["no_clipping"] = m["clipped"] == 0
     if ctx.p("audio.chain") == "voice":  # the voice dynamics gates, on the delivered AAC
-        aj = r.art("work/audio.json", "audio", {})
         share = aj.get("limiter_share")
         vf = aj.get("voice_floor_in_master")
         if vf is not None:  # music or ambience beds fill the pauses by design: the voice's own floor is gated

@@ -410,3 +410,61 @@ def test_the_stage_tells_the_chain_the_limits_of_the_final_check(ctx_factory, mo
     ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": "voice", "qa.max_harshness": 0.4, "qa.max_boom": -7.0})
     with pytest.raises(Seen):
         audio(ctx)
+
+
+def test_limiter_fallback(ctx_factory, monkeypatch):
+    from rushes.audio import chain
+    from rushes.pipeline import cache_key, load_stages
+    from rushes.profiles import load
+    from rushes.stages import audio, qa
+
+    ctx = _stage_ctx(ctx_factory, *speechlike(4, level=0.1))
+    ctx.profile = load("talking-head", overrides=["sound.music=none", "sound.ambience=none"])
+    notices = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message: notices.append(message))
+    shares = iter([0.077, 0.065, 0.05, 0.04])
+    monkeypatch.setattr(chain, "limiter_share", lambda *args: next(shares))
+    audio.audio(ctx)
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    assert rep["pass"] and rep["target_lufs"] == -15.5 and rep["requested_lufs"] == -14
+    assert len(notices) == 1 and "LUFS" in notices[0] and "peaks" in notices[0]
+    assert ctx.p("audio.target_lufs") == -14
+    r = qa.QARun(ctx, ctx.profile.section("qa"), ctx.w("mix.wav"), {})
+    qa.sound_gates(r)
+    assert r.gates["loudness"] and r.info["loudness"]["target"] == -15.5
+    stage = load_stages()["audio"]
+    key = cache_key(ctx, stage)
+    ctx.profile.source["audio.target_lufs"] = "--set"
+    assert key != cache_key(ctx, stage)
+
+
+@pytest.mark.parametrize("case", ["profile", "override", "floor", "clipped"])
+def test_limiter_fallback_limits(ctx_factory, monkeypatch, case):
+    from rushes.pipeline import StageFailed
+    from rushes.profiles import load
+    from rushes.stages import audio
+
+    ctx = _stage_ctx(ctx_factory, *speechlike(2))
+    own = ctx.take / "own.toml"
+    own.write_text('extends = "talking-head"\n[audio]\ntarget_lufs = -14.0\n')
+    overrides = ["sound.music=none", "sound.ambience=none"]
+    if case == "override":
+        overrides.append("audio.target_lufs=-14")
+    ctx.profile = load(str(own) if case == "profile" else "talking-head", overrides=overrides)
+    tried = []
+
+    def finish(edit, words, cfg, *args, **kwargs):
+        tried.append(cfg["target_lufs"])
+        return {
+            "in": {"I": -24.7},
+            "voice": {"crest": 20},
+            "steps": [],
+            "stages": {},
+            "limiter_share": 0.077,
+            "out": {"I": tried[-1], "TP": -1.5, "floor_pause": -60, "clipped": int(case == "clipped")},
+        }
+
+    monkeypatch.setattr(audio.voice_chain, "finish", finish)
+    with pytest.raises(StageFailed, match="limiter works too often"):
+        audio.audio(ctx)
+    assert tried == ([-14 - i / 2 for i in range(9)] if case == "floor" else [-14])

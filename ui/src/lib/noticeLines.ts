@@ -114,6 +114,7 @@ const RULES: Rule[] = [
   { on: /^Nobody was heard speaking in the recording/, say: 'I heard nobody speaking in the recording, so there are no words to read.' },
   { on: /^Left out because nobody was heard speaking there: "(.+)" at (.+)\.$/, say: (m) => `I left “${m[1]}” at ${m[2]} out of the transcript, because I heard nobody speaking there.` },
   { on: /^Speech was unclear at \d+:[0-5]\d(?::[0-5]\d)?\. Check the words left out of the transcript\.$/, say: (m) => m[0] },
+  { on: /^I set the sound to -?\d+(?:\.\d+)? LUFS because going louder would flatten too many peaks\.$/, say: (m) => m[0] },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
 
   // cards, graphics and scenes

@@ -112,7 +112,7 @@ it.each(['claude-code', 'codex'])('offers text and agent sessions for %s', (id) 
   expect(row.step.choose).toBe(`cli:${id}`);
   expect(row.step.text).toContain('agent session');
   expect(serviceGroups({...d, own:true}).agents[0].step.copy).toContain(`provider = "cli:${id}"`);
-  expect(serviceGroups({...d, provider:`cli:${id}`}).current).toMatchObject({name:id, sends:'text', tone:'on'});
+  expect(serviceGroups({...d, provider:`cli:${id}`}).current).toMatchObject({name:serviceName(`cli:${id}`), sends:'text', tone:'on'});
   // the row covers agent sessions too: it must not promise that no frame is ever shared
   expect(serviceGroups({...d, provider:`cli:${id}`}).agents[0].sends).toBe('text and frames');
   expect(serviceGroups({...d, own:true}).agents[0].step.copy).toContain('detect = false');
@@ -126,10 +126,11 @@ describe('AI services controls', () => {
 
   it('names the kind of service when this computer comes first', async () => {
     vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
-      own: false, routing: { mode: 'first', frames: false, services: [], pins: {}, available: ['local', 'cli:claude-code', 'anthropic'], jobs: [] },
+      own: false, routing: { mode: 'first', frames: false, services: [], pins: {}, available: ['local', 'cli:claude-code', 'cli:codex', 'anthropic'], jobs: [] },
     }));
     render(AiChoice);
-    expect(await screen.findByRole('checkbox', { name: /Claude Code.*program/i })).toBeVisible();
+    expect(await screen.findByRole('checkbox', { name: 'Claude (Claude Code)' })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'ChatGPT (Codex)' })).toBeVisible();
     expect(screen.getByRole('checkbox', { name: /Anthropic.*online/i })).toBeVisible();
     expect(document.body).not.toHaveTextContent('cli:');
   });
@@ -155,9 +156,10 @@ describe('AI services controls', () => {
     }));
     const choose = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({ service: `cli:${id}` });
     render(AiChoice);
-    await fireEvent.click(await screen.findByRole('button', { name: `Use it: ${id}` }));
+    const label = serviceName(`cli:${id}`);
+    await fireEvent.click(await screen.findByRole('button', { name: `Use it: ${label}` }));
     expect(screen.getByText('Driving Rushes from an agent')).toBeVisible();
-    await fireEvent.click(screen.getByRole('button', { name: `Use ${id} for text steps` }));
+    await fireEvent.click(screen.getByRole('button', { name: `Use ${label} for text steps` }));
     expect(choose).toHaveBeenCalledWith(`cli:${id}`, undefined);
   });
 });
@@ -191,10 +193,10 @@ describe('Program sign-in', () => {
     const start = vi.spyOn(app.client, 'aiSignin').mockResolvedValue({ok:true});
     render(AiChoice);
     expect(await screen.findByText(/opens on the computer running Rushes/)).toBeVisible();
-    await fireEvent.click(screen.getByRole('button', {name: device ? 'Device sign-in: codex' : 'Sign in: codex'}));
+    await fireEvent.click(screen.getByRole('button', {name: device ? 'Device sign-in: ChatGPT (Codex)' : 'Sign in: ChatGPT (Codex)'}));
     expect(start).toHaveBeenCalledWith('cli:codex', device);
     expect(await screen.findByText('Signed in')).toBeVisible();
-    expect(screen.queryByRole('button', {name:'Sign in: codex'})).toBeNull();
+    expect(screen.queryByRole('button', {name:'Sign in: ChatGPT (Codex)'})).toBeNull();
   });
 
   it('offers the device command without a host terminal and keeps a fallback after cancellation', async () => {
@@ -204,8 +206,8 @@ describe('Program sign-in', () => {
     vi.spyOn(app.client, 'aiSignin').mockResolvedValue({ok:false});
     render(AiChoice);
     expect(await screen.findByText(/codex login --device-auth/)).toBeVisible();
-    expect(screen.queryByRole('button', {name:'Device sign-in: codex'})).toBeNull();
-    await fireEvent.click(screen.getByRole('button', {name:'Sign in: codex'}));
+    expect(screen.queryByRole('button', {name:'Device sign-in: ChatGPT (Codex)'})).toBeNull();
+    await fireEvent.click(screen.getByRole('button', {name:'Sign in: ChatGPT (Codex)'}));
     expect(await screen.findByText(/Start codex/)).toBeVisible();
   });
 
@@ -216,12 +218,12 @@ describe('Program sign-in', () => {
     ]}));
     render(AiChoice);
     await fireEvent.click(await screen.findByText('Not installed', {selector:'summary'}));
-    expect(screen.getByRole('link', {name:'Install: codex'})).toHaveAttribute('href','https://developers.openai.com/codex/cli/');
-    await fireEvent.click(screen.getByRole('button', {name:'Sign in: claude-code'}));
+    expect(screen.getByRole('link', {name:'Install: ChatGPT (Codex)'})).toHaveAttribute('href','https://developers.openai.com/codex/cli/');
+    await fireEvent.click(screen.getByRole('button', {name:'Sign in: Claude (Claude Code)'}));
     expect(screen.getByText(/\/login/)).toBeVisible();
   });
 });
 
 it('never shows the id of a program', () => {
-  expect(['cli:claude-code', 'cli:codex'].map(serviceName)).toEqual(['Claude Code', 'Codex']);
+  expect(['cli:claude-code', 'cli:codex'].map(serviceName)).toEqual(['Claude (Claude Code)', 'ChatGPT (Codex)']);
 });

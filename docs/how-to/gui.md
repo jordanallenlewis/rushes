@@ -90,6 +90,15 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 the profile sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
 
+## Finish in another editor
+
+In **Outputs**, select **Master** and open **Export…** (Ctrl+E or Command+E). Under **Finish in another editor**,
+choose **Premiere Pro**, **DaVinci Resolve**, **Final Cut Pro** or **Kdenlive**. You can tap a choice or move with
+the arrow keys and press Enter. Escape closes the menu.
+
+The progress notice follows the files as Rushes packs them. Choose **Download ZIP** or **Show in folder** when
+it finishes. [Unzip and open the timeline](nle-export.md#per-editor) with its media folder beside it.
+
 ## Name and delete projects
 
 A project is named after the title Rushes chose for the finished video. Until a run has a title, the take's folder

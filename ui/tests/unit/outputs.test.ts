@@ -220,3 +220,68 @@ it('the open player reloads the master only when a new render replaces it', asyn
     expect(next.getAttribute('src')).not.toBe(first.getAttribute('src'));
   } finally { cleanup(); vi.restoreAllMocks(); }
 });
+
+it('exports an editable ZIP from the keyboard and keeps the download with its project', async () => {
+  const { notices } = await import('../../src/lib/notices.svelte');
+  const before = app.caps.nle_export;
+  app.caps.nle_export = true;
+  const key = 'timeline:demo/talking-head/resolve';
+  try {
+    const listing = { files: [RUN[1]], running: false };
+    const get = vi.spyOn(app.client, 'get').mockResolvedValue(listing);
+    const post = vi.spyOn(app.client, 'post').mockResolvedValue({ id: 'job' });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    const button = await screen.findByRole('button', { name: 'Export…' });
+    await fireEvent.click(button);
+    expect(screen.getByRole('group', { name: 'Finish in another editor' })).toBeVisible();
+    expect(screen.getAllByRole('menuitem').map(b => b.querySelector('.what')?.textContent)).toEqual([
+      'YouTube', 'Shorts / vertical', 'Premiere Pro', 'DaVinci Resolve', 'Final Cut Pro', 'Kdenlive',
+    ]);
+    await fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement).toHaveTextContent('Premiere Pro');
+    await fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement).toHaveTextContent('DaVinci Resolve');
+    get.mockResolvedValueOnce({ state: 'running', done: 1, total: 3 })
+      .mockResolvedValueOnce({ state: 'done', path: 'out/timeline-resolve.zip', missing: 0 });
+    vi.useFakeTimers();
+    await fireEvent.click(document.activeElement!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button).toHaveFocus();
+    expect(post).toHaveBeenCalledWith('api/takes/demo/export', { format: 'resolve' }, { profile: 'talking-head' });
+    expect(notices.find(key)?.progress).toMatchObject({ done: 1, total: 3 });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(get).toHaveBeenCalledWith('api/takes/demo/export/job', { profile: 'talking-head' });
+    let saved = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved = this.href; });
+    notices.find(key)?.main?.run();
+    expect(saved).toContain('/media/demo/talking-head/file/timeline-resolve.zip?download=1');
+  } finally {
+    app.caps.nle_export = before;
+    notices.list = notices.list.filter(n => n.key !== key);
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
+it('explains an export without a cut and clears the progress notice', async () => {
+  const { notices } = await import('../../src/lib/notices.svelte');
+  const before = app.caps.nle_export;
+  const key = 'timeline:demo/talking-head/fcp';
+  app.caps.nle_export = true;
+  try {
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files: [RUN[1]], running: false });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    vi.spyOn(app.client, 'post').mockRejectedValue(new Error('There is no cut to export yet.'));
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Export…' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: /Final Cut Pro/ }));
+    expect(notices.find(key)).toMatchObject({ tone: 'error', weight: 'card', text: 'There is no cut to export yet.' });
+  } finally {
+    app.caps.nle_export = before;
+    notices.list = notices.list.filter(n => n.key !== key);
+    cleanup();
+    vi.restoreAllMocks();
+  }
+});

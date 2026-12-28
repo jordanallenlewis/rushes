@@ -1055,6 +1055,116 @@ def build_app(cfg: Config) -> Starlette:
 
     # -------------------------------------------------------------------------------- outputs and frame history
 
+    exports = media_mod._LRU(32)
+    packing = threading.Lock()
+
+    @handle("export")
+    async def export_ep(request: Request) -> Response:
+        from .. import nle  # noqa: PLC0415
+        from ..artifacts import read_artifact  # noqa: PLC0415
+        from ..audio.soundpack import pack_dir  # noqa: PLC0415
+        from ..cache import RunLock  # noqa: PLC0415
+        from ..media import VIDEO_EXT as videos  # noqa: PLC0415
+
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        fmt = _text(body.get("format"), "format")
+        if fmt not in nle.FORMATS or body.keys() - {"format", "profile"}:
+            raise RushesError("usage", "Choose an editor.", fix="format: " + ", ".join(nle.FORMATS))
+        prof = profile_of(request.query_params.get("profile") or _text(body.get("profile", ""), "profile"))
+        t, run = run_dir(take, prof)
+        name = f"timeline-{fmt}.zip"
+        if t != root / take or run != t / "_rushes" / prof or (t / "edits.json").is_symlink():
+            raise _NotFound("project")
+        for rel in ("work", "work/overlays", "out", f"out/{name}", "out/captions.srt", "out/master.json"):
+            if in_run(run, rel) != run / rel:
+                raise _NotFound(rel)
+        for folder in (run / "work", run / "work/overlays"):
+            for record in folder.glob("*.json"):
+                if record.is_symlink():
+                    raise _NotFound(record.name)
+        edl = run / "work/edl.json"
+        if (
+            not edl.is_file()
+            or not (run / "work/ingest.json").is_file()
+            or not (await anyio.to_thread.run_sync(read_artifact, edl, "edl")).get("pieces")
+        ):
+            raise RushesError("usage", "There is no cut to export yet.", fix="Run the edit first.")
+        key = secrets.token_hex(12)
+        job = (take, prof, key)
+        pack = pack_dir().resolve()
+
+        def source(path: Path, folder: str) -> Path:
+            # Hold the checked file under a private name for ffprobe, the tag cleaner and the zip writer.
+            base = pack if path.is_relative_to(pack) else t
+            media = path.suffix.lower() in videos | AUDIO_EXT | IMAGE_EXT
+            if not media and path != run / "out/captions.srt":
+                raise RushesError("usage", "The timeline names a file that is not media.", fix="Run the edit again.")
+            if not path.is_relative_to(base) or path.resolve() != path:
+                raise RushesError("usage", "The timeline uses media outside the project.", fix="Use rushes export locally.")
+            copy = Path(folder) / (secrets.token_hex(12) + path.suffix)
+            if not path.exists():
+                return copy  # offline: keep its relink target
+            with os.fdopen(guard.open_beneath(base, path.relative_to(base).as_posix()), "rb") as opened:
+                try:
+                    os.link(path, copy, follow_symlinks=False)
+                except OSError:  # another drive or a file system without hard links
+                    with copy.open("xb") as out:
+                        shutil.copyfileobj(opened, out)
+                else:
+                    if not os.path.samestat(os.fstat(opened.fileno()), copy.lstat()):
+                        raise Refused(path.name)
+            return copy
+
+        def progress(done: int, total: int) -> None:
+            exports.put(job, {"state": "running", "done": done, "total": total})
+
+        def make() -> None:
+            try:
+                with runs.hold(take), RunLock(run), tempfile.TemporaryDirectory(dir=run) as folder:
+                    ctx, _ = history_mod.context(t, run, prof, profile_dirs())
+                    dst = Path(folder) / name
+                    info = nle.export_zip(ctx, fmt, dst, source=lambda p: source(p, folder), progress=progress)
+                    with home.Folder(run, "out") as out:
+                        if out.fd is None:
+                            dst.replace(out.path / name)
+                        else:
+                            os.replace(dst, name, dst_dir_fd=out.fd)
+                exports.put(
+                    job, {"state": "done", "path": f"out/{name}", "missing": len(info["missing"]) + len(info["withheld"])}
+                )
+            except Refused:
+                exports.put(
+                    job, RushesError("usage", "An export file changed or is linked.", fix="Run the edit again.").as_dict()
+                )
+            except Exception as e:  # noqa: BLE001 - return the failure to the caller of the task
+                from ..cli import _as_error  # noqa: PLC0415
+
+                exports.put(job, _as_error(e).as_dict())
+            finally:
+                packing.release()
+
+        if not packing.acquire(blocking=False):
+            raise RushesError("locked", "Another export is in progress.", fix="Wait for it to finish.")
+        progress(0, 0)
+        try:
+            threading.Thread(target=make, daemon=True).start()
+        except RuntimeError:
+            packing.release()
+            raise RushesError("stage_failed", "Could not start the export.", fix="Try again in a moment.") from None
+        return _ok("export", {"id": key}, 202)
+
+    @handle("export")
+    async def export_state_ep(request: Request) -> Response:
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        run_dir(take, prof)
+        result = exports.get((take, prof, request.path_params["id"]))
+        if not result:
+            raise _NotFound("export", "start a new export")
+        if "kind" in result:
+            return _err("export", result["kind"], result["message"], result["fix"])
+        return _ok("export", result)
+
     @handle("serve outputs")
     async def outputs_ep(request: Request) -> Response:
         take = request.path_params["take"]
@@ -3156,6 +3266,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/versions/compare", versions_compare_ep),
         Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
+        Route("/api/takes/{take}/export", export_ep, methods=["POST"]),
+        Route("/api/takes/{take}/export/{id}", export_state_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/compare", compare_ep),
         Route("/api/takes/{take}/keep", keep_ep, methods=["GET", "POST"]),
@@ -3220,6 +3332,7 @@ def build_app(cfg: Config) -> Starlette:
         ("edit", lambda: sum(not r.done.is_set() for r in runs.list())),
         ("storyboard", makers.count_going),
         ("download", downloads),
+        ("other", lambda: int(packing.locked())),
         ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),
     ]
     for ext, kind in WEB_TYPES.items():

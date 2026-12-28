@@ -227,6 +227,26 @@ export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: 
   return { text: 'Passes checks', bad: false };
 }
 
+export const EDITORS = [
+  { format: 'premiere', label: 'Premiere Pro' },
+  { format: 'resolve', label: 'DaVinci Resolve' },
+  { format: 'fcp', label: 'Final Cut Pro' },
+  { format: 'kdenlive', label: 'Kdenlive' },
+] as const;
+export type Editor = typeof EDITORS[number];
+type ExportState = { state: 'running'; done: number; total: number } | { state: 'done'; path: string; missing: number };
+
+export async function exportTimeline(c: Client, take: string, profile: string, format: Editor['format'], progress: (done: number, total: number) => void) {
+  const url = `api/takes/${encodeURIComponent(take)}/export`;
+  const { id } = await c.post<{ id: string }>(url, { format }, { profile });
+  for (;;) {
+    const task = await c.get<ExportState>(`${url}/${encodeURIComponent(id)}`, { profile });
+    if (task.state === 'done') return task;
+    progress(task.done, task.total);
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+}
+
 /** One line of the Quick Export menu. No `files`: nothing in this run fits it. */
 export interface ExportChoice { id: string; label: string; detail: string; files: OutputFile[] }
 /**

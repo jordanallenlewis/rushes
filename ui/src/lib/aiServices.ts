@@ -31,7 +31,7 @@ export interface ServiceRow {
 
 const NAMES: Record<string, string> = {
   local: 'This computer', 'openai-compatible': 'Your model server', openai: 'OpenAI API', anthropic: 'Anthropic API',
-  'cli:claude-code': 'Claude Code', 'cli:codex': 'Codex',
+  'cli:claude-code': 'Claude (Claude Code)', 'cli:codex': 'ChatGPT (Codex)',
 };
 /** The name people know a service by; an unknown one keeps its id. */
 export const serviceName = (id: string) => NAMES[id] ?? id;
@@ -109,7 +109,7 @@ const installers = new Map([
 ]);
 
 function agentRow(d: AiServices, a: AiAgent): ServiceRow {
-  const base = { id: `agent:${a.id}`, name: a.id, sends: a.sends };
+  const base = { id: `agent:${a.id}`, name: NAMES[`cli:${a.id}`] ?? a.id, sends: a.sends };
   const named = a.version ? `Version ${a.version}` : 'Found on this computer';
   if (!a.installed) {
     return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', installer: installers.get(a.id), text: `Install ${a.command} from its maker, then check again.` } };

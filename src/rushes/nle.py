@@ -36,6 +36,7 @@ import json
 import os
 import subprocess
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -759,11 +760,18 @@ def _tagged(media: str) -> bool:
         return False
 
 
-def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
+def export_zip(
+    ctx: Ctx,
+    fmt: str,
+    dst: Path,
+    *,
+    source: Callable[[Path], Path] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict:
     """A zip for ``fmt`` (``FORMATS``): the timeline, every media file under ``media/`` (relative paths, stored, not
     recompressed) and ``captions.srt``. A recording goes in as a stream copy without its location, device and time data
     (`rushes.source_tags`), or not at all. The credits that pictures of others ask for go along as ``credits.txt``.
-    Returns what went in."""
+    The studio supplies a private path for each source so the zip reads the file it checked. Returns what went in."""
     kind = FORMATS[fmt]
     if why := restricted(ctx):
         from . import privacy  # noqa: PLC0415
@@ -771,9 +779,11 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         raise RushesError("usage", f"no editable-timeline export: the project is restricted ({why})", fix=privacy.EXPORT_FIX)
     tl = build(ctx, bake_moves=kind == "otio")
     urls, names, missing, withheld = {}, set(), [], []
+    files = {}
     for m in tl.media():
         p = Path(m)
-        if not p.is_file():
+        files[m] = source(p) if source else p
+        if not files[m].is_file():
             missing.append(m)
         name = p.name
         i = 1
@@ -799,16 +809,18 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         if credits:
             z.writestr("credits.txt", credits + "\n")
         if tl.captions is not None:
-            z.write(tl.captions, "captions.srt")
-        for m, rel in urls.items():
+            z.write(source(tl.captions) if source else tl.captions, "captions.srt")
+        for i, (m, rel) in enumerate(urls.items()):
+            if progress:
+                progress(i, len(urls))
             if m in missing:
                 continue
-            if not _tagged(m):
-                z.write(m, rel, compress_type=zipfile.ZIP_STORED)
+            if not _tagged(str(files[m])):
+                z.write(files[m], rel, compress_type=zipfile.ZIP_STORED)
                 continue
             clean = dst.with_name(f".{dst.stem}.media{Path(m).suffix}")  # one recording at a time: they are large
             try:
-                if clean_copy(Path(m), clean):
+                if clean_copy(files[m], clean):
                     z.write(clean, rel, compress_type=zipfile.ZIP_STORED)
                 else:
                     withheld.append(m)

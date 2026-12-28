@@ -211,6 +211,7 @@ export class Client {
       edits: caps.edits === true,
       shorts: caps.shorts === true,
       outputs: !!caps.outputs,
+      nle_export: caps.nle_export === true,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
       new_take: caps.new_take === true,

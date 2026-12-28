@@ -9,6 +9,7 @@ optional de-esser -> gentle 2:1 levelling (``level_voice``) -> optional ducked m
 loudnorm) -> measured and gated.
 
 Invariants:
+- Only a built-in target may back off for the limiter alone. Test: tests/test_audio_chain.py::test_limiter_fallback
 - End the opening fade by the measured onset. Test: tests/test_edges.py::test_head_fade_stops_before_an_early_word
 - The simple chain gives the whole edit one gain; its limiter takes at most ``LIMIT_MOST`` dB. Test: tests/test_simple_chain_level.py::test_the_voice_keeps_one_gain
 - Levelling leaves the voice as bright as it was. Test: tests/test_simple_chain_level.py::test_levelling_leaves_the_voice_as_bright_as_it_was
@@ -38,6 +39,7 @@ from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
+from ..profiles import BUILTIN
 from ..storyboard import follow, pins
 from ..timeline import edited_words, from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
 from ..util import cut_mark, filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
@@ -493,6 +495,12 @@ def _note_music(ctx: Ctx, sound: dict) -> None:
         a["made"] = made_facts.track(file) if file else made_facts.UNKNOWN
 
 
+def _builtin_target(ctx: Ctx) -> bool:
+    # A numeric override can equal the resolved platform target. It still has to be met.
+    source = ctx.profile.source.get("audio.target_lufs", "")
+    return Path(source).is_relative_to(BUILTIN.resolve()) or source.startswith("default (loudness_reference_lufs ")
+
+
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict, *, no_speech: bool) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
@@ -537,25 +545,51 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         "loudness_tolerance": tol,
         "max_limiter_share": lim["max_limiter"],
     }
-    try:
-        rep = voice_chain.finish(
-            edit,
-            words,
-            chain_cfg,
-            ctx.work,
-            beds_fn=beds_fn,
-            no_speech=no_speech,
-        )
-    except voice_chain.NonFiniteAudio as e:
-        cause, fix = explain("finite", {"bus": f"voice after the {e.step} step", "track_hint": _hint(ctx)})
-        raise StageFailed(
-            f"audio: {cause} ({e})",
-            kind="gate_failed",
-            fix=fix,
-            detail=plain_detail("finite"),
-            failed_checks=failed_checks(["finite"], {}),
-        ) from e
-    check_buses(ctx)
+    warn_only = set(ctx.p("qa.warn_only") or [])
+    requested = target = float(A["target_lufs"])
+    while True:
+        try:
+            rep = voice_chain.finish(
+                edit,
+                words,
+                {**chain_cfg, "target_lufs": target},
+                ctx.work,
+                beds_fn=beds_fn,
+                no_speech=no_speech,
+            )
+        except voice_chain.NonFiniteAudio as e:
+            cause, fix = explain("finite", {"bus": f"voice after the {e.step} step", "track_hint": _hint(ctx)})
+            raise StageFailed(
+                f"audio: {cause} ({e})",
+                kind="gate_failed",
+                fix=fix,
+                detail=plain_detail("finite"),
+                failed_checks=failed_checks(["finite"], {}),
+            ) from e
+        check_buses(ctx)
+        fin = rep["out"]
+        floor_src = fin if rep.get("voice_floor_in_master") is None else {**fin, "floor_pause": rep["voice_floor_in_master"]}
+        rep["gates"] = {"integrated": abs(fin["I"] - target) <= tol, "true_peak": fin["TP"] <= tpmax}
+        if rep.get("nothing_to_level"):
+            del rep["gates"]["integrated"]
+        if A.get("chain", "simple") == "voice":
+            dv = dynamics_gates(rep["voice"], rep["limiter_share"], **lim)
+            dm = dynamics_gates(floor_src, None, **lim)
+            rep["gates"]["limiter"] = dv["limiter"]
+            if not no_speech:  # both judge a voice; without one there is nothing for them to measure
+                rep["gates"].update(crest=dv["crest"], pause_floor=dm["pause_floor"])
+        rep["gates"]["no_clipping"] = fin["clipped"] == 0
+        failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
+        if failed != ["limiter"] or target <= -18 or not _builtin_target(ctx):
+            break
+        target = max(-18.0, target - 0.5)
+        A["target_lufs"] = target  # the local copy used by beds_fn for a mix without speech
+    if target != requested:
+        rep.update(target_lufs=target, requested_lufs=requested)
+        if not failed:
+            message = f"I set the sound to {fin['I']:g} LUFS because going louder would flatten too many peaks."
+            ctx.events.notice("notice", message)
+            log(message)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
     if fitted := made.get("music_bed"):
         rep["music_bed"] = fitted
@@ -571,25 +605,11 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         last = max((d for d in rep["sound"]["decisions"] if d.get("kind") == "music"), key=lambda d: d["t1"], default={})
         music = bool(A.get("music")) or bool(last.get("chosen"))
         rep["tail"] = tail | {"music": music}
-    fin, target = rep["out"], float(A["target_lufs"])
-    floor_src = fin if rep.get("voice_floor_in_master") is None else {**fin, "floor_pause": rep["voice_floor_in_master"]}
-    rep["gates"] = {"integrated": abs(fin["I"] - target) <= tol, "true_peak": fin["TP"] <= tpmax}
-    if rep.get("nothing_to_level"):
-        del rep["gates"]["integrated"]
-    if A.get("chain", "simple") == "voice":
-        dv = dynamics_gates(rep["voice"], rep["limiter_share"], **lim)
-        dm = dynamics_gates(floor_src, None, **lim)
-        rep["gates"]["limiter"] = dv["limiter"]
-        if not no_speech:  # both judge a voice; without one there is nothing for them to measure
-            rep["gates"].update(crest=dv["crest"], pause_floor=dm["pause_floor"])
-    rep["gates"]["no_clipping"] = fin["clipped"] == 0
     if no_speech:
         rep["pause_floor"] = "not checked (no speech in this edit)"
     elif fin.get("floor_pause") is None:
         rep["pause_floor"] = "not measured (no words in pauses: transcribe the take, or a take without pauses)"
     rep["notes"] = {k: rep[k] for k in ("pause_floor",) if k in rep}
-    warn_only = set(ctx.p("qa.warn_only") or [])
-    failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
     rep["pass"] = not failed
     _record_versions(rep)
     rep["cut_hash"] = cut_mark(edl)
@@ -787,7 +807,7 @@ def _unended(facts: dict) -> list[str]:
         "generate",
         "llm.provider",
     ],
-    key_values=lambda ctx, values: _key_values(values),
+    key_values=lambda ctx, values: _key_values(values) | {"builtin_target": _builtin_target(ctx)},
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",

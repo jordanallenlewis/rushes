@@ -2368,6 +2368,37 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/export:
+    post:
+      tags: [serve]
+      summary: Start an editable timeline ZIP for this run (capability nle_export)
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [format]
+              properties:
+                format: {type: string, enum: [premiere, resolve, fcp, kdenlive]}
+                profile: {type: string}
+      responses:
+        "202": {description: "Envelope with the export task id"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/export/{id}:
+    get:
+      tags: [serve]
+      summary: "Export progress {state: running, done, total} in files, then {state: done, path, missing} or an error"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/frames:
     get:
       tags: [serve]

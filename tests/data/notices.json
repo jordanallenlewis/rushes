@@ -228,6 +228,12 @@
     "say": "I couldn’t look for faces, because a model is missing. The camera can’t follow you."
    }
   ],
+  "stages/audio.py::_voice": [
+   {
+    "message": "I set the sound to -15.5 LUFS because going louder would flatten too many peaks.",
+    "say": "I set the sound to -15.5 LUFS because going louder would flatten too many peaks."
+   }
+  ],
   "stages/analyze.py::analyze": [
    {
     "message": "analyze: no face engine, face tracks stay empty: core model yunet is not downloaded",

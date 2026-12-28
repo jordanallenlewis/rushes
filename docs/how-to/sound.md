@@ -22,6 +22,11 @@ rushes run my-take --profile talking-head --set audio.target_lufs=-16
 The log then ends the sound step with a line such as `-29.6 -> -16.0 LUFS`: before and after. The check allows
 1 LU to either side (`qa.loudness_tolerance`).
 
+A quiet recording can have peaks that would be flattened too often at the built-in target. If that is the only
+check that stops the voice mix, Rushes tries quieter targets in steps of 0.5 LU, down to -18 LUFS. It keeps the
+first mix that passes, tells you the level and why it changed, and checks the finished video against that target.
+A number you set in your profile or with `--set` stays fixed. If no target works, the run still stops.
+
 ## Get a cleaner voice
 
 Noise is taken out when the room is loud enough to need it. The built-in filter does this without anything extra. A

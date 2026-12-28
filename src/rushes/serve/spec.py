@@ -165,6 +165,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/@found/{id}/{what}", None),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
+    ("POST", "/api/takes/{take}/export", "export"),
+    ("GET", "/api/takes/{take}/export/{id}", None),
     ("GET", "/api/takes/{take}/frames", None),
     ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),
@@ -203,6 +205,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "versions": "version" in sub.choices,  # GET versions, versions/compare, POST versions/{n}/revert (#43)
         "edits": "edits" in sub.choices,  # GET/POST /api/takes/{take}/edits, GET .../edits/compare: undo anything (#850)
         "shorts": "edits" in sub.choices,  # GET/POST /api/takes/{take}/shorts: choose them by sentence (#1074)
+        "nle_export": "export" in sub.choices,
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)

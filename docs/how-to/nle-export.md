@@ -5,7 +5,11 @@ finished edit instead of from the bare cuts.
 
 ## Export
 
-After a run (the master does not need to be rendered again):
+After a run, open **Outputs** in the studio, select **Master** and choose **Export…**. Pick your editor under
+**Finish in another editor**. Follow the progress notice, then choose **Download ZIP** or **Show in folder**.
+The studio packs media from the project and the built-in sound pack. For media elsewhere, use the command locally.
+
+The same export is available from the command line. Neither method renders the master again.
 
 ```bash
 rushes export my-take --format premiere   # or resolve, fcp, kdenlive

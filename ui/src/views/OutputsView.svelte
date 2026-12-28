@@ -5,12 +5,14 @@
   // A run still going shows what exists so far and keeps looking.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { notices } from '../lib/notices.svelte';
+  import { plainError } from '../lib/plainError';
   import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, EDITORS, type Editor, exportTimeline, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -220,18 +222,45 @@
     exportMenu?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
   }
   function closeExport(focus = true) { exporting = false; if (focus) exportButton?.focus(); }
+  function download(project: string, style: string, path: string) {
+    const a = document.createElement('a');
+    a.href = fileUrl(app.client, project, style, path, true);
+    a.download = fileName(path);
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
   function save(c: ExportChoice) {
     closeExport();
     // one saved file per click of a link the page makes: several are spaced so the browser takes each
-    c.files.forEach((f, i) => setTimeout(() => {
-      const a = document.createElement('a');
-      a.href = fileUrl(app.client, take, profile, f.path, true);
-      a.download = fileName(f.path);
-      document.body.append(a);
-      a.click();
-      a.remove();
-    }, i * 400));
+    c.files.forEach((f, i) => setTimeout(download, i * 400, take, profile, f.path));
     app.toast('ok', c.files.length === 1 ? `Saving ${fileName(c.files[0].path)}` : `Saving ${c.files.length} files`);
+  }
+  const canFinish = $derived(app.caps.nle_export && !readOnly && (current?.id === 'out/master.mp4' || !out?.files.some(f => f.path === 'out/master.mp4')));
+  const packing = $derived(notices.list.some(n => n.key?.startsWith('timeline:') && n.weight === 'progress'));
+  async function finish({ format, label }: Editor) {
+    if (live || packing) return;
+    closeExport();
+    const project = take, style = profile, folder = outdir;
+    const key = `timeline:${project}/${style}/${format}`;
+    const progress = (done: number, total: number) => notices.post({
+      key, weight: 'progress', title: `Exporting for ${label}`, text: project,
+      progress: { done, total, text: total ? `${done} of ${total} files` : 'Preparing the timeline…' },
+    });
+    progress(0, 0);
+    try {
+      const { path, missing } = await exportTimeline(app.client, project, style, format, progress);
+      const reveal = nativeShell?.reveal;
+      notices.post({
+        key, weight: 'card', tone: 'ok', title: `${label} timeline ready`,
+        text: `${project} · ${fileName(path)}` + (missing ? `. Relink ${missing} missing media file${missing === 1 ? '' : 's'} in the editor.` : ''),
+        main: reveal && folder ? { label: 'Show in folder', run: () => reveal(diskPath(folder, path)) }
+          : { label: 'Download ZIP', run: () => download(project, style, path) },
+      });
+      if (project === take && style === profile) void load();
+    } catch (e) {
+      notices.post({ key, weight: 'card', tone: 'error', title: `Could not export for ${label}`, ...plainError(e) });
+    }
   }
   function exportKey(e: KeyboardEvent) {
     const all = [...(exportMenu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? [])];
@@ -316,7 +345,7 @@
 {:else if out && !out.files.length && !live}
   <div class="fill">
     <EmptyState icon="film" title="Nothing made yet">
-      <p>The master, thumbnails, Shorts, captions and the rest show here as the run writes them.</p>
+      <p>Run the edit first. The master, thumbnails, Shorts and captions will appear here for export.</p>
     </EmptyState>
   </div>
 {:else}
@@ -383,6 +412,16 @@
                     <span class="what">{c.label}</span><span class="detail">{c.detail}</span>
                   </button>
                 {/each}
+                {#if canFinish}
+                  <div role="group" aria-label="Finish in another editor">
+                    <p class="editors">Finish in another editor</p>
+                    {#each EDITORS as editor (editor.format)}
+                      <button role="menuitem" aria-disabled={live || packing ? 'true' : undefined} onclick={() => finish(editor)}>
+                        <span class="what">{editor.label}</span><span class="detail">{live ? 'Wait for the edit' : packing ? 'Export in progress' : 'ZIP'}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>
@@ -530,8 +569,9 @@
   .head .dim { flex: none; font-size: var(--fs-sm); }
   .head :global(.pm) { margin-left: 0; }
   .export { position: relative; flex: none; }
-  .emenu { position: absolute; z-index: 40; top: calc(100% + var(--s-2)); right: 0; width: 320px; animation: none; }
-  .emenu [role='menuitem'] { gap: var(--s-5); }
+  .emenu { position: absolute; z-index: 40; top: calc(100% + var(--s-2)); right: 0; width: 320px; max-height: 60dvh; overflow-y: auto; animation: none; }
+  .emenu [role='menuitem'] { flex: none; gap: var(--s-5); }
+  .editors { border-top: 1px solid var(--c-line); margin: var(--s-2) 0 0; padding: var(--s-3) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   .emenu [aria-disabled='true'] { color: var(--c-faint); cursor: default; }
   .emenu [aria-disabled='true']:hover { background: transparent; }
   .what { flex: none; }

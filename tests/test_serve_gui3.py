@@ -2,15 +2,18 @@
 """rushes serve, GUI3 (#20): feedback show / save / apply, the outputs listing and out/ files, the kept live frames
 (frame history), the capabilities the studio reads, and the guard on every new route."""
 
+import io
 import json
 import os
+import time
+import zipfile
 
 import pytest
 
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
-from rushes.artifacts import read_artifact  # noqa: E402
+from rushes.artifacts import read_artifact, write_artifact  # noqa: E402
 from rushes.profiles import load  # noqa: E402
 from rushes.setkeys import is_safe_set_key  # noqa: E402
 
@@ -140,6 +143,74 @@ def test_feedback_routes_need_the_token_and_json(reviewed):
 
 
 # ------------------------------------------------------------------------------------------------ outputs
+
+
+EXPORT = "/api/takes/take1/export"
+
+
+def _export(c, fmt):
+    start = c.post(EXPORT, json={"format": fmt, "profile": "talking-head"}, headers=AUTH)
+    assert start.status_code == 202, start.text
+    url = f"{EXPORT}/{start.json()['data']['id']}"
+    assert c.get(url).status_code == 401
+    assert c.get(url + "?profile=other", headers=AUTH).status_code == 404
+    for _ in range(200):
+        result = c.get(url, headers=AUTH)
+        if result.status_code != 200 or result.json()["data"]["state"] == "done":
+            return result
+        assert result.json()["data"]["state"] == "running"
+        time.sleep(0.02)
+    pytest.fail("the export never finished")
+
+
+@pytest.mark.parametrize("fmt, timeline", [("premiere", "xml"), ("resolve", "otio"), ("fcp", "fcpxml"), ("kdenlive", "otio")])
+def test_export_download(root, fmt, timeline, monkeypatch):
+    run = root / RUN
+    _write_run(run, _fixed_edit())
+    src = root / "take1/take.mp4"
+    write_artifact(run / "work/ingest.json", "ingest", {"main": str(src), "duration": 44, "width": 640, "height": 360, "fps": 30})
+    c = make_client(root)
+    if fmt == "resolve":  # a drive without hard links
+
+        def no_links(*args, **kwargs):
+            raise OSError
+
+        monkeypatch.setattr(os, "link", no_links)
+    result = _export(c, fmt)
+    assert result.status_code == 200, result.text
+    assert result.json()["data"] == {"state": "done", "path": f"out/timeline-{fmt}.zip", "missing": 0}
+    url = f"/media/take1/talking-head/file/timeline-{fmt}.zip?download=1"
+    assert c.get(url).status_code == 401
+    download = c.get(url, headers=AUTH)
+    assert "attachment" in download.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(download.content)) as z:
+        assert f"timeline.{timeline}" in z.namelist() and z.read("media/take.mp4") == src.read_bytes()
+
+
+def test_export_refuses_bad_requests_and_unsafe_media(root, tmp_path):
+    c = make_client(root)
+    body = {"format": "premiere"}
+    assert c.post(EXPORT, json=body).status_code == 401
+    for bad in ({"format": "../a"}, {"format": []}, body | {"zip": "elsewhere"}, body | {"profile": "../p"}):
+        assert c.post(EXPORT, json=bad, headers=AUTH).status_code == 400
+    assert "no cut" in c.post(EXPORT, json=body, headers=AUTH).json()["error"]["message"]
+    run = root / RUN
+    _write_run(run, _fixed_edit())
+    outside = tmp_path / "other.mp4"
+    outside.write_bytes(b"outside")
+    write_artifact(
+        run / "work/ingest.json", "ingest", {"main": str(outside), "duration": 44, "width": 640, "height": 360, "fps": 30}
+    )
+    assert "outside" in _export(c, "premiere").json()["error"]["message"]
+    out = run / "out"
+    out.mkdir(exist_ok=True)
+    (out / "timeline-premiere.zip").symlink_to(outside)
+    assert c.post(EXPORT, json=body, headers=AUTH).status_code == 404
+    assert outside.read_bytes() == b"outside"
+    (out / "timeline-premiere.zip").unlink()
+    (root / "take1/edits.json").write_text(json.dumps({"redact": [{"x": 0, "y": 0, "w": 1, "h": 1, "t0": 0, "t1": 1}]}))
+    assert "restricted" in _export(c, "premiere").json()["error"]["message"]
+    assert not (run / "out/timeline-premiere.zip").exists()
 
 
 def test_outputs_listing_and_files(root, tmp_path):

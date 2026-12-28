@@ -35,6 +35,7 @@ export interface Capabilities {
   shorts?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
+  nle_export?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
   cam_corner?: boolean;
   /** `signoff: true` on run / rerun (hands-on); absent on older serves. */
