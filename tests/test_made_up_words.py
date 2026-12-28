@@ -21,7 +21,7 @@ from rushes.stages.cut import build_edl
 from rushes.stages.package import package
 from rushes.stages.plan import plan
 from rushes.storyboard import board, propose, read
-from rushes.voice_activity import Ear, in_no_time, over_and_over, speech_spans, spoken
+from rushes.voice_activity import Ear, in_no_time, speech_spans, spoken
 
 from .storyboard_look import profile, row, shot
 from .test_loud_moments import _noise
@@ -73,7 +73,7 @@ def _around(level, even=False):
         (LINE, 0.4, {}, False),  # a roar
         (LINE, 0.0, {}, False),  # no sound at all
         (AT_ONCE, 0.005, {}, False),  # nobody says five words in a tenth of a second
-        (AGAIN, 0.005, {}, False),
+        (AGAIN, 0.005, {}, True),
         (LINE, 0.005, {"aligned": False}, False),  # the aligner looked for the letters and found none
         (LINE, 0.4, {"aligned": True}, True),
     ],
@@ -137,9 +137,9 @@ def test_one_line_that_is_heard_does_not_save_the_next(tmp_path, monkeypatch):
 
 def test_ordinary_repeats_and_short_words_are_no_sign():
     said = lambda text: _rows([(w, 0.3 * k, 0.3 * k + 0.2) for k, w in enumerate(text.split())])  # noqa: E731
-    assert not over_and_over(said("No, no, no, no."))
-    assert not over_and_over(said("We go up and we go down and we go home again."))
-    assert over_and_over(said("the data, the data, the data, the data, the data,"))
+    assert not in_no_time(said("No, no, no, no."))
+    assert not in_no_time(said("We go up and we go down and we go home again."))
+    assert not in_no_time(said("the data, the data, the data, the data, the data,"))
     assert not in_no_time(said("I am a man of few words."))
 
 

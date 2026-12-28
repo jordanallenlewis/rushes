@@ -79,9 +79,10 @@ when the evidence is unclear. A line goes only when all of these hold.
 - the aligner did not find the letters of most of its words;
 - the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
   long enough for these words (0.06 s for each);
-- one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
-  same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
-  empty room), or nobody is heard in the whole recording.
+- there is another sign. The aligner found no letters, most words last 0.04 s or less, the sound is at least 1 dB
+  above the median voice level, the room is silent or steadily quiet, or the detector heard nobody in the recording.
+
+Repetition alone does not count. For a supplied transcript, see the [loud moment check](cut.md#loud-moments-without-words).
 
 Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
 enough to have said them they stay. A notice and `no_voice`

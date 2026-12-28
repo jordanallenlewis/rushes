@@ -1,1 +1,1 @@
-An edit made from a transcript you supplied, or from one of an older version, no longer plays or captions words the speech recogniser made up over an engine or a crowd. The same recording now keeps the same loud moment with and without a storyboard. What was left out is listed, and you can bring it back.
+The storyboard and the cut now check supplied words over loud sound in the same way. Repeating a line is no reason to drop it. If either listen picks up a voice, the check keeps every copy of that line.

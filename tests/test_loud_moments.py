@@ -120,26 +120,8 @@ def test_a_long_moment_is_held_to_its_limit_and_the_rest_is_listed(tmp_path):
     assert _silent(short)[0]["src1"] - 13.0 <= 3.1
 
 
-def test_words_made_up_over_the_noise_do_not_hide_it(tmp_path, monkeypatch):
-    """A recogniser writes words over an engine: they are neither the voice's level nor the end of the moment."""
-    import soundfile as sf
-
-    spec = [*COUNT[:3], *((w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4))]
-    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in COUNT[:3]])
-    ctx = _cut_ctx(tmp_path, spec, [], 34.0)
-    sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
-    edl = build_edl(ctx)
-    first = next(p for p in edl["pieces"] if p.get("loud"))
-    assert first["src0"] == pytest.approx(13.7, abs=0.1)
-
-
-MADE_UP = {
-    "no length": [
-        (w, 20.0 + 0.3 * k, 20.02 + 0.3 * k) for k, w in enumerate("So we use the data here and there again now.".split())
-    ],
-    "over and over": [(w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4)],
-    "in one line": [(w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate([*["the", "data"] * 6, "data."])],
-}
+SHORT = [(w, 20.0 + 0.3 * k, 20.02 + 0.3 * k) for k, w in enumerate("So we use the data here and there again now.".split())]
+CHANT = [(w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["We", "use", "the", "data."] * 4)]
 
 
 def _no_letters(ctx, first):
@@ -155,7 +137,8 @@ def _with_made_up(tmp_path, monkeypatch, extra, *, heard=COUNT[:3], loud=((14.0,
     import soundfile as sf
 
     spec = [*COUNT[:3], *extra]
-    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in heard])
+    for module in ("rushes.stages.cut", "rushes.voice_activity"):
+        monkeypatch.setattr(f"{module}.speech_spans", lambda _path: [(a, b) for _, a, b in heard])
     ctx = _cut_ctx(tmp_path, spec, [], 34.0, edits=edits)
     _no_letters(ctx, 3)
     ctx.profile.values["cut.end_complete_within_s"] = 0.0  # the words are the last ones: how an edit ends is not asked here
@@ -163,14 +146,15 @@ def _with_made_up(tmp_path, monkeypatch, extra, *, heard=COUNT[:3], loud=((14.0,
     return ctx, build_edl(ctx)
 
 
-@pytest.mark.parametrize("kind", list(MADE_UP))
-def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, monkeypatch, kind):
+def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, monkeypatch):
     """#1019: words made up over the engines were played as sentences, so the edit without a storyboard had more of it."""
     from rushes.stages.captions import caption_stream
 
-    ctx, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP[kind])
-    doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])  # its own read leaves such words out (storyboard/read.py)
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, SHORT)
+    doc = _storyboard(tmp_path, [*COUNT[:3], *SHORT], [(14.0, 33.0)], supplied=ctx)
+    assert [b["heard"]["text"] for b in doc["beats"] if b["heard"]["text"]] == ["Three. Two. One."]
     (part,) = [b["at"] for b in doc["beats"] if not b["heard"]["text"]]
+    assert part["t0"] == pytest.approx(13.7, abs=0.1)
     after = [(p["src0"], p["src1"]) for p in edl["pieces"] if p["src1"] > 13.0]
     assert after == [pytest.approx((part["t0"], part["t1"]), abs=0.1)]
     words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
@@ -185,8 +169,8 @@ def test_words_over_loud_sound_stay_when_they_may_be_real(tmp_path, monkeypatch)
     rough = [
         (w, 20.0 + 0.5 * k, 20.0 + 0.5 * k + n) for k, (w, n) in enumerate([("That", 0), ("is", 0), ("the", 0), ("one.", 0.4)])
     ]
-    nine = MADE_UP["no length"][:8] + [("now.", 22.7, 22.72)]
-    seven_of_ten = [(w, a, a + (0.3 if k < 3 else 0.02)) for k, (w, a, _) in enumerate(MADE_UP["no length"])]
+    nine = SHORT[:8] + [("now.", 22.7, 22.72)]
+    seven_of_ten = [(w, a, a + (0.3 if k < 3 else 0.02)) for k, (w, a, _) in enumerate(SHORT)]
     for name, words in (
         ("real", real),
         ("rough times", rough),
@@ -199,16 +183,15 @@ def test_words_over_loud_sound_stay_when_they_may_be_real(tmp_path, monkeypatch)
 
 
 def test_words_the_aligner_found_or_transcribe_looked_through_stay(tmp_path, monkeypatch):
-    """A chant the letters of which were found was said, whatever the detector says; and a transcript transcribe looked
-    through (``Ear``) holds nothing made up any more."""
     from rushes.artifacts import write_artifact
     from rushes.voice_activity import made_up
 
-    words = [{"i": k, "w": w, "t0": a, "t1": b} for k, (w, a, b) in enumerate(MADE_UP["over and over"])]
-    sents = [{"id": k, "w0": 4 * k, "w1": 4 * k + 3} for k in range(4)]
-    assert made_up(words, sents, [], [(14.0, 33.0)]) == {0, 1, 2, 3}
-    assert made_up([dict(w, aligned=True) for w in words], sents, [], [(14.0, 33.0)]) == set()
-    ctx, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["over and over"])
+    words = [{"i": k, "w": w, "t0": a, "t1": b} for k, (w, a, b) in enumerate(SHORT)]
+    sents = [{"id": 0, "w0": 0, "w1": 9}]
+    assert made_up(words, sents, [], [(14.0, 33.0)]) == {0}
+    words[0]["aligned"] = True
+    assert made_up(words, sents, [], [(14.0, 33.0)]) == set()
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, SHORT)
     assert 3 not in edl["kept_sentences"]
     write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "faster-whisper", "voice_checked": True})
     assert 3 in build_edl(ctx)["kept_sentences"]
@@ -221,7 +204,7 @@ def test_a_very_short_countdown_and_the_setting_off_let_none_of_them_in(tmp_path
 
     count = [("Three.", 1.0, 1.4), ("Two.", 2.0, 2.4), ("One.", 3.0, 3.4)]
     monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in count])
-    ctx = _cut_ctx(tmp_path, [*count, *MADE_UP["no length"]], [], 34.0)
+    ctx = _cut_ctx(tmp_path, [*count, *SHORT], [], 34.0)
     _no_letters(ctx, 3)
     ctx.profile.values.update({"cut.end_complete_within_s": 0.0, **settings})
     sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in count]), RATE)
@@ -230,34 +213,54 @@ def test_a_very_short_countdown_and_the_setting_off_let_none_of_them_in(tmp_path
     assert [round(p["src0"]) for p in _silent(edl)] == ([] if settings else [14])
 
 
-@pytest.mark.parametrize(("heard", "stays"), [((20.0, 22.0, 24.0), True), ((22.0,), False)], ids=["most", "one"])
-def test_a_shout_heard_on_the_second_listen_stays(tmp_path, monkeypatch, heard, stays):
-    """Four times the same words over a crowd may be a real chant: it is asked again, as transcribe asks, and all four are
-    judged as one."""
+@pytest.mark.parametrize("one_line", [False, True])
+def test_repetition_alone_never_cuts_a_chant(tmp_path, monkeypatch, one_line):
+    from rushes.stages.captions import caption_stream
+
+    chant = [(w.rstrip(".") if one_line and b < CHANT[-1][2] else w, a, b) for w, a, b in CHANT]
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, chant)
+    words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+    assert [w[2] for w in caption_stream(words, edl, [])[0]] == [w["w"] for w in words]
+    assert not any("no_voice" in w for w in edl["warnings"])
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first listen", "second listen"])
+def test_a_shout_heard_on_either_listen_keeps_every_repeat(tmp_path, monkeypatch, first):
     from rushes.voice_activity import Ear
 
-    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.6 if a in heard else 0.0)
-    _, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["over and over"])
-    assert ({3, 4, 5, 6} & set(edl["kept_sentences"])) == ({3, 4, 5, 6} if stays else set())
-    if not stays:
-        assert not any(f"review sentence {k}:" in w for w in edl["warnings"] for k in (3, 4, 5, 6))  # out: nothing to review
+    chant = [(w, a, a + 0.02) for w, a, _ in CHANT]
+    heard = [*COUNT[:3], ("", 20.1, 20.3)] if first else COUNT[:3]
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.6 if not first and a == 22.0 else 0.0)
+    _, edl = _with_made_up(tmp_path, monkeypatch, chant, heard=heard)
+    assert {3, 4, 5, 6} <= set(edl["kept_sentences"])
+
+
+def test_a_line_with_rough_times_beside_short_words_stays(tmp_path, monkeypatch):
+    line = [("Here", 24.0, 24.0), ("it", 24.2, 24.2), ("comes!", 24.4, 24.9)]
+    _, edl = _with_made_up(tmp_path, monkeypatch, [*SHORT, *line])
+    assert 3 not in edl["kept_sentences"] and 4 in edl["kept_sentences"]
+
+
+def test_a_countdown_can_end_on_and_before_the_loud_moment(tmp_path):
+    count = [*COUNT[:2], ("One", 11.0, 11.6), ("and", 11.7, 12.0)]
+    _, edl = _cut(tmp_path, [(13.0, 25.0)], spec=count, **{"cut.end_complete_within_s": 10.0})
+    assert 2 in edl["kept_sentences"] and edl["pieces"][-1].get("loud")
 
 
 def test_a_real_line_beside_words_without_length_stays(tmp_path, monkeypatch):
     real = [("Look", 24.0, 24.3), ("out!", 24.4, 24.8)]
-    _, edl = _with_made_up(tmp_path, monkeypatch, [*MADE_UP["no length"], *real])
+    _, edl = _with_made_up(tmp_path, monkeypatch, [*SHORT, *real])
     assert 3 not in edl["kept_sentences"] and 4 in edl["kept_sentences"]
 
 
 def test_quiet_speech_and_words_a_person_keeps_are_never_made_up(tmp_path, monkeypatch):
     for name in ("quiet", "kept", "heard"):
         (tmp_path / name).mkdir()
-    short = MADE_UP["no length"]
-    _, quiet = _with_made_up(tmp_path / "quiet", monkeypatch, short, loud=())  # nothing loud there: a voice far away
+    _, quiet = _with_made_up(tmp_path / "quiet", monkeypatch, SHORT, loud=())  # nothing loud there: a voice far away
     assert 3 in quiet["kept_sentences"]
-    _, kept = _with_made_up(tmp_path / "kept", monkeypatch, short, edits={"schema": "rushes.edits/2", "keep": [3]})
+    _, kept = _with_made_up(tmp_path / "kept", monkeypatch, SHORT, edits={"schema": "rushes.edits/2", "keep": [3]})
     assert 3 in kept["kept_sentences"]
-    _, heard = _with_made_up(tmp_path / "heard", monkeypatch, short, heard=[*COUNT[:3], ("", 21.0, 21.5)])
+    _, heard = _with_made_up(tmp_path / "heard", monkeypatch, SHORT, heard=[*COUNT[:3], ("", 21.0, 21.5)])
     assert 3 in heard["kept_sentences"]
 
 
@@ -450,7 +453,7 @@ LOUD_CASES = {
 }
 
 
-def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", **settings):
+def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", supplied=None, **settings):
     """The storyboard by rules of a take of made-up words and sound, through the light read's own measuring."""
     import soundfile as sf
 
@@ -460,10 +463,19 @@ def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", **settings):
 
     folder = tmp_path / "look"
     folder.mkdir()
-    y = _noise(loud, duration, [(a, b) for _, a, b in spec])
-    for name in ("voice24.wav", "heard16.wav"):
-        sf.write(folder / name, y, RATE)
     words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(spec)]
+    if supplied:
+        side = tmp_path / "transcript.json"
+        side.write_text(json.dumps(words), encoding="utf-8")
+        file = {"path": str(tmp_path / "take.wav"), "sidecar": side, "dir": str(folder), "duration": duration}
+        for name in ("voice24.wav", "heard16.wav"):
+            (folder / name).write_bytes(supplied.w("voice.wav").read_bytes())
+        got = read.hear_words(file, supplied, 1)
+        words = [dict(w, i=i) for i, w in enumerate(got["words"])]
+    else:
+        y = _noise(loud, duration, [(a, b) for _, a, b in spec])
+        for name in ("voice24.wav", "heard16.wav"):
+            sf.write(folder / name, y, RATE)
     talk = row("take.mp4", "talk" if spec else "footage", words, [shot(0.0, duration, 0.0)], duration, dir=str(folder), kind=kind)
     talk["loud"] = read.loud_parts(talk, settings.get("cut.loud_max_s", 8.0))
     look, prof = {"files": [talk], "library": []}, profile(**settings)

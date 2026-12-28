@@ -7,7 +7,9 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
-- Matching never tints a face: colour goes along with the light, and only a real change of tone is evened out.
+- A change in the subject's light alone does not scale the room's colour.
+  Test: tests/test_exposure_match.py::test_strong_colours_when_only_the_persons_light_changes
+- The colour of a wall in brighter light does not count as a tint on a face.
   Test: tests/test_exposure_match.py::test_a_coloured_wall_puts_no_tint_on_a_face
 """
 
@@ -282,14 +284,20 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float) -> t
 
 
 def _full(params: tuple) -> tuple:
-    """Records from before the even gain have four parameters."""
-    return (*params, 1.0) if len(params) == 4 else tuple(params)
+    """The five curve parameters. Older plans omit even gain. Rendering appends a room gain limit."""
+    return (*params, 1.0) if len(params) == 4 else tuple(params[:5])
 
 
 def _colour(params: tuple) -> float:
     """By how much colour grows with the light. A picture whose light alone changes looks paler or stronger in colour."""
     stops, _, _, _, even = _full(params)
-    return even * 2**stops if even != 1 else (_level(COLOUR_AT, params) - 16) / (COLOUR_AT - 16)
+    if even != 1:
+        return even * 2**stops
+    gain = (_level(COLOUR_AT, params) - 16) / (COLOUR_AT - 16)
+    if len(params) < 6:  # older plans and the worst case for highlight protection
+        return gain
+    room = params[5]
+    return min(gain, max(1.0, room)) if gain > 1 else max(gain, min(1.0, room))
 
 
 def _level(y: float, params: tuple) -> float:
@@ -327,18 +335,22 @@ def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
     return {key: round(float(value), 3) for key, value in levels.items()}
 
 
-def _interpolate(start: tuple, end: tuple, q: float) -> tuple:
+def _interpolate(start: tuple, end: tuple, q: float, room: tuple | None = None) -> tuple:
     # Quantize below ~1 midtone code, so a long ramp needs a bounded number of LUTs.
     start, end = _full(start), _full(end)
-    values = [a + (b - a) * min(1.0, max(0.0, q)) for a, b in zip(start, end, strict=True)]
+    q = min(1.0, max(0.0, q))
+    values = [a + (b - a) * q for a, b in zip(start, end, strict=True)]
     bound = max(abs(start[0]), abs(end[0]))
-    return (
+    params = (
         math.copysign(min(bound, round(abs(float(values[0])), 2)), values[0]),
         round(float(values[1]) * 200) / 200,
         round(values[2]),
         round(values[3]),
         round(float(values[4]) * 200) / 200,
     )
+    if not room or params == IDENTITY:
+        return params
+    return (*params, round((room[0] + (room[1] - room[0]) * q) * 200) / 200)
 
 
 def _boundary(previous: float, t: float, upper: float, scenes: list[float], fps: float, offset: float) -> float:
@@ -502,17 +514,24 @@ def _plan_setup(
         a = knots[j - 1]
         return _interpolate(params[a], params[b], (times[i] - times[a]) / (times[b] - times[a]))
 
+    def room_gain(i: int) -> float:
+        # Use the same background tolerance as the match decision, then estimate the light ratio with display gamma.
+        bg = smooth[i, 1]
+        if ref is None or abs(ref[1] - bg) <= 0.55 * TOLERANCE[1]:
+            return 1.0
+        return float(((ref[1] - 16) / max(1.0, bg - 16)) ** 2.4)
+
     for lo, hi, stop in indices:
         stretches = []
         boundaries = [lo, *knots[bisect_left(knots, lo + 1) : bisect_left(knots, hi)], hi]
         for a, b in zip(boundaries, boundaries[1:]):
-            start, end = at(a), at(min(b, hi - 1))
+            last = a if b == a + 1 else min(b, hi - 1)
+            start, end = at(a), at(last)
+            gains = (room_gain(a), room_gain(last))
             t0 = points[a][0]
             t1 = stop if b == hi else points[b][0]
-            if b == a + 1:
-                end = start
             before = np.median(raw[a:b], axis=0)
-            corrected = [_stats(raw[i], _interpolate(start, end, (points[i][0] - t0) / (t1 - t0))) for i in range(a, b)]
+            corrected = [_stats(raw[i], _interpolate(start, end, (points[i][0] - t0) / (t1 - t0), gains)) for i in range(a, b)]
             stretches.append(
                 dict(
                     setup=setup,
@@ -520,6 +539,7 @@ def _plan_setup(
                     src1=t1,
                     start=start,
                     end=end,
+                    room_gain=gains,
                     before=_stats(before),
                     after={key: round(float(np.median([s[key] for s in corrected])), 3) for key in FIELDS},
                 )
@@ -582,7 +602,7 @@ def _lookup(record: dict) -> Callable[[float], tuple]:
         if k < 0 or (k + 1 < len(spans) and starts[k + 1] - t < t - spans[k]["src1"]):
             k += 1
         s = spans[k]
-        return _interpolate(s["start"], s["end"], (t - s["src0"]) / (s["src1"] - s["src0"]))
+        return _interpolate(s["start"], s["end"], (t - s["src0"]) / (s["src1"] - s["src0"]), s.get("room_gain"))
 
     return lookup
 

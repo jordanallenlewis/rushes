@@ -240,6 +240,38 @@ def test_a_clip_of_a_few_words_is_no_brighter_than_the_final_check_allows(tmp_pa
     assert off > 1.0  # a person who turned it off gets no shelf
 
 
+def test_catching_peaks_again_must_improve_brightness():
+    from rushes.audio.chain import bright_match, peak_catcher
+    from rushes.audiolab import tone_ratios
+
+    voice, _ = speechlike(1.1, seed=0)
+    x, _ = peak_catcher(voice, SR, 8.0)
+    before = tone_ratios(x, SR)["hf_ratio"]
+    y, info = bright_match(x, SR, before - 1.12, 8.0)
+    assert tone_ratios(y, SR)["hf_ratio"] <= before
+    assert y is x and info["shelf_db"] == 0 and "peak_catcher" not in info
+    assert info["after_hf_ratio"] == before
+
+
+def test_a_final_bass_correction_cannot_undo_the_brightness_check(tmp_path, monkeypatch):
+    from rushes.audio import chain
+
+    original = chain.boom_match
+    calls = []
+
+    def boom(x, sr, ref, limit):
+        calls.append(1)
+        y, info = original(x, sr, ref, limit)
+        return (y, info) if len(calls) == 1 else (_bright(x, 6.0), info | {"shelf_db": -1.0})
+
+    monkeypatch.setattr(chain, "boom_match", boom)
+    rep, _, delta = _finished(tmp_path, *_sample_voice(37.5, 3.0))
+    bright = rep["stages"]["bright_match"]
+    assert delta <= round(bright["before_hf_ratio"] - bright["source_hf_ratio"], 2)
+    assert len(calls) == 2 and bright["shelf_db"] == 0
+    assert len(rep["stages"]["boom_match"]["rounds"]) == 1  # only the first bass correction was kept
+
+
 def test_a_voice_within_the_limit_keeps_every_sample():
     from rushes.audio.chain import bright_match
     from rushes.audiolab import tone_ratios

@@ -584,6 +584,20 @@ def test_bright_and_strong_colours_stay_what_they_are(tmp_path, name, room, pers
     assert np.ptp(matched) > 0.8 * np.ptp(want)
 
 
+@pytest.mark.parametrize(
+    ("room", "person", "limits"),
+    [(1.0, 1.5, (5.0, 4.3, 6.2)), (1.0, 1.25, (3.1, 2.3, 2.7)), (0.95, 0.7, (5.8, 3.6, 1.4))],
+)
+@pytest.mark.parametrize("neutral", [0.18, 0.95], ids=["grey card", "window"])
+def test_strong_colours_when_only_the_persons_light_changes(tmp_path, room, person, limits, neutral):
+    """The limits are the a*/b* errors with the original luma correction, rounded up."""
+    shirt = [(0.04, 0.08, 0.65), (0.65, 0.04, 0.03), (0.55, 0.04, 0.6)]
+    rows = two_parts(tmp_path, (0.42, 0.40, 0.37), SKINS["light"], room, person, extra=[*shirt, (neutral,) * 3])
+    for (raw, matched, want), limit in zip(rows, (1, 3, *limits, 1), strict=True):
+        before, after = cast(raw, want)[0], cast(matched, want)[0]
+        assert after <= limit, (before, after)
+
+
 def full_range(tmp_path, rgb):
     """A recording as phones and webcams make it: full range, and tagged so."""
     path = tmp_path / "phone.mp4"

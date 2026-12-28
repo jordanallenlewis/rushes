@@ -194,7 +194,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `crest` | With the voice chain: the voice keeps at least `qa.min_crest` between its peaks and its average. |
 | `limiter` | With the voice chain: the master limiter takes more than 0.5 dB off for less than `qa.max_limiter_share` of the time. |
 | `pause_floor` | With the voice chain: the room tone between the words is at or under `qa.max_pause_floor`. A warning by default. |
-| `harshness` | The finished voice is at most `qa.max_harshness` brighter than its source ([audio](audio.md#gates)). Up to 2 dB over that is a warning when all words together last less than 1 s. |
+| `harshness` | The finished voice is at most `qa.max_harshness` brighter than its source ([audio](audio.md#gates)). Up to 2 dB over that gives a warning if there are timed words, each lasts more than 0.06 s and together they last less than 1 s. |
 | `lowmid` | The finished voice's 150-400 Hz share is within `qa.max_lowmid` of its source's. |
 | `boom` | The finished voice's share under 150 Hz is at most `qa.max_boom`, or at most 1 dB over its source's. |
 | `sound_licence` | Only with music, ambience or effects: every one has a licence that allows publishing ([soundscape](soundscape.md#assets-and-licences-content-id-safety)). `info.sound_licence` names the refused ones. |

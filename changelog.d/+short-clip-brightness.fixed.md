@@ -1,1 +1,1 @@
-A clean clip of a few seconds passes the final check. The brightness of the voice is now measured and corrected after the last step that changes it, not before. With less than a second of speech, a voice that is still a little brighter is a remark and no longer stops the video.
+Rushes checks voice brightness after limiting peaks. It keeps the last correction only if it reduces excess brightness. With less than a second of reliably timed speech, up to 2 dB over the limit gives a warning.

@@ -1,1 +1,1 @@
-Matching the light of darker and brighter parts no longer turns faces blue-green beside a coloured wall. A recording in full range, as many phones and webcams make it, no longer gets a magenta tint there, and with FFmpeg 6.1 it no longer comes out with too much contrast.
+Exposure matching now uses the room’s light to limit colour changes when a person moves into brighter or darker light. It also fixes a magenta tint in full-range video and excess contrast with FFmpeg 6.1.

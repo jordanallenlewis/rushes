@@ -246,7 +246,17 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
+        from ..voice_activity import Ear, speech_spans  # noqa: PLC0415
+
         words = T.sidecar_words(Path(side))
+        if words and row.get("dir"):
+            wav = voice_files(row)[1]
+            spans = speech_spans(wav)
+            if spans is not None:
+                indexed = [dict(w, i=i) for i, w in enumerate(words)]
+                sents = T.sentences_from_words(indexed, float(ctx.p("transcribe.sentence_gap", 1.6)), row["duration"], lang)
+                unsaid = Ear(wav, spans).unsaid(indexed, sents)
+                words = [w for s in sents if s["id"] not in unsaid for w in words[s["w0"] : s["w1"] + 1]]
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got

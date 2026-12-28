@@ -851,14 +851,14 @@ def bright_match(
 ) -> tuple[np.ndarray, dict]:
     """The brightness check of qa (``harshness``), asked after the last step that changes the tone. Catching peaks lowers the
     vowels under them, and in a clip of a few words that alone can make the voice more than 1 dB brighter than its source
-    ``ref`` (its ``tone_ratios`` ``hf_ratio``, as qa reads it). A voice within ``limit`` passes untouched; else the smallest
-    high shelf that brings it back under the limit is taken, at most ``cap`` dB, and the peaks it moved are caught again."""
+    ``ref`` (its ``tone_ratios`` ``hf_ratio``, as qa reads it). Above ``limit``, try a high shelf of up to ``cap`` dB.
+    Keep it only if the voice is less bright after catching peaks again."""
     before = tone_ratios(x, sr).get("hf_ratio")
     info: dict = {"source_hf_ratio": ref, "before_hf_ratio": before, "after_hf_ratio": before, "shelf_db": 0.0}
     if ref is None or before is None:
         return x, info
     info["limit_db"] = limit
-    if round(before - ref, 2) <= limit:
+    if round(before - ref, 2) <= limit or cap <= 0:
         return x, info
     y, now, cut, goal, effect = x, before, 0.0, ref + limit - BRIGHT_SAFETY, 1.0
     for _ in range(8):  # always from the same voice: one shelf in the end, never one on top of another
@@ -866,11 +866,12 @@ def bright_match(
         y = signal.sosfilt(highshelf_sos(HF_CUT * 0.8, -cut, sr), x).astype(np.float32)
         y, catcher = peak_catcher(y, sr, over, tolerance=0.05)
         now = tone_ratios(y, sr)["hf_ratio"]
-        info |= {"shelf_db": round(-cut, 2), "after_hf_ratio": now, "peak_catcher": catcher}
         if now is None or now <= goal + BRIGHT_SAFETY / 2 or cut >= cap:
             break
         effect = float(np.clip((before - now) / cut, 0.75, 1.0))  # dB of brightness per dB of shelf, for the next guess
-    return y, info
+    if now is None or now >= before:
+        return x, info
+    return y, info | {"shelf_db": round(-cut, 2), "after_hf_ratio": now, "peak_catcher": catcher}
 
 
 def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
@@ -1351,26 +1352,30 @@ def _process_voice(
         y, bright = bright_match(x, sr, source, over, limit, room)
         S["bright_match"] = bright
         if bright["shelf_db"]:
-            x = _finite(y, "brightness match", S)
-            steps.append(
-                f"brightness match: high shelf {bright['shelf_db']:+.2f} dB at {HF_CUT * 0.8 / 1000:g} kHz, peaks caught again"
-            )
-            y, match = boom_match(x, sr, x_in, max_boom)  # less treble is a larger share of bass
+            y = _finite(y, "brightness match", S)
+            y, match = boom_match(y, sr, x_in, max_boom)  # less treble is a larger share of bass
             if match["shelf_db"]:
-                x, catcher = peak_catcher(_finite(y, "boom match", S), sr, over, tolerance=0.05)
-                x = _finite(x, "peak catcher", S)
-                after = tone_ratios(x, sr)
-                boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after["sub150_ratio"]})
-                boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
-                boom["after_sub150_ratio"], bright["after_hf_ratio"] = after["sub150_ratio"], after["hf_ratio"]
-                steps.append(f"boom match: low shelf {match['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz, peaks caught again")
+                y, catcher = peak_catcher(_finite(y, "boom match", S), sr, over, tolerance=0.05)
+                y = _finite(y, "peak catcher", S)
+                after = tone_ratios(y, sr)
+                if after["hf_ratio"] is None or after["hf_ratio"] >= bright["before_hf_ratio"]:
+                    bright.update(shelf_db=0.0, after_hf_ratio=bright["before_hf_ratio"])
+                    bright.pop("peak_catcher")
+                else:
+                    boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after["sub150_ratio"]})
+                    boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
+                    boom["after_sub150_ratio"], bright["after_hf_ratio"] = after["sub150_ratio"], after["hf_ratio"]
+            if bright["shelf_db"]:
+                x = y
+                steps.append(
+                    f"brightness match: high shelf {bright['shelf_db']:+.2f} dB at {HF_CUT * 0.8 / 1000:g} kHz, peaks caught again"
+                )
+                if match["shelf_db"]:
+                    steps.append(f"boom match: low shelf {match['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz, peaks caught again")
         after = bright["after_hf_ratio"]
-        if bright["shelf_db"] and source is not None and after is not None and round(after - source, 2) > limit:
+        if source is not None and after is not None and round(after - source, 2) > limit:
             bright["limit_reached"] = True
-            message = (
-                f"brightness match: still {after - source:.2f} dB brighter than the "
-                f"recording with a {-bright['shelf_db']:g} dB shelf (limit {limit:g} dB)"
-            )
+            message = f"brightness match: still {after - source:.2f} dB brighter than the recording (limit {limit:g} dB)"
             warn.append(message)
             steps.append(f"WARNING: {message}")
             log("audio: WARNING: " + message)
