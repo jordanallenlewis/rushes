@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
+from rushes.contract import RushesError  # noqa: E402
 from rushes.serve.runs import Run, Runs  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
@@ -160,15 +161,14 @@ def test_pause_resume_cancel(root, fake):
 
 @pytest.mark.skipif(os.name != "posix", reason="Pause and resume need POSIX signals")
 @pytest.mark.parametrize(("action", "state"), [("pause", "running"), ("resume", "paused")])
-def test_refused_control_does_not_wait_for_exit(root, monkeypatch, action, state):
-    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(pid=123), state=state)
-    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
-    ended = Mock(return_value=True)
-    monkeypatch.setattr("rushes.procs.ended", ended)
-    with pytest.raises(PermissionError):
+def test_a_refused_control_is_told_and_changes_nothing(root, action, state):
+    """That it is told at once: test_paused.py::test_a_refused_pause_is_told_at_once_and_the_edit_goes_on."""
+    proc = Mock(pid=123)
+    proc.control.side_effect = PermissionError
+    run = Run("stub", "take1", "talking-head", root, [], proc=proc, state=state)
+    with pytest.raises(RushesError, match=f"refused to {action}"):
         getattr(Runs(root), action)(run)
-    ended.assert_not_called()
-    assert run.state == state
+    assert run.state == state and not run.done.is_set()
 
 
 def test_windows_cancel_ends_the_job(root, monkeypatch):

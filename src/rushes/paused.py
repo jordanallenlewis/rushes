@@ -2,13 +2,16 @@
 
 The supervisor leads a new session. The edit leads a separate group in that session. Its number stays
 reserved through the last group signal, even if it exits or forks during cancellation. No process table
-or lock file is used to find it. If the supervisor itself dies, POSIX sends SIGHUP and SIGCONT to the
-newly orphaned stopped group. A program that ignores SIGHUP can continue.
+or lock file is used to find it: ``ps`` is only asked when macOS refuses a signal to the group, which it
+does when nothing but the ended edit is left in it. If the supervisor itself dies, POSIX sends SIGHUP and
+SIGCONT to the newly orphaned stopped group. A program that ignores SIGHUP can continue.
 
 Invariants:
 - Losing Studio while paused ends the edit. Test: tests/test_paused.py::test_a_killed_studio_frees_the_project
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
+- A refused signal is an error unless nothing is left to signal. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
+- The edit's exit code is always collected. Test: tests/test_paused.py::test_the_exit_code_is_collected_when_the_last_signal_is_refused
 """
 
 # Also run by path with python -I -S. Keep this file independent of the package and the working directory.
@@ -45,6 +48,7 @@ def _exit(pid: int):
     try:
         fd = os.pidfd_open(pid)
     except (AttributeError, OSError):  # older Linux
+
         def exited(pipe, timeout):
             end = None if timeout is None else time.monotonic() + timeout
             while not os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
@@ -58,6 +62,34 @@ def _exit(pid: int):
             yield lambda pipe, timeout: fd in select.select([fd, *pipe], [], [], timeout)[0]
         finally:
             os.close(fd)
+
+
+def _anyone(group: int) -> bool:
+    """Whether anything but ended processes is in the group; also True when ``ps`` cannot tell."""
+    try:
+        rows = subprocess.run(["/bin/ps", "-A", "-o", "pgid=,state="], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return True
+    return any(row[0] == str(group) and row[1][0] != "Z" for row in map(str.split, rows.splitlines()) if len(row) == 2)
+
+
+def _signal(pid: int, sig: int, soon: float = 0.0) -> bool:
+    """Signal the edit's group: False when nothing is left in it. macOS answers EPERM for a group of ended processes
+    only, Linux nothing. Any other refusal is raised, after ``soon`` seconds."""
+    until = time.monotonic() + soon
+    while True:
+        try:
+            os.killpg(pid, sig)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            with _exit(pid) as exited:
+                if exited([], 0) and not _anyone(pid):
+                    return False
+            if time.monotonic() >= until:
+                raise
+        time.sleep(0.02)
 
 
 def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
@@ -75,24 +107,33 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
                     exited([], None)  # a running Studio edit can finish on its own
                     break
                 if line in (b"pause\n", b"resume\n"):
-                    held = line == b"pause\n"
-                    os.killpg(pid, signal.SIGSTOP if held else signal.SIGCONT)
+                    hold = line == b"pause\n"
+                    try:
+                        if not _signal(pid, signal.SIGSTOP if hold else signal.SIGCONT):
+                            break
+                        held, said = hold, b"ok\n"
+                    except PermissionError:
+                        said = b"refused\n"  # the edit goes on as it was
                     with contextlib.suppress(OSError):
-                        channel.write(b"ok\n")
+                        channel.write(said)
                     continue
                 # Once cancellation starts it needs no further message from the server.
                 grace = float(line.split()[1]) if line else GRACE_S
-                (os.killpg if line.startswith(b"whole ") else os.kill)(pid, signal.SIGTERM)
+                if line.startswith(b"whole "):
+                    _signal(pid, signal.SIGTERM, 1.0)
+                else:
+                    os.kill(pid, signal.SIGTERM)
                 if held:
-                    os.killpg(pid, signal.SIGCONT)
+                    _signal(pid, signal.SIGCONT, 1.0)
                 with contextlib.suppress(OSError):
                     channel.write(b"ok\n")
                 exited([], grace)
                 break
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(pid, signal.SIGKILL)
-        code = child.wait()
+        try:
+            _signal(pid, signal.SIGKILL, 1.0)
+        finally:
+            code = child.wait()
     return code
 
 
@@ -149,10 +190,13 @@ class Watch:
         with self._lock:
             try:
                 self._pipe.write(f"{command}\n".encode())
-                if self._pipe.readline() == b"ok\n":
-                    return
+                said = self._pipe.readline()
             except (OSError, ValueError):
-                pass
+                said = b""
+            if said == b"ok\n":
+                return
+            if said == b"refused\n":
+                raise PermissionError(f"the system refused to {command} the edit")
             raise ProcessLookupError("the edit has ended")
 
     def close(self) -> None:

@@ -167,8 +167,14 @@ class Jobs:
                     procs.control(job.proc, f"cancel {procs.GRACE_S}" if do == "stop" else do)
                 except ProcessLookupError:
                     raise RushesError("usage", f"{job_id} has ended", fix="read its result with rushes_progress") from None
+                except PermissionError:
+                    raise RushesError(
+                        "internal", f"the system refused to {do} {job_id}; it goes on as it was", fix="try again"
+                    ) from None
                 except NotImplementedError:
-                    raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept") from None
+                    raise RushesError(
+                        "usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept"
+                    ) from None
             elif do != "stop":
                 raise RushesError("usage", f"{job_id} is just starting", fix="try again in a second")
             job.state = {"pause": "paused", "resume": "running", "stop": "stopped"}[do]

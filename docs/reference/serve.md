@@ -245,8 +245,9 @@ machine, or inside your LAN when you ask for it.
 - **Processes.** Runs are `rushes run` with an argument list built from validated fields: stage names from the
   stage list, `--set=KEY=VALUE` and `--note=<text>` as single arguments (a value starting with `-` stays a value).
   No shell is ever used. Pause, resume and cancel check for exit under the run's lock.
-  On POSIX systems with `waitid`, the studio keeps the group ID reserved until it signals the cancelled run's
-  remaining processes. Without `waitid`, it collects the leader first. Ended runs past the last 50 are dropped and their logs closed
+  On POSIX each run has a supervisor, a small process of its own that sends these signals and collects the run last,
+  so the group ID stays reserved until what the run left behind has been ended. A signal the system refuses is an
+  error, except when only ended processes are left (macOS refuses it then). Ended runs past the last 50 are dropped and their logs closed
   (the stderr tail is kept). The open-folder endpoint runs `xdg-open`, `open`
   or `explorer` with the path as one argument, and only for a client on the same machine (loopback).
 - **Load.** Work that runs ffmpeg on a GET (before / after frames, the first waveform) runs at most two at a time.

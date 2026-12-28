@@ -546,3 +546,125 @@ def test_no_pidfd_still_reserves_the_group(monkeypatch):
     with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
         assert paused._serve(child, pipe, False) == 0
     assert child.returncode == 0
+
+
+# ------------------------------------------------------------------------------------------- a signal the system refuses
+LEADER = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); sys.exit(3)"
+
+
+@pytest.fixture
+def group():
+    """A child that leads a group of its own and is not collected; at the end nothing of it stays."""
+    made = []
+
+    def new(code):
+        made.append(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL, start_new_session=True))
+        return made[-1]
+
+    real = os.killpg
+    yield new
+    for child in made:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            real(child.pid, signal.SIGKILL)
+        child.wait()
+
+
+def has_ended(child):
+    with paused._exit(child.pid) as exited:
+        assert exited([], 20)
+
+
+def refuse(monkeypatch, *signals):
+    real = os.killpg
+
+    def killpg(pid, sig):
+        if not signals or sig in signals:
+            raise PermissionError(1, "Operation not permitted")
+        real(pid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+
+
+@posix
+def test_a_refused_signal_is_an_error_while_anything_lives(group, monkeypatch):
+    alone, leader, alive = group("raise SystemExit(3)"), group(LEADER), group("import time; time.sleep(60)")
+    has_ended(alone)
+    has_ended(leader)
+    refuse(monkeypatch)
+    assert paused._signal(alone.pid, signal.SIGKILL) is False  # what macOS says of an ended edit
+    for child in (leader, alive):
+        with pytest.raises(PermissionError):
+            paused._signal(child.pid, signal.SIGKILL, 0.1)
+    monkeypatch.setattr(paused.subprocess, "run", Mock(side_effect=FileNotFoundError))  # nobody can say what lives
+    with pytest.raises(PermissionError):
+        paused._signal(alone.pid, signal.SIGKILL)
+
+
+@posix
+@pytest.mark.parametrize("code", ["raise SystemExit(3)", LEADER], ids=["alone", "with a program of its own"])
+def test_the_exit_code_is_collected_when_the_last_signal_is_refused(group, monkeypatch, code):
+    import socket
+
+    child = group(code)
+    refuse(monkeypatch)
+    server, helper = socket.socketpair()
+    with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
+        if code == LEADER:
+            with pytest.raises(PermissionError):
+                paused._serve(child, pipe, False)
+        else:
+            assert paused._serve(child, pipe, False) == 3
+    assert child.returncode == 3
+
+
+@posix
+def test_a_refused_pause_is_told_at_once_and_the_edit_goes_on(group, monkeypatch):
+    import socket
+    import threading
+
+    child, codes = group("import time; time.sleep(60)"), []
+    refuse(monkeypatch, signal.SIGSTOP)
+    monkeypatch.setattr(paused.time, "sleep", Mock(side_effect=AssertionError("it waited")))
+    server, helper = socket.socketpair()
+    with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
+        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe, False)))
+        t.start()
+        server.settimeout(20)
+        assert server.recv(99) == f"{child.pid}\n".encode()
+        server.sendall(b"pause\n")
+        assert server.recv(99) == b"refused\n"
+        assert not stopped(child.pid) and there(child.pid)
+        server.sendall(b"cancel 5\n")
+        assert server.recv(99) == b"ok\n"
+        t.join(20)
+    assert codes == [-signal.SIGTERM]
+
+
+@posix
+@pytest.mark.parametrize("how", ["ends", "cancelled", "cancelled while paused"])
+def test_an_ended_edit_keeps_its_exit_code_on_every_system(tmp_path, how):
+    """With the real signals: macOS refuses the last one when only the ended edit is left."""
+    code = "raise SystemExit(7)" if how == "ends" else "import time; time.sleep(60)"
+    log = tmp_path / "log"
+    with open(log, "wb") as err:
+        watch = paused.Watch([sys.executable, "-c", code], stdout=subprocess.DEVNULL, stderr=err)
+    try:
+        if how != "ends":
+            if how == "cancelled while paused":
+                watch.control("pause")
+            watch.control("cancel 10")
+        assert watch.wait(20) == (7 if how == "ends" else -signal.SIGTERM)
+    finally:
+        watch.close()
+    assert b"Traceback" not in log.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="what macOS itself answers")
+def test_macos_refuses_a_signal_to_a_group_that_has_ended(group):
+    child = group("pass")
+    has_ended(child)
+    until(lambda: not there(child.pid))
+    with pytest.raises(PermissionError):
+        os.killpg(child.pid, signal.SIGKILL)
+    assert paused._signal(child.pid, signal.SIGKILL) is False
+    os.kill(child.pid, signal.SIGTERM)  # to the ended process alone it is no error

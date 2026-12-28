@@ -373,6 +373,11 @@ class Runs:
             run.proc.control(command)
         except ProcessLookupError:
             raise RushesError("locked", "the edit has ended", fix="start a new run") from None
+        except PermissionError:
+            what = command.split()[0]
+            raise RushesError(
+                "internal", f"the system refused to {what} the edit; it goes on as it was", fix="try again"
+            ) from None
 
     def _need_live(self, run: Run, action: str) -> None:
         if run.state not in LIVE or run.exited:
