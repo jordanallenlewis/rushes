@@ -866,6 +866,26 @@ def test_powershell_starts_a_python_in_every_folder(folder, written, installed, 
     assert firstaid.fit('pip install "rushes[asr]"') == want
 
 
+@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip"])
+@pytest.mark.parametrize(
+    ("direct", "clean"),
+    [
+        ({"url": "https://example.org/w/rushes-0-py3-none-any.whl?token=SECRET", "archive_info": {}}, ""),
+        ({"url": "https://example.org/w/rushes-0.tar.gz?a=1&sig=SECRET#x=SECRET", "archive_info": {}}, "https://example.org/w/rushes-0.tar.gz"),
+        (GIT | {"url": "https://example.org/r?private_token=SECRET"}, f"git+https://example.org/r@{'a' * 40}"),
+        ({"url": "https://jane:SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "https://example.org/w/rushes-0.zip"),
+        (GIT | {"url": "ssh://git@example.org/r"}, f"git+ssh://git@example.org/r@{'a' * 40}"),
+    ],
+)  # fmt: skip
+def test_no_command_shows_a_secret_of_the_address(how, direct, clean, installed, monkeypatch):
+    """A signed address, or a token in it: the page and `doctor` are shown to others."""
+    installed(how)
+    monkeypatch.setattr(newest, "_direct", lambda: direct)
+    step = firstaid.studio_step()
+    assert "SECRET" not in step + firstaid.fit(ASR)
+    assert (clean or f"rushes{'[serve]' if how == 'uvx' else ''}=={__version__}") in step
+
+
 def test_pipx_with_a_suffix_is_named_by_its_folder(installed, monkeypatch):
     installed("pipx")
     monkeypatch.setattr(firstaid.sys, "prefix", "/u/pipx/venvs/rushes-git")

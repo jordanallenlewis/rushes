@@ -371,11 +371,13 @@ def _requires(name: str) -> list[str] | None:
 
 
 def _from() -> str:
-    """Where this copy came from when it was no index: the very commit of a git repository, a folder, a file."""
+    """Where this copy came from when it was no index: the very commit of a git repository, a folder, a file. Without what
+    may be a secret in its address: what is before the ``@`` of a web address, and what comes after ``?`` or ``#``."""
     from . import newest  # noqa: PLC0415
 
     direct = newest._direct()  # noqa: SLF001
-    url, vcs = str(direct.get("url") or ""), direct.get("vcs_info") or {}
+    url, vcs = re.split(r"[?#]", str(direct.get("url") or ""))[0], direct.get("vcs_info") or {}
+    url = re.sub(r"^(https?://)[^/]*@|^(ssh://[^/:@]*):[^/]*(?=@)", r"\1\2", url)
     return f"{vcs.get('vcs')}+{url}@{vcs.get('commit_id')}" if url and vcs else url
 
 
