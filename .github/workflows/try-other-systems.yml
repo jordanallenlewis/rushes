@@ -1,0 +1,39 @@
+name: Try other systems
+# Only on this throw-away branch: two measurements on macOS. It reads the repository and publishes nothing.
+on:
+  push: {branches: [try/mac-probe]}
+permissions: {}
+concurrency: {group: try-mac-probe, cancel-in-progress: true}
+defaults: {run: {shell: bash}}
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.shard }}/8
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        os: [macos-latest]
+        python: ["3.13"]
+        shard: [1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: ffmpeg -hide_banner -version | head -1
+      - run: uv sync --group dev --extra serve
+      - run: uv run python scripts/licence_check.py serve
+      - run: uv run python probe_mem.py
+      - if: ${{ !cancelled() }}
+        run: OUT="$RUNNER_TEMP/scenes" uv run python probe_scale.py
+      - if: ${{ !cancelled() }}
+        run: uv run pytest -q -n auto tests/test_look_shots.py tests/test_render_several.py tests/test_skin.py tests/test_default_font.py tests/test_hearing.py tests/test_tooling.py tests/test_style_reference.py tests/test_llm_tiers.py tests/test_model_wake.py tests/test_text_and_commands.py -rfEs --tb=short
