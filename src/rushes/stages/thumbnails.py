@@ -1832,6 +1832,8 @@ def thumbnails(ctx: Ctx) -> None:
     ctx.events.set_lane("cpu")
     settings = ctx.profile.section("thumbnails")
     count = int(settings["count"])
+    if ctx.w("copy.json").exists():
+        read_artifact(ctx.w("copy.json"), "copy")  # a damaged file stops here, before the earlier thumbnails go
     work = ctx.w(DIR)
     if work.is_dir():
         for stale in work.glob("candidate-*"):

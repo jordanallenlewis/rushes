@@ -11,21 +11,30 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ..logos import SHORT
 from ..phrases import needs_context, tokens
 
 # A single full stop ends a sentence. The dots of an ellipsis do not.
 _END = re.compile(r"(?<=[^.])\.(?=\s|$)|[!?](?=\s|$)")
 
 
+def _ends(text: str) -> Iterable[int]:
+    """Where sentences end. "Dr." and the initial in "J. Smith" end none."""
+    for end in _END.finditer(text):
+        word = (text[: end.start()].split() or [""])[-1].strip("\"“'(").lower()
+        if end.group() != "." or not (word in SHORT or (len(word) == 1 and word.isalpha() and word != "i")):
+            yield end.end()
+
+
 def ends_sentence(word: str) -> bool:
-    return bool(_END.search(word.rstrip()))
+    return any(True for _ in _ends(word.rstrip()))
 
 
 def sentences(text: str) -> Iterable[str]:
     start = 0
-    for end in _END.finditer(text):
-        yield text[start : end.end()].strip()
-        start = end.end()
+    for end in _ends(text):
+        yield text[start:end].strip()
+        start = end
     if tail := text[start:].strip():
         yield tail
 

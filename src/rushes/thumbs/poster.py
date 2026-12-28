@@ -276,7 +276,7 @@ def render_poster(
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
     look = look if look in LOOKS else "bold"
-    words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
+    words, accent_index = trim_words([w.upper().replace("\u039c", "µ") for w in words], set(accent_index), max(1, int(max_words)))
     font_path = font or resolve_font("", look=look)[0]
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]

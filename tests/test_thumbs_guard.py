@@ -422,3 +422,37 @@ def test_the_cache_distinguishes_a_given_title_from_a_quote(ctx_factory):
 def test_supported_signs_survive_in_the_displayed_words(title):
     assert " ".join(fallback_headlines([], title)[0][0]) == title.upper()
     assert " ".join(headline_words([], title)[0]) == title.upper()
+
+
+@pytest.mark.parametrize("talk", ["It is false that Dr. Smith stole money.", "Nobody says that J. Smith stole money."])
+def test_a_title_or_an_initial_ends_no_sentence(talk):
+    from rushes.thumbs import said
+
+    assert said.fault("Smith stole money", [talk])
+    assert not said.ends_sentence(talk.split()[4 if "Dr." in talk else 3])
+    assert said.ends_sentence("money.")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Sensors draw 5mW.",
+        "Sensors draw 5 mW.",
+        "The answer is 2×(3+4)",
+        "Contact zoë@example.org",
+        "Project /Users/Zoë/raw",
+        "Open C:/Users/Zoë/raw",
+    ],
+)
+def test_a_line_that_capitals_change_or_that_names_a_person_is_no_headline(line):
+    from rushes.thumbs.band import fallback_headlines, headline_words
+
+    assert headline_words([], "", line) == ([], set())
+    assert not any(words for words, _ in fallback_headlines([], line))
+
+
+@pytest.mark.parametrize("line", ["5 km AND 10 km", "24/7 support", "Ask @getrushes"])
+def test_ordinary_signs_stay(line):
+    from rushes.thumbs.band import headline_words
+
+    assert headline_words([], "", line)[0]

@@ -74,9 +74,14 @@ def _drawn(char: str) -> bool:
     return not char.isalpha() or char in "µμ" or unicodedata.name(char, "").startswith("LATIN")
 
 
+# Capitals make 5 mW a billion times more, and without its brackets 2×(3+4) is another number. A mail address or the path of
+# a file is nobody's headline.
+_CHANGED = re.compile(r"\d\s?[mµμ](?:W|V|A|J|N|Hz|Pa)\b|[×*/^+\-]\(|\S@\S+\.\w|(?:^|\s)(?:[A-Za-z]:)?[/\\]\w+[/\\]")
+
+
 def _whole(text: str) -> bool:
-    """Reject a line if cleaning would drop a letter or sign."""
-    return all(c.isspace() or c in '"“”();' or _clean(c) for c in text)
+    """Reject a line if cleaning would drop a letter or sign, or change what it says."""
+    return not _CHANGED.search(text) and all(c.isspace() or c in '"“”();' or _clean(c) for c in text)
 
 
 def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
