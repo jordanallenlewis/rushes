@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 from PIL import ImageFont
 
+from rushes import coretext, fonts
 from rushes.captions_place import font_file, text_measurer
 from rushes.engines import graphics_cinetic as cinetic
 from rushes.engines.graphics import GraphicsReq, prepare_project
@@ -108,6 +110,67 @@ def test_other_scripts_use_a_system_font(tmp_path):
     measure = text_measurer("Inter", True)
     assert measure is not None
     assert abs(int(xs.max() - xs.min() + 1) - measure(text, 54)) <= 12
+
+
+SCRIPTS = {
+    "armenian": "Բարեւ աշխարհ", "georgian": "გამარჯობა", "hebrew": "שלום עולם", "arabic": "مرحبا بالعالم", "hindi": "नमस्ते दुनिया",
+    "thai": "สวัสดีชาวโลก", "chinese": "人们沿着河岸走", "japanese": "こんにちは世界", "korean": "안녕하세요 여러분",
+}  # fmt: skip
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="how CoreText chooses a font")
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("bold", [True, False], ids=["bold", "regular"])
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_a_mac_measures_other_scripts_as_it_draws_them(tmp_path, script, bold):
+    """It measured with another font than libass draws with: Armenian a third too narrow, Chinese a fifth too wide."""
+    text = SCRIPTS[script]
+    subs = _subs(text, {})
+    for style in subs.styles.values():
+        style.bold = bold
+    subs.events[0].start, subs.events[0].end = 0, 2000
+    subs.save(str(tmp_path / "caption.ass"))
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s={W}x{H}", "-ss", "0.5", "-frames:v", "1"]
+    cmd += ["-vf", ass_filter(tmp_path / "caption.ass", str(INTER_DIR)), "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    picture = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, np.uint8).reshape(H, W)
+    _, xs = np.nonzero(picture > 128)
+    drawn, measure = int(xs.max() - xs.min() + 1), text_measurer("Inter", bold)
+    assert measure is not None
+    got = measure(text, 54)
+    # never too narrow; the empty edge of the outer letters, and a bold face where libass takes a regular one, make it wider
+    assert drawn - 4 <= got <= 1.1 * drawn + 12
+
+
+def test_a_font_of_fixed_sizes_is_no_font_for_text(monkeypatch):
+    """Apple Color Emoji opens at 32 px and at no odd size: an emoji in a caption or a title ended the run on a Mac."""
+    real = ImageFont.truetype
+    pictures = Path("Apple Color Emoji.ttc")
+
+    def truetype(font, size=10, *a, **k):
+        if Path(str(font)) != pictures:
+            return real(font, size, *a, **k)
+        if size not in (20, 26, 32, 40, 48, 52, 64, 96, 160):
+            raise OSError("invalid pixel size")
+        return SimpleNamespace(getmask=lambda c: b"none" if c == "\U0010ffff" else c.encode())
+
+    monkeypatch.setattr(ImageFont, "truetype", truetype)
+    monkeypatch.setattr(fonts, "_candidates", lambda *_a: (pictures,))
+    monkeypatch.setattr(coretext, "width", lambda *_a: None)
+    for cache in (fonts.covering_font, fonts.supports, fonts._probe):
+        cache.cache_clear()
+    try:
+        assert covering_font(BOLD, "Hi 🙂") == BOLD
+        assert text_measurer("Inter", True)("Hi 🙂", 54) > 0
+    finally:
+        for cache in (fonts.covering_font, fonts.supports, fonts._probe):
+            cache.cache_clear()
+
+
+def test_every_picture_of_text_takes_an_emoji():
+    """With the fonts of this computer, whatever they are."""
+    for bold in (True, False):
+        assert text_measurer("Inter", bold)("Well done 🙂🎬", 54) > 0
+        ImageFont.truetype(str(covering_font(BOLD if bold else REGULAR, "Well done 🙂🎬")), 37)
 
 
 def _fake_kinetic():
