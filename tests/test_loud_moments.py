@@ -587,3 +587,14 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
     assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
     assert not edl.get("fade_out_s")
+
+
+def test_a_line_nobody_spoke_does_not_say_how_loud_the_voice_is():
+    """A supplied transcript puts two seconds of words into the roar and the person removes them: the launch stays."""
+    count = [(t, t + 0.4) for t in (3, 10, 15, 20, 25)]
+    y = _swell([(0, 30, 0.002), *((a, b, 0.02) for a, b in count), (30, 50, 0.4)], 55)
+    said = [{"w": "go.", "t0": a, "t1": b} for a, b in count]
+    wrong = {"w": "wrong.", "t0": 48.0, "t1": 50.0}
+    assert not loud_moments.find(y, RATE, [*said, wrong])
+    (span, gap), *_ = loud_moments.find(y, RATE, [*said, wrong | {"unheard": True}])
+    assert span[0] == pytest.approx(30, abs=0.4) and span[1] <= gap[1] == 48.0  # and never reaches into it

@@ -69,7 +69,8 @@ def _edge(level: np.ndarray, k: int, stop: int, step: int) -> int:
 
 
 def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Span]]:
-    """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in."""
+    """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in.
+    A word marked ``unheard`` limits a moment and says nothing about how loud the voice is."""
     level = _levels(y, rate)
     spoken = np.zeros(len(level), bool)
     for w in words:
@@ -78,7 +79,7 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
         return []
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
     full, short = [], []
-    for line in lines(words):
+    for line in lines([w for w in words if not w.get("unheard")]):
         part = slice(int(line[0]["t0"] / HOP), int(line[-1]["t1"] / HOP) + 1)
         voice = level[part][spoken[part]]
         if len(voice):

@@ -2501,7 +2501,11 @@ def build_edl(
             heard_words = loud_moments.measured_by(*voice, words, heard_words, Ear(wav, spans).heard)
         if len(heard_words) < len(words):  # a loud moment must never restore a word cut by hand
             heard = {w["i"] for w in heard_words}
-            heard_words = [w for w in words if w["i"] in heard or sent_of.get(w["i"]) not in kept or w["i"] in removed]
+            heard_words = [
+                w if w["i"] in heard else w | {"unheard": True}
+                for w in words
+                if w["i"] in heard or sent_of.get(w["i"]) not in kept or w["i"] in removed
+            ]
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
         if hear_loud:
