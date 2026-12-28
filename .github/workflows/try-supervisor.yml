@@ -15,14 +15,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
-        python: ["3.11", "3.13"]
+        include:
+          - {os: macos-latest, python: "3.13", all: true}
+          - {os: macos-latest, python: "3.11"}
+          - {os: macos-15-intel, python: "3.13"}
+          - {os: ubuntu-latest, python: "3.13"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "${{ matrix.python }}", enable-cache: false}
       - name: ffmpeg
+        if: matrix.all
         run: |
           case "$RUNNER_OS $RUNNER_ARCH" in
             "macOS ARM64") brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
@@ -31,11 +35,25 @@ jobs:
           esac
       - run: uv sync --group dev --extra serve
       - name: Tests
+        if: matrix.all
         run: uv run pytest $T -v -n auto --dist worksteal -m "not budget" -rfEs --tb=long
       - name: Pauses measured
-        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.python == '3.13' }}
+        if: ${{ !cancelled() && matrix.all }}
         timeout-minutes: 15
         run: uv run python probe_pause.py
       - name: Tests on a crowded computer
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && matrix.all }}
         run: uv run pytest $T -q -n 12 -m "not budget" -rfE --tb=short || true
+      - name: The two tests as they are, 60 times each on a crowded computer
+        if: ${{ !cancelled() }}
+        env: {REP: 60, PYTHONPATH: ., K: "second_pause or late_answer_is_not"}
+        run: uv run pytest -q -p repeat_tests -n 12 tests/test_paused.py -k "$K" --tb=line -rf 2>&1 | grep -E "^FAILED|passed|failed" || true
+      - name: The same with the repaired tests
+        if: ${{ !cancelled() }}
+        env: {REP: 60, PYTHONPATH: ., K: "second_pause or late_answer_is_not"}
+        run: |
+          git apply tests.patch
+          uv run pytest -q -p repeat_tests -n 12 tests/test_paused.py -k "$K" --tb=short -rf
+      - name: The whole file with the repaired tests, no silent faults in threads
+        if: ${{ !cancelled() }}
+        run: uv run pytest -q -n auto tests/test_paused.py -W error::pytest.PytestUnhandledThreadExceptionWarning --tb=short
