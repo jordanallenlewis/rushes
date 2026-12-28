@@ -245,7 +245,7 @@
     {#if mapping}
       <div class="wait" data-testid="notes-wait">
         <p><span class="spinner" aria-hidden="true"></span>Matching your words to settings<span class="num" aria-hidden="true">{waited} s</span></p>
-        <p class="note">Usually a few seconds. An AI on this computer can take up to a minute with long notes.</p>
+        <p class="note">Usually a few seconds. A local model can take up to a minute with long notes.</p>
       </div>
     {/if}
     {#if mapped}
