@@ -66,7 +66,7 @@
   // Now comes from the same run state as the status strip, so the two can never disagree. The agent's own `now`/`next`
   // events are not used here: they are recorded narration and can lag the pipeline.
   const lead = $derived(leadStage(r, s.lastSecs));
-  const live = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
+  const live = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused' || summary.kind === 'checking');
   const canWrite = $derived(!readOnly && (!!app.caps.thread || (!!app.caps.feedback && s.fbAvailable !== false)));
   const asking = $derived(!summary.needsYou && canWrite && autonomy.level !== 'hands-off');
   // What the whole video should be (storyboard/strategy.py). The level says which open decisions are asked; one that the
@@ -114,6 +114,7 @@
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
     if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : summary.needsYou.next === 'build' ? `${summary.needsYou.title}.` : 'Approve the storyboard to continue.', waiting: true };
     if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
+    if (summary.kind === 'checking') return { text: summary.headline, detail: '', waiting: true };
     if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
     if (!live) return null;
     if (!lead) return { text: summary.headline, detail: '', waiting: false };

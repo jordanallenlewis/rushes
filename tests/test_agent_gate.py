@@ -589,6 +589,45 @@ def test_a_hash_in_state_json_is_not_a_phone_number(tmp_path, monkeypatch):
         _withheld(status(**{field: digest}), "personal data")
 
 
+def test_a_step_key_never_reads_as_a_card_number(tmp_path, monkeypatch):
+    """This key came out of a real run: sixteen digits that pass the check of a card number. The gate withheld the whole
+    status for it, as it must for a card number, so Rushes makes no such key."""
+    from rushes import cache, pipeline, util
+    from rushes.detect import scan_text
+
+    card = "1382853678743491"
+    assert scan_text(card, True, True, []), "it must read as a card number, or this proves nothing"
+
+    class Digest:
+        def __init__(self, *_a):
+            pass
+
+        def update(self, _more):
+            pass
+
+        def hexdigest(self):
+            return card + "b7" * 24
+
+    monkeypatch.setattr(cache, "code_fingerprint", lambda _m: "code")
+    with monkeypatch.context() as m:
+        m.setattr("hashlib.sha256", Digest)
+        (tmp_path / "work").mkdir()
+        (tmp_path / "work/edl.json").write_text("{}")
+        made = [
+            cache.stage_key("cut", 1, "rushes.stages.cut", None, None, {}, []),
+            pipeline.asked_rev([]),
+            util.vhash({}),
+            util.fhash([tmp_path / "work/edl.json"]),
+        ]
+    assert made == ["382853678743491b"] * 4
+    assert util.short_hash("ab" * 32) == "ab" * 8  # every other key stays as it was
+    _take(tmp_path, "A clean sentence.")
+    for key, clean in ((made[0], True), (card, False)):
+        _answers(monkeypatch, {"stages": {"scan": {"status": "done", "key": key, "inputs": {"edl.json": f"edl.json:cut:{key}"}}}})
+        env = _call(tmp_path, "rushes_status")
+        assert env["ok"] is clean, env["error"]
+
+
 def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
     """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
     from rushes.detect import scan_text

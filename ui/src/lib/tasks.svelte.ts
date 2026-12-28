@@ -30,9 +30,10 @@ export interface TaskRow {
 
 export const taskKey = (r: { take: string; profile: string }) => `${r.take}/${r.profile}`;
 const isDraft = (r: Run) => !!r.argv?.includes('draft');
-const going = (r: Run) => r.state === 'running' || r.state === 'paused';
+const going = (r: Run) => ['running', 'paused', 'checking'].includes(r.state);
 
 function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, number>): string {
+  if (r.state === 'checking') return 'Checking';
   if (isDraft(r)) return 'Draft preview';
   const lead = view ? leadStage(view, lastSecs) : null;
   const stage = view?.order.length ? lead?.name : r.last_event?.stage ?? null;

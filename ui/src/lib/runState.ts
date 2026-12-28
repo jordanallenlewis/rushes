@@ -99,7 +99,7 @@ export function currentPhase(ps: PhaseView[]): PhaseView | null {
     ?? null;
 }
 
-export type RunKind = 'idle' | 'starting' | 'running' | 'paused' | 'needs-you' | 'failed' | 'stopped' | 'done';
+export type RunKind = 'idle' | 'starting' | 'running' | 'paused' | 'checking' | 'needs-you' | 'failed' | 'stopped' | 'done';
 export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
 export interface NeedsYou {
@@ -137,11 +137,13 @@ export interface RunSummary {
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
+  /** This run has said nothing yet, also when it is paused: the steps and progress on the page are those of the one before it. */
+  starting?: boolean;
 }
 
 // Only a pending confirmation or disambiguation needs a reply. Sign-off has its own action.
 export function offerAnswer(summary: RunSummary, blocking: boolean, readOnly: boolean) {
-  return blocking && !readOnly && !summary.needsYou && !['running', 'starting', 'paused'].includes(summary.kind);
+  return blocking && !readOnly && !summary.needsYou && !['running', 'starting', 'paused', 'checking'].includes(summary.kind);
 }
 
 const GROUP_LABELS: Record<SignoffGroupName, string> = { cut: 'Cut', look: 'Look', package: 'Package' };
@@ -348,6 +350,7 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   starting: { label: 'Running', tone: 'running' },
   running: { label: 'Running', tone: 'running' },
   paused: { label: 'Paused', tone: 'neutral' },
+  checking: { label: 'Checking', tone: 'neutral' },
   'needs-you': { label: 'Waiting for you', tone: 'info' },
   failed: { label: 'Failed', tone: 'danger' },
   stopped: { label: 'Stopped', tone: 'neutral' },
@@ -359,6 +362,7 @@ export function summarize(i: {
   active: boolean;
   /** A run was asked for, or works already and has not said anything yet: what is on the page is the one before it. */
   starting?: boolean;
+  checking?: boolean;
   paused: boolean;
   lastSecs: Record<string, number>;
   now: number;
@@ -374,8 +378,10 @@ export function summarize(i: {
   const hold = i.starting ? null : boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
-  if (i.starting) {
-    kind = 'starting';
+  if (i.checking) {
+    kind = 'checking';
+  } else if (i.starting) {
+    kind = i.paused ? 'paused' : 'starting';
   } else if (hold) {
     kind = 'needs-you';
     needsYou = hold;
@@ -391,8 +397,9 @@ export function summarize(i: {
   const current = leadStage(r, i.lastSecs) ?? (r.current ? r.stages[r.current] : null) ?? null;
   let text = '';
   if (kind === 'starting') text = 'Starting the run';
+  else if (kind === 'checking') text = PILLS.checking.label;
   else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
-  else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
+  else if (kind === 'paused') text = current && !i.starting ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
   else if (kind === 'needs-you') text = needsYou?.title ?? 'Waiting for you';
   else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;
@@ -416,6 +423,7 @@ export function summarize(i: {
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,
+    ...(i.starting && { starting: true }),
   };
 }
 

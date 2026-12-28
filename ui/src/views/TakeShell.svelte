@@ -180,7 +180,7 @@
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, starting, checking: s.active?.state === 'checking', paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -260,7 +260,7 @@
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
-      s.active = next.state === 'running' || next.state === 'paused' ? next : null;
+      s.active = ['running', 'paused', 'checking'].includes(next.state) ? next : null;
       if (action === 'cancel') app.toast('info', 'Run cancelled');
       void shell.refresh();
     }
@@ -268,7 +268,7 @@
     finally { busy = false; }
   }
   // a server that cannot hold a run (Windows, a run on a hosted GPU) says so: Cancel stands where Pause would
-  const canPause = $derived(app.caps.pause !== false);
+  const canPause = $derived(app.caps.pause !== false && s.active?.state !== 'checking');
   function confirmKeyControl() {
     if (!s.active) return;
     const action = paused ? 'resume' : 'pause';
@@ -310,7 +310,7 @@
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
-  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
+  const own = $derived(['running', 'starting', 'checking', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
   const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {

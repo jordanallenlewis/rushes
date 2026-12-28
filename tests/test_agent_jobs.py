@@ -113,3 +113,13 @@ def test_progress_holds_only_steps_and_numbers(tmp_path):
     got = _steps(path)
     assert got == {"steps_done": 1, "steps": 3, "now": [{"step": "transcribe", "part_done": 0.25, "seconds_left": 12.34}]}
     assert _steps(tmp_path / "gone") == {}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+def test_tool_timeout_targets_the_direct_child():
+    p = procs.popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        assert os.getpgid(p.pid) == os.getsid(p.pid) == p.pid
+    finally:
+        procs.stop_group(p, grace=0.1)
+    assert p.wait(timeout=2) != 0 and p not in procs.live()
