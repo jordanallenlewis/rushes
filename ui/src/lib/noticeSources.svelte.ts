@@ -67,6 +67,12 @@ async function lookAtRoom(take: string): Promise<void> {
 }
 
 // ---- models
+/** "Not now" counts for one project. The choice travels in a cookie, so it holds a short number and never a name. */
+function tag(project: string, id: string): string {
+  let h = 2166136261;
+  for (const c of project) h = Math.imul(h ^ c.codePointAt(0)!, 16777619);
+  return `${(h >>> 0).toString(36)}:${id}`;
+}
 class Suggestions {
   private asked = '';
   private busy = false;
@@ -79,10 +85,8 @@ class Suggestions {
     try {
       const report = await app.client.readiness('local');
       if (key !== this.asked || project !== JSON.stringify([app.route.take, app.route.profile])) return;
-      const eligible = wanted.filter(id => {
-        try { return !localStorage.getItem(HUSHED + project + id); } catch { return true; }
-      });
-      const s = suggestion(report, eligible, readJsonPref<Hushed>(HUSHED, {}), now());
+      const hushed = readJsonPref<Hushed>(HUSHED, {});
+      const s = suggestion(report, wanted.filter(id => !((hushed[tag(project, id)] ?? 0) > now())), hushed, now());
       if (s) this.show(s, project);
     } catch { /* it was only a suggestion */ }
   }
@@ -90,11 +94,7 @@ class Suggestions {
     notices.post({
       key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
       main: { label: 'Download', run: () => void this.download(s) },
-      later: { label: 'Not now', run: () => {
-        // Project names stay in this browser, never in a cookie sent to other local servers.
-        try { for (const id of s.ids) localStorage.setItem(HUSHED + project + id, '1'); }
-        catch { writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids, now())); }
-      } },
+      later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids.map(id => tag(project, id)), now())) },
     });
   }
   async download(s: Suggestion): Promise<void> {
