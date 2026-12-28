@@ -645,8 +645,8 @@ def closed(sample_run):
     shut = [root / "lost+found", take / "closed"]
     for d in shut:
         d.mkdir()
-        if os.name == "nt":
-            subprocess.run(["icacls", str(d), "/inheritance:r", "/deny", "*S-1-1-0:(OI)(CI)(F)"], check=True, capture_output=True)
+        if os.name == "nt":  # only looking in: with every right taken away, /reset below would be refused too
+            subprocess.run(["icacls", str(d), "/deny", "*S-1-1-0:(RD)"], check=True, capture_output=True)
         else:
             d.chmod(0)
     try:

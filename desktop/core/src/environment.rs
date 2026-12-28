@@ -230,7 +230,7 @@ mod tests {
         let vars = [
             (
                 "LD_LIBRARY_PATH",
-                "/home/a/.cache/cloud.rushes.desktop/system-libraries:/tmp/.mount_r/usr/lib:/opt/cuda/lib",
+                "/srv/a/.cache/cloud.rushes.desktop/system-libraries:/tmp/.mount_r/usr/lib:/opt/cuda/lib",
             ),
             ("GTK_PATH", "/tmp/.mount_r/usr/lib/gtk-3.0"),
             ("APPDIR", "/tmp/.mount_r"),
