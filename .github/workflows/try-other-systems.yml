@@ -1,0 +1,39 @@
+name: Try other systems
+# Only on this throw-away branch: some tests on macOS. It reads the repository and publishes nothing.
+on:
+  push: {branches: [try/mac-stop]}
+permissions: {}
+concurrency: {group: try-mac-stop, cancel-in-progress: true}
+defaults: {run: {shell: bash}}
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.shard }}/8
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        os: [macos-latest]
+        python: ["3.11", "3.13"]
+        shard: [1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: ffmpeg -hide_banner -version | head -1
+      - run: uv sync --group dev --extra serve
+      - run: uv run python scripts/licence_check.py serve
+      - name: Tests
+        run: uv run pytest tests/test_procs.py tests/test_serve_runs.py tests/test_serve_pickup.py tests/test_serve_projects.py -v -n auto --dist worksteal -m "not budget" -rfEs --tb=long --durations=0 --durations-min=0.5 --junitxml=report.xml
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: "report-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.shard }}", path: report.xml, retention-days: 7}
