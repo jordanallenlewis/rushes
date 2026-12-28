@@ -696,3 +696,313 @@ def test_a_title_keeps_its_signs():
     assert headline_words([], "5 µm accuracy")[0] == ["5", "µM", "ACCURACY"]
     for title in ("Why 3×3 wins", "50% off", "Living at -40 degrees", "10,000 people came", "5:30 morning routine"):
         assert not creative.fits_plain(title), title  # its lines have no signs
+
+
+@pytest.mark.parametrize("damage", ["strip", "blocks", "slices", "pixels", "frozen"])
+@ffmpeg_only
+def test_held_damage_is_no_shot(tmp_path, damage):
+    frame = np.array(person())
+    if damage == "strip":
+        frame[:180] = frame[245:] = 0
+    elif damage == "blocks":
+        frame[125:325, 165:465] = 0
+    elif damage == "slices":
+        for i in range(0, H, 60):
+            frame[i : i + 30] = np.roll(frame[i : i + 30], 230, axis=1)
+    elif damage == "pixels":
+        frame = cv2.resize(cv2.resize(frame, (40, 23), interpolation=cv2.INTER_AREA), (W, H), interpolation=cv2.INTER_NEAREST)
+    broken = [frame] * 12
+    if damage == "frozen":
+        broken = [np.concatenate([frame[:, : W // 2], f[:, W // 2 :]], axis=1) for f in _moving(machine(), 12)]
+    clip = _film(tmp_path / "held.mp4", [*[np.asarray(person())] * 25, *broken, *[np.asarray(machine())] * 25])
+    assert frame_check.picture_fault(clip, 31 / FPS)
+
+
+@ffmpeg_only
+def test_a_sliced_composite_is_replaced_by_the_whole_picture(ctx_factory, tmp_path, monkeypatch):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1})
+    original = stage.render_brief
+
+    def sliced(*args, **kwargs):
+        rendered = original(*args, **kwargs)
+        face = rendered.masks["face"]
+        y = int(np.nonzero(face)[0].mean())
+        rendered.masks["subject"][y - 25 : y + 25] = 0
+        rendered.image.paste("black", (0, y - 25, rendered.image.width, y + 25))
+        return rendered
+
+    monkeypatch.setattr(stage, "render_brief", sliced)
+    stage.thumbnails(ctx)
+    (card,) = _doc(ctx)["items"]
+    assert card["layout"] == "band" and card["cutout"] is None
+    assert any("face" in note for note in card["notices"])
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band", "poster"])
+def test_portraits_stay_in_kept_pieces_after_refinement(ctx_factory, tmp_path, film, monkeypatch, style):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": style, "thumbnails.count": 1})
+    _edit(ctx, film, [(0, 6), (8, 10)])
+    seen = []
+
+    def picks(analysis, *_args, **_kwargs):
+        seen.extend(s["t"] for s in analysis["rushes"]["main"]["faces"])
+        return [
+            {
+                "t": t,
+                "total": score,
+                "eye_open": 1.0,
+                "face_sharpness_rel": 1.0,
+                "expression": {"mouth_open": False, "mar": 0.02, "blink": 0.1},
+            }
+            for t, score in [(11.1, 9.0), (10.0, 5.0), (5.0, 1.0)]
+        ]
+
+    monkeypatch.setattr(stage, "pick_frame_scores", picks)
+    stage.thumbnails(ctx)
+    (card,) = _doc(ctx)["items"]
+    assert card["source_t"] == 5.0
+    assert seen and all(0 <= t < 6 or 8 <= t < 10 for t in seen)
+    assert any("11.1" in note and "outside" in note for note in card["notices"])
+
+
+@pytest.mark.parametrize(
+    "line", ["Why is the sky blue?", "How is glass made?", "This trick saves money", "Turn off your phone", "The Volcano Erupts"]
+)
+def test_complete_spoken_lines_keep_their_opening_words(ctx_factory, line):
+    assert fault(line, [line]) is None
+    ctx = ctx_factory()
+    _title(ctx, line, "local")
+    _says(ctx, line)
+    assert stage._title_needs_context(ctx, line) is None
+
+
+@pytest.mark.parametrize("line", ["3 ways", "5 parameters", "results needed work", "90 seconds nobody"])
+def test_vague_labels_and_unfinished_counts_are_refused(line):
+    assert fault(line, [line])
+
+
+def test_a_complete_question_from_a_persons_title_keeps_its_question_mark():
+    assert fallback_headlines([], "Why Is the Sky Blue? Science Explained")[0][0] == "WHY IS THE SKY BLUE?".split()
+    assert fallback_headlines([], "Blue Skies? A Guide to Evening Light")[0][0] == ["BLUE", "SKIES?"]
+    assert fallback_headlines([], "Blue Skies! A Guide to Evening Light")[0][0] == ["BLUE", "SKIES!"]
+    assert fallback_headlines([], "How I Survived 100 Days Alone in Alaska")[0][0] == "HOW I SURVIVED 100 DAYS ALONE".split()
+
+
+def test_pauses_separate_unpunctuated_sentences(ctx_factory):
+    ctx = ctx_factory()
+    title = "The Volcano Erupted"
+    _title(ctx, title, "rules")
+    rows = []
+    for i, word in enumerate("We waited The Volcano Erupted Everyone left".split()):
+        start = i * 0.3 + (i >= 2) + (i >= 5)
+        rows.append({"w": word, "t0": start, "t1": start + 0.2})
+    write_artifact(ctx.w("words.json"), "words", rows)
+    assert stage._title_needs_context(ctx, title) is None
+    request = stage._staged_request("", rows, {}, (1280, 720))
+    assert creative.said_fault(title, request) is None
+    assert creative.said_fault("Volcano Erupted Everyone", request)
+
+
+@pytest.mark.parametrize(
+    ("line", "talk"),
+    [
+        ("20 people died", "Zero of the 20 people died."),
+        ("The Bridge Is Safe", "The bridge is hardly safe."),
+        ("I Quit My Job", "I refused to quit my job."),
+        ("I Quit My Job", "I left without having to quit my job."),
+        ("The Bridge Is Safe", "The bridge is not safe. A car is safe."),
+        ("The Bridge Is Safe", "The bridge is new. The train is safe."),
+        ("20 people died", "20 people died, or so we thought."),
+        ("20 people died", "It is unlikely that 20 people died."),
+        ("I Quit My Job", "You quit my job."),
+        ("The Bridge Is Safe", "The bridge is possibly safe."),
+        ("The Bridge Is Safe", "The bridge is unsafe, but the road is safe."),
+    ],
+)
+def test_missing_qualifiers_and_changed_subjects_are_refused(line, talk):
+    assert fault(line, [talk])
+    assert own_words_fault(line, talk)
+
+
+def test_face_lettering_preserves_units_or_declines_the_line():
+    assert not creative.fits_plain("5 µm accuracy")
+    assert not creative.fits_plain("5 μm accuracy")
+
+
+def test_faint_text_crossfade_is_not_a_still_slide():
+    a, b = (np.full((270, 480), 9, np.uint8) for _ in range(2))
+    cv2.putText(a, "NEXT", (60, 85), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 92, 2)
+    cv2.putText(b, "OVER", (250, 180), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 92, 2)
+    mix = cv2.addWeighted(a, 0.5, b, 0.5, 0)
+    left, right = np.stack([a] * 24), np.stack([b] * 24)
+    assert frame_check.fault(a, left, right) is None
+    assert frame_check.fault(mix, left, right) == frame_check.MIXED
+
+
+def test_no_cropped_portrait_or_measured_mid_word_face_as_last_choice(tmp_path):
+    rows = [{"t": 0.0, "head_cropped": True}, {"t": 1.0, "eye_open": 0.80, "expression": {"mar": 0.4, "mouth_open": True}}]
+    assert frame_check.clean_rows(rows, tmp_path / "take.mp4", 2) == []
+
+
+def test_a_pause_cannot_detach_a_denial():
+    words = [
+        {"w": word, "t0": i * 0.2 + (i >= 3), "t1": i * 0.2 + (i >= 3) + 0.14}
+        for i, word in enumerate("Zero of the 20 people died".split())
+    ]
+    assert fault("20 people died", [stage._all_said(words)])
+
+
+@ffmpeg_only
+def test_a_rejected_title_cannot_be_its_own_proof(ctx_factory, tmp_path, monkeypatch):
+    ctx = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        face=True,
+        **{"thumbnails.style": "band", "thumbnails.count": 1, "thumbnails.creative.provider": "auto"},
+    )
+    _title(ctx, "The Bridge Is Safe", "local")
+    _says(ctx, "The bridge is hardly safe.")
+    checked = []
+
+    def ask(cfg, request):
+        checked.append(creative.said_fault("The Bridge Is Safe", request))
+        return stage.CreativeResult(None, "fallback")
+
+    monkeypatch.setattr(stage, "write_creative", ask)
+    stage.thumbnails(ctx)
+    assert checked and all(checked)
+    assert not _doc(ctx)["items"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    ("line", "talk"),
+    [
+        ("The bridge is safe", "The bridge is safe?"),
+        ("I quit my job", "I quit my job?"),
+        ("10 people", "In my dreams 10 people arrived."),
+        ("20 people died", "The report that 20 people died was a hoax."),
+        ("20 people died", "We dispute that 20 people died."),
+        ("The ice melts", "The ice melts only if the temperature rises."),
+    ],
+)
+def test_automatic_words_cannot_turn_a_question_or_report_into_a_fact(line, talk):
+    assert fault(line, [talk])
+    assert own_words_fault(line, talk)
+
+
+def test_a_short_measurement_keeps_its_qualifier():
+    talk = "We are only 10 degrees away from an ice age."
+    assert fault("only 10 degrees", [talk]) is None
+    assert fault("10 degrees", [talk])
+
+
+def test_a_title_question_keeps_the_sign_that_makes_it_a_question():
+    assert not creative.fits_plain("Ice melts?")
+    assert not creative.fits_plain("The bridge is safe?")
+    assert fault("The bridge is safe?", ["The bridge is safe?"]) is None
+
+
+@pytest.mark.parametrize("line", ["The glacier disintegrates", "The signal intensifies", "Unlock your phone"])
+def test_whole_sentences_with_regular_verbs(line):
+    assert fault(line, [line]) is None
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_held_half_of_each_shot_is_not_a_new_shot(axis):
+    a, b = [cv2.cvtColor(cv2.resize(np.asarray(image), (480, 270)), cv2.COLOR_RGB2GRAY) for image in (person(), machine())]
+    split = np.concatenate((np.split(a, 2, axis)[0], np.split(b, 2, axis)[1]), axis=axis)
+    assert frame_check.fault(split, np.stack([split] * 6 + [a] * 18), np.stack([split] * 5 + [b] * 19))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("manual", [False, True])
+def test_kept_times_use_the_take_clock_and_a_manual_time_is_honoured(ctx_factory, tmp_path, film, monkeypatch, manual):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "band", "thumbnails.count": 1})
+    _edit(ctx, film, [(1.0, 2.0)])
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    write_artifact(ctx.w("ingest.json"), "ingest", {**ingest, "offsets": {"main": 4.0}})
+    if manual:
+        write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"frame": 7.0}})
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_args, **_kwargs: [{"t": 1.5}, {"t": 5.5}])
+    stage.thumbnails(ctx)
+    (card,) = _doc(ctx)["items"]
+    assert card["source_t"] == (11.0 if manual else 5.5)
+    assert (stage.NOT_IN_EDIT in card["notices"]) is manual
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "line"),
+    [
+        ("20 people died", "is false", "20 people died"),
+        ("20 people died", "they say", "20 people died"),
+        ("We have only", "10 degrees", "10 degrees"),
+        ("The bridge is safe", "according to a rumour", "the bridge is safe"),
+    ],
+)
+def test_a_pause_cannot_drop_a_qualification(before, after, line):
+    rows = []
+    for start, part in enumerate((before, after)):
+        for i, word in enumerate(part.split()):
+            t = start * 2 + i / 5
+            rows.append({"w": word, "t0": t, "t1": t + 0.1})
+    talk = stage._all_said(rows)
+    assert fault(line, [talk])
+    assert own_words_fault(line, talk)
+
+
+@pytest.mark.parametrize("style", ["band", "poster"])
+@ffmpeg_only
+def test_finished_crop_must_not_cut_a_face(ctx_factory, tmp_path, monkeypatch, style):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": style, "thumbnails.count": 1})
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_args, **_kwargs: [{"t": 2.0, "view": [0.0, 0.0, 0.5, 0.5]}])
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _: [[0.4, 0.15, 0.2, 0.4]])
+    stage.thumbnails(ctx)
+    (card,) = _doc(ctx)["items"]
+    left, top, w, h = json.loads(Path(card["brief"]).read_text())["frame_crop"]
+    assert left <= W * 0.4 and left + w >= W * 0.6 and top <= H * 0.05 and top + h >= H * 0.55
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(
+    ("title", "tier", "talk", "expected"),
+    [
+        ("Why Is the Sky Blue? Science Explained", "profile", "We talk about light.", "WHY IS THE SKY BLUE?"),
+        ("The Volcano Erupts", "local", "The volcano erupted.", "THE VOLCANO ERUPTS"),
+    ],
+)
+def test_a_valid_title_survives_a_writer_with_no_answer(ctx_factory, tmp_path, monkeypatch, title, tier, talk, expected):
+    ctx = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        face=True,
+        **{"thumbnails.style": "face", "thumbnails.count": 1, "thumbnails.creative.provider": "auto"},
+    )
+    _title(ctx, title, tier)
+    _says(ctx, talk)
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_args, **_kwargs: [{"t": 2.0}])
+    monkeypatch.setattr(stage, "write_creative", lambda *_: stage.CreativeResult(None, "fallback"))
+    stage.thumbnails(ctx)
+    (card,) = _doc(ctx)["items"]
+    assert card["text"] == expected
+
+
+@pytest.mark.parametrize(
+    "talk",
+    [
+        "I wonder whether 20 people died.",
+        "We asked whether 20 people died.",
+        "That 20 people died is incorrect.",
+        "The idea that 20 people died was debunked.",
+        "It is questionable that 20 people died.",
+    ],
+)
+def test_a_disputed_count_cannot_become_a_claim(talk):
+    assert fault("20 people died", [talk])
+    assert own_words_fault("20 people died", talk)
+
+
+def test_a_virtual_setting_cannot_be_dropped_as_a_place():
+    title = "How I Survived 100 Days Alone in Minecraft"
+    assert cut_fault("How I Survived 100 Days Alone", title)
+    assert fallback_headlines([], title) == [([], set())]

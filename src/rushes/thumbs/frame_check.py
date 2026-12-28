@@ -5,12 +5,15 @@ before and the second after it, small and grey:
 
 - **Two pictures at once:** the frame is a mix of an earlier and a later picture: a cross-fade, or a fade from or to black.
 - **An effect:** the picture stands before and after, and this frame looks like neither: a glitch or a whipped camera.
+- **Held damage:** a slit between black bars, a coarse pixel grid, displaced strips or a frozen part of the picture.
 - **Blurred:** no part of it is in focus, or the same view is far sharper within half a second.
 
-A cut, a moving camera, another light and a dark scene are no faults. `closed_eyes` reads what the picker measured on a face. A face that
-nobody could measure passes: the stage says that on the thumbnail.
+Large changes in lighting can resemble a fade. `closed_eyes` reads what the picker measured on a face.
+An unmeasured face can pass, and the stage flags it for review.
 
 Invariants:
+- Held damage is checked even in steady shots. Test: tests/test_thumbs_guard.py::test_held_damage_is_no_shot
+- A sliced face cannot pass composition. Test: tests/test_thumbs_guard.py::test_a_sliced_composite_is_replaced_by_the_whole_picture
 - No frame of a fade, a glitch or a focus pull passes. Test: tests/test_thumbs_guard.py::test_blended_faded_glitched_and_blurred_frames_are_refused
 - A cut, a moving camera, a zoom, a lamp that is dimmed and a dark scene pass. Test: tests/test_thumbs_guard.py::test_clean_frames_pass
 - Real footage passes, but for its cross-fade. Test: tests/test_thumbs_guard.py::test_real_footage_is_clean_but_for_its_cross_fade
@@ -49,7 +52,7 @@ SAME_VIEW, SAME_SHOT, OTHER_VIEW = (
     0.9,
     0.7,
 )  # correlation of two coarse pictures; the second: of one shot, two seconds apart
-STAND = 6  # frames: a picture that stays this long belongs to a shot, however short
+STAND = 6  # frames needed for a steady view in the short-effect check
 HALF_S = 12  # frames
 IN_FOCUS = 30.0  # `_detail` under which nothing is in focus: the sharpest tile of blurred clips 14, of clean ones 760 and more
 FEW_TILES = 6  # of 144: a logo
@@ -126,6 +129,13 @@ def _mixed(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
 
     if not len(before) or not len(after) or _only_light(frame, before[-1], after[-1]):
         return False
+    # A few lines of lettering can dissolve on an otherwise unchanged slide. Measure the
+    # blend on those pixels too, before downsampling washes the strokes out.
+    if frame.mean() < 45:
+        a, b = before[-1], after[-1]
+        changed = cv2.absdiff(a, b) > 30
+        if 0.005 < changed.mean() < 0.15 and _is_mix(*(v[changed].astype(np.float32) for v in (frame, a, b)), CLOSER):
+            return True
     x = small(frame)
     for k in REACH:
         a, b = small(before[min(k, len(before)) - 1]), small(after[min(k, len(after)) - 1])
@@ -189,10 +199,108 @@ def _soft(frame: np.ndarray) -> bool:
     return bool(rest.any()) and float(np.percentile(slope[rest], 99)) > SOFT_EDGE
 
 
+def _black_blocks(frame: np.ndarray) -> bool:
+    """A narrow slit between black bars, or large black rectangles inside the picture.
+    A single dark side, normal letterboxing and an irregular night sky are fine."""
+    black = np.uint8(frame < 9)
+    if black.mean() < 0.04:
+        return False
+    for axis in (0, 1):
+        bars = black.mean(axis=axis) > 0.99
+        if bars.mean() > 0.6 and bars[0] and bars[-1]:
+            return True
+    h, w = black.shape
+    _, _, regions, _ = cv2.connectedComponentsWithStats(black)
+    for x, y, width, height, area in regions[1:]:
+        if area < 0.04 * black.size or area < 0.94 * width * height:
+            continue
+        if (x > 1 and x + width < w - 1) or (y > 1 and y + height < h - 1):
+            return True
+    return False
+
+
+def _pixel_grid(edges: np.ndarray) -> bool:
+    """Strong jumps only at the borders of regular cells, including non-integral cell sizes after scaling."""
+    energy = np.maximum(edges.astype(np.float32) - 5, 0).sum(axis=1)
+    n = len(energy) + 1
+    if np.count_nonzero(energy) < 5 or np.count_nonzero(energy) > n / 2:
+        return False
+    at = np.flatnonzero(energy)
+    total = energy.sum()
+    for cells in range(6, n // 5 + 1):
+        phase = (at + 1) * cells / n
+        if energy[at[np.abs(phase - np.rint(phase)) <= cells / n]].sum() > 0.95 * total:
+            return True
+    return False
+
+
+def _broken(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
+    """Look for spatial breaks independently of how long the damaged frame is held."""
+    if _black_blocks(frame):
+        return True
+    # A held wipe can show one half of each neighbouring shot even when
+    # nothing moves. Each half must match a different neighbour closely.
+    if len(before) and len(after):
+        for axis in (0, 1):
+            a, b = (np.mean(cv2.absdiff(frame, side[-1]), axis=axis) for side in (before, after))
+            mid = len(a) // 2
+            if (a[:mid].mean() < 3 and b[mid:].mean() < 3 and min(a[mid:].mean(), b[:mid].mean()) > MIX_CHANGE) or (
+                b[:mid].mean() < 3 and a[mid:].mean() < 3 and min(b[mid:].mean(), a[:mid].mean()) > MIX_CHANGE
+            ):
+                return True
+    grids = []
+    for axis, plane in enumerate((frame, frame.T)):
+        edges = cv2.absdiff(plane[1:], plane[:-1])
+        jumps = (edges > 25).mean(axis=1)
+        # Many long, sharp seams at regular intervals mark displaced strips.
+        lines = np.flatnonzero(jumps > 0.2)
+        if len(lines) >= 6:
+            gaps = np.diff(lines)
+            if any(np.count_nonzero(gaps == gap) >= 5 for gap in np.unique(gaps) if gap >= 4):
+                return True
+        grids.append(_pixel_grid(edges))
+        # A sharp seam separates a frozen half from motion. Require the same side
+        # to stay still across multiple neighbours, not just one duplicate frame.
+        split = int(jumps.argmax()) + 1
+        if jumps[split - 1] > 0.5 and 0.25 * len(plane) < split < 0.75 * len(plane):
+            if min(plane[:split].std(), plane[split:].std()) < PLAIN:
+                continue
+            frozen = [0, 0]
+            for side in (before, after):
+                for other in side[1:HALF_S:3]:
+                    diff = cv2.absdiff(frame, other)
+                    if axis:
+                        diff = diff.T
+                    first, second = diff[:split].mean(), diff[split:].mean()
+                    if min(first, second) < 0.6 and max(first, second) > 2.0:
+                        frozen[int(first > second)] += 1
+            if max(frozen) >= 2:
+                return True
+    return all(grids)
+
+
+def broken_face(image: np.ndarray, masks: dict[str, np.ndarray]) -> bool:
+    """On the canvas, the centre of the face must be continuous and inside the subject."""
+    face, subject = masks.get("face"), masks.get("subject")
+    if face is None or subject is None:
+        return True
+    y, x = np.nonzero(face > 0.5)
+    if not len(x) or x.min() == 0 or y.min() == 0 or x.max() == face.shape[1] - 1 or y.max() == face.shape[0] - 1:
+        return True
+    dx, dy = (x.max() - x.min()) // 5, (y.max() - y.min()) // 5
+    core = np.s_[y.min() + dy : y.max() - dy + 1, x.min() + dx : x.max() - dx + 1]
+    solid = subject[core] > 0.5
+    # The mask can be whole while the pixels underneath contain a black slice.
+    dark = image[core].max(axis=2) < 9
+    return any(solid.mean(axis=i).min() < 0.8 or dark.mean(axis=i).max() > 0.98 for i in (0, 1))
+
+
 def fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
     """What is wrong with ``frame`` beside the pictures ``before`` and ``after`` it, nearest first; None for a clean one."""
     if _mixed(frame, before, after):
         return MIXED
+    if _broken(frame, before, after):
+        return EFFECT
     view = _view(frame)
     sides = [
         np.stack([_view(f) for f in side]) if len(side) else np.zeros((0, view.size), np.float32) for side in (before, after)
@@ -240,7 +348,13 @@ def clean_rows(rows: list[dict], src: Path | str, wanted: int, workers: int = 1)
     def look(row: dict) -> str | None:
         if row.get("manual"):
             return None
-        return EYES_CLOSED if closed_eyes(row) else picture_fault(src, float(row["t"]))
+        if closed_eyes(row):
+            return EYES_CLOSED
+        if row.get("head_cropped"):
+            return "cropped head"
+        if (row.get("expression") or {}).get("mouth_open"):
+            return "mouth open mid-word"
+        return picture_fault(src, float(row["t"]))
 
     kept: list[dict] = []
     with ThreadPoolExecutor(max(1, workers)) as pool:

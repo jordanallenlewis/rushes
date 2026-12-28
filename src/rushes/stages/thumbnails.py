@@ -4,9 +4,11 @@ Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
+- A close-up must keep the face inside the finished crop. Test: tests/test_thumbs_guard.py::test_finished_crop_must_not_cut_a_face
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
-- Without a presenter, portraits and other pictures compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span
+- Automatic portraits stay inside the edit, even after refinement. Test: tests/test_thumbs_guard.py::test_portraits_stay_in_kept_pieces_after_refinement
+- Pauses separate spoken claims. Test: tests/test_thumbs_guard.py::test_pauses_separate_unpunctuated_sentences
 - A thumbnail far weaker than the best is left out, never the person's own choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
 - Footage nobody presents fills the thumbnail in every style, and a line of words is on one thumbnail only. Test: tests/test_thumbs_burned.py::test_footage_nobody_presents_fills_three_different_covers_without_a_model
 - Words never lie over text burned into the footage. Test: tests/test_thumbs_burned.py::test_words_that_would_lie_over_burned_in_text_are_left_out
@@ -248,7 +250,7 @@ def _out_windows_to_src(pieces: list[dict], t0: float, t1: float) -> list[tuple[
     return out
 
 
-def _title_needs_context(ctx: Ctx, title: str) -> str | None:
+def _title_needs_context(ctx: Ctx, title: str, words: list[dict] | None = None) -> str | None:
     """Why the title is no headline. A title that a person or the storyboard gave always is one; any other, also a folder's name,
     only when a stranger understands it. In a video with talk it must be a complete phrase too (`rushes.thumbs.said`): one that
     the talk says, or a title that a model wrote in the words of the talk."""
@@ -256,9 +258,14 @@ def _title_needs_context(ctx: Ctx, title: str) -> str | None:
     source = copy.get("title_source") or {}
     if not title or source.get("tier", "profile") in ("profile", "storyboard"):
         return None
-    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    if (why := needs_context(title)) or not words or source["tier"] == "folder":
+    if words is None:
+        words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    if source["tier"] == "folder":
+        return needs_context(title)
+    if why := said.unclear(title):
         return why
+    if not words:
+        return "no kept words support this title"
     talk = _all_said(words)
     return said.fault(title, [talk]) if source["tier"] == "rules" else said.own_words_fault(title, talk)
 
@@ -323,6 +330,8 @@ def candidate_analysis(
             "activity": activity,
             "face_reason": "no analysis",
         }
+    # The track uses take time, but the picker returns times in the video file.
+    rush["offset"] = offset
     allowed = (
         (lambda t: not any(start - 0.2 <= t <= end + 0.2 for start, end in redacted))
         if whole_take
@@ -543,7 +552,21 @@ def _transcript_excerpt(words: list[dict], at: float, limit: int = 2400, whole: 
 
 
 def _all_said(words: list[dict]) -> str:
-    return " ".join(str(row.get("w") or "") for row in words)
+    """Keep sentence boundaries, including the picker's 0.6 second pauses."""
+    # First collect runs between pauses, then inspect both sides of each gap.
+    # Never let a pause make an assertion out of "20 people died ... they say".
+    runs: list[str] = []
+    start = 0
+    for i, row in enumerate(words):
+        last = i + 1 == len(words)
+        if last or str(row["w"]).rstrip().endswith((".", "?", "!")) or float(words[i + 1]["t0"]) - float(row["t1"]) >= 0.6:
+            runs.append(" ".join(str(w["w"]) for w in words[start : i + 1]))
+            start = i + 1
+    parts = runs[:1]
+    for left, right in zip(runs, runs[1:]):
+        boundary = left.rstrip().endswith((".", "?", "!")) or said.pause_break(left, right)
+        parts.extend(("\n" if boundary else " ", right))
+    return "".join(parts)
 
 
 def _onscreen_text(graphics: dict) -> list[str]:
@@ -1164,7 +1187,7 @@ def _band_thumbnails(
     prior_headlines: list[str] = []
     prior_directions: list[dict[str, Any]] = []
 
-    def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
+    def compose(item: dict, line_words: list[str], accent: set[int], layout: str, ocr: bool, *, wider: bool = False) -> Any:
         """The style's ``own`` layout; ``auto``: at the freer edge; ``edge``: at the other edge; ``beside``: the words stacked next to the face."""
         beside = layout == "beside"
         image = Image.open(item["path"]).convert("RGB")
@@ -1176,7 +1199,7 @@ def _band_thumbnails(
         if layout == "edge":
             position = "bottom" if position == "top" else "top"
         faces = faces_of(item, image)
-        shows = picture.get("view")
+        shows = None if wider else picture.get("view")
         box = shows and (
             round(shows[0] * image.width),
             round(shows[1] * image.height),
@@ -1213,6 +1236,21 @@ def _band_thumbnails(
             text_boxes=text_of(item, image) if line_words else None,
             ocr=ocr,
         )
+
+    def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
+        made = compose(item, line_words, accent, layout, ocr)
+        row = item.get("row") or {}
+        if not row.get("view") or row.get("screen"):
+            return made  # never widen a privacy-checked screen crop
+        # The side layout can shift the final crop. If a close-up cuts through
+        # a head, fit the frame to the faces again and rerun all layout gates.
+        x, y, w, h = made.brief["frame_crop"]
+        for fx, fy, fw, fh in found_faces[item["path"]]:
+            if fx >= x + w or fy >= y + h or fx + fw <= x or fy + fh <= y:
+                continue
+            if x > fx - 0.1 * fw or y > fy - 0.25 * fh or x + w < fx + 1.1 * fw or y + h < fy + 1.1 * fh:
+                return compose(item, line_words, accent, layout, ocr, wider=True)
+        return made
 
     grabbed: dict[float, dict] = {}
 
@@ -1292,7 +1330,7 @@ def _band_thumbnails(
     def words_for(index: int, item: dict) -> tuple[list[str], set[int], Any, str]:
         """The headline of a card: its words, the accent words, who wrote it, and the fixed text when there is one."""
         request = CreativeRequest(
-            title=title,
+            title=title if title_works else "",
             transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0), whole=pictures),
             onscreen_text=_onscreen_text(graphics),
             frame_notes=_frame_notes(item.get("row") or {}, [text for text in prior_headlines if text], pictures),
@@ -1469,7 +1507,7 @@ SCENE_TRIES = 2  # seeds tried per concept before the next concept (a scene with
 
 
 def _staged_request(title: str, words: list[dict], graphics: dict, size: tuple[int, int]) -> CreativeRequest:
-    transcript = " ".join(str(row.get("w") or "") for row in words)
+    transcript = _all_said(words)
     return CreativeRequest(title, transcript, _onscreen_text(graphics), "", {"width": size[0], "height": size[1]})
 
 
@@ -1598,6 +1636,13 @@ def _staged_card(
         if person is not None and side == "none":
             side = "left"
         composite = staged_module.compose_scene(Image.open(scenes["scene"]["file"]), person, concept["words"], side, size)
+        if person is not None and (
+            frame_check.broken_face(np.asarray(composite.image), composite.masks)
+            or "the head reaches the top edge" in composite.notes
+        ):
+            notices.append("the cut-out clipped the face or head: the scene stands alone")
+            person = None
+            composite = staged_module.compose_scene(Image.open(scenes["scene"]["file"]), None, concept["words"], "none", size)
     output = ctx.o(f"thumbnail_{index + 1}.jpg")
     output.parent.mkdir(parents=True, exist_ok=True)
     composite.image.save(output, quality=94, subsampling=0)
@@ -1792,7 +1837,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=20,
+    version=21,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1872,31 +1917,47 @@ def thumbnails(ctx: Ctx) -> None:
     analysis = candidate_analysis(ctx, edl, ingest, redacted, role, whole_take=True)
     presenter = analysis["rushes"][role]
     windows = [(p["src0"], p["src1"]) for p in edl["pieces"]]
+
+    # Keep cleared detections from the rest of the take for a notice only. They
+    # must not displace an in-edit sample in the picker's limited search budget.
+    def kept(t: float) -> bool:
+        return any(a <= t < b for a, b in windows)
+
+    outside = [s for s in presenter.get("faces") or [] if s.get("box") and not kept(float(s["t"]))]
+    for key in ("faces", "activity"):
+        presenter[key] = [s for s in presenter.get(key) or [] if kept(float(s["t"]))]
     # No transcript at all says nothing about speech; an empty one says that nobody talks.
-    spoken = bool(read_artifact(ctx.w("words.json"), "words")) if ctx.w("words.json").exists() else None
+    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    spoken = bool(words) if ctx.w("words.json").exists() else None
     faceless = not presenter_faces(presenter, windows, spoken)
     style_setting = str(settings.get("style", "face") or "face")
     title = _safe_title(ctx, _title(ctx))
-    title_works = not _title_needs_context(ctx, title)
+    headline_words = _headline_words(ctx, words, windows, redacted)
+    title_works = not _title_needs_context(ctx, title, headline_words)
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
     edit = ctx.edits().get("thumbnail") or {}
     fixed_text = (edit.get("text") or "").strip()
     texts = fallback_headlines(list(graphics.get("cues") or []), title if title_works else "")
     fallback_texts = [row for row in texts if row[0] and _cleared(ctx, " ".join(row[0]))]
+    has_band_line = bool(fallback_texts)
     if style_setting not in ("band", "poster"):  # that design has short lines
         fallback_texts = [row for row in fallback_texts if fits_plain(" ".join(row[0]))]
     creative_off = "none" in (table(settings, "creative").get("provider"), ctx.p("llm.provider", "auto"))
-    nothing_to_say = not fallback_texts and (creative_off or not title)  # with a title a model may still write a line
-    if style_setting not in ("band", "poster") and nothing_to_say and not (fixed_text and _cleared(ctx, fixed_text)):
-        # The face design is built around words. Without any, a whole frame is the better picture.
-        log("INFO: thumbnails: no title or card says something in a few words: whole frames")
+    # Use a whole frame when only the band can preserve the line, even if
+    # a writer might suggest another. Keep an explicitly supplied portrait.
+    prefer_band = creative_off or not title or (has_band_line and not ctx.p("thumbnails.subject_still", []))
+    if (
+        style_setting not in ("band", "poster")
+        and not fallback_texts
+        and prefer_band
+        and not (fixed_text and _cleared(ctx, fixed_text))
+    ):
+        log("INFO: thumbnails: no intact headline fits the face layout: whole frames")
         style_setting = "band"
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, role)
-    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    headline_words = _headline_words(ctx, words, windows, redacted)
     broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
     threads = ctx.compute_threads()
@@ -1992,11 +2053,36 @@ def thumbnails(ctx: Ctx) -> None:
         )
     )
 
+    def inside(row: dict) -> bool:
+        # Nudge and eye refinement can cross a cut. Rows are in rush time.
+        t = float(row["t"]) - offset
+        return (
+            float(row["t"]) >= 0
+            and kept(t)
+            and row.get("in_edit", True)
+            and not any(a - 0.2 <= t <= b + 0.2 for a, b in redacted)
+        )
+
+    suggestion = None
+    if rows and not inside(rows[0]) and not frame_check.closed_eyes(rows[0]):
+        t = float(rows[0]["t"]) - offset
+        if 0 <= t < float(ingest["duration"]) and not kept(t) and not any(a - 0.2 <= t <= b + 0.2 for a, b in redacted):
+            suggestion = t
+    elif outside:
+        # A larger frontal face is worth mentioning, never selecting automatically.
+        size = max((s["box"][3] for s in presenter["faces"] if s.get("box")), default=0)
+        larger = [s for s in outside if s.get("frontal") and (s.get("score") or 0) >= 0.8 and s["box"][3] > max(0.15, size)]
+        if larger:
+            suggestion = float(max(larger, key=lambda s: s["box"][3])["t"])
+    if suggestion is not None and frame_check.picture_fault(rush, suggestion + offset):
+        suggestion = None
+    rows = [row for row in rows if inside(row)]
+
     def clean(found: list[dict], wanted: int) -> list[dict]:
         """The frames that may be used, flattering ones looked at first, in the picker's order."""
-        order = sorted(found, key=lambda row: not frame_flattering(row)[0])
-        kept = {id(row) for row in frame_check.clean_rows(order, rush, wanted, min(4, max(1, threads // 2)))}
-        return [row for row in found if id(row) in kept]
+        order = sorted((row for row in found if inside(row)), key=lambda row: not frame_flattering(row)[0])
+        clean_ids = {id(row) for row in frame_check.clean_rows(order, rush, wanted, min(4, max(1, threads // 2)))}
+        return [row for row in found if id(row) in clean_ids]
 
     if style_setting != "face":
         rows = clean(rows, count + SPARE_FRAMES)
@@ -2051,8 +2137,7 @@ def thumbnails(ctx: Ctx) -> None:
         lost = list(unusable)
         room = {} if fixed_text else {"height_share": 0.0, "headline": []}
         found = [] if pictures_only else shots(windows, presenter.get("faces") or [], count + SPARE_FRAMES, lost, **room)
-        found = [row for row in found if row["in_edit"]]
-        lost = [row for row in lost if row["in_edit"] and float(row.get("contrast") or 0.0) >= MIN_CONTRAST]
+        lost = [row for row in lost if float(row.get("contrast") or 0.0) >= MIN_CONTRAST]
         return clean(found, 1) or clean(sorted(lost, key=lambda row: -float(row.get("strength") or 0.0)), 1)
 
     def more(wanted: int) -> list[dict]:
@@ -2062,6 +2147,14 @@ def thumbnails(ctx: Ctx) -> None:
         if pictures_only or faceless or not spans:
             return []
         return clean(shots(spans, [], wanted, unusable), wanted)
+
+    def noted(cards: list[dict]) -> list[dict]:
+        for card in cards:
+            if manual is not None and card.get("source_t") is not None and not kept(float(card["source_t"]) - offset):
+                card["notices"].append(NOT_IN_EDIT)
+            elif manual is None and suggestion is not None:
+                card["notices"].append(f"another portrait at {suggestion:.2f} s is outside the edit and was left out")
+        return _noted(ctx, ingest, cards)
 
     if style in ("band", "poster"):
         report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
@@ -2127,7 +2220,7 @@ def thumbnails(ctx: Ctx) -> None:
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
-            {"items": _noted(ctx, ingest, cards), "lane": "cpu", "timings": timings, "judge": verdict, **fewer},
+            {"items": noted(cards), "lane": "cpu", "timings": timings, "judge": verdict, **fewer},
         )
         return
     marks = offer.weak_rows(rows)
@@ -2266,7 +2359,7 @@ def thumbnails(ctx: Ctx) -> None:
     staged_cards, staged_why = _staged_thumbnails(
         ctx,
         candidates=candidates[:count],
-        title=title,
+        title=title if title_works else "",
         words=headline_words,
         graphics=graphics,
         size=(width, height),
@@ -2308,7 +2401,7 @@ def thumbnails(ctx: Ctx) -> None:
         )
         send_frames = not staged_cards and bool(ctx.p("thumbnails.creative.send_frames", False))
         request = CreativeRequest(
-            title=title,
+            title=title if title_works else "",
             transcript_excerpt=_transcript_excerpt(headline_words, float(candidate["t"] or 0.0)),
             onscreen_text=_onscreen_text(graphics),
             frame_notes=_frame_notes(candidate["score"], headlines),
@@ -2409,7 +2502,9 @@ def thumbnails(ctx: Ctx) -> None:
         while helpers:
             helpers.pop().join()
 
-    def whole_card(index: int, candidate: dict, creative: Any) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+    def whole_card(
+        index: int, candidate: dict, creative: Any, notice: str = NO_LINE
+    ) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
         """A slot without words: this design is built around them, so the frame fills the thumbnail."""
         compose_started = time.monotonic()
         image = Image.open(candidate["path"]).convert("RGB")
@@ -2444,7 +2539,7 @@ def thumbnails(ctx: Ctx) -> None:
             "face_reason": None,
             "plates": [{"id": "presenter", "kind": "presenter", "description": "the full-bleed frame"}],
             "panels": [],
-            "notices": [NO_LINE, *([few_note] if few_note else []), f"frame-and-plate: {staged_why}"],
+            "notices": [notice, *([few_note] if few_note else []), f"frame-and-plate: {staged_why}"],
             "compositor": made.metrics,
             "gate_results": {**made.metrics, "duplicate_distance": None},
             "gates": gates,
@@ -2544,6 +2639,18 @@ def thumbnails(ctx: Ctx) -> None:
             headline = headline if fixed_text or not (title and title_works) else title
             assembled = plain_brief(headline, inputs)
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
+        metrics = rendered.metrics
+        if frame_check.broken_face(np.asarray(rendered.image), rendered.masks) or (
+            has_matte
+            and (
+                metrics["subject_bleeds_off_frame"]
+                or metrics["subject_straight_vertical_edge_px"] >= height * 0.12
+                or metrics["subject_straight_horizontal_edge_px"] >= width * 0.12
+            )
+        ):
+            return whole_card(
+                index, candidate, creative, "the composition clipped the face or cut-out edge: showing the whole frame"
+            )
         composed = time.monotonic()
         brief_file = work / f"brief_{index}.json"
         brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -2552,7 +2659,9 @@ def thumbnails(ctx: Ctx) -> None:
         rendered.image.save(output, quality=94, subsampling=0)
         output_hash = _phash(rendered.image)
         duplicate_distance = None  # decided in slot order, after rendering
-        picked_redacted = candidate["t"] is not None and any(start <= float(candidate["t"]) <= end for start, end in redacted)
+        picked_redacted = candidate["t"] is not None and any(
+            start <= float(candidate["t"]) - offset <= end for start, end in redacted
+        )
         gates = _gate_results(
             rendered.metrics,
             candidate["score"],
@@ -2725,7 +2834,7 @@ def thumbnails(ctx: Ctx) -> None:
         ctx.o("thumbnails.json"),
         "thumbnails",
         {
-            "items": _noted(ctx, ingest, cards),
+            "items": noted(cards),
             "lane": lane,
             "timings": timings,
             "steps": steps_s,

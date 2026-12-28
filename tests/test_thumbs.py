@@ -966,3 +966,24 @@ def test_nothing_more_is_drawn_ahead_for_words_that_were_dropped(ctx_factory, tm
     assert drawn == ["orbital room 0 after []", f"orbital room 1 after {old}"] + [f"orbital room {n} after {new}" for n in (1, 2)]
     assert max(most) == 1
     assert not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
+
+
+@ffmpeg_only
+def test_a_black_stripe_across_the_finished_face_is_never_published(ctx_factory, tmp_path, monkeypatch):
+    from rushes.stages import thumbnails as stage
+
+    original = stage.render_brief
+
+    def damaged(*args, **kwargs):
+        rendered = original(*args, **kwargs)
+        ys, _ = (rendered.masks["face"] > 0.5).nonzero()
+        y = int(ys.mean())
+        rendered.image.paste("black", (0, y - 18, W, y + 18))
+        return rendered
+
+    monkeypatch.setattr(stage, "render_brief", damaged)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1})
+    stage.thumbnails(ctx)
+    (card,) = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert card["layout"] == "band"
+    assert any("face" in notice for notice in card["notices"])

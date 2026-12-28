@@ -236,14 +236,21 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
     for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
         full = len(words) if _whole(text) else 0
-        words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
+        # A title can start with its own complete headline, followed by a subtitle.
+        # Respect the author's boundary even when the headline has no verb.
+        stop = next((i for i, word in enumerate(words, 1) if word.endswith(("?", "!"))), None)
+        authored = position == len(texts) - 1 and full > max_words and stop is not None and 2 <= stop <= max_words
+        if authored:
+            words = words[:stop]
+        else:
+            words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
         whole_title = position == len(texts) - 1 and len(words) == full
         while not whole_title and len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
-        if not full or (len(words) < full and said.cut_fault(key, text)):
+        if not full or (not authored and len(words) < full and said.cut_fault(key, text)):
             continue
         if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
             continue

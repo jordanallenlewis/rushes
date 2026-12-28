@@ -699,8 +699,10 @@ def _title_words(title: str) -> list[str]:
     part = " ".join(words[found[0] : found[1]] if found else [])
     if not part or (len(part.split()) < len(words) and said.cut_fault(part, title)):
         return []
-    if re.search(r"[%°+/&#×€$£@=]|(?<!\w)[-−]\d|\d[,:]\d", part):  # these lines have no signs: "3×3" would say 33
+    if re.search(r"[µμΜ%°+/&#×€$£@=]|(?<!\w)[-−]\d|\d[,:]\d", part):  # these lines have no signs: "3×3" would say 33
         return []
+    if "?" in part and said.fault(" ".join(tokens(part)), [part]):
+        return []  # plain lettering cannot carry a question mark
     out = [word.upper() for word in tokens(part)]
     return out if all(len(word) <= 14 for word in out) else []
 

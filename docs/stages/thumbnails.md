@@ -24,12 +24,13 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
    not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
-1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
-   whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
-   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
-   picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
-   passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
-   fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
+1. The stage gives `pick_frame_scores` the presenter samples from the kept pieces, excluding redactions, scan drops and
+   known damage. It checks the time again after the picker adjusts a frame for expression. A larger frontal face or
+   a highly ranked frame outside the edit may appear in `notices` as a time to review. Automatic selection skips it.
+   The picker looks for room above the hair and at the sides. The stage skips portraits marked `head_cropped` and prefers
+   sharp faces with open eyes and a closed mouth or a smile. Cards that fail `frame_flattering` carry a flag. This
+   includes faces whose expression could not be measured. Picks whose expression was measured are already apart in
+   time and expression. Only unmeasured frames also
    need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
    when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
    `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
@@ -110,38 +111,38 @@ or optional OCR support also degrades without aborting the stage; the item expla
 
 ### Words that the video says
 
-A viewer knows neither the video nor its title. So words that nobody chose by hand go on a thumbnail only when
-(`rushes.thumbs.said`):
+Rushes checks automatic headlines against the kept speech, a usable title or a card in the edit.
+It looks for a complete thought such as `ICE IS MELTING`, a question such as `WHY IS THE SKY BLUE?` or a
+measurement such as `ONLY 10 DEGREES`. If it finds no suitable line, the picture can stand alone.
 
-- **they are said:** whole words that follow each other in one sentence of the talk, the title or a card, in that order. Only
-  "a", "an", "the" and an "um" may go. `WE CAN STOP` does not come out of "we can't stop";
-- **they are complete:** the whole sentence, or a clause that leads it, in which something happens, is asked or is denied
-  (`ICE IS MELTING`, `WHY ICE MELTS`), or a number with what it counts, with the "only", "about" or "not" before it
-  (`ONLY 10 DEGREES`). Scraps such as `OTHER DIRECTION` and `HIGHER BASELINE` say nothing;
-- **every word is whole:** a line with letters that are not Latin is left out, never half of it.
+The words must follow each other in one sentence. Articles and fillers such as “um” may drop out.
+A pause of at least 0.6 seconds can separate sentences when the transcript has no punctuation. The checks
+look for missing qualifications on both sides of the line. For example, “zero of the 20 people died” cannot
+supply `20 PEOPLE DIED`. A proposed title can change an inflection, but it needs support from a single sentence.
+A rejected title cannot supply evidence for another headline. These rules work best in English.
 
-This holds for words of a model (which gets the reason and one more try), for a scene's words, for a line from the talk and for a
-title that a rule took out of the talk. A title that a model wrote must be complete too, in words that
-the talk has, and not the opposite of what it says; the folder's name only has to be clear. A title or card that is too long gives a claim, a number or a name ("the oldest
-bridge") out of it. Else the thumbnail has no words: the frame fills it, also in the face-led design. The title, the headline and
-the series text that you write yourself are yours and are not judged; a letter that is not Latin still cannot be drawn in the
-band and poster styles. A title card of the edit has to be clear to a stranger; a number card is used as it is. The rules know English; in another language only a whole
-sentence passes.
+You can supply your own title, headline or series text. Your full title needs no verb. If it is too long, Rushes
+looks for a complete part that fits. For example, “Why Is the Sky Blue? Science Explained” can supply
+`WHY IS THE SKY BLUE?` in a band. When a line fits only in a band, Rushes can switch from the face layout
+to keep the line intact. The plain face layout skips titles with units or signs it cannot reproduce faithfully,
+such as `µm`. The privacy checks still apply.
 
 ### Only clean frames
 
-Each frame that Rushes picks, also from an insert, is held against the second before and after it (`rushes.thumbs.frame_check`).
-It is refused when it is
+`rushes.thumbs.frame_check` compares each automatic candidate with nearby frames. It checks for fades,
+brief glitches, lost focus and signs of damage that can persist across frames, including large black blocks,
+displaced strips, coarse pixel grids and part of a picture freezing. It also rejects measured blinks and
+portraits marked as speaking with an open mouth. Without face landmarks, eye and mouth checks are limited.
 
-- **two pictures at once:** a cross-fade, a fade from or to black or white, or one blended frame at a cut;
-- **an effect** between two steady shots: a glitch, a whipped camera;
-- **blurred:** nothing in it is in focus, or the same view is far sharper within half a second;
-- **a face with closed eyes**, whatever the rest of the take is like. Without face landmarks nobody can tell, and the thumbnail
-  says that it needs a look.
+If a close-up cuts through a detected face, the band and poster layouts retry the crop with more room.
+Screen crops stay within the area checked for privacy. After composition, the face layout checks for
+clipping, missing parts of the cut-out and black stripes.
+If the face or cut-out edge fails the composition check, the original frame can fill the cover without words.
+A staged scene can instead omit the presenter. The card explains the change in `notices`.
 
-A cut, a moving camera, a zoom, a lamp that is dimmed and a dark scene are fine. The next best frame takes the place. A frame that you chose yourself
-is used as it is. When no picture is good enough, the best clean frame of the edit fills one thumbnail, without words
-unless you wrote them, and `notices` says so.
+These checks can miss damage or confuse a large lighting change with a fade. Review the finished cover before
+publishing. A frame you pick yourself bypasses automatic frame selection, subject to privacy checks. If that
+frame falls outside the edit, the card says so.
 
 ## Staged scenes
 
@@ -199,9 +200,8 @@ The default (`face`) design is built around a person who is cut out. Without one
 passes, the stage uses the headline-band style: the picture fills the thumbnail, never a frame on a drawn background.
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
-  footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
-  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+  footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits from the kept
+  pieces can join them. A face must be clear and at least a tenth of the picture tall.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
@@ -219,17 +219,17 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
 - **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
   the subject, and off anything that may be a face (a visor, a mask). Over a portrait the letters shrink to fit the free
   edge before they move beside the face.
-- **The headline** must be clear to someone who has not seen the video (`phrases.needs_context`): a title that a person gave
-  always is; one taken from the talk or written by a model is left out with an unexplained abbreviation, a word that
-  points back ("this", "they"), an opening of talk ("so", "roger") or little else than a number. Each line is on one thumbnail
+- **The headline** must be clear to someone who has not seen the video (`phrases.needs_context`): an automatic
+  line can be left out for an unexplained abbreviation, a pronoun with no clear subject, an opening of talk ("so", "roger")
+  or little else than a number. Each line is on one thumbnail
   only, and the others are pictures without words, which is no fault. Text you fix yourself is on all of them.
 - **With a model:** it gets the whole transcript, what is measured in the picture (where the eye goes, the colours, the
   loudest moment) and the earlier headlines. Its lines must pass the same test and say something new.
 - **Different covers:** one per camera shot first (an edit cuts one camera shot into many pieces), then one per piece, then a
   second view; two crops of one still scene are one picture. A shot far weaker than the best one does not go before
   another view of a better shot, and a picture that looks like a chosen one waits for others. A small subject is shown
-  closer when that is the better picture. Never two nearly equal pictures, a dissolve,
-  or a blurred, black or washed-out picture.
+  closer when that is the better picture. The stage filters near duplicates and checks for dissolves, blur,
+  and black or washed-out pictures.
 - **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
 - **A drawn background** only when no frame is usable, not even a weak clean one; `notices` says why.
 - **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, `summary` says it in

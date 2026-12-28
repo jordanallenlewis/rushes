@@ -17,6 +17,7 @@ another language only a whole sentence passes.
 Invariants:
 - Scraps of a sentence are refused. Test: tests/test_thumbs_guard.py::test_a_scrap_of_a_sentence_is_refused
 - A claim, a question and a number with its meaning pass. Test: tests/test_thumbs_guard.py::test_words_that_say_something_pass
+- Denials and doubts cannot be dropped. Test: tests/test_thumbs_guard.py::test_missing_qualifiers_and_changed_subjects_are_refused
 - Nothing passes that is not said like that. Test: tests/test_thumbs_guard.py::test_words_that_are_not_said_are_refused
 """
 
@@ -25,6 +26,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ..broll import PLACES
 from ..phrases import FILLERS, is_function, needs_context, tokens
 
 _ARTICLES = frozenset("a an the".split())
@@ -43,7 +45,7 @@ _AUX = frozenset(
     "is are was were am be been has have had can could will would do does did should must may might "
     "it's that's there's he's she's we're you're they're i'm we've they've you've i've we'll you'll they'll i'll".split()
 )
-_DENIES = frozenset("no not never nothing nobody none cannot".split())
+_DENIES = frozenset("no not never nothing nobody none cannot zero neither nor without hardly barely scarcely".split())
 _QUALIFIES = _DENIES | frozenset(
     "only about around roughly nearly almost over under above below than least most to up minus plus just exactly approximately "
     "more less fewer maybe perhaps some half per every another first last next any".split()
@@ -51,7 +53,10 @@ _QUALIFIES = _DENIES | frozenset(
 # "my daughter asked me, ...": the point comes after the comma
 _DOUBTS = frozenset(
     "say says said claim claims claimed believe believes believed think thinks thought supposedly allegedly apparently rumor myth lie "
-    "lies false wrong untrue heard".split()
+    "lies false wrong untrue heard refuse refuses refused refusing deny denies denied doubt doubts doubted doubtful unlikely "
+    "uncertain unclear unsure possible possibly maybe perhaps probably fail fails failed avoid avoids avoided "
+    "report reports reported dispute disputes disputed hoax fictional hypothetical unconfirmed rumour according "
+    "whether wonder wonders wondered questionable incorrect debunk debunks debunked refute refutes refuted".split()
 )
 _TELLS = _DOUBTS | frozenset(
     "ask asks asked say says said tell tells told think thinks thought mean means meant know knows knew wonder".split()
@@ -72,7 +77,7 @@ _OPENS_LESS = frozenset(  # a line that starts here hangs on something before it
 _VERBS = """
 add agree allow answer appear arrive ask attack bake beat become begin believe boil bounce break breathe bring build burn buy call
 catch cause change choose claim climb close collapse come connect cook cool cost count crack crash create cross cry cut decide
-destroy die disappear discover divide double drain drink drive drop dry earn eat end enter escape expand explain explode fail fall
+destroy die disappear discover divide double drain drink drive drop dry earn eat end enter erupt escape expand explain explode fail fall
 feel fight fill find finish fit fix float flow fly forget freeze gain get give glow go grow happen hate hear heat help hide hit hold
 hunt hurt improve increase jump keep kill know land last laugh launch lead leak learn leave lie lift like live look lose love make
 matter mean measure meet melt miss move need open own pass pay pick play predict prevent produce protect prove pull push quit rain
@@ -93,12 +98,12 @@ swam swept taught thought threw told took understood went woke won wore wrote
 _UNREAL_ALWAYS = frozenset("no not never nobody none cannot without hardly neither rumor myth false".split())
 # "it could have warmed 2 degrees", "if we lost 5 games": nor what is done to a number here
 _UNREAL = frozenset("if unless could would might may should instead almost nearly".split())
-_IMAGINED = frozenset("dream dreamed dreamt imagine imagined pretend pretended film movie novel".split())
+_IMAGINED = frozenset("dream dreams dreamed dreamt imagine imagined pretend pretended film movie novel simulation".split())
 _BEFORE_ORDER = frozenset("can you and then please just must let's".split())
 _BEFORE_TO = frozenset("how going need have has want learn ready try trying time".split())  # not "it is dangerous to stop ..."
 _ORDERS = frozenset(
     "stop avoid don't bake build learn try make get keep watch find save fix start quit forget skip meet cook grow eat choose write read "
-    "sell earn".split()
+    "sell earn turn switch unplug unlock check clean".split()
 )
 _NO_PAST = frozenset("speed seed need feed bed red shed breed indeed hundred reed sacred naked wicked rugged".split())
 
@@ -119,6 +124,26 @@ _MARK = re.compile(r"[,()\[\]]")
 
 def _low(word: str) -> str:
     return word.lower().replace("’", "'")
+
+
+_UNCERTAIN = _DENIES | _DOUBTS | _UNREAL | _IMAGINED
+
+
+def _uncertain(words: Iterable[str]) -> bool:
+    return any(word in _UNCERTAIN or word.endswith("n't") for word in words)
+
+
+def pause_break(left: str, right: str) -> bool:
+    """A hesitation after a denial or before a qualification cannot start a new claim."""
+    before, after = [[_low(w) for w in tokens(part)] for part in (left, right)]
+    return bool(
+        before
+        and after
+        and not _uncertain(before)
+        and not _uncertain(after[:3])
+        and before[-1] not in _OPENS_LESS | _ARTICLES | _AUX | _QUALIFIES
+        and after[0] not in _OPENS_LESS | _AUX | _COMPARES
+    )
 
 
 def _dated(word: str) -> bool:
@@ -210,7 +235,12 @@ def _complete(words: list[str], marks: set[int], asked: bool, first: int, end: i
     leads = all(word in _LEAD_IN for word in said_before) or (_when(said_before) and not _when(line[:1]))
     denies = any(word in _DENIES or word.endswith("n't") for word in line)
     last = end == len(words) or (not denies and _when(words[end:]))  # "nobody works on Sunday" is not "nobody works"
-    if _DOUBTS.intersection(words[end:]):  # "..., they claim", "..., which is a lie"
+    # A question can be quoted from "nobody knows why ...". It makes no assertion.
+    embedded_question = line[0] in _ASKS and said_before[-1:] in (["knows"], ["know"])
+    aside = said_before[:3] == ["if", "you", "look"] and any(mark <= first for mark in marks)
+    if _uncertain(words[end:]) or (_uncertain(said_before[1:] if aside else said_before) and not embedded_question):
+        return False
+    if line[-1] in _DENIES or line[-1].endswith("n't"):
         return False
     if leads and end == len(words) and (asked or not english):
         return True
@@ -222,7 +252,14 @@ def _complete(words: list[str], marks: set[int], asked: bool, first: int, end: i
     real = not (denied or "that" in said_before or (_UNREAL | _TELLS).intersection(said_before))
     number = next((i for i, word in enumerate(line) if _counts(word)), len(line))
     thing = next((word for word in line[number + 1 :] if not _counts(word)), "")
-    counted = bool(thing) and not is_function(thing)
+    counted = bool(thing) and not is_function(thing) and thing not in {"ways", "parameters", "steps", "things", "tips"}
+    if line[0] in {"result", "results", "things", "stuff"} and len(line) <= 3:
+        return False
+    # Productive verb endings after a named subject. Only a whole sentence
+    # qualifies, never a window cut out of longer speech.
+    if leads and end == len(words) and len(line) == 2 and not is_function(line[0]) and not _acts(line[0]):
+        if len(line[1]) >= 8 and line[1].endswith(("ifies", "izes", "ates")):
+            return True
     if last and line[0] in _ASKS and len(line) >= 3 and (_claims(line) or (line[:2] == ["how", "to"] and line[2] in _BASE)):
         return True  # "nobody knows why ice melts"
     last_two = said_before[-2:]
@@ -240,12 +277,17 @@ def _complete(words: list[str], marks: set[int], asked: bool, first: int, end: i
     done = 1 if number and nobody and real and line[0] not in _AUX else 0
     if denied or not counted or not all(word in _QUALIFIES for word in line[done:number]):
         return False
+    if not leads and any(map(_acts, line[number + 1 :])):
+        # A measurement may stand alone. A claim about it needs its own context.
+        return False
     before = said_before[-1] if said_before else ""
     one_of = len(last_two) > 1 and before in ("and", "or", "in", "of") and (_counts(last_two[0]) or last_two[0] == "one")
     if before in _QUALIFIES or _counts(before) or one_of:
         return False
     # "only 9 trees survived" may lose its verb, "10 degrees warmer" not its "warmer"
     after = "" if last else words[end]
+    if words[end : end + 2] == ["away", "from"] and line[0] in _QUALIFIES:
+        return True
     return last or (
         after not in ("if", "unless", "or") and after not in _COMPARES and (end in marks or _acts(after) or is_function(after))
     )
@@ -265,8 +307,10 @@ def fault(line: str, texts: Iterable[str]) -> str | None:
             low = [_low(word) for word in words]
             for first, end in _runs(asked, low, marks):
                 said = " ".join(words[first:end])
+                if question and not line.rstrip().endswith("?") and asked[0] not in _ASKS | _AUX:
+                    continue  # "Ice melts?" must not become "ICE MELTS"
                 # what the line itself leaves unclear: "it", "they", an abbreviation, a comparison with nothing
-                clear = _unclear(said) is None if english else len(asked) > 1
+                clear = unclear(said) is None if english else len(asked) > 1
                 if clear and _complete(low, marks, question, first, end, english):
                     return None
     if said is None:
@@ -278,43 +322,86 @@ def _root(word: str) -> str:
     return re.sub(r"(?:ing|ed|es|e|s)$", "", _low(word).removesuffix("'s"))
 
 
-def _denies(words: Iterable[str]) -> bool:
-    return any(word in _DENIES or word.endswith("n't") for word in map(_low, words))
+def _content(words: list[str]) -> list[str]:
+    # Preserve the actor and the order of the action and object, even for short pronouns.
+    return [_root(w) for w in words if w not in _SKIPPED]
 
 
 def own_words_fault(title: str, talk: str) -> str | None:
-    """`fault` for a title that a model wrote: complete in itself, in words of ``talk``, and not the opposite of a sentence there."""
+    """A proposed title needs one supporting sentence, even when it changes an inflection."""
     if fault(title, [talk]) is None:
         return None
-    asked = tokens(_spelled(title))
-    content = [_root(word) for word in asked if not is_function(word)]
-    known: set[str] = set()
-    agrees: list[bool] = []  # of the sentences with these words: one that plainly says so is enough
-    for words, marks, question in _sentences(_spelled(talk)):
-        roots, low = [_root(word) for word in words], set(map(_low, words))
-        known.update(roots)
-        if set(content) <= set(roots):
-            rest = iter(roots)
-            ordered = len(marks) > 1 or all(word in rest for word in content)  # "Apollo returned rocks", not the other way round
-            unsure = (_DOUBTS | _UNREAL | _IMAGINED).intersection(low) or (question and _low(asked[0]) not in _ASKS)
-            agrees.append(ordered and not unsure and _denies(words) == _denies(asked))
-    if agrees and not any(agrees):
+    asked = [_low(w) for w in tokens(_spelled(title))]
+    if why := fault(title, [title]):
+        return why
+    # Do not paraphrase a denial or a hypothetical, even into another denial.
+    content = _content(asked[1:] if asked[0] in _ASKS else asked)
+    if not content or _uncertain(asked):
         return f"{title!r} is not what the video says"
-    if missing := set(content) - known:
-        return f"nobody says {min(missing)!r} in the video"
-    return fault(title, [title])
+    for words, marks, question in _sentences(_spelled(talk)):
+        low = [_low(w) for w in words]
+        if question or _uncertain(low) or any(w in low for w in ("but", "or", "except")):
+            continue
+        if low[0] in _ASKS and asked[0] not in _ASKS:
+            continue
+        if low[:1] == asked[:1] and asked[0] in _ASKS:
+            low = low[1:]
+        if _when(low[:2]):
+            low = low[2:]
+        if _content(low) == content:
+            return None
+        # "I show you how we bake bread" supports "how to bake bread".
+        if asked[:2] == ["how", "to"] and "how" in low:
+            action = low[low.index("how") + 1 :]
+            if action and action[0] in _MANY:
+                action = action[1:]
+            if _content(action) == _content(asked[2:]):
+                return None
+        # A shared subject may give its circumstances first, then the action:
+        # "I was alone for 7 days, and I survived".
+        if (
+            len(marks) == 2
+            and len(low) >= 8
+            and low[0] == asked[0]
+            and low[0] in _MANY
+            and low[1] in {"was", "were"}
+            and low[3] == "for"
+        ):
+            split = min(marks)
+            if low[split : split + 2] == ["and", low[0]] and len(low) == split + 3:
+                if _content([*low[split + 1 :], *low[4:split], low[2]]) == content:
+                    return None
+    return f"{title!r} is not what the video says"
 
 
-def _unclear(line: str) -> str | None:
+def unclear(line: str) -> str | None:
     low = [_low(word) for word in tokens(line)]
     if low and low[0] in _COMPARES and "than" not in low and not any(map(_acts, low)) and not any(map(_counts, low)):
         return f"{low[0]!r} compares with something nobody named"
-    question = len(low) >= 3 and (low[0] in _ASKS or low[0] in _AUX)
-    return needs_context(" ".join(tokens(line)[1:]) if question else line)
+    # Keep "why" in "why is the sky blue?". With "this trick" the subject is
+    # named, unlike "this saves money", where the pointer stands alone.
+    if len(low) >= 3 and (low[0] in _AUX or (low[0] in {"this", "these"} and not is_function(low[1]) and not _acts(low[1]))):
+        return needs_context(" ".join(tokens(line)[1:]))
+    return needs_context(line)
 
 
 def cut_fault(line: str, whole: str) -> str | None:
     """`fault` for a part of a title or a card (``whole``), which may also name its thing: "THE OLDEST BRIDGE"."""
     low = [_low(word) for word in tokens(line)]
-    names = bool(low) and low[0] in _ARTICLES and not any(map(_acts, low)) and _unclear(line) is None
+    whole_low = [_low(word) for word in tokens(whole)]
+    if _uncertain(whole_low) and low != whole_low:
+        return fault(line, [whole])
+    # A self-contained question about a measured duration can omit a place
+    # ("How I survived 100 days alone in Alaska"), never a condition or a comparison.
+    tail = whole_low[len(low) :]
+    if (
+        low
+        and low[0] in _ASKS
+        and low == whole_low[: len(low)]
+        and any(_counts(n) and unit in {"hours", "days", "weeks", "months", "years"} for n, unit in zip(low, low[1:]))
+        and tail[:1] == ["in"]
+        and " ".join(tail[1:]).title() in PLACES
+    ):
+        return fault(line, [line])
+    names = bool(low) and low[0] in _ARTICLES and not any(map(_acts, low)) and unclear(line) is None
     return None if names else fault(line, [whole])
