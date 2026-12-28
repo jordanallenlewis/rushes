@@ -151,7 +151,7 @@ def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
     zero = _seconds(fmt.get("start_time")) or 0.0
     claimed = _seconds(fmt.get("duration"))
     start = zero + claimed - TAIL_LOOK_S if claimed else None
-    audio = {str(s["index"]): s for s in pr.get("streams", []) if s.get("codec_type") == "audio"}
+    audio = {str(s.get("index")): s for s in pr.get("streams", []) if s.get("codec_type") == "audio"}
     end, half = _last_packet(p, audio, start)
     if end is None and start is not None:  # no index, or the claimed end is past the last packet
         end, half = _last_packet(p, audio)
