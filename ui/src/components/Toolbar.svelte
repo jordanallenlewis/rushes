@@ -60,7 +60,11 @@
   @media (min-width: 1100px) and (max-width: 1599px) {
     .toolbar:has(:global([data-command='review.sign'])) a.c, .toolbar:has(:global([data-command='review.sign'])) a.c + :global(svg) { display: none; }
   }
-  @media (min-width: 1100px) and (max-width: 1399px) { .toolbar:has(:global([data-command='review.sign'])) :global(.cur .n) { display: none; } }
+  @media (min-width: 1100px) and (max-width: 1399px) {
+    .toolbar:has(:global([data-command='review.sign'])) { column-gap: var(--s-4); }
+    .toolbar:has(:global([data-command='review.sign'])) .trail { gap: var(--s-3); }
+    .toolbar:has(:global([data-command='review.sign'])) :global(.cur .n) { display: none; }
+  }
   @media (min-width: 1100px) and (max-width: 1279px) {
     .toolbar:has(:global([data-command='review.sign'])) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
     .toolbar:has(:global([data-command='review.sign'])) .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }

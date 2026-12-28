@@ -330,6 +330,7 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
             bak_path = Path(tempfile.mkdtemp(prefix=".store-bak-", dir=out))
             hs = [_Dirs(anchor, create=False), _Dirs(tmp_path, create=True), _Dirs(bak_path, create=False)]
             store, tmp, bak = hs
+            elsewhere = False
             try:
                 dest = _Dirs(out, create=True)
                 hs.append(dest)
@@ -341,6 +342,7 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                         if isinstance(ing, dict) and ing.get(role):
                             src = Path(ing[role])
                             if src.parent not in (ctx.take, out / "work" / "clips") or not src.is_file():
+                                elsewhere = True  # the project was moved or copied: these are not its recordings
                                 return None
                 _commit(tmp, bak, dest, [rel for rel, _ in plan])
             finally:
@@ -348,6 +350,8 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                     h.close()
                 shutil.rmtree(tmp_path, ignore_errors=True)
                 shutil.rmtree(bak_path, ignore_errors=True)
+                if elsewhere:  # makes room: `save` keeps what is there already
+                    shutil.rmtree(d, ignore_errors=True)
             with contextlib.suppress(OSError):
                 (d / MANIFEST).touch()  # most recently used
             return dict(man.get("record") or {})

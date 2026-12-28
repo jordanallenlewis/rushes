@@ -819,8 +819,8 @@ function aiServices(profile) {
     ],
     agent_terms_issue: 589,
     routing: {
-      ...aiJobs, available: ['local', 'cli:claude', 'cli:codex'],
-      jobs: AI_JOBS.map(([id, label, frames = false, hard = false]) => ({ id, label, hard, sends: frames ? ['text', 'frames'] : ['text'], default: id === 'review' ? 'off' : 'auto', services: frames ? ['local'] : ['local', 'cli:claude', 'cli:codex'] })),
+      ...aiJobs, available: ['local', 'cli:claude-code', 'cli:codex'],
+      jobs: AI_JOBS.map(([id, label, frames = false, hard = false]) => ({ id, label, hard, sends: frames ? ['text', 'frames'] : ['text'], default: id === 'review' ? 'off' : 'auto', services: frames ? ['local'] : ['local', 'cli:claude-code', 'cli:codex'] })),
     },
   };
 }

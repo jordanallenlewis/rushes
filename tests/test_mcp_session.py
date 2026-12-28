@@ -45,19 +45,23 @@ class Client:
 
 
 async def _look_and_sign(call: Client, run: dict) -> None:
-    """The run up to the final video, which waits; a draft, a look at it, and the three sign-offs."""
+    """The run up to the final video, which waits: first for the cut, before any slow step, then for the look and the
+    package. Before each of the two stops a draft and a look at it."""
     take = {"take": run["take"]}
-    held = await call.job("rushes_run", **run)
-    assert not held["ok"] and held["data"]["stages"]["render"] == "held", held["error"]
-    assert "sign it off" in (await call("rushes_project", action="show", **take))["next"]
-    drawn = await call("rushes_look", of="storyboard", **take)
-    assert drawn["pictures"] and all(p["id"] for p in drawn["pictures"])
-    draft = await call.job("rushes_run", tier="draft", **run)
-    assert draft["ok"], draft["error"]
-    seen = await call("rushes_look", of="draft", **take)
-    assert len(seen["pictures"][0]["times"]) == 12
-    for group in ("cut", "look", "package"):
-        await call("rushes_signoff", action=group, note="looked at the draft", **take)
+    for group, signs in (("cut", ("cut",)), ("look", ("look", "package"))):
+        held = await call.job("rushes_run", **run)
+        assert not held["ok"] and held["data"]["waits_for"] == "signoff" and held["data"]["group"] == group, held
+        stages = held["data"]["stages"]  # the first step after the cut that has work to do, or the final video itself
+        assert "held" in stages.values() and stages.get("render") in ((None, "held") if group == "cut" else ("held",)), stages
+        assert f"review the {group} before signing off" in (await call("rushes_project", action="show", **take))["next"]
+        drawn = await call("rushes_look", of="storyboard", **take)
+        assert drawn["pictures"] and all(p["id"] for p in drawn["pictures"])
+        draft = await call.job("rushes_run", tier="draft", **run)
+        assert draft["ok"], draft["error"]
+        seen = await call("rushes_look", of="draft", **take)
+        assert len(seen["pictures"][0]["times"]) == 12
+        for sign in signs:
+            await call("rushes_signoff", action=sign, note="looked at the draft", **take)
 
 
 async def _a_whole_video(call: Client) -> None:
