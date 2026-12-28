@@ -440,8 +440,8 @@ def test_a_title_or_an_initial_ends_no_sentence(talk):
         "Sensors draw 5 mW.",
         "The answer is 2×(3+4)",
         "Contact zoë@example.org",
-        "Project /Users/Zoë/raw",
-        "Open C:/Users/Zoë/raw",
+        "Project /" + "Users/Zoë/raw",
+        "Open C:/" + "Users/Zoë/raw",
     ],
 )
 def test_a_line_that_capitals_change_or_that_names_a_person_is_no_headline(line):

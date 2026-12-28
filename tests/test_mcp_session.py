@@ -51,8 +51,11 @@ async def _look_and_sign(call: Client, run: dict) -> None:
     for group, signs in (("cut", ("cut",)), ("look", ("look", "package"))):
         held = await call.job("rushes_run", **run)
         assert not held["ok"] and held["data"]["waits_for"] == "signoff" and held["data"]["group"] == group, held
-        stages = held["data"]["stages"]  # the first step after the cut that has work to do, or the final video itself
-        assert "held" in stages.values() and stages.get("render") in ((None, "held") if group == "cut" else ("held",)), stages
+        stages = held["data"]["stages"]
+        if group == "cut":  # no step after the cut that has work to do has run: not the sound, not the video
+            assert stages["audio"] == "held" and stages.get("render") in (None, "held"), stages
+        else:
+            assert stages["render"] == "held", stages
         assert f"review the {group} before signing off" in (await call("rushes_project", action="show", **take))["next"]
         drawn = await call("rushes_look", of="storyboard", **take)
         assert drawn["pictures"] and all(p["id"] for p in drawn["pictures"])

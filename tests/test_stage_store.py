@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 
 import pytest
 
@@ -21,11 +22,14 @@ def test_another_profile_reuses_analyze_and_transcribe(sample_run):
     assert {p.name for p in store.iterdir()} >= {"ingest", "analyze", "transcribe"}
     # another profile of the same take (a caption setting differs): a new run folder beside the first
     prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360", "captions.max_chars=20"])
-    # the sample run is a copy, so its project was moved: its recordings are looked at once more, and kept again
+    # the sample run is a copy, so its project was moved: its recordings are looked at once more, the rest is reused
     moved = Ctx(take=sample_run.take, outdir=sample_run.out.parent / "out-moved", profile=prof)
     assert run(moved, stop="transcribe")
     again = {e["stage"]: e["cache"] for e in _events(moved.outdir) if e["type"] == "done"}
     assert (again["ingest"], again["analyze"], again["transcribe"]) == ("miss", "hit", "hit")
+    # from here on a project that is where it was made
+    shutil.rmtree(store / "ingest")
+    assert run(Ctx(take=sample_run.take, outdir=sample_run.out.parent / "out-here", profile=prof), stop="ingest")
     out2 = sample_run.out.parent / "out-other"
     ctx = Ctx(take=sample_run.take, outdir=out2, profile=prof)
     assert run(ctx, stop="cut")

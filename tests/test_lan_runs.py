@@ -172,7 +172,7 @@ def test_hardware_and_the_run_agree_when_only_the_engine_differs(monkeypatch):
     engine = PORTS["encode"].engines()["encode/ffmpeg"]
     health = _ours(_health(engine, models=[]))
     health["engines"][engine.manifest.id]["version"] = "different"
-    monkeypatch.setattr(rm.Client, "health", lambda self: health)
+    monkeypatch.setattr(rm.Client, "_health_once", lambda self, *_, **__: health)  # what a run and a page both ask
     cfg = rm.RemoteConfig(PAIRED, pin="a" * 64, worker_id="one")
     row = workers.row(cfg)
     assert row["state"] == "update" and "older" in row["why"]

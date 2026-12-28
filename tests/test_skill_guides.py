@@ -239,11 +239,12 @@ roles:tiers Provider run | forward
 copilot:ask ask_tiers copilot | copilot
 draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
+storyboard/words:say Provider prof.section('llm') | forward
 scenes/write:scene ask_tiers cfg | scenes
 scenes/numbers/write:write ask_tiers cfg | numbers
 scenes/tableau/pictures:points ask_tiers cfg | ideas
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept
-thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s) | creative
+thumbs/creative:write_creative ask_tiers job | creative
 thumbs/creative:_ask_codex Provider concept | codex
 thumbs/creative:_ask_codex complete system | codex
 thumbs/judge:judge ask_tiers job | judge

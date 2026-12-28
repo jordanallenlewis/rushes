@@ -202,7 +202,7 @@ def test_a_refused_place_changes_nothing_leaves_no_note_and_asks_no_model(tmp_pa
     d = env["data"]
     assert rc == 0 and d["reply"]["status"] == "unchanged" and "The nearest place that stays clear" in d["reply"]["text"]
     assert d["next"] is None and not (take / "edits.json").exists()
-    assert not json.loads((take / "feedback.json").read_text()).get("notes")
+    assert not (take / "feedback.json").exists()  # a refusal saves nothing
 
 
 def test_the_studio_answers_a_refused_place_without_a_run(tmp_path):
