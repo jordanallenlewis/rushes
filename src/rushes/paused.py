@@ -2,8 +2,8 @@
 
 The supervisor leads a new session. The edit leads a separate group in that session. Its number stays
 reserved through the last group signal, even if it exits or forks during cancellation. No process table
-or lock file is used to find it: ``ps`` is only asked when macOS refuses a signal to the group, which it
-does when nothing but the ended edit is left in it. If the supervisor itself dies, POSIX sends SIGHUP and
+or lock file is used to find it: ``ps`` is only asked on macOS, which can lose a pause and refuses a
+signal to a group of ended processes. If the supervisor itself dies, POSIX sends SIGHUP and
 SIGCONT to the newly orphaned stopped group. A program that ignores SIGHUP can continue.
 
 Invariants:
@@ -11,6 +11,7 @@ Invariants:
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
 - A refused signal is an error unless nothing is left to end. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
+- A pause that is told has stopped the whole edit. Test: tests/test_paused.py::test_a_pause_that_got_lost_is_sent_again
 - The edit's exit code is always collected. Test: tests/test_paused.py::test_the_exit_code_is_collected_when_the_last_signal_is_refused
 """
 
@@ -30,7 +31,7 @@ from sys import executable
 from typing import Any, BinaryIO
 
 MAC = sys.platform == "darwin"
-GRACE_S = 5.0
+GRACE_S, PAUSE_S = 5.0, 3.0
 START_S, ANSWER_S = 30.0, 5.0  # how long the server waits for a supervisor: a hung one must not hold it up
 
 
@@ -66,16 +67,32 @@ def _exit(pid: int):
             os.close(fd)
 
 
-def nobody_left(group: int) -> bool:
-    """Whether that is why the system refused to signal the group: macOS does for one of ended processes only. False
-    while anything lives in it, on any other system, and when ``ps`` cannot tell."""
-    if not MAC:
-        return False
+def _states(group: int) -> set[str] | None:
+    """How the processes of a group are doing, a letter each: T stopped, Z ended. None when ``ps`` cannot tell."""
     try:
         rows = subprocess.run(["/bin/ps", "-A", "-o", "pgid=,state="], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        return False
-    return not any(r[0] == str(group) and r[1][0] != "Z" for r in map(str.split, rows.splitlines()) if len(r) == 2)
+        return None
+    return {r[1][0] for r in map(str.split, rows.splitlines()) if len(r) == 2 and r[0] == str(group)}
+
+
+def nobody_left(group: int) -> bool:
+    """Whether that is why the system refused to signal the group: macOS does for one of ended processes only."""
+    return MAC and (states := _states(group)) is not None and states <= {"Z"}
+
+
+def _pause(pid: int) -> None:
+    """Stop the edit's group. macOS loses the signal now and then for a program in its first milliseconds, the edit or
+    one it has just started: it is sent again until all of them stand still."""
+    until = time.monotonic() + PAUSE_S
+    while True:
+        os.killpg(pid, signal.SIGSTOP)
+        if not MAC or (states := _states(pid)) is None or states <= {"T", "Z"}:
+            return
+        if time.monotonic() >= until:
+            os.killpg(pid, signal.SIGCONT)
+            raise PermissionError("the edit does not stop")
+        time.sleep(0.02)
 
 
 def _end(pid: int, sig: int) -> None:
@@ -112,7 +129,7 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
                 if line in (b"pause\n", b"resume\n"):
                     hold = line == b"pause\n"
                     try:
-                        os.killpg(pid, signal.SIGSTOP if hold else signal.SIGCONT)
+                        _pause(pid) if hold else os.killpg(pid, signal.SIGCONT)
                         held, said = hold, b"ok\n"
                     except (ProcessLookupError, PermissionError):
                         if exited([], 0):  # just now

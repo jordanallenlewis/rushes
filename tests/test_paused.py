@@ -791,12 +791,14 @@ def test_a_linked_lock_is_never_written_through(tmp_path, start):
 
 
 @posix
-def test_a_paused_edit_is_ended_when_it_cannot_go_on(group, monkeypatch):
-    """The stop signal waits in a paused process. SIGKILL does not."""
+def test_a_paused_edit_is_ended_when_it_cannot_go_on(group, monkeypatch, tmp_path):
+    """SIGKILL needs no resume, and an edit that does not end at SIGTERM is ended by it on every system."""
     import socket
     import threading
 
-    child, codes = group("import time; time.sleep(60)"), []
+    ready, codes = tmp_path / "ready", []
+    child = group(f"import signal, time; signal.signal(15, signal.SIG_IGN); open({str(ready)!r}, 'w').close(); time.sleep(60)")
+    until(ready.exists)
     refuse(monkeypatch, signal.SIGCONT)
     server, helper = socket.socketpair()
     with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
@@ -824,3 +826,51 @@ def test_a_run_whose_helper_somebody_else_collected_ends_too(tmp_path):
         assert run.done.wait(20) and run.ended and free(tmp_path)
     finally:
         signal.signal(signal.SIGCHLD, was)
+
+
+@posix
+@pytest.mark.parametrize("lost", ["edit", "program", "always"])
+def test_a_pause_that_got_lost_is_sent_again(group, monkeypatch, tmp_path, lost):
+    """Measured on macOS: of 100 programs paused 1 to 10 ms after their start, 2 or 3 ran on."""
+    beat = "import sys, time; open(sys.argv[1], 'w').close(); time.sleep(60)"
+    kid = tmp_path / "kid"
+    child = group(
+        f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {beat!r}, {str(kid)!r}]); time.sleep(60)"
+    )
+    until(kid.exists)
+    real, sent = os.killpg, []
+
+    def killpg(pid, sig):
+        sent.append(sig)
+        if sig != signal.SIGSTOP or lost == "always":
+            return
+        if lost == "program" and len(sent) == 1:
+            os.kill(pid, sig)  # only the edit itself stops
+        elif len(sent) > 1:
+            real(pid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(paused, "MAC", True)
+    if lost == "always":
+        monkeypatch.setattr(paused, "PAUSE_S", 0.2)
+        with pytest.raises(PermissionError):
+            paused._pause(child.pid)
+        assert sent[-1] == signal.SIGCONT  # what may stand still goes on: the pause was refused
+    else:
+        paused._pause(child.pid)
+        assert paused._states(child.pid) == {"T"} and len(sent) >= 2
+
+
+@posix
+def test_an_edit_that_is_paused_as_it_starts_stands_still(tmp_path):
+    """With the real signals, at every moment of the start."""
+    for n in range(20):
+        watch = paused.Watch([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL)
+        try:
+            time.sleep(n * 0.001)
+            watch.control("pause")
+            until(lambda w=watch: stopped(w.pid), secs=1)
+        finally:
+            watch.control("cancel 5")
+            watch.wait(20)
+            watch.close()
