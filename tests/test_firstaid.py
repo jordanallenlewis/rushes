@@ -334,6 +334,9 @@ def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
     assert "pipx runpip rushes install --force-reinstall" in page and "Node.js 22" in page and "can be older" in page
     assert "Start <code>rushes serve --open</code> again" in page
     assert "%" not in page.split("</style>")[1]
+    monkeypatch.setattr(newest, "_direct", lambda: {"url": "file:///x/<b>&amp"})
+    assert "file:///x/&lt;b&gt;&amp;amp&quot;</pre>" in app._placeholder(), "a folder's name is text, not a part of the page"
+    monkeypatch.setattr(newest, "_direct", lambda: GIT)
     monkeypatch.setattr(firstaid, "method", lambda: "uvx")  # there is no `rushes` to start, and the kept copy stays as it is
     page = app._placeholder()
     assert "rushes serve --open</pre>" in page and "Start <code>" not in page and "every time" in page
