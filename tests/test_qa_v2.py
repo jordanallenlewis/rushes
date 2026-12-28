@@ -146,6 +146,10 @@ def test_emphasis_hold_gate_checks_ocr_and_contrast(ctx_factory, monkeypatch):
     }
     qa.captions_render_gate(r, captions)
     assert r.gates["captions_render"] is True
+    captions["hidden"] = [0]
+    captions["cues"].insert(0, {"t0": 0.0, "t1": 0.1, "text": "Hidden"})
+    qa.captions_render_gate(r, captions)
+    assert r.gates["captions_render"] is True and len(r.info["captions_render"]) == 1
     monkeypatch.setattr(
         qa, "caption_ocr_text", lambda _im: ("12 PM", "rapidocr")
     )  # different text (stray plate marks alone are tolerated)

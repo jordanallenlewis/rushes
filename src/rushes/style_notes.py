@@ -60,8 +60,6 @@ NEGATION_REACH = 24  # characters: a negation ending this close before a match n
 MODEL_KEYS = (
     *("cut.max_pause", "cut.key_pause", "cut.lead_in", "cut.tail", "retakes.enabled"),
     *(
-        "captions.subtitles",
-        "captions.mode",
         "captions.size",
         "captions.bold",
         "captions.lines",
@@ -210,8 +208,10 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
             return
         rows[key] = row
 
+    # Keep qualifiers across commas, conjunctions and line breaks.
+    sentences = {s.strip(" -*") for s in re.split(r"[.!?]+", normal(text))}
     for p in ps:
-        hits = map_phrase(p)
+        hits = [e for e in map_phrase(p) if e["key"] != subtitles.KEY or p in sentences]
         if not hits:
             unmapped.append(p)
             continue

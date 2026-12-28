@@ -768,6 +768,7 @@ export interface SoundEntry extends EntryBase { out0: number | null; out1: numbe
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }
+export type LegacyCaptions = 'on' | 'shorts' | 'off';
 export type Subtitles = 'auto' | 'on' | 'off';
 export interface ReviewPack {
   findings?: DraftFinding[];
@@ -793,6 +794,7 @@ export interface ReviewPack {
   sound?: SoundEntry[];
   /** The subtitles in effect for this video. Absent from an older Rushes: then there is no control for them. */
   subtitles?: Subtitles;
+  legacy_captions?: LegacyCaptions;
   has_subtitle_parts?: boolean;
   warnings: string[];
   links: { draft: string | null; review: string | null };

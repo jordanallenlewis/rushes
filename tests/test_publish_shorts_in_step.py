@@ -105,7 +105,8 @@ def test_still_right(publish, project):  # noqa: F811
     assert publish("--short", "1") is None
     project.edits()
     project.make("shorts", force=True, **{"shorts.count": 2})
-    assert publish("--short", "1") is None, "the run was told so with --set, and publish is not told again"
+    refused(publish("--short", "1"), "were made with other settings")
+    assert publish("--short", "1", "--set", "shorts.count=2") is None
 
 
 def test_sound_of_a_later_run_that_ended_before_the_video(publish, project):  # noqa: F811
@@ -127,8 +128,8 @@ def test_a_step_that_did_not_finish(publish, project, status):  # noqa: F811
 
 
 @pytest.mark.parametrize("gone", ["what they were made from", "every step but these", "readable records"])
-def test_what_is_not_known_is_no_reason(publish, project, gone):  # noqa: F811
-    """Records of an older Rushes, or none: published as before. The cut and the words have their own check."""
+def test_missing_records_require_a_new_run(publish, project, gone):  # noqa: F811
+    """The cut and the words alone cannot confirm the caption settings."""
 
     def less(doc):
         for name in ("shorts", "render", "qa"):
@@ -141,17 +142,16 @@ def test_what_is_not_known_is_no_reason(publish, project, gone):  # noqa: F811
             doc["files"] = ["damaged"]
 
     project.state(less)
-    assert said(project) is None
-    error = publish("--short", "1")
-    assert error is None or error["stage"] != "shorts", error
+    assert said(project)
+    assert publish("--short", "1")["kind"] == "gate_failed"
 
 
 def test_two_notes_that_can_mean_the_same_file(publish, project):  # noqa: F811
-    """In a copied project a step notes a file by its content. That says nothing, but a blur made since does."""
+    """Different fingerprints can mean either a copy or an edit. Require a new run."""
     plan = "work/picture.json"
     content = pipeline.fhash([project.run / plan])
     project.state(lambda d: d["stages"]["shorts"]["inputs"].update({plan: content}))
-    assert publish("--short", "1") is None and said(project) is None
+    assert said(project) and publish("--short", "1")["kind"] == "gate_failed"
     project.edits(redact=BLUR)
     project.make(to="qa")
     refused(publish("--short", "1"))
@@ -193,3 +193,32 @@ def test_without_shorts_nothing_is_said(project):  # noqa: F811
     project.make(to="qa")
     assert said(project) is None
     assert pipeline.load_state(project.ctx())["stages"]["shorts"]["status"] == "done"
+
+
+@pytest.mark.parametrize("profile", [{"captions.subtitles": "off"}, {"captions.bold": False}])
+def test_short_caption_settings_with_identical_cues(publish, project, profile):  # noqa: F811
+    before = (project.run / "work/captions.json").read_bytes()
+    project.edits(profile=profile)
+    project.make("render", "qa", force=True)  # the cut and every caption input stay the same
+    assert (project.run / "work/captions.json").read_bytes() == before
+    error = publish("--short", "1")
+    assert error and error["stage"] == "shorts"
+    assert "shorts" in command(project, error["fix"])
+    assert publish("--short", "1") is None
+
+
+def test_short_without_caption_settings_needs_remaking(publish, project):  # noqa: F811
+    project.state(lambda d: d["stages"]["shorts"].pop("style"))
+    error = publish("--short", "1")
+    assert error and error["stage"] == "shorts"
+    assert "shorts" in command(project, error["fix"])
+    assert publish("--short", "1") is None
+
+
+@pytest.mark.parametrize("stage", ["shorts", "qa"])
+def test_missing_caption_input_is_not_a_match(publish, project, stage):  # noqa: F811
+    project.state(lambda d: d["stages"][stage]["inputs"].pop("work/captions.json"))
+    error = publish("--short", "1")
+    assert error and error["stage"] == "shorts"
+    command(project, error["fix"])
+    assert publish("--short", "1") is None

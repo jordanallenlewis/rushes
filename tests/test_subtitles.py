@@ -171,8 +171,18 @@ def test_only_a_choice_that_changes_something_reaches_a_step(tmp_path):
     assert keys("off") == keys("auto") | {"captions.subtitles": "off"}
 
 
-@pytest.mark.parametrize("stage", ["shorts", "thumbnails"])
-def test_identical_caption_and_layout_decisions_keep_their_cache_keys(tmp_path, stage):
+@pytest.mark.parametrize(
+    ("stage", "changed"),
+    [
+        ("shorts", "words_out"),
+        ("shorts", "captions"),
+        ("package", "graphics"),
+        ("thumbnails", "graphics"),
+        ("thumbnails", "screen"),
+        ("thumbnails", "broll"),
+    ],
+)
+def test_identical_caption_and_layout_decisions_keep_their_cache_keys(tmp_path, stage, changed):
     from rushes.pipeline import _file_id, cache_key, load_stages, load_state
 
     ctx = Ctx(tmp_path, tmp_path / "run", load("talking-head"))
@@ -190,7 +200,10 @@ def test_identical_caption_and_layout_decisions_keep_their_cache_keys(tmp_path, 
     for rec in state["files"].values():
         rec["key"] = "after"
     assert key() == before
-    ctx.w("words_out.json" if stage == "shorts" else "screen.json").write_text('{"changed":true}')
+    from .test_publish_in_step import INSERT
+
+    data = INSERT if changed == "broll" else {changed: [1]}
+    ctx.w(f"{changed}.json").write_text(json.dumps(data))
     assert key() != before
 
 
@@ -340,7 +353,11 @@ def test_a_part_goes_beside_the_parts_there_are_and_a_choice_for_all_takes_them_
     prof = with_take_values(load("talking-head"), {"captions.subtitle_parts": [old]}, "e")
     assert prof.get("captions.burn") is True and band_of(prof, 1920, 1080)
     got = _said("subtitles on from 0:00 to 0:01", prof)["profile"]
-    assert got["captions.subtitle_parts"][0] == old and len(got["captions.subtitle_parts"]) == 2 and len(got) == 1
+    from rushes import feedback
+
+    assert len(got[subtitles.PARTS]) == 1
+    applied = feedback.apply(_pack(), {"profile": got}, {}, base=prof.get)
+    assert applied["edits"]["profile"][subtitles.PARTS] == [old, *got[subtitles.PARTS]]
     assert _said("turn the subtitles off", prof)["profile"] == {"captions.subtitles": "off", "captions.subtitle_parts": []}
     # a style that decides by burn and mode: the rest stays as this video has it
     as_set = load("talking-head", overrides=["captions.burn=true"])
@@ -576,3 +593,86 @@ def test_turned_off_later_and_on_for_one_part(sample_run, capsys):
     _run(take, out, capsys, "off")
     assert not read_artifact(out / "out/master.json", "master")["captions_burned"]
     assert not _differ(master, without, first)
+
+
+@pytest.mark.parametrize(
+    "text", ["remove subtitles from 20 to 10", "delete captions from here to later", "please remove this subtitle from 5 to 1"]
+)
+def test_invalid_subtitle_request_never_cuts_speech(tmp_path, text):
+    from rushes import notes
+
+    take, run, pack = _synthetic_run(tmp_path)
+    prof = load("talking-head")
+    result = thread.say(Ctx(take, run, prof), prof, text, at=pack["cuts"][0]["out0"] + 0.2)
+    assert not result["apply"]["changes"] and not result["apply"]["notes"]
+    assert result["reply"]["status"] == "unchanged"
+    assert notes.intent(text) != "cut_this"
+
+
+@pytest.mark.parametrize("when", ["after " + "9" * 400 + ":00", "for the first " + "9" * 400 + " seconds", "from 0 to 0.0001"])
+def test_subtitle_times_must_fit(when):
+    result = D.parse("remove subtitles " + when, _pack())
+    assert result.get("refused") and not result["changes"]
+
+
+def test_a_pending_whole_choice_clears_saved_parts_before_a_new_part():
+    prof = with_take_values(load("talking-head"), {subtitles.PARTS: [PART]}, "e")
+    new = _said("subtitles on from 0 to 1", prof)["profile"]
+    waiting = subtitles.beside({subtitles.KEY: "off"}, new)
+    assert waiting[subtitles.KEY] == "off" and len(waiting[subtitles.PARTS]) == 1
+    assert PART not in waiting[subtitles.PARTS]
+    from rushes import feedback
+
+    applied = feedback.apply(_pack(), {"profile": waiting}, {"profile": {subtitles.PARTS: [PART]}}, base=prof.get)
+    assert applied["edits"]["profile"] == waiting
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("layer", ["cli", "take"])
+@pytest.mark.parametrize(
+    ("lock", "key", "value"),
+    [("burn", "captions.mode", "emphasis"), ("subtitle_parts", "captions.subtitles", "on"), ("burn", "render.height", 2160)],
+)
+def test_indirect_subtitle_locks(tmp_path, monkeypatch, platform, layer, lock, key, value):
+    from types import SimpleNamespace
+
+    from rushes import profiles
+
+    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    choice = "auto" if key == "render.height" else "off"
+    style = f'extends = "talking-head"\nlocks = ["captions.{lock}"]\n[captions]\nsubtitles = "{choice}"'
+    if lock == "subtitle_parts":
+        style += "\nsubtitle_parts = [{from=1,to=2,show=true}]"
+    with profiles.as_if({tmp_path / "Mine.toml": style}):
+        prof = load("mine", [str(tmp_path)])
+        if layer == "cli":
+            with pytest.raises(ProfileError, match="blocked_by_lock"):
+                load("mine", [str(tmp_path)], overrides=[f"{key}={value}"])
+        else:
+            after = with_take_values(prof, {key: value, "captions.size": 0.06}, "edits.json")
+            assert after.get("captions.size") == 0.06
+            assert after.get("captions." + lock) == prof.get("captions." + lock)
+
+
+@pytest.mark.parametrize(("mode", "legacy"), [("running", "shorts"), ("off", "off")])
+def test_review_preserves_legacy_captions(tmp_path, capsys, mode, legacy):
+    take, run, _ = _synthetic_run(tmp_path)
+    name = _style(tmp_path, f'[render]\nwidth=1080\nheight=1920\n[captions]\nburn=false\nmode="{mode}"')
+    rc, env = _cli(capsys, "review-pack", str(take), "--out", str(run), "-p", name, "--profile-path", str(tmp_path))
+    assert rc == 0 and env["data"]["legacy_captions"] == legacy
+
+
+@pytest.mark.parametrize("bad", ['burn = "maybe"', "subtitle_parts = [{}]"])
+def test_validate_checks_raw_captions(tmp_path, capsys, bad):
+    name = _style(tmp_path, '[captions]\nsubtitles="auto"\n' + bad)
+    rc, env = _cli(capsys, "profile", "validate", name, "--profile-path", str(tmp_path))
+    assert rc != 0 and env["error"]["kind"] == "profile_invalid"
+    assert bad.split()[0] in str(env["data"]["errors"])
+
+
+@pytest.mark.parametrize("setting", ["captions.mode=off", "captions.burn=false"])
+def test_a_part_cannot_change_the_rest_of_a_legacy_video(setting):
+    prof = load("short-vertical", overrides=[setting])
+    result = D.parse("subtitles on from 0 to 1", _pack(), shows=prof)
+    assert result.get("refused") and not result["changes"]

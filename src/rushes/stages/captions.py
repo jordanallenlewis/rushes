@@ -2779,10 +2779,12 @@ def _emphasis_captions(
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
     _plain_tracks(ctx, cards, C)
+    selected, gone = cards, []
     if own := subtitles.parts(ctx.profile):
         seen = [to_take(pieces, (float(c["t0"]) + float(c["t1"])) / 2) for c in cards]
         usual = subtitles.whole(ctx.profile)
-        cards = [c for c, t in zip(cards, seen) if (usual if t is None else subtitles.shown_at(t, usual, own))]
+        gone = [i for i, t in enumerate(seen) if not (usual if t is None else subtitles.shown_at(t, usual, own))]
+        cards = [c for i, c in enumerate(selected) if i not in gone]
 
     box_cfg = emphasis_cfg(C, H)
     brand = cfg["brand"]
@@ -2864,7 +2866,7 @@ def _emphasis_captions(
             "w1": c.get("w1"),
             "reason": str(c["reason"]),
         }
-        for c in cards
+        for c in selected
     ]
     probs = lint_captions(
         [(c["t0"], c["t1"], c["text"]) for c in cues],
@@ -2878,7 +2880,8 @@ def _emphasis_captions(
         "captions",
         {
             "mode": "emphasis",
-            "chunks": len(cards),
+            "chunks": len(selected),
+            **({"hidden": gone} if gone else {}),
             "lint": probs,
             "ends_on_function_word": 0,
             "max_line": max((len(str(c["text"])) for c in cues), default=0),
@@ -2909,7 +2912,7 @@ def _emphasis_captions(
             },
             "emphasis": {
                 "candidate_count": len(candidates),
-                "selected_count": len(cards),
+                "selected_count": len(selected),
                 "max_per_min": float(C.get("emphasis_max_per_min", 2.0)),
                 "min_gap_s": float(C.get("emphasis_min_gap", 20.0)),
                 "build": bool(C.get("emphasis_build", False)),

@@ -602,7 +602,7 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
 });
 
 for (const scheme of ['dark', 'light'] as const) for (const [w, h] of [[1440, 900], [390, 844]]) {
-  test(`subtitles under Look wait for Apply and can be taken back, ${scheme}, ${w} wide`, async ({ page }) => {
+  ownServer(`subtitles under Look wait for Apply and can be taken back, ${scheme}, ${w} wide`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: w, height: h });
     await page.goto('#/take/sample-take/talking-head/review');
@@ -617,6 +617,15 @@ for (const scheme of ['dark', 'light'] as const) for (const [w, h] of [[1440, 90
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.RUSHES_SHOTS) await page.screenshot({ path: `${process.env.RUSHES_SHOTS}/look-${scheme}-${w}.png` });
     await group.getByRole('radio', { name: 'Automatic' }).click();
+    await expect(applyButton(page)).toHaveCount(0);
+    await cancelRuns(page);
+    await group.getByRole('radio', { name: 'Off' }).click();
+    await applyButton(page).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Feedback applied' })).toBeVisible();
+    await page.reload();
+    if (w < 600) await page.getByRole('button', { name: /^Picture tools/ }).click();
+    await page.getByRole('button', { name: 'Look', exact: true }).click();
+    await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
     await expect(applyButton(page)).toHaveCount(0);
   });
 }

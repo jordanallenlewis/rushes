@@ -1971,7 +1971,10 @@ def captions_render_gate(r: QARun, captions: dict) -> None:
     burned = r.master_json.get("captions_burned") is not False
     if captions.get("mode") != "emphasis" or not captions.get("cues") or not burned:
         return
-    cues = captions.get("cues") or []
+    hidden = set(captions.get("hidden") or [])
+    cues = [c for i, c in enumerate(captions["cues"]) if i not in hidden]
+    if not cues:
+        return
     placed = (captions.get("placement") or {}).get("cues") or []
     offset = master_offset_s(r.edl, r.master_json)
     minimum = float(r.Q.get("caption_min_contrast", 4.5))

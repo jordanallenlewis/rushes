@@ -153,14 +153,14 @@ op = "none"
 
 # ---------------------------------------------------------------- captions
 [[phrase]]
-pattern = '\b(no|without|turn off|switch off)( the)? (captions|subtitles|subs)$|\b(captions|subtitles|subs) off$'
+pattern = '^(no|without|turn off|switch off)( the)? (captions|subtitles|subs)$|^(with )?(captions|subtitles|subs) off$'
 key = "captions.subtitles"
 op = "set"
 value = "off"
 why = "hide subtitles in the video and its Shorts"
 
 [[phrase]]
-pattern = '\b(with|add|show|burn in|always|turn on|switch on)( the)? (captions|subtitles|subs)$|\b(captions|subtitles|subs) on$'
+pattern = '^(with|add|show|burn in|always|turn on|switch on)( the)? (captions|subtitles|subs)$|^(with )?(captions|subtitles|subs) on$'
 key = "captions.subtitles"
 op = "set"
 value = "on"

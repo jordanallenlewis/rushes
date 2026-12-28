@@ -5,7 +5,7 @@ One setting for the person, two that the stages read. ``settle`` turns the choic
 check and cache key goes on seeing a plain true or false:
 
 - ``auto``: an upright picture has them, a wide or square one has none. Shorts are upright, so they have them.
-- ``on`` / ``off``: in the wide video and in its Shorts. The subtitle files (SRT, VTT) are written either way.
+- ``on`` / ``off``: in the wide video and in its Shorts. File settings are independent.
 - ``as_set``: ``captions.mode`` and ``captions.burn`` decide, as before there was a choice. No person picks it: it is what a
   layer means that sets one of the two without saying ``subtitles``, a style of the person's own that sets anything under
   ``[captions]``, and a project that was made before the choice existed.
@@ -26,6 +26,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 KEY, PARTS = "captions.subtitles", "captions.subtitle_parts"
 MODE, BURN = "captions.mode", "captions.burn"
 AS_SET = "as_set"
+MENTION = re.compile(r"\b(?:subtitles?|subs|captions)\b")
 DERIVED = "captions.subtitles = "  # how the source of a value reads that came from the choice
 
 
@@ -67,6 +69,13 @@ def said(prof: Any) -> str:
     if choice != AS_SET:
         return choice
     return "on" if whole(prof) else "auto" if in_shorts(prof) and not upright(prof) else "off"
+
+
+def legacy(prof: Any) -> str:
+    """The old caption settings may have no equivalent among the three choices."""
+    if prof.get(KEY, AS_SET) != AS_SET:
+        return ""
+    return "on" if whole(prof) else "shorts" if in_shorts(prof) else "off"
 
 
 def parts(prof: Any) -> list[dict]:
@@ -130,7 +139,7 @@ def with_locks(locks: Iterable[str]) -> set[str]:
     got = set(locks)
     if KEY in got or "captions" in got:
         got |= {BURN, MODE}
-    if got & {BURN, MODE}:
+    if got & {BURN, MODE, PARTS}:
         got |= {KEY, PARTS}
     return got
 

@@ -1339,11 +1339,14 @@ def frame_gates(
 ) -> tuple[dict[str, bool], dict[str, Any]]:
     """The two screen QA gates and their evidence for already-rendered master frames."""
     heights, methods, chrome, chrome_indices = [], [], [], []
+    uncertain = False
     for i, frame in enumerate(frames):
         boxes = box_sets[i] if box_sets is not None and i < len(box_sets) else ocr_boxes(frame)[0]
         h, method = estimated_text_height(frame, boxes)
         if h is not None:
             heights.append(h)
+        elif boxes or frame.getcolors(1) is None:
+            uncertain = True
         methods.append(method)
         bad, reasons = chrome_present(frame, boxes, reject_system_readouts=False)
         if bad:
@@ -1351,8 +1354,9 @@ def frame_gates(
             chrome_indices.append(i)
     estimate = float(np.median(heights)) if heights else None
     gates = {"no_os_chrome": bool(frames) and not chrome}
-    if estimate is not None or not frames:
-        gates["screen_readable"] = estimate is not None and estimate >= minimum_text_share
+    # Only a flat picture with no OCR boxes is known to have no text.
+    if estimate is not None or not frames or uncertain:
+        gates["screen_readable"] = not uncertain and estimate is not None and estimate >= minimum_text_share
     info = {
         "samples": len(frames),
         "text_height_share": None if estimate is None else round(estimate, 5),

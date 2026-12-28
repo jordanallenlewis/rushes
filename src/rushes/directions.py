@@ -269,8 +269,12 @@ def parse(
     (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
     and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. ``shows``:
     the profile with this video's own values, for the subtitles it has now. Pure: nothing is written."""
-    no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     s, question = _words(text)
+    subtitle_request = subtitles.MENTION.search(s)
+
+    def no(why: str) -> dict:
+        return {"understood": False, "changes": [], "message": why} | ({"refused": True} if subtitle_request else {})
+
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
     if match := _CAPTION.fullmatch(" ".join(text.split())):
@@ -302,6 +306,10 @@ def parse(
         if isinstance(got, str):
             return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
         changes += got
+    if shows is not None and any("spans" in c and "subtitles" in c for c in changes):
+        legacy = subtitles.legacy(shows)
+        if legacy == "off" or (legacy == "shorts" and subtitles.upright(shows)):
+            return no("Choose subtitles for the whole video before changing one part")
     changes = [_subtitles_now(c, shows) if "subtitles" in c else c for c in changes]
     keys = [c["decision"]["id"] if "decision" in c else next(iter(c["profile"])) for c in changes]
     if len(set(keys)) < len(keys):
@@ -319,8 +327,12 @@ def parse(
 def _clause(s: str, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     """One request matched whole by the grammar -> its changes, or why there are none."""
     for kind, pat in CLAUSES:
+        if kind in ("remove", "word") and subtitles.MENTION.search(s):
+            continue
         if m := pat.fullmatch(s):
             return _HANDLE[kind](m, pack, at, selected)
+    if subtitles.MENTION.search(s):
+        return "I can't change that yet. Try “subtitles off from 0:10 to 0:20”"
     names = {w for sec, e in _index(pack).values() for w in re.findall(r"[a-z0-9-]+", name(sec, e).lower())}
     unknown = [w for w in re.findall(r"[^\s,]+", s) if w not in VOCAB | names and not re.fullmatch(r"[\d.]+s?", w)]
     said = f" (it does not know {', '.join(f'“{w}”' for w in dict.fromkeys(unknown))})" if unknown else ""
@@ -483,6 +495,8 @@ def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]]:
 
 def _subtitles(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     """Subtitles on, off or automatic, for the whole video or one part of it."""
+    if re.search(r"\d{10}", m[0]):
+        return "Use a shorter time for subtitles"
     g = m.groupdict()
     choice = {"automatic": "auto"}.get(g.get("show") or "", g.get("show")) or ("on" if g.get("on") else "off")
     end = max([float(pack.get("runtime") or 0.0), *(float(c["out1"]) for c in pack.get("cuts") or [])])
@@ -511,6 +525,8 @@ def _subtitles(m: re.Match, pack: dict, at: float | None, selected: str | None) 
     spans = _recorded(pack, a, b)
     if not spans:
         return f"the video ends at {_fmt(end)}"
+    if any(x >= y for x, y in spans):
+        return "Choose a part at least a millisecond long"
     say = f"{'Put subtitles on' if choice == 'on' else 'Turn the subtitles off'} from {_fmt(a)} to {_fmt(min(b, end))}"
     stage = fb.rerun_from([{"path": f"profile.{subtitles.PARTS}"}])
     return [{"subtitles": choice, "spans": spans, "say": say, "stage": stage, "t": a}]
@@ -524,11 +540,10 @@ def _subtitles_now(c: dict, shows: Any) -> dict:
         return c | {"profile": {subtitles.KEY: choice, **({subtitles.PARTS: []} if old else {})}}
     if shows is not None and shows.get(subtitles.KEY, subtitles.AS_SET) == subtitles.AS_SET:
         # a part needs a choice for the rest: the one this video has in effect
-        rest, old = subtitles.said(shows), []
+        rest = subtitles.said(shows)
     else:
         rest = None
-    inside = lambda p: any(a <= float(p["from"]) and float(p["to"]) <= b for a, b in spans)  # noqa: E731
-    parts = [p for p in old if not inside(p)] + [{"from": a, "to": b, "show": choice == "on"} for a, b in spans]
+    parts = [{"from": a, "to": b, "show": choice == "on"} for a, b in spans]
     return c | {"profile": {subtitles.PARTS: parts, **({subtitles.KEY: rest} if rest else {})}}
 
 

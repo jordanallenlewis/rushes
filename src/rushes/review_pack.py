@@ -964,6 +964,7 @@ def build(
     live: Callable[[str], bool] | None = None,
     draft: bool = False,
     subtitles: str = "",
+    legacy_captions: str = "",
     has_subtitle_parts: bool = False,
 ) -> dict:
     """Read a run folder's work files, write ``<dest>/review.json`` and ``<dest>/review.md`` (``dest`` defaults to
@@ -1177,6 +1178,8 @@ def build(
     p["missing"] = missing
     if subtitles:
         p["subtitles"] = subtitles
+        if legacy_captions:
+            p["legacy_captions"] = legacy_captions
         if has_subtitle_parts:
             p["has_subtitle_parts"] = True
     p["links"] = {

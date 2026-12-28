@@ -21,15 +21,15 @@ export function sayCaptionSize(size: unknown, tall = false): string {
 }
 const pause = (s: number) => (s <= 0.5 ? 'fast cuts' : s < 1 ? 'natural pauses' : 'long pauses');
 
-/** Automatic subtitles in a wide video: none in the picture, but in its Shorts and as a file. */
-const wideAuto = (f: StyleFacts) => f['captions.subtitles'] === 'auto' && f['captions.burn'] === false && f['captions.mode'] !== 'off';
+/** Automatic on a wide video, or a legacy style with burn disabled. */
+const shortsOnly = (f: StyleFacts) => ['auto', 'as_set'].includes(String(f['captions.subtitles'])) && f['captions.burn'] === false && f['captions.mode'] !== 'off';
 
 /** "Fast cuts, big captions, no music": at most four things, the shape first when it is unusual. */
 export function sayFacts(f: StyleFacts): string {
   const out: string[] = []; const w = num(f['render.width']), h = num(f['render.height']);
   if (w && h && h > w) out.push('upright'); else if (w && h && w / h > 2) out.push('very wide');
   const p = num(f['cut.max_pause']); if (p !== null) out.push(pause(p));
-  if (wideAuto(f)) { /* a wide video has them as a file: nothing to say about the look */ }
+  if (shortsOnly(f)) { /* nothing to say about the main picture */ }
   else if (f['captions.burn'] === false || f['captions.mode'] === 'off') out.push('no captions');
   else if ('captions.burn' in f || 'captions.size' in f) { const size = sayCaptionSize(f['captions.size'], isTall(f)); out.push(size === 'big' || size === 'small' ? `${size} captions` : 'captions'); }
   if (f['moves.style'] === 'energetic') out.push('lively zooms'); else if (f['moves.style'] === 'off') out.push('still picture');
@@ -104,7 +104,7 @@ export function sayWhat(f: StyleFacts): { key: string; what: string; value: stri
   const none = f['captions.burn'] === false || f['captions.mode'] === 'off';
   for (const key of ['cut.max_pause', 'cut.fillers', 'retakes.enabled', 'captions.burn', 'captions.size', 'captions.style', 'captions.position', 'captions.max_chars', 'moves.style', 'sound.music', 'shorts.enabled']) {
     if (!(key in f) || (none && key.startsWith('captions.') && key !== 'captions.burn')) continue;
-    const value = key === 'captions.burn' && wideAuto(f) ? 'in its Shorts, and as a file' : key === 'captions.burn' && none ? 'none' : key === 'captions.size' ? sayCaptionSize(f[key], isTall(f)) : sayValue(key, f[key]);
+    const value = key === 'captions.burn' && shortsOnly(f) ? 'in Shorts only' : key === 'captions.burn' && none ? 'none' : key === 'captions.size' ? sayCaptionSize(f[key], isTall(f)) : sayValue(key, f[key]);
     out.push({ key, what: sayLabel(key, key), value });
   }
   return out;

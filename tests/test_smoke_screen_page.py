@@ -37,3 +37,21 @@ def test_a_screen_without_any_text_is_unmeasured():
     gates, info = frame_gates([Image.new("RGB", (1280, 720), (30, 30, 60))], [[]])
     assert "screen_readable" not in gates and info["text_height_share"] is None and info["methods"] == ["unmeasured"]
     assert not frame_gates([], [])[0]["screen_readable"]  # no frame could be read: that is not the same
+
+
+def test_strict_qa_rejects_unmeasurable_marks(ctx_factory, monkeypatch):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"qa.warn_only": []})
+    run = qa.QARun(ctx, ctx.profile.section("qa"), ctx.o("master.mp4"), {})
+    run._arts["work/screen.json"] = {"enabled": True, "segments": [{"f0": 0, "f1": 30}]}
+    run._arts["work/edl.json"] = {"out_fps": 30}
+    run._arts["out/master.json"] = {}
+    frame = Image.new("RGB", (960, 540))
+    frame.paste("white", (100, 100, 103, 104))
+    monkeypatch.setattr(qa, "_screen_sample", lambda *_: frame)
+    monkeypatch.setattr(qa, "ocr_boxes", lambda _: ([], "test"))
+    page, *_ = screen_page(SIZE, 0, FONT_PX)
+    assert frame_gates([page, frame], [[], []])[0]["screen_readable"] is False
+    qa.screen_master_gates(run)
+    assert run.gates["screen_readable"] is False

@@ -1,24 +1,28 @@
-// Subtitles in the picture: automatic, on or off (src/rushes/subtitles.py). The subtitle files are made either way.
+// Subtitles in the picture: automatic, on or off (src/rushes/subtitles.py).
 import type { Change } from './changes';
-import type { StyleFacts, Subtitles } from './types';
+import type { LegacyCaptions, StyleFacts, Subtitles } from './types';
 
 export const SUBTITLES: { id: Subtitles; label: string; says: string }[] = [
-  { id: 'auto', label: 'Automatic', says: 'In Shorts and other upright videos. A wide video gets a subtitle file.' },
+  { id: 'auto', label: 'Automatic', says: 'In Shorts and other upright videos.' },
   { id: 'on', label: 'On', says: 'In the video and in its Shorts.' },
-  { id: 'off', label: 'Off', says: 'Not in the picture. You still get a subtitle file.' },
+  { id: 'off', label: 'Off', says: 'Hidden in the video and its Shorts. File settings stay the same.' },
 ];
 const KEY = 'captions.subtitles', PARTS = 'captions.subtitle_parts';
 export const SUBTITLES_ID = `profile:${KEY}`;
 
 const upright = (f: StyleFacts) => Number(f['render.height'] ?? 0) > Number(f['render.width'] ?? 0);
 
+export function legacyCaptions(f?: StyleFacts): LegacyCaptions | undefined {
+  if (!f || (f[KEY] && f[KEY] !== 'as_set') || !('captions.burn' in f || 'captions.mode' in f)) return;
+  return f['captions.mode'] === 'off' ? 'off' : f['captions.burn'] === false ? 'shorts' : 'on';
+}
+
 /** What a style does about them. One that says nothing about the choice shows what its caption settings come to. */
 export function subtitlesOf(f: StyleFacts | undefined): Subtitles {
   const said = f?.[KEY];
   if (said === 'auto' || said === 'on' || said === 'off') return said;
-  if (!f || !('captions.burn' in f || 'captions.mode' in f)) return 'auto';
-  if (f['captions.mode'] === 'off') return 'off';
-  return f['captions.burn'] === false ? (upright(f) ? 'off' : 'auto') : 'on';
+  const legacy = legacyCaptions(f);
+  return legacy === 'shorts' ? (f && upright(f) ? 'off' : 'auto') : legacy ?? 'auto';
 }
 
 /** The facts of a style with the shape and the subtitles chosen for one video, for its drawing. */

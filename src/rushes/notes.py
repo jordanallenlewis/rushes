@@ -23,6 +23,8 @@ from collections.abc import Callable
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
+from . import subtitles
+
 SCOPES = ("video", "always")
 
 # (intent, pattern): the first match wins, so specific phrases come before general ones.
@@ -97,6 +99,7 @@ def normal(text: str) -> str:
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
     t = normal(text)
+    subtitle = subtitles.MENTION.search(t)
     if re.search(r"\b(?:not|don'?t|never)\b", t):
         if re.search(
             r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
@@ -105,11 +108,11 @@ def intent(text: str) -> str | None:
         ):
             return "keep_this"
         if re.search(r"\b(?:don'?t|do not) need (?:this|that|it)[.!?]*$", t):
-            return "cut_this"
+            return None if subtitle else "cut_this"
         if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
             return "no_zoom"
         return "negated" if any(p.search(t) for _, p in _COMPILED) else None
-    return next((i for i, p in _COMPILED if p.search(t)), None)
+    return next((i for i, p in _COMPILED if (i != "cut_this" or not subtitle) and p.search(t)), None)
 
 
 def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float | None, float | None] = (None, None)) -> Any:

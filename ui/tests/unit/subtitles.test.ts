@@ -1,8 +1,8 @@
 import { fireEvent, render } from '@testing-library/svelte';
 import ShapePanel from '../../src/components/ShapePanel.svelte';
 import { Session } from '../../src/lib/session.svelte';
-import { describe, expect, it } from 'vitest';
-import { besideWaiting, choose, subtitlesOf, SUBTITLES_ID, waiting, withSubtitles } from '../../src/lib/subtitles';
+import { describe, expect, it, vi } from 'vitest';
+import { besideWaiting, choose, legacyCaptions, subtitlesOf, SUBTITLES_ID, waiting, withSubtitles } from '../../src/lib/subtitles';
 import { changesFrom, withChanges, type Change } from '../../src/lib/changes';
 import { sayFacts, sayWhat } from '../../src/lib/styleWords';
 import { drawing } from '../../src/lib/styleDrawing';
@@ -17,6 +17,28 @@ describe('subtitles', () => {
     expect(subtitlesOf({ ...tall, 'captions.subtitles': 'as_set', 'captions.burn': false })).toBe('off');
     expect(subtitlesOf({ 'captions.mode': 'off' })).toBe('off');
     expect(subtitlesOf(undefined)).toBe('auto');
+    const legacy = { ...tall, 'captions.subtitles': 'as_set', 'captions.burn': false, 'captions.mode': 'running' };
+    expect(sayWhat(legacy).find((r) => r.key === 'captions.burn')?.value).toBe('in Shorts only');
+    expect(sayFacts(legacy)).not.toContain('no captions');
+  });
+  it('keeps the subtitle choice after Apply and reload', async () => {
+    const { app } = await import('../../src/lib/app.svelte');
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+    const s = new Session('take', 'talking-head');
+    const panel = render(ShapePanel, { s, subtitles: 'auto' });
+    try {
+      await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
+      await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
+      const value = s.feedbackFile().profile!['captions.subtitles'];
+      expect(value).toBe('off');
+      await s.dropApplied([], [{ source: 'profile', path: 'profile.captions.subtitles', op: 'set', value }]);
+      expect(s.feedbackFile().profile).toBeUndefined();
+      await panel.rerender({ s, subtitles: 'off' });
+      expect(panel.getByRole('radio', { name: 'Off' })).toBeChecked();
+    } finally {
+      panel.unmount();
+      save.mockRestore();
+    }
   });
   it('draws a style with them only where the video would have them', () => {
     expect(drawing(withSubtitles(wide, 'auto')).captions).toBeNull();
@@ -32,6 +54,16 @@ describe('subtitles', () => {
     expect(choose(one, 'auto', 'auto')).toEqual([]);
     expect(changesFrom(withChanges({ decisions: [], notes: [] } as never, one))).toMatchObject([{ id: SUBTITLES_ID, label: 'Subtitles off' }]);
   });
+  it.each(['shorts', 'off'] as const)('can replace legacy %s with an explicit Off', async (legacy) => {
+    const s = new Session('take', 'talking-head');
+    expect(legacyCaptions({ ...tall, 'captions.burn': false, 'captions.mode': legacy === 'off' ? 'off' : 'running' })).toBe(legacy);
+    const panel = render(ShapePanel, { s, subtitles: 'off', legacy });
+    await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
+    expect(panel.getByText(legacy === 'shorts' ? 'Subtitles in Shorts only.' : 'No subtitles or subtitle files.')).toBeVisible();
+    await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
+    expect(s.feedbackFile().profile).toEqual({ 'captions.subtitles': 'off' });
+    panel.unmount();
+  });
   it('lets Off clear saved parts even when the rest is already off', async () => {
     const s = new Session('take', 'talking-head');
     const panel = render(ShapePanel, { s, subtitles: 'off', hasParts: true });
@@ -39,6 +71,7 @@ describe('subtitles', () => {
     expect(panel.getByText('Some parts have their own setting.')).toBeVisible();
     await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
     expect(s.feedbackFile().profile).toEqual({ 'captions.subtitles': 'off' });
+    panel.unmount();
   });
   it('keeps what waits beside a part, and drops the parts for a choice for the whole video', () => {
     const part = (from: number, more = {}): Change => ({ id: 'profile:captions.subtitle_parts', profile: { 'captions.subtitle_parts': [{ from, to: from + 1, show: false }], ...more }, label: `part ${from}` });
@@ -48,12 +81,16 @@ describe('subtitles', () => {
     expect(two.got[0].label).toBe('part 1; part 5');
     const held = besideWaiting(choose([], 'auto', 'off'), [part(5, { 'captions.subtitles': 'on' })]);
     expect(held.got[0].profile!['captions.subtitles']).toBe('off');
-    expect(besideWaiting([part(1)], choose([], 'auto', 'off')).old).toEqual([]);
+    const cleared = besideWaiting([part(1)], choose([], 'auto', 'off'));
+    expect(cleared.old).toEqual([]);
+    const next = { from: 10, to: 11, show: true };
+    const after = besideWaiting(cleared.got, [part(10, { 'captions.subtitle_parts': [next] })]);
+    expect(after.got[0].profile).toEqual({ 'captions.subtitles': 'off', 'captions.subtitle_parts': [next] });
   });
   it('does not call a wide video with a subtitle file one without captions', () => {
     const f = { ...wide, 'captions.subtitles': 'auto', 'captions.burn': false };
     expect(sayFacts(f)).not.toContain('captions');
-    expect(sayWhat(f).find((r) => r.key === 'captions.burn')?.value).toBe('in its Shorts, and as a file');
+    expect(sayWhat(f).find((r) => r.key === 'captions.burn')?.value).toBe('in Shorts only');
     expect(sayFacts({ ...f, 'captions.subtitles': 'off' })).toBe('No captions');
   });
 });

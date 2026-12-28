@@ -85,7 +85,7 @@ When a camera was recorded beside the screen and its face was found, the clip sh
 
 ## Change the captions
 
-Shorts have subtitles, also when the wide video they come from has none. `captions.subtitles = "off"` takes them out of
+With Automatic, Shorts show subtitles even when the wide video has none. `captions.subtitles = "off"` takes them out of
 both ([how to choose](captions.md#turn-the-subtitles-on-or-off)). `captions.mode` says which kind: `running` shows one line
 with the spoken word highlighted, `emphasis` only the chosen words. For one run with bare Shorts:
 

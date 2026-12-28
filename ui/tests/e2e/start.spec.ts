@@ -656,7 +656,7 @@ test('subtitles: automatic, on or off, kept with the project and shown in the dr
   await page.goto('');
   await choose(page, TAKE);
   const group = page.getByRole('radiogroup', { name: 'Subtitles' });
-  await expect(group).toHaveAccessibleDescription('In Shorts and other upright videos. A wide video gets a subtitle file.');
+  await expect(group).toHaveAccessibleDescription('In Shorts and other upright videos.');
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && 'subtitles' in (r.postDataJSON() ?? {}));
   await group.getByRole('radio', { name: 'On', exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({ subtitles: 'on' });
@@ -664,7 +664,7 @@ test('subtitles: automatic, on or off, kept with the project and shown in the dr
   await group.getByRole('radio', { name: 'On', exact: true }).press('ArrowRight');
   await expect(group.getByRole('radio', { name: 'Off' })).toBeFocused();
   await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
-  await expect(group).toHaveAccessibleDescription('Not in the picture. You still get a subtitle file.');
+  await expect(group).toHaveAccessibleDescription('Hidden in the video and its Shorts. File settings stay the same.');
   await page.waitForTimeout(600);
   await page.reload();
   await expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();

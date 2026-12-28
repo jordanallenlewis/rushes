@@ -1062,6 +1062,9 @@ def apply(
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
         prof = ed.setdefault("profile", {})
+        if requested.get(subtitles.PARTS) and subtitles.KEY not in requested:
+            saved = prof.get(subtitles.PARTS, base(subtitles.PARTS) if base and subtitles.KEY not in prof else [])
+            requested = subtitles.beside({subtitles.PARTS: saved}, requested)
         subtitles.drop_older_choice(prof, requested)
         for k, v in sorted(requested.items()):
             if prof.get(k) != v or k not in prof:

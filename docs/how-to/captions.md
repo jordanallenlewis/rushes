@@ -38,8 +38,9 @@ Changing the whole video in the studio or chat clears earlier choices for indivi
 - "no subtitles for the first 5 seconds"
 - "set the subtitles to automatic"
 
-The times are those of the finished video. A part stays with the words when a later cut moves them.
-Ask for one part at a time.
+Use times in the finished video. Each cue follows the setting at its midpoint. The setting stays with the
+recording if a later cut moves the words. Ask for one part at a time. In style notes, put a whole-video
+choice such as “subtitles off” in a sentence of its own.
 
 **In the terminal.**
 
@@ -59,9 +60,12 @@ subtitles = "off"
 A custom profile with caption settings and no `subtitles` choice still uses `burn` and `mode`.
 To follow the video shape, set `subtitles = "auto"` or choose **Automatic** in the studio.
 
-Two older settings still work, and decide when `subtitles` is not set beside them:
+If Rushes cannot keep the old setting outside a part, choose a whole-video setting first.
+These older settings apply when `subtitles` is unset:
 
-- `captions.mode=off`: no captions and no files.
+- `captions.burn=false` hides subtitles in the main video. Shorts still show them unless the mode is off.
+- `captions.mode=off` disables captions and subtitle files. Choosing **Off** instead hides subtitles in both pictures
+  and allows enabled subtitle files.
 - `captions.mode=emphasis`: no running text, only a card with two or three words now and then.
 
 ## Change the size and the look

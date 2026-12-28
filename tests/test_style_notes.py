@@ -314,3 +314,23 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
         build_profile({"name": "Mine", "base_profile": "vlog"}, {"cut.fillers": "remove", "style.notes": "cut the ums"})
     )
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "for the first 5 seconds turn off subtitles",
+        "only in shorts show subtitles",
+        "in the intro, subtitles off",
+        "only in shorts,\nshow subtitles",
+        "subtitles off\nfor the first minute",
+        "show subtitles, only on the master",
+        "at 0:05 and turn on subtitles",
+        "subtitles off for the last minute",
+    ],
+)
+def test_scoped_subtitles_are_never_a_style_choice(text):
+    model = _Model({"rows": [{"n": 1, "key": "captions.subtitles", "value": "on"}]})
+    proposal = sn.propose(P.load("talking-head"), text, model)
+    assert not any(r["key"] == "captions.subtitles" for r in proposal["rows"])
+    assert proposal["unmapped"]

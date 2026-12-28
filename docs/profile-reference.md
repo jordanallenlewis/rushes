@@ -503,7 +503,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `subtitles` | string | `auto`, `on`, `off`, `as_set` | Subtitles in the picture. auto = an upright video and Shorts have them, a wide or square video has none; on = the video and its Shorts; off = neither. The subtitle files (srt, vtt) are written either way. A style of your own that sets captions.mode, captions.burn or another [captions] key without this one keeps deciding by those two keys (shown as as_set; you do not write that yourself). |
+| `subtitles` | string | `auto`, `on`, `off`, `as_set` | Subtitles in the picture. auto shows them in upright videos and Shorts. on shows them in both the video and its Shorts. off hides them in both. SRT and VTT files follow their own settings. Older styles use as_set, where mode and burn decide. |
 | `subtitle_parts` | array |  | Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; the last part that holds a moment counts. The studio's chat writes it (turn the subtitles off from 0:10 to 0:20). |
 | `mode` | string | `running`, `emphasis`, `off` | running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions and no subtitle files. Whether they are in the picture is captions.subtitles. |
 | `burn` | boolean |  | Burn captions into the master. Follows captions.subtitles, unless a profile sets this key and not that one. |

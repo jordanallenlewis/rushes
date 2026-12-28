@@ -5,7 +5,7 @@
   import { cleanProfileDescription, groupProfiles, profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
   import type { Shape } from '../../lib/start';
-  import { subtitlesOf, withSubtitles } from '../../lib/subtitles';
+  import { legacyCaptions, subtitlesOf, withSubtitles } from '../../lib/subtitles';
   import type { ProfileRow, Subtitles } from '../../lib/types';
   import { shapeOf } from '../../lib/start';
   import Icon from '../Icon.svelte';
@@ -21,7 +21,7 @@
   const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');
   const SIZE = { wide: { 'render.width': 1920, 'render.height': 1080 }, upright: { 'render.width': 1080, 'render.height': 1920, 'captions.max_chars': 18, 'captions.size': 0.056, 'captions.position': 0.708 } };
   const shaped = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
-  const facts = (p: ProfileRow) => withSubtitles(shaped(p), subtitles ?? subtitlesOf(p.facts));
+  const facts = (p: ProfileRow) => !subtitles && legacyCaptions(p.facts) ? shaped(p) : withSubtitles(shaped(p), subtitles ?? subtitlesOf(p.facts));
   const twin = (id: string) => (styles ?? []).filter((p) => profileName(p.name) === profileName(id)).length > 1;
   const groups = $derived(groupProfiles(styles ?? []));
   const headed = $derived((styles?.length ?? 0) > 9 || groups[0]?.name === 'Yours'); // a few need no headings

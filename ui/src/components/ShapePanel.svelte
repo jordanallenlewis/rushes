@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte';
   import SubtitleChoice from './SubtitleChoice.svelte';
   import { choose, waiting } from '../lib/subtitles';
-  import type { NoteMark, Subtitles } from '../lib/types';
+  import type { LegacyCaptions, NoteMark, Subtitles } from '../lib/types';
   import { applies } from '../lib/changes';
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
@@ -19,6 +19,7 @@
     s,
     at = 0,
     subtitles,
+    legacy,
     hasParts = false,
     ondraft,
     onseek,
@@ -33,6 +34,7 @@
     at?: number;
     /** What this video has now; none from an older Rushes. */
     subtitles?: Subtitles;
+    legacy?: LegacyCaptions;
     hasParts?: boolean;
     ondraft?: () => void;
     onseek?: (t: number) => void;
@@ -137,7 +139,7 @@
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       {#if subtitles}
-        <div class="subs"><SubtitleChoice hasParts={hasParts && !waiting(s.changes)} value={waiting(s.changes) ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next, hasParts) }))} /></div>
+        <div class="subs"><SubtitleChoice legacy={waiting(s.changes) ? undefined : legacy} hasParts={hasParts && !waiting(s.changes)} value={waiting(s.changes) ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next, hasParts || !!legacy) }))} /></div>
       {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>

@@ -307,12 +307,18 @@ def _credited(ctx: Ctx) -> bool:
     return bool(doc.get("sources")) or any((v or {}).get("credit") for v in (doc.get("inserts") or {}).values())
 
 
-def _key_values(ctx: Ctx, values: dict) -> dict:
+def caption_values(ctx: Ctx, values: dict) -> dict:
+    """The same caption settings for the cache and the publish check."""
     values.pop("captions.burn", None)  # only the master uses this
-    more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
     if values.get("captions.mode") != "off" and not subtitles.in_shorts(ctx.profile):
-        more["captions.subtitles"] = "off"  # captions.burn says it for the wide video only
-    return {**values, "vertical_captions": vertical_captions(ctx), **more}
+        values["captions.subtitles"] = "off"  # captions.burn says it for the wide video only
+    return {**values, "vertical_captions": vertical_captions(ctx)}
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    if _credited(ctx):
+        values["graphics.credit"] = ctx.p("graphics.credit")
+    return caption_values(ctx, values)
 
 
 @stage(

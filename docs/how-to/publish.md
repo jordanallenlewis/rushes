@@ -41,8 +41,9 @@ rushes run my-take --profile talking-head
 
 A shorter run, such as `--to qa` or `--only` with the steps of the video, makes a new video but leaves the title, the
 description with its chapters, the thumbnails and the Shorts as they were. `rushes publish` compares them with the
-video. When one of them does not belong to it, nothing is sent, and Rushes names the command that puts it right. A change you
-have not run yet refuses nothing: the video goes up as it was before, and Rushes says so.
+video. When one of them does not belong to it, nothing is sent, and Rushes names the command that puts it right.
+Rushes warns about pending video edits. It checks the current output settings, including how Shorts show subtitles.
+Repeat any one-run settings you want to keep. If the records are missing, run the command Rushes shows.
 
 ```bash
 rushes publish my-take --profile talking-head
@@ -133,8 +134,7 @@ After a change, [let a run go to its end](#upload-it-as-private) and watch the n
 | `<` or `>` in the title or description, or no title | change the text |
 | no client file, or the extra is missing | the setup above |
 
-Nothing is uploaded in any of these cases. An old title, thumbnail or Short can still pass these checks, even if its step
-failed. Always [make them again](#upload-it-as-private) after every change. A step in
+Nothing is uploaded in any of these cases. Always [make them again](#upload-it-as-private) after every change. A step in
 `stages.skip` is never made again, so take it out of that list first.
 
 ## Where next

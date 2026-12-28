@@ -871,11 +871,13 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
 
 
 def style_values(ctx: Ctx, section: str) -> dict[str, Any]:
-    """The settings of ``section`` as the style has them: without those of this video (``still_asks`` compares them) and
-    without those given for one run with ``--set``, which a later command does not know."""
-    own = ("--set", "edits.json")
-    values = {k: v for k, v in ctx.profile.values.items() if k.startswith(section + ".")}
-    return {k: v for k, v in values.items() if ctx.profile.source.get(k) not in own}
+    """The output settings publish must be able to match, including any overrides."""
+    values = ctx.profile.subset([section, "brand_values"])
+    if section == "shorts":
+        shorts = importlib.import_module(".stages.shorts", __package__)
+        values.pop("shorts.enabled", None)  # controls whether to make them, not how they look
+        values.update(shorts.caption_values(ctx, ctx.profile.subset(["captions", "platforms"])))
+    return values
 
 
 def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
@@ -898,9 +900,7 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
     content."""
     rel = p.relative_to(outdir).as_posix() if p.is_relative_to(outdir) else None
     # The title and thumbnails use the layout decisions, never the graphics clips.
-    layout = (rel == "work/graphics.json" and consumer in ("package", "thumbnails")) or (
-        rel == "work/screen.json" and consumer == "thumbnails"
-    )
+    layout = rel in LAYOUT.get(consumer, ()) and rel != "work/broll.json"
     if (rel in CONTENT_KEYED or layout) and p.is_file():
         data = p.read_bytes()
         if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
@@ -915,16 +915,39 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
     return fhash([p])
 
 
+# The layout decisions used for publishing. A missing file is different from a missing record.
+LAYOUT = {
+    "package": ("work/graphics.json",),
+    "thumbnails": ("work/graphics.json", "work/screen.json", "work/broll.json"),
+}
+
+
+def layout_fp(path: Path) -> str:
+    if not path.is_file():
+        return "empty"
+    data = path.read_bytes()
+    if path.name == "broll.json" and not json.loads(data).get("spans"):
+        return "empty"
+    return f"{path.name}:{hashlib.sha256(data).hexdigest()[:16]}"
+
+
 def _run_inputs(ctx: Ctx, st: Stage) -> dict[str, str]:
     """``relative path -> fingerprint`` of the run-folder inputs a stage ran on (recorded as ``inputs`` when it is
     done), so a reader can tell whether an input changed since without computing a key."""
     produced = load_state(ctx).get("files") or {}
     paths = [Path(p) for p in st.input_paths(ctx)]
-    return {
+    inputs = {
         p.relative_to(ctx.outdir).as_posix(): run_file_fp(ctx.outdir, produced, p, st.name)
         for p in paths
         if p.is_relative_to(ctx.outdir) and p.is_file()
     }
+    if st.name == "qa":
+        inputs.update({rel: layout_fp(ctx.outdir / rel) for rel in LAYOUT["thumbnails"]})
+    for rel in LAYOUT.get(st.name, ()):
+        inputs.setdefault(rel, "empty")
+    if st.name in ("shorts", "package", "thumbnails") and "work/broll.json" in inputs:
+        inputs["work/broll.json"] = layout_fp(ctx.w("broll.json"))
+    return inputs
 
 
 def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
@@ -1160,7 +1183,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         s.update(status=status, at=now(), **info)
         if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
             s["edits"] = edits_asked(ctx, REGISTRY[name])
-            if name == "shorts":
+            if name in (*LAYOUT, "shorts"):
                 s["style"] = style_values(ctx, name)
         importlib.import_module(".agent_rights", __package__).note_settings(
             st, name, status, s.get("key"), before, ctx.profile.values
@@ -1183,7 +1206,6 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
         if record.get("status") != "done":
             return
         new = {"edits": asked} | ({"made_for": _made_for(ctx, state["stages"])} if st.name == "render" else {})
-        new |= {"style": style_values(ctx, st.name)} if st.name == "shorts" else {}
         if any(record.get(k) != v for k, v in new.items()):
             record.update(new)
             write_artifact(state_path(ctx), "state", state)

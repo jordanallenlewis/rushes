@@ -638,11 +638,15 @@ def load(
     if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent that asks for what the style asks for anyway takes no credit
         same = [k for k in ("review.storyboard", "review.signoff") if k in cli_values and cli_values[k] == flat.get(k)]
         cli_values = {k: v for k, v in cli_values.items() if k not in same}
-    if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
+    locks = (flat.get("locks") or []) if os.environ.get("RUSHES_AGENT_GUARD") == "1" else []
+    if blocked := _locked(cli_values, locks):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(
             f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
         )
+    before = None
+    if cli_values and any(k.startswith("captions") for k in locks):
+        before = Profile(name_of(path), path, flat.copy(), source.copy())
     _merge_values(flat, source, cli_values, "--set")
     subtitles.layer(flat, source, cli_values, "--set", chosen=chosen)
     if (
@@ -667,10 +671,9 @@ def load(
     prof = Profile(name=own_name, path=path, values=flat, source=source, chain=chain, entries=entries)
     prof.made = {k: f for k, (f, below) in made.items() if source.get(k) == below}
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
-    if validate_it:
-        errs = validate(prof)
-        if errs:
-            raise ProfileError(f"profile '{own_name}' is invalid:\n  " + "\n  ".join(errs))
+    errs = validate(prof)
+    if validate_it and errs:
+        raise ProfileError(f"profile '{own_name}' is invalid:\n  " + "\n  ".join(errs))
     for plat in flat.get("platforms", []) or []:
         try:
             prof.platforms[plat] = _read(find(plat, extra, sub="platforms"))
@@ -679,7 +682,14 @@ def load(
                 raise
             prof.platforms[plat] = {"error": str(e)}
     _from_platform(prof, extra)
-    return subtitles.settle(prof)
+    if errs:
+        return prof  # profile validate needs the bad values as written
+    subtitles.settle(prof)
+    if before and validate(before):
+        raise ProfileError(f"Fix profile '{own_name}' before overriding locked settings")
+    if before and (blocked := _changed_locks(subtitles.settle(before), prof)):
+        raise ProfileError(f"blocked_by_lock: {', '.join(blocked)} locked in profile '{own_name}'")
+    return prof
 
 
 def _home(p: Path) -> tuple[Path, str]:
@@ -951,6 +961,16 @@ def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
     return [e for e in validate(out) if e not in before]
 
 
+def _changed_locks(before: Profile, after: Profile) -> list[str]:
+    """Include changes caused by the shape, a switch to legacy mode or a whole-video choice."""
+    locks = before.get("locks") or []
+    return [
+        k
+        for k in (subtitles.BURN, subtitles.MODE, subtitles.PARTS, subtitles.KEY)
+        if (k in locks or "captions" in locks) and before.get(k) != after.get(k)
+    ]
+
+
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
     """``prof`` with per-take values (edits.json ``profile``: ``{"<dotted key>": value}``) layered last, after
     ``--set``, except for an explicit whole-video subtitle choice for this run. Locked keys stay at their profile values
@@ -960,8 +980,8 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     from .setkeys import is_safe_set_key  # noqa: PLC0415
 
     if respect_locks:
-        locks = subtitles.with_locks(prof.get("locks") or [])
-        values = {k: v for k, v in values.items() if k not in locks}
+        blocked = _locked(values, prof.get("locks") or [])
+        values = {k: v for k, v in values.items() if k not in blocked}
     if not values:
         return prof
     known = known_keys()
@@ -1006,4 +1026,8 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     if chosen:  # keep the saved edits intact for the next plain run
         for k in (subtitles.KEY, subtitles.PARTS):
             flat[k], source[k] = prof.values[k], prof.source[k]
-    return subtitles.settle(out)
+    subtitles.settle(out)
+    if respect_locks and _changed_locks(prof, out):
+        causes = {subtitles.KEY, subtitles.PARTS, subtitles.BURN, subtitles.MODE, "render.width", "render.height"}
+        return with_take_values(prof, {k: v for k, v in values.items() if k not in causes}, where, respect_locks=False)
+    return out

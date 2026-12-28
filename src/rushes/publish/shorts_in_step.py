@@ -2,12 +2,11 @@
 
 A Short shows the same cut, words, blurs, pictures and sound as the video, and is made beside it. So what it was made from
 (``inputs`` in ``state.json``) is held against what the video was made from. What only a Short reads counts by its own
-last change, and a setting given for one run (``--set``) counts for that run. Only what is known to be older is refused:
-where nothing was noted, the cut and the words are still compared (``shorts_choice.verified``).
+last change. The settings, including captions and one-run overrides, must match at publish time.
 
 Invariants:
 - A Short of an older edit, older captions or older settings is refused. Test: tests/test_publish_shorts_in_step.py::test_an_edit_and_a_run_to_the_check
-- A Short of which nothing was noted is published as before. Test: tests/test_publish_shorts_in_step.py::test_what_is_not_known_is_no_reason
+- Missing records require a new run. Test: tests/test_publish_shorts_in_step.py::test_missing_records_require_a_new_run
 - A Short that is still right is not refused. Test: tests/test_publish_shorts_in_step.py::test_still_right
 """
 
@@ -24,7 +23,6 @@ if TYPE_CHECKING:
     from ..pipeline import Ctx
 
 SHORTS = "out/shorts.json"
-SETTINGS = "were made with other settings"
 
 
 def outdated(ctx: Ctx, command: str) -> dict | None:
@@ -32,8 +30,8 @@ def outdated(ctx: Ctx, command: str) -> dict | None:
     ``in_step.outdated``."""
     try:
         return _outdated(ctx, command)
-    except in_step.DAMAGED:  # by records that somebody changed: nothing is known
-        return None
+    except in_step.DAMAGED:
+        return {"why": "the Shorts cannot be checked", "fix": command + " --force", "run": {"force": True}}
 
 
 def _outdated(ctx: Ctx, command: str) -> dict | None:
@@ -46,7 +44,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     known = [now, *in_step._versions(run)]
     film, film_known = in_step._film(run, known)
     state, _ = in_step._state_of(run, SHORTS, known)
-    why = _fault(ctx, now, film, state) if film_known else ""  # else nothing is known of the video; the cut is still compared
+    why = _fault(ctx, now, film, state) if film_known else in_step.UNKNOWN
     if not why:
         return None
     skip, on = ctx.p("stages.skip") or [], []
@@ -54,10 +52,12 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
         on.append(f"stages.skip={json.dumps([n for n in skip if n != 'shorts'])}")
     if not ctx.shorts_enabled:
         on.append("shorts.enabled=true")
+    force = why == in_step.UNKNOWN or kept.finished(
+        ctx, pipeline.load_stages()["shorts"]
+    )  # the runner itself would find nothing to do
     if on:  # a run would leave them as they are
         command += " " + in_step.typed([w for value in on for w in ("--set", value)])
         why += ", and Shorts are switched off now"
-    force = kept.finished(ctx, pipeline.load_stages()["shorts"])  # the runner itself would find nothing to do
     fix, do = (command + " --force", {"force": True}) if force else (command, {})
     return in_step._with_storyboard(ctx, {"why": f"the Shorts {why}", "fix": fix} | ({} if on else {"run": do}))
 
@@ -66,13 +66,12 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict) -> str:
     run, record = ctx.outdir, in_step._record(state, "shorts")
     video = {**in_step._inputs(film["stages"].get("qa")), **in_step._inputs(film["stages"].get("render"))}
     why = in_step._fault(ctx, now, film, state, "shorts", video, moved=True)
-    if why == in_step.UNKNOWN:
-        return ""
-    if why == in_step.MAYBE:  # that input can be the same; the others are compared below
-        why = in_step._wish(ctx, "shorts", record)
-    if why and not why.startswith("may "):
+    if why:
         return why
     made = in_step._inputs(record)
+    for rel in ("work/captions.json", "work/words_out.json"):
+        if not made.get(rel) or not video.get(rel):
+            return in_step.UNKNOWN
     other = [(rel, video[rel]) for rel in made if rel in video and made[rel] != video[rel]]
     if state is film is now:  # what the video does not read itself, as it was when the video was made
         files, made_at = now.get("files") or {}, in_step._at(now, "render")
@@ -80,12 +79,9 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict) -> str:
             by, there = (files.get(rel) or {}).get("stage"), in_step._now(run, now, rel)
             if by and there and there != made[rel] and in_step._at(now, by) <= made_at:
                 other.append((rel, there))
-    if any(not in_step._unclear(run, now, rel, made[rel], there) for rel, there in other):
+    if other:
         return in_step.OTHER
-    style, then = pipeline.style_values(ctx, "shorts"), record.get("style")
-    if isinstance(then, dict) and any(style[k] != v for k, v in then.items() if k in style and k != "shorts.enabled"):
-        return SETTINGS
-    return ""
+    return "" if record.get("style") == pipeline.style_values(ctx, "shorts") else in_step.SETTINGS
 
 
 def check(ctx: Ctx, command: str) -> None:

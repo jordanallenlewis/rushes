@@ -1568,7 +1568,7 @@ function arrangeFixture(pack) {
 route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const f = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
-  return exists(f) ? send(res, 200, env('review-pack', { subtitles: 'auto', ...arrangeFixture(readJson(f)) })) : fail(res, 400, 'review-pack', 'usage', 'no work/edl.json yet', `rushes run ${p.take} --to cut`);
+  return exists(f) ? send(res, 200, env('review-pack', { ...arrangeFixture(readJson(f)), subtitles: edits.get(fbKey(p))?.['captions.subtitles'] ?? 'auto' })) : fail(res, 400, 'review-pack', 'usage', 'no work/edl.json yet', `rushes run ${p.take} --to cut`);
 });
 const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/feedback.json), whatever the profile
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');

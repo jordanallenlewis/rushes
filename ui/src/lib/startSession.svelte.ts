@@ -2,7 +2,7 @@
 import { app } from './app.svelte';
 import { ApiError } from './api';
 import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
-import { subtitlesOf } from './subtitles';
+import { legacyCaptions, subtitlesOf } from './subtitles';
 import type { ProfileRow, Subtitles, TakeFile } from './types';
 
 type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'subtitles' | 'about'>>;
@@ -50,7 +50,9 @@ export class StartSession {
   readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
   readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
 
-  readonly subtitlesNow = $derived(this.subtitles ?? subtitlesOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
+  private readonly facts = $derived(this.styles?.find((p) => p.name === this.styleNow)?.facts);
+  readonly subtitlesNow = $derived(this.subtitles ?? subtitlesOf(this.facts));
+  readonly legacy = $derived(this.subtitles ? undefined : legacyCaptions(this.facts));
 
   /** Why the choices cannot be read; the page says it, and nothing is made without them. */
   unread = $state('');

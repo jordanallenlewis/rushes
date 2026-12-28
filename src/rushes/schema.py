@@ -1955,10 +1955,9 @@ SPEC: dict[str, dict[str, tuple]] = {
     "captions": {
         "subtitles": (
             S,
-            "Subtitles in the picture. auto = an upright video and Shorts have them, a wide or square video has none; on = the "
-            "video and its Shorts; off = neither. The subtitle files (srt, vtt) are written either way. A style of your own that "
-            "sets captions.mode, captions.burn or another [captions] key without this one keeps deciding by those two keys "
-            "(shown as as_set; you do not write that yourself).",
+            "Subtitles in the picture. auto shows them in upright videos and Shorts. on shows them in both the video "
+            "and its Shorts. off hides them in both. SRT and VTT files follow their own settings. "
+            "Older styles use as_set, where mode and burn decide.",
             {"enum": ["auto", "on", "off", "as_set"]},
         ),
         "subtitle_parts": (
