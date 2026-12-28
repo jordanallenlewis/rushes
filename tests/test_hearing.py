@@ -164,7 +164,9 @@ def test_the_real_ingest_gives_a_sound_that_is_recognised(take, layout, rate):
     assert record.get("from") == "storyboard" and len(asked) == 1 and [w["w"] for w in words] == SAID
     (own,) = (ctx.take / "_rushes" / read.LOOK_DIR).glob("*/heard16.wav")
     ours, theirs = sf.read(own, dtype="int16")[0], sf.read(ctx.w("voice16.wav"), dtype="int16")[0]
-    assert np.array_equal(ours, theirs)  # not only alike: the storyboard listens to what the edit listens to
+    # not only alike: the storyboard listens to what the edit listens to, but for the last bit, which an ARM processor may
+    # round in another way when six channels are mixed
+    assert len(ours) == len(theirs) and np.abs(ours.astype(int) - theirs).max() <= 1
 
 
 JOINS = {
