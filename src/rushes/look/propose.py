@@ -6,7 +6,8 @@ Rushes has no setting for, with what happens instead; ``not_read`` what this ver
 
 Invariants:
 - An unsure value is never written unless the person chose it. Test: tests/test_look_propose.py::test_an_unsure_value_is_asked_and_not_written
-- The profile can be shared as it is, and names no file. Test: tests/test_look_propose.py::test_the_profile_can_be_shared_and_names_no_video
+- The shared profile names no video. Test: tests/test_look_propose.py::test_the_profile_can_be_shared_and_names_no_video
+- A base given as a file works from any folder. Test: tests/test_look_propose.py::test_a_relative_base_still_works_from_another_folder
 - Every choice of every row is a valid setting. Test: tests/test_look_propose.py::test_every_choice_validates
 """
 
@@ -567,7 +568,11 @@ def profile_text(  # noqa: PLR0913
                         else f"read from a finished video{at}, {round(100 * row['sure'])} % sure"
                     )
     about = "The look of a finished video"
-    ref = f"builtin:{extends}" if (profiles.BUILTIN / f"{extends}.toml").is_file() else extends
+    ref = extends
+    if base.path.parent == profiles.BUILTIN:
+        ref = f"builtin:{base.name}"
+    elif not profiles.is_bare(extends) and not extends.startswith(profiles.HUB):
+        ref = str(base.path)
     lines = [
         f"# {name}: the look of a finished video, as settings. Change any line; docs/how-to/copy-a-look.md says how it was read.",
         f"description = {toml_value(about)}",

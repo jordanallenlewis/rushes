@@ -411,6 +411,43 @@ def test_an_agent_is_told_who_can_repair_a_profile_that_does_not_load(tmp_path, 
     assert "yourself" in json.loads(capsys.readouterr().out)["error"]["fix"]
 
 
+def test_an_agent_checks_the_restored_profile_before_replacing_it(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE + "old_key = true\n")
+    file = d / "mine.toml"
+    H.snapshot(file, "older")
+    file.write_text(MINE)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) != 0
+    assert "captions.old_key" in capsys.readouterr().err
+    assert file.read_text() == MINE and len(H.versions(file)) == 1
+
+
+def test_an_agent_checks_the_restored_text_as_a_shared_style(tmp_path, monkeypatch):
+    from rushes.cli import main
+
+    d = _mine(tmp_path)
+    file = d / "show.rushes-profile.toml"
+    file.write_text(MINE)  # valid as a private profile only
+    H.snapshot(file, "older")
+    file.write_text(now := share.export(P.load("mine", [str(d)])).shared.text())
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "show.rushes-profile@1", "--profile-path", str(d)]) != 0
+    assert file.read_text() == now and len(H.versions(file)) == 1
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_shared_style_restore_checks_the_proposed_bytes_across_case(tmp_path, monkeypatch, platform):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(P, "sys", SimpleNamespace(platform=platform))
+    file = tmp_path / "show.rushes-profile.toml"
+    file.write_bytes(b"current")
+    with P.as_if({file.with_name("Show.rushes-profile.toml"): b"proposed"}):
+        assert share._file_bytes(file) == b"proposed"
+
+
 def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
     from rushes.cli import main
 

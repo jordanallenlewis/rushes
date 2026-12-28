@@ -825,7 +825,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
-    from . import profile_proposal, style_notes  # noqa: PLC0415
+    from . import origin, profile_proposal, style_notes  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
 
@@ -862,7 +862,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if args.write:
         extra = (
             [("style.notes", text.strip(), "style notes")]
-            if given is not None and text.strip() != prof.get("style.notes")
+            if given is not None and not origin.guarded() and text.strip() != prof.get("style.notes")
             else []
         )
         path = profile_proposal.write(
@@ -913,12 +913,14 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
-    # both looked at where the version is kept: the style itself never says less, not even for a moment
+    # Check the saved bytes at the destination before replacing the current profile.
     then = {path: H.version_file(path, n).read_bytes()}
     keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
     if origin.guarded():
-        now, back = (P.load(str(p), args.profile_path, validate_it=False).values for p in (path, H.version_file(path, n)))
-        _agent_keeps_guards(now, back)
+        now = P.load(str(path), args.profile_path, validate_it=False)
+        with P.as_if(then):
+            back = P.load(name, args.profile_path)
+        _agent_keeps_guards(now.values, back.values)
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")

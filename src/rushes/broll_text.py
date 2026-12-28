@@ -23,6 +23,7 @@ import functools
 import math
 import re
 from collections.abc import Callable, Sequence
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -157,8 +158,21 @@ def span_text(
 
 
 def text_overlap(box: Box, text: Sequence[Box]) -> float:
-    """Share of the caption ``box`` covered by the clip's ``text`` boxes."""
-    return sum(intersection(box, t) for t in text) / max(box[2] * box[3], EPS)
+    """Share of the caption covered by text. Several frames may show the same letters in slightly different places."""
+    x, y, w, h = box
+    hits = {
+        (max(x, a), min(x + w, a + width), max(y, b), min(y + h, b + height))
+        for a, b, width, height in text
+        if a < x + w and x < a + width and b < y + h and y < b + height
+    }
+    # Between successive vertical edges the covered intervals are constant. Count their union once.
+    area = 0.0
+    for left, right in pairwise(sorted({edge for hit in hits for edge in hit[:2]})):
+        bottom = y
+        for top, end in sorted((t, b) for x0, x1, t, b in hits if x0 < right and left < x1):
+            area += (right - left) * max(0.0, end - max(bottom, top))
+            bottom = max(bottom, end)
+    return min(1.0, area / max(w * h, EPS))
 
 
 def lift_for_text(
@@ -231,7 +245,7 @@ def lift_for_text(
     def under(i: int) -> str:
         """What is known to be under cue ``i`` at its usual place: "text", what else, or ""."""
         p, ks, (base, box) = placed[i], shown[i], usual[i]
-        if text_overlap(box, [t for k in ks for t in text[k]]) > 0:
+        if any(intersection(box, t) > 0 for k in ks for t in text[k]):
             return "text"
         if on_drawing(ks, box):
             return "drawing"

@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -265,6 +266,11 @@ def of_run(ctx: Any, run: Any, got: tuple) -> list[dict]:
 
 def say(rows: list[dict]) -> str:
     """What the run says about them."""
+
+    def name(file: str) -> str:
+        # The studio reads the part numbers from this list. Quote names that could look like another entry.
+        return json.dumps(file, ensure_ascii=False) if " (part " in file or '"' in file else file
+
     n = len(rows)
-    names = ", ".join(f"{r['file']} (part {r['part']})" for r in rows[:6]) + (f" and {n - 6} more" if n > 6 else "")
+    names = ", ".join(f"{name(r['file'])} (part {r['part']})" for r in rows[:6]) + (f" and {n - 6} more" if n > 6 else "")
     return f"{n} picture{'s' if n > 1 else ''} of your style {'are' if n > 1 else 'is'} not in the approved storyboard: {names}"

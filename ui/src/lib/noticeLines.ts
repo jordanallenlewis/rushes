@@ -151,7 +151,10 @@ const RULES: Rule[] = [
   // the storyboard and the checks
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
   { on: /^(\d+) pictures? of your style (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
-    const parts = [...new Set([...m[3].matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]))].sort((a, b) => Number(a) - Number(b));
+    const names = m[3].replace(/"(?:[^"\\]|\\.)*"/g, ''); // offers.say quotes names that could read like another entry
+    const markers = [...names.matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]);
+    // Older runs did not quote names. If there are too many markers only the last one is certain.
+    const parts = [...new Set(markers.length > Math.min(6, Number(m[1])) ? markers.slice(-1) : markers)].sort((a, b) => Number(a) - Number(b));
     if (/ and \d+ more$/.test(m[3])) parts.push('the rest');
     return `${many(m[1], 'picture')} of your style ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
   } },
@@ -168,14 +171,15 @@ const RULES: Rule[] = [
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repair it and check again.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
   // said before a step knows whether it has work: the final check says what happened, but it does not look at thumbnails
-  { on: /^thumbnails: .+ is not ready; /, say: 'The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video.' },
+  { on: /^thumbnails: .+ is not ready; /, say: 'If I can’t make new scenes for the thumbnails, I’ll use pictures from your video.' },
   { on: new RegExp(`^(?:${Object.keys(JOBS).join('|')}): .+ is not ready; `), say: null },
   // the best tool did it, but not everywhere: no check says that, so these are never left out
   { on: /^(Cinetic|MediaPipe|earshot): (motion graphics|skin retouch|sound effects): (?:local:)?\1(?= \(|; |$)/, say: (m) => PARTLY[m[2]] },
   { on: /^earshot: sound effects: [^(;]*\bearshot\b/, say: PARTLY['sound effects'] },
-  { on: /^[^:]+: motion graphics: not done/, say: JOBS['motion graphics'][2] },
+  // The check names the tool that failed. Only the notice says that nothing else did the job.
+  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): not done`), say: (m) => JOBS[m[1]][2] },
   { on: /^[^:]+: motion graphics: .*?(?:\(|; )(?:left out: |[^;]+ did not reach the master)/s, say: 'I couldn’t use the best tool for all the graphics, and some are missing from the video.' },
-  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): (not done)?`), check: 'first_choice', about: true, say: (m) => (m[2] ? JOBS[m[1]][2] : tool(m[1])) },
+  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
 
   // the model
   { on: /^(?:co-pilot|critic): (?:Cannot read bundled skill|Stale short form|Missing source or licence|Empty guidance) /, say: 'A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit.' },

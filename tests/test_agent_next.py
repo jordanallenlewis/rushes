@@ -847,6 +847,23 @@ def test_a_lock_on_the_sign_off_gets_no_hands_on(tmp_path, monkeypatch):
     assert steps[0]["args"] == {**own, "tier": "full"} and "locked" in steps[0]["why"]
 
 
+@pytest.mark.parametrize("text", ["blah zork", "tight cuts"])
+def test_saving_style_changes_leaves_the_persons_notes_alone(ways, tmp_path, monkeypatch, text):
+    from .test_signoff import _styles
+
+    file = _styles(tmp_path, monkeypatch, mine='[style]\nnotes = "My notes"\n') / "mine.toml"
+    before = file.read_bytes()
+    args = {"name": "mine", "text": text, "save": True}
+    env = tools.call_tool("rushes_style_change", args, root=tmp_path)
+    assert env["ok"] and "style.notes" not in env["data"]["written"]
+    assert "My notes" in file.read_text()
+    if text == "blah zork":
+        assert file.read_bytes() == before and not env["data"]["written"]
+        assert "nothing was written" in ways().after("rushes_style_change", args, env)[0]["why"]
+    else:
+        assert env["data"]["written"] and file.read_bytes() != before
+
+
 def test_a_run_with_other_settings_than_signed_says_so():
     rows = [{"group": "cut", "state": "signed"}, {"group": "package", "state": "stale", "changed": ["settings"]}]
     say = lambda rows: next_step.Guide._person_signs({"signoff": rows})["ask_person"]  # noqa: E731

@@ -30,8 +30,8 @@ already: "big bold captions": captions.bold is true
 nothing written: add --write (and --accept key1,key2 to take only some rows)
 ```
 
-`--write` writes the rows into your profile file (comments kept, each value with its provenance) and keeps the notes
-in `style.notes`, so they travel with the profile; `--accept cut.max_pause,sound.music` takes only those rows. Run
+`--write` saves the settings and keeps your comments. It also saves the text in `style.notes` unless you are in an
+agent session, where your existing notes stay untouched. Use `--accept cut.max_pause,sound.music` to save only those settings. Run
 `rushes profile notes my-style` with no `--text` to map the stored notes again, for example after an upgrade.
 `--file notes.md` reads longer notes.
 

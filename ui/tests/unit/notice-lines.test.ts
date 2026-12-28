@@ -38,6 +38,9 @@ describe('the notices the stages can write', () => {
     expect(noticeLine('Storyboard: 0 of 1 parts as approved. Part 1: no still.')).toBe('0 of 1 storyboard part is as you approved. Look at part 1.');
     expect(noticeLine('Storyboard: 1 of 4 parts as approved. Part 2: no sti')).toBe('1 of 4 storyboard parts is as you approved. Look at part 2 and the rest.');
   });
+  it('does not take a part number from a picture name', () => {
+    expect(noticeLine('1 picture of your style is not in the approved storyboard: a (part 9), b.png (part 2)')).toBe('1 picture of your style is not in the storyboard you approved. Look at part 2.');
+  });
   it('says so when the list of storyboard differences was cut short', () => {
     expect(noticeLine('Storyboard: 1 of 5 parts as approved. Part 2: no still. Part 3: no sti')).toBe('1 of 5 storyboard parts is as you approved. Look at parts 2, 3 and the rest.');
   });
@@ -81,6 +84,11 @@ describe('notices as messages', () => {
     const credit = note('graphics: credit not shown: the credit line is 2100 px wide');
     expect(noticeEntries([credit])).toHaveLength(1);
     expect(noticeEntries([credit], [check('credit_shown', 'Credited footage is on screen without its credit line.')])).toEqual([]);
+  });
+  it('keeps the missing result when the check only names the tool that failed', () => {
+    const missing = note('CTC: word alignment: not done (no aligned words were recorded)', { stage: 'qa' });
+    const [entry] = noticeEntries([missing], [first('word alignment (CTC)')]);
+    expect(entry?.line).toBe('I couldn’t time each word exactly. Check cuts close to a word.');
   });
   it('leaves out what the final check says, early and late, and says it when the check does not', () => {
     const list = [early, late, note('One drawn scene was left out.')];
