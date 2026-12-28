@@ -139,6 +139,31 @@ it('uses the selected storyboard part and the existing board undo log', async ()
   expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(true);
 });
 
+it('keeps the storyboard shown when typing began and undoes the whole reply on it', async () => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  const refresh = vi.spyOn(board, 'refresh').mockResolvedValue();
+  const undo = vi.spyOn(s, 'undoOnBoard').mockImplementation(() => {});
+  s.board = board;
+  const text = 'Leave out part 2 and open with part 3';
+  const field = screen.getByLabelText('Message to Rushes');
+  await fireEvent.input(field, { target: { value: text } });
+  board.answer = { ...board.answer, rev: 'new' };
+  vi.mocked(app.client.say).mockResolvedValueOnce({
+    message: { id: 'm1', from: 'you', text, at },
+    reply: { id: 'm2', from: 'rushes', text: 'Storyboard updated.', at, op: 'one' },
+    run: null, next: null, rerun_from: null,
+  });
+  await fireEvent.keyDown(field, { key: 'Enter' });
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
+    text, mode: 'change', id: 'board:', board: { rev: 'abc', ops: 0 },
+  })));
+  expect(refresh).toHaveBeenCalled();
+  await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(undo).toHaveBeenCalledWith('one');
+});
+
 it('leaves the reader in place when the log grows', async () => {
   let resize = () => {};
   vi.stubGlobal('ResizeObserver', class {

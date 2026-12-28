@@ -5,8 +5,7 @@ words: "end part 3 at 'the wall'", "show low-water.mp4 on part 2". ``change`` tu
 same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. All of
 a call is one entry in the history: one undo takes it back.
 
-A change in free words ("tell it more calmly") is not one of ``CHANGES``: it needs a model (#1034). It belongs here, as
-one more ``do`` that ends in the same edit.
+The studio reads requests in ``words`` and uses the same moves and edit log.
 
 Invariants:
 - A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
@@ -539,7 +538,7 @@ def _set(t: Table, entry: str, to: Any) -> list[dict]:
     return [{"entry": entry, "drop": True}] if entry in t.entries else []
 
 
-def _move(t: Table, c: dict, row: dict) -> list[dict]:
+def move(t: Table, c: dict, row: dict) -> list[dict]:
     if sum(k in c for k in ("after", "before", "to")) != 1:
         raise _no("move needs one of after, before or to.", 'for example {"do": "move", "part": 5, "after": 2}')
     if not row["keep"]:
@@ -834,7 +833,7 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             keep = do == "bring_back"
             return _set(t, f"beats/{key}/keep", {"keep": keep}), f"{'Brought back' if keep else 'Left out'} “{name}”"
         if do == "move":
-            return _move(t, c, row), f"Moved “{name}”"
+            return move(t, c, row), f"Moved “{name}”"
         if do == "page":
             return _page(t, c, row)
         if do == "whole":

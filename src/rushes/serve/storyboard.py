@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import edit_log, hearing, origin, pages, procs, speech_model
 from ..broll import INSERT_DEFAULTS
@@ -42,6 +42,9 @@ from ..storyboard import approve, drawn, edits, films, in_time, large_type, numb
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
+
+if TYPE_CHECKING:
+    from ..storyboard.steer import Table
 
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
@@ -607,7 +610,15 @@ def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: d
 
 
 def edit(
-    boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None, profile: Any = None
+    boards: Boards,
+    take: Path,
+    run: Path,
+    prof: str,
+    body: dict,
+    dirs: list[str] | None = None,
+    profile: Any = None,
+    *,
+    expected: Table | None = None,
 ) -> dict:
     """Append the page's operations, all or none. The answer holds every operation the page does not know yet. ``dirs``: where
     profiles are; without them the clips were fitted to the words before (``steer.change``)."""
@@ -629,6 +640,16 @@ def edit(
         clips = {r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))}
 
     def check(state: dict, history: dict) -> None:
+        if expected is not None:
+            # Check the old version before this edit pins it, under the log lock.
+            current = boards.board(run, prof, expected.entries)
+            if (
+                not current
+                or current[1] != expected.rev
+                or history["operations"][: -len(rows)] != expected.history["operations"]
+                or history["start"] != expected.history["start"]
+            ):
+                raise RushesError("usage", "The storyboard changed. Check the part numbers and try again.")
         entries = state["entries"]
         got = boards.board(run, prof, entries, take=take)
         if got is None:

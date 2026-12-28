@@ -43,10 +43,8 @@ The video stays as it was.
 In Review, selecting an item takes priority over an open question. Check **About** above the box
 for the item and time. Remove the reference to stop pointing at that item.
 
-Select a storyboard part, a sentence or decision in Review, or a moment on the timeline or Run preview.
-The chip says what “this” refers to. Try “Why this opening?”, “Remove this” or “Captions at the top”.
-On a storyboard, try “Move this earlier” or “Change the title to My first garden”. The storyboard itself is a sketch.
-Once you approve it, the full edit follows it.
+In Review, select a sentence, a decision or a moment. The chip says what “this” refers to.
+Try “Why this opening?”, “Remove this” or “Captions at the top”.
 
 In Review, press **D** to focus the agent box. Choose **Add note** or press **N** to write a note at the current
 moment. **Send to agent** moves the draft and its timestamp into the box. Check the message and press **Send**.
@@ -54,6 +52,23 @@ moment. **Send to agent** moves the draft and its timestamp into the box. Check 
 **Unsure** lists Review decisions the agent rated below 70% confidence. **Worth a look** highlights up to three
 matching decisions based on confidence and how much they affect the video. Both can be empty even when **All**
 shows decisions, for example if the agent didn’t give those decisions a confidence score.
+
+## Change the storyboard in words
+
+On Storyboard, open **Agent**. These requests work without an AI service.
+
+- “About 2 minutes” or “At most 90 seconds”. Rushes leaves out whole parts, keeping the ends and parts you
+  edited by hand or asked to keep or move. If the limit is too short, it tells you the shortest length it can make.
+- “Leave out part 3” or “Bring back The way home”. Use a unique name or a number. For “bring back”, count
+  from 1 in **Left out**.
+- “Open with part 4” or “End with ‘The boat finally floats.’” Quote the whole first or last sentence heard in a part.
+- “Move part 3 before part 2” or “Move part 1 after part 4”.
+- With a part selected: “Remove this”, “Restore this”, “Shorten this” or “Move this earlier”.
+- “Change the title to My first garden”.
+
+You can combine requests, as in “Open with part 3 and leave out part 2.” Use the numbers you see before sending.
+If the storyboard changes while you type, check the numbers and try again. If a request is unclear or two conflict,
+nothing changes. One **Undo** takes back the whole message. Approve the storyboard to use it in the full edit.
 
 ## How often to ask
 

@@ -938,10 +938,8 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _small_body(request)
-        unknown = sorted(
-            set(body)
-            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
-        )
+        keys = {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during", "board"}  # fmt: skip
+        unknown = sorted(set(body) - keys)
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
@@ -960,10 +958,21 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         _, folder = run_dir(take, prof)
-        if body.get("during") is True and body.get("mode") in ("change", "undo") and (live := runs.live_for(folder)) is not None:
+        board = body.get("board")
+        if board is not None and not (
+            isinstance(board, dict) and isinstance(board.get("rev"), str) and type(board.get("ops")) is int and board["ops"] >= 0
+        ):
+            raise RushesError("usage", "Invalid storyboard version.", fix="Reload the storyboard.")
+        on_board = body.get("mode") == "change" and (body.get("id") or "").startswith("board:")
+        if (
+            not on_board
+            and body.get("during") is True
+            and body.get("mode") in ("change", "undo")
+            and (live := runs.live_for(folder)) is not None
+        ):
             return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
-        with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
+        with contextlib.nullcontext() if body.get("mode") == "ask" or on_board else runs.hold(take):
             if "mode" in body:
                 from ..conversation import turn  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
@@ -981,9 +990,8 @@ def build_app(cfg: Config) -> Starlette:
 
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
-                    return turn(
-                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
-                    )
+                    args = [body.get(k) for k in ("at", "id", "undo", "words")]
+                    return turn(ctx, body["mode"], body["text"], *args, seen=board)
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))
             else:

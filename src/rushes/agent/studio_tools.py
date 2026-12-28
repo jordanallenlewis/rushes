@@ -5,7 +5,7 @@ written here and not taken from the command, because they are read by a model: f
 of the command that is missing here is missing on purpose. ``COVERS`` says per action of the studio which tool does it, or
 why no tool may.
 
-A request in plain words about the storyboard (#1034) belongs in ``rushes_storyboard_edit``, as one more kind of change.
+The studio reads storyboard requests in ``storyboard.words``. Tools use structured changes in ``rushes_storyboard_edit``.
 
 Invariants:
 - Every action of the studio has a tool or a written reason. Test: tests/test_studio_tools.py::test_every_action_of_the_studio_is_accounted_for
@@ -740,6 +740,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
         "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
         "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
+        "board": "only the page needs to identify the storyboard it showed",
     },
     "POST /api/takes/{take}/edits": {
         "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",

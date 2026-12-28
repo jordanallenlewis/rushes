@@ -3,6 +3,10 @@ import { candidateLabel, consideringLine, used, decisionRows, joinRepeats, inten
 import type { DirectionAnswer, ReviewPack } from '../../src/lib/types';
 
 describe('Agent conversation', () => {
+  it('shows a storyboard edit once when its reply and the edit log both arrive', () => {
+    const msg = { id: 'm2', text: 'Updated.', from: 'rushes' as const, at: new Date(2000).toISOString(), op: 'one' };
+    expect(merge([{ key: 'op-one', time: 1 }], [msg]).map(r => r.key)).toEqual(['m2']);
+  });
   it('removes the technical rerun suffix', () => {
     expect(plain('Changed. The re-run starts at audio.')).toBe('Changed.');
   });

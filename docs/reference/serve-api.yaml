@@ -2410,7 +2410,12 @@ paths:
         rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
         profile's review.signoff holds.
         Studio may send mode with text (1 to 2000 characters). With ask, only a message and answer are recorded.
-        The selected id may be board: followed by a part id for a storyboard question. With change, only the new
+        For a storyboard question or change, use id "board:" optionally followed by the selected part id.
+        With change, send board with the revision and operation count shown when typing began.
+        A missing or stale version leaves the board unchanged. A storyboard edit starts no run.
+        Undo the reply's op through the storyboard edit endpoint. If the only result is {elsewhere: true},
+        nothing was recorded. Send the direction through the usual cut workflow without the board reference.
+        For the cut, with change, only the new
         direction is applied, with checked model proposals available when the rules do not understand it. With undo,
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
@@ -2437,7 +2442,11 @@ paths:
                 signoff: {const: true}
                 no_signoff: {const: true}
                 run: {type: boolean}
-                during: {type: boolean, description: "with change or undo: a run that works picks it up (202)"}
+                during: {type: boolean, description: "with a cut change or undo: a run that works picks it up (202)"}
+                board:
+                  type: object
+                  required: [rev, ops]
+                  properties: {rev: {type: string}, ops: {type: integer, minimum: 0}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}

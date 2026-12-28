@@ -148,7 +148,7 @@
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
     if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['Why this order?', 'Which part is weakest?'];
+    if (s.board) return ['About 2 minutes', 'Open with part 2'];
     if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
     if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
     if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
