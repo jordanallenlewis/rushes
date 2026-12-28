@@ -34,6 +34,7 @@ No account, no AI plan needed.</p>
   <a href="#faq">FAQ</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://rushes.cloud/discord">Discord</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
   <a href="https://rushes.cloud">Website</a>
 </p>
@@ -135,7 +136,8 @@ result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 A profile for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
 with a [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
-and the [contributing guide](CONTRIBUTING.md). Questions and ideas go to
+and the [contributing guide](CONTRIBUTING.md). Ask for help or show
+an edit on [Discord](https://rushes.cloud/discord); questions and ideas others should find later go to
 [Discussions](https://github.com/jordanallenlewis/rushes/discussions/322).
 
 ## Contributors

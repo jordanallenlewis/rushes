@@ -3,6 +3,9 @@ contact_links:
   - name: Question or idea
     url: https://github.com/jordanallenlewis/rushes/discussions
     about: Ask how to do something, show what you made, or float an idea in Discussions before opening an issue.
+  - name: Quick help
+    url: https://rushes.cloud/discord
+    about: Stuck? Ask on the Rushes Discord. Bugs still belong in an issue, so they are not lost.
   - name: Security issue
     url: https://github.com/jordanallenlewis/rushes/security/advisories/new
     about: Report vulnerabilities privately, not as an issue.

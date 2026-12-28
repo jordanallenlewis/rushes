@@ -44,6 +44,7 @@ More places to start:
   [Diátaxis](https://diataxis.fr/): [how the docs are laid out](README.md).
 - **Triage.** Reproduce a bug and say so on the issue, close duplicates with a link, or ask the reporter for the one
   missing detail.
+- **Help on Discord.** Answer a question or show an edit on the [Rushes Discord](https://rushes.cloud/discord).
 - **Ask or answer.** The [Start here](https://github.com/jordanallenlewis/rushes/discussions/322) discussion is the map;
   answering someone else's question counts.
 - **Request a profile or a tool** with the [issue templates](https://github.com/jordanallenlewis/rushes/issues/new/choose)
