@@ -935,3 +935,141 @@ def test_second_pause_sends_no_signal(group, monkeypatch, tmp_path, mac):
             os.write(server.fileno(), b"cancel 0\n")
             worker.join(5)
         assert not worker.is_alive() and child.returncode is not None
+
+
+@posix
+@pytest.mark.parametrize(
+    "wrapper, loss",
+    [(False, None), (True, None), (False, "supervisor"), (True, "supervisor"), (True, "threaded"), (True, "edit")],
+)
+def test_pause_reaches_a_command_in_its_own_session(tmp_path, wrapper, loss):
+    beats = tmp_path / "beats"
+    command = """
+import os, sys, time
+with open(sys.argv[1], 'w') as f:
+    while True:
+        print(os.getpgrp(), os.getpid(), file=f, flush=True)
+        time.sleep(0.1)
+"""
+    if wrapper:  # its child still has the output pipe
+        command = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {command!r}, sys.argv[1]])"
+    edit = """
+import sys, threading
+from rushes import procs
+children = procs.Children()
+def stage():
+    procs.Group(children).bind()
+    procs.run_group([sys.executable, '-c', sys.argv[1], sys.argv[2]], timeout=60)
+if sys.argv[3] == "threaded":
+    worker = threading.Thread(target=stage)
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(0.1)
+    finally:
+        children.cancel()
+else:
+    stage()
+"""
+    watch = paused.Watch([sys.executable, "-c", edit, command, str(beats), str(loss)])
+
+    def control(command):
+        os.write(watch._channel.fileno(), f"{command}\n".encode())
+        assert watch._answer(5) == b"ok\n"
+
+    kid = None
+    try:
+        until(lambda: beats.exists() and beats.stat().st_size)
+        group, kid = map(int, beats.read_text().splitlines()[0].split())
+        assert os.getsid(kid) == group
+        if wrapper:
+            until(lambda: not there(group))
+        control("pause")
+        assert stopped(kid)
+        at = beats.stat().st_size
+        time.sleep(0.35)
+        assert beats.stat().st_size == at
+        control("resume")
+        until(lambda: beats.stat().st_size > at)
+        control("pause")
+        assert stopped(kid)
+        if loss:
+            os.kill(watch.pid if loss == "edit" else watch.proc.pid, signal.SIGKILL)
+        else:
+            control("cancel 0")
+        watch.wait(10)
+        until(lambda: not there(kid), secs=4)
+    finally:
+        watch.close()
+        if kid and there(kid):
+            os.killpg(group, signal.SIGKILL)
+        watch.wait(10)
+
+
+@posix
+def test_partial_pause_is_undone(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda group, sig: sent.append((group, sig)))
+    monkeypatch.setattr(paused, "_states", lambda group, until: {"S"} if group == 33 else {"T"})
+    monkeypatch.setattr(paused, "PAUSE_S", 0.1)
+    # 44 is a stale entry. Its number now belongs to a child of another edit.
+    rows = b"44 55 44 S\n22 11 22 S\n33 11 33 S\n"
+    monkeypatch.setattr(subprocess, "run", Mock(return_value=Mock(stdout=rows)))
+    with (tmp_path / "groups").open("w+b", buffering=0) as groups:
+        groups.write(b"22\n33\n44\n")
+        with pytest.raises(PermissionError):
+            paused._pause_edit(11, groups.fileno())
+    assert {pid for pid, sig in sent if sig == signal.SIGCONT} == {11, 22, 33}
+    assert all(pid != 44 for pid, _ in sent)
+
+
+@posix
+def test_a_refused_repeat_stop_undoes_the_first_stop(group, monkeypatch):
+    child = group("import time; time.sleep(60)")
+    real = os.killpg
+    sent = []
+
+    def signal_group(pid, sig):
+        if sig == signal.SIGSTOP and sent:
+            raise PermissionError
+        real(pid, sig)
+        sent.append(sig)
+
+    monkeypatch.setattr(os, "killpg", signal_group)
+    monkeypatch.setattr(paused, "_states", lambda *args: None)
+    with pytest.raises(PermissionError):
+        paused._pause(child.pid)
+    assert sent == [signal.SIGSTOP, signal.SIGCONT]
+
+
+@posix
+def test_a_refused_kill_does_not_strand_other_groups(monkeypatch):
+    sent = []
+
+    def signal_group(pid, sig):
+        sent.append((pid, sig))
+        if pid == 33 and sig == signal.SIGKILL:
+            raise PermissionError
+
+    monkeypatch.setattr(os, "killpg", signal_group)
+    with pytest.raises(PermissionError):
+        paused._finish_groups([22, 33])
+    assert (22, signal.SIGKILL) in sent and (33, signal.SIGCONT) in sent
+
+
+@posix
+def test_cleanup_forgets_groups_that_disappeared_during_resume(monkeypatch):
+    sent = []
+
+    def resume(group, sig):
+        if group == 22:
+            raise ProcessLookupError
+        raise PermissionError
+
+    monkeypatch.setattr(os, "killpg", resume)
+    stopped = [22, 33]
+    with pytest.raises(PermissionError):
+        paused._resume(11, stopped)
+    monkeypatch.setattr(os, "killpg", lambda group, sig: sent.append(group))
+    paused._finish_groups(stopped)
+    assert sent == [33]

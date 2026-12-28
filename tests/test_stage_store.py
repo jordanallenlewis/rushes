@@ -22,14 +22,11 @@ def test_another_profile_reuses_analyze_and_transcribe(sample_run):
     assert {p.name for p in store.iterdir()} >= {"ingest", "analyze", "transcribe"}
     # another profile of the same take (a caption setting differs): a new run folder beside the first
     prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360", "captions.max_chars=20"])
-    # the sample run is a copy, so its project was moved: its recordings are looked at once more, the rest is reused
+    # the sample run is a copy, so its project was moved: the stored recording paths follow it
     moved = Ctx(take=sample_run.take, outdir=sample_run.out.parent / "out-moved", profile=prof)
     assert run(moved, stop="transcribe")
     again = {e["stage"]: e["cache"] for e in _events(moved.outdir) if e["type"] == "done"}
-    assert (again["ingest"], again["analyze"], again["transcribe"]) == ("miss", "hit", "hit")
-    # from here on a project that is where it was made
-    shutil.rmtree(store / "ingest")
-    assert run(Ctx(take=sample_run.take, outdir=sample_run.out.parent / "out-here", profile=prof), stop="ingest")
+    assert (again["ingest"], again["analyze"], again["transcribe"]) == ("hit", "hit", "hit")
     out2 = sample_run.out.parent / "out-other"
     ctx = Ctx(take=sample_run.take, outdir=out2, profile=prof)
     assert run(ctx, stop="cut")
@@ -304,3 +301,60 @@ def test_a_store_folder_swapped_for_a_link_after_the_check_is_never_followed(ctx
     monkeypatch.setattr(stage_store, "_safe_rel", swapped)
     assert stage_store.restore(ctx, "analyze", "k1") is None
     assert not (ctx.outdir / "work" / "a.bin").exists()
+
+
+def test_an_ingest_pointing_elsewhere_makes_room_for_a_fresh_save(ctx_factory, tmp_path):
+    ctx = ctx_factory()
+    rel = "work/ingest.json"
+    other = tmp_path / "other.mp4"
+    other.touch()
+    (ctx.outdir / rel).parent.mkdir(parents=True)
+    (ctx.outdir / rel).write_text(json.dumps({"main": str(other)}))
+    assert stage_store.save(ctx, "ingest", "k1", [rel], {})
+    assert stage_store.restore(ctx, "ingest", "k1") is None
+    here = ctx.take / "take.mp4"
+    here.touch()
+    (ctx.outdir / rel).write_text(json.dumps({"main": str(here)}))
+    assert stage_store.save(ctx, "ingest", "k1", [rel], {"fresh": True})
+    assert stage_store.restore(ctx, "ingest", "k1") == {"fresh": True}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows holds the stage lock file open during the rename")
+def test_rejecting_ingest_never_removes_an_entry_through_a_swapped_parent(ctx_factory, tmp_path, monkeypatch):
+    import shutil
+
+    ctx = ctx_factory()
+    d = _plant(ctx, "k1", {"work/ingest.json": b"{}"}, stage="ingest")
+    outside = tmp_path / "outside"
+    shutil.copytree(d.parent, outside)
+
+    def reject(*args):
+        d.parent.rename(tmp_path / "original")
+        d.parent.symlink_to(outside, target_is_directory=True)
+        return None
+
+    monkeypatch.setattr(stage_store.relocate, "restored", reject)
+    assert stage_store.restore(ctx, "ingest", "k1") is None
+    assert (outside / "k1/files/work/ingest.json").read_bytes() == b"{}"
+
+
+def test_rejecting_ingest_rechecks_parents_on_a_windows_retry(ctx_factory, tmp_path, monkeypatch):
+    from rushes import folders
+
+    ctx = ctx_factory()
+    d = _plant(ctx, "k1", {"work/ingest.json": b"{}"}, stage="ingest")
+    monkeypatch.setattr(stage_store, "_FD", False)
+    monkeypatch.setattr(folders, "_on_windows", lambda: True)
+    calls = []
+    rename = os.rename
+
+    def busy(src, dst):
+        calls.append(src)
+        rename(d, tmp_path / "original")
+        d.symlink_to(tmp_path / "original", target_is_directory=True)
+        raise PermissionError
+
+    monkeypatch.setattr(os, "rename", busy)
+    assert stage_store.restore(ctx, "ingest", "k1") is None
+    assert calls == [d]
+    assert (d / stage_store.MANIFEST).exists()

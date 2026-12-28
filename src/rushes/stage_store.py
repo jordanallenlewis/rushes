@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import relocate
 from .cache import file_lock
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
@@ -117,6 +118,7 @@ def save(
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
+                man.update(take=str(ctx.take), outdir=str(ctx.outdir))
                 (tmp / MANIFEST).write_text(json.dumps(man), encoding="utf-8")
                 move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
@@ -303,6 +305,21 @@ def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
         raise
 
 
+def _discard_ingest(store: _Dirs, d: Path) -> None:
+    """Free the key under the stage lock. Only remove the whole entry once it is under a private name."""
+    rel = d.relative_to(store.root).as_posix()
+    if not _safe_rel(rel):
+        return
+    store.get(rel)
+    with tempfile.TemporaryDirectory(prefix=".store-old-", dir=store.root) as trash:
+        store.get(Path(trash).name)
+        if _FD:
+            _move(store, rel, store, f"{Path(trash).name}/entry")
+        else:
+            store.recheck()
+            move_folder(d, Path(trash) / "entry", seconds=SHORT_WAIT_S, again=store.recheck)
+
+
 def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict | None:
     """Copy a stored result for ``key`` into the run folder; its stage record, or None when there is none or it is not
     exactly what its manifest says (paths, links, sizes, SHA-256). Nothing is left in the run folder unless every file
@@ -335,14 +352,13 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 hs.append(dest)
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
-                if name == "ingest":
-                    ing = json.loads((tmp_path / "work" / "ingest.json").read_text(encoding="utf-8"))
-                    for role in ("main", "cam"):
-                        if isinstance(ing, dict) and ing.get(role):
-                            src = Path(ing[role])
-                            if src.parent not in (ctx.take, out / "work" / "clips") or not src.is_file():
-                                return None
-                _commit(tmp, bak, dest, [rel for rel, _ in plan])
+                files = [rel for rel, _ in plan]
+                record = relocate.restored(ctx, man, tmp_path, files)
+                if record is None:
+                    if name == "ingest":
+                        _discard_ingest(store, d)
+                    return None
+                _commit(tmp, bak, dest, files)
             finally:
                 for h in hs:
                     h.close()
@@ -350,7 +366,7 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 shutil.rmtree(bak_path, ignore_errors=True)
             with contextlib.suppress(OSError):
                 (d / MANIFEST).touch()  # most recently used
-            return dict(man.get("record") or {})
+            return record
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not isinstance(e, FileNotFoundError):
             log(f"{name}: not restored from the take store ({e})")

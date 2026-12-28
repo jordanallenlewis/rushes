@@ -12,17 +12,30 @@ bound: every other caller (``rushes serve``, tests, an embedding application) se
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 _local = threading.local()
 _install_lock = threading.Lock()
 _BasePopen = subprocess.Popen
+# Private to a supervised edit. The supervisor takes the same lock before stopping the edit, so it
+# cannot catch a new session between its start and its entry in the run's list of children.
+_starting = threading.Lock()  # lockf separates processes, not threads
+_groups = None
+if os.name == "posix" and "RUSHES_GROUPS_FD" in os.environ:
+    _groups = int(os.environ.pop("RUSHES_GROUPS_FD"))
+    os.set_inheritable(_groups, False)
+    # Losing the supervisor wakes the paused edit with SIGHUP and SIGCONT. Let the edit's
+    # interruption handlers clean up separate sessions, which receive neither signal.
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
 
 
 class Children:
@@ -37,6 +50,24 @@ class Children:
         """Record the processes the calling thread starts from now on (a stage or placement thread)."""
         install()
         _local.children = self
+
+    @contextlib.contextmanager
+    def starting_group(self, fd: int, proc: subprocess.Popen) -> Iterator[None]:
+        """Register a separate group and share that entry with the supervisor before it can pause us."""
+        import fcntl  # noqa: PLC0415
+
+        with _starting:
+            fcntl.lockf(fd, fcntl.LOCK_EX)
+            try:
+                yield
+                self._add(proc)
+                try:
+                    os.write(fd, f"{proc.pid}\n".encode())
+                except OSError:
+                    _kill(proc)
+                    raise
+            finally:
+                fcntl.lockf(fd, fcntl.LOCK_UN)
 
     def _add(self, proc: subprocess.Popen) -> None:
         with self._lock:
@@ -94,6 +125,17 @@ def _kill(proc: subprocess.Popen) -> None:
     if job is not None:  # Windows: the plugin's Job Object, with everything it started
         terminate_job(job)
         return
+    # A wrapper can have exited while its stopped command still holds a pipe. Polling would
+    # reap the wrapper and release its number. Keep Popen from reaping it during the signal.
+    lock = getattr(proc, "_waitpid_lock", None)
+    if getattr(proc, "_rushes_group", False) and lock and lock.acquire(blocking=False):
+        try:
+            if proc.returncode is None:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            return
+        finally:
+            lock.release()
     if proc.poll() is not None:
         return
     try:
@@ -110,9 +152,15 @@ class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
         reg: Children | None = getattr(_local, "children", None)
         if reg is not None and reg.stopped():
             raise OSError("the run was cancelled: no new process starts")
-        super().__init__(*args, **kwargs)
-        if reg is not None:
-            reg._add(self)
+        separate = kwargs.get("start_new_session") or kwargs.get("process_group") == 0
+        if reg is not None and _groups is not None and separate:
+            with reg.starting_group(_groups, self):
+                super().__init__(*args, **kwargs)
+                self._rushes_group = True
+        else:
+            super().__init__(*args, **kwargs)
+            if reg is not None:
+                reg._add(self)
 
 
 def install() -> None:
