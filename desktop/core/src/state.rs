@@ -74,6 +74,64 @@ impl From<Theme> for String {
     }
 }
 
+/// What was answered about the NVIDIA card. Every update brings a new engine, so an engine's folder cannot keep it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "serde_json::Value", into = "String")]
+pub enum Nvidia {
+    Yes,
+    No,
+    /// It was wanted, but its install did not end well: the next version asks again before it downloads that much.
+    Ask,
+}
+
+impl Nvidia {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Nvidia::Yes => "yes",
+            Nvidia::No => "no",
+            Nvidia::Ask => "ask",
+        }
+    }
+
+    /// What an engine's mark says of the answer (managed::Engines::graphics).
+    fn of_engine(mark: &str) -> Option<Nvidia> {
+        match mark {
+            "cuda" => Some(Nvidia::Yes),
+            "skipped" => Some(Nvidia::No),
+            "failed" => Some(Nvidia::Ask),
+            _ => None,
+        }
+    }
+
+    /// The answer has a file of its own beside the saved state: an older app writes that one again without the fields it
+    /// does not know.
+    fn file(state: &Path) -> PathBuf {
+        state.with_file_name("nvidia.json")
+    }
+
+    fn load(state: &Path) -> Option<Nvidia> {
+        let text = fs::read(Nvidia::file(state)).ok()?;
+        Some(serde_json::from_slice(&text).unwrap_or(Nvidia::Ask))
+    }
+}
+
+/// Anything else, as from a newer app, asks. It never sets the whole file aside.
+impl From<serde_json::Value> for Nvidia {
+    fn from(saved: serde_json::Value) -> Self {
+        match saved.as_str() {
+            Some("yes") => Nvidia::Yes,
+            Some("no") => Nvidia::No,
+            _ => Nvidia::Ask,
+        }
+    }
+}
+
+impl From<Nvidia> for String {
+    fn from(answer: Nvidia) -> Self {
+        answer.as_str().into()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -85,8 +143,11 @@ pub struct State {
     pub auto_update: bool,
     /// Continue without FFmpeg was chosen.
     pub without_ffmpeg: bool,
-    /// Use the NVIDIA card, or not. `None`: not asked yet. Every update brings a new engine, so its folder cannot keep it.
-    pub nvidia: Option<bool>,
+    /// Use the NVIDIA card, or not. `None`: not asked yet, or an older app wrote this file since.
+    pub nvidia: Option<Nvidia>,
+    /// The same from the file of its own, as it was at the start.
+    #[serde(skip)]
+    nvidia_kept: Option<Nvidia>,
     /// The folder whose subfolders are projects.
     pub root: Option<PathBuf>,
     /// The user's own `rushes` program, used instead of the app's engine. Set by hand (docs/desktop.md).
@@ -120,6 +181,7 @@ impl Default for State {
             auto_update: true,
             without_ffmpeg: false,
             nvidia: None,
+            nvidia_kept: None,
             root: None,
             engine: None,
             good: None,
@@ -135,6 +197,15 @@ impl Default for State {
     }
 }
 
+/// The whole file or nothing of it.
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("json.tmp");
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&temporary, path)
+}
+
 /// The standard library's hash keys are random per process, which is enough to spread computers over a rollout.
 fn random() -> u64 {
     RandomState::new().build_hasher().finish()
@@ -144,24 +215,30 @@ impl State {
     /// The saved state. A file that cannot be read is set aside and the app starts fresh: it must never keep the app
     /// from opening.
     pub fn load(path: &Path) -> State {
-        let Ok(text) = fs::read_to_string(path) else {
-            return State::default();
+        let state = match fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| {
+                let _ = fs::rename(path, path.with_extension("json.bad"));
+                State::default()
+            }),
+            Err(_) => State::default(),
         };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
-            let _ = fs::rename(path, path.with_extension("json.bad"));
-            State::default()
-        })
+        State {
+            nvidia_kept: Nvidia::load(path),
+            ..state
+        }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let temporary = path.with_extension("json.tmp");
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
+        write(path, &serde_json::to_vec_pretty(self)?)?;
+        match self.nvidia {
+            Some(answer) if Nvidia::load(path) != Some(answer) => {
+                write(&Nvidia::file(path), &serde_json::to_vec(&answer)?)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// This app version starts. Saved before anything else happens, so a start that crashes is counted too.
@@ -200,18 +277,34 @@ impl State {
             .filter(|e| *e != engine)
     }
 
-    /// What was answered about the NVIDIA card. An app that did not save it left it with its engine, this one or the one before.
-    pub fn nvidia_answer(&self, engines: &Engines, engine: &str) -> Option<bool> {
-        self.nvidia.or_else(|| {
+    /// What was answered about the NVIDIA card. Where an older app wrote the saved state, there is the file of its own, and
+    /// what that app left with its engine, this one or the one before. Of several, the one that downloads least counts: a "no"
+    /// from either side holds, and so does an install that failed.
+    pub fn nvidia_answer(&self, engines: &Engines, engine: &str) -> Option<Nvidia> {
+        let told = || {
             [Some(engine), self.engine_before(engine)]
                 .into_iter()
                 .flatten()
-                .find_map(|e| match engines.graphics(e).as_str() {
-                    "cuda" => Some(true),
-                    "skipped" => Some(false),
-                    _ => None,
-                })
+                .filter_map(|e| Nvidia::of_engine(&engines.graphics(e)))
+                .chain(self.nvidia_kept)
+        };
+        self.nvidia.or_else(|| {
+            [Nvidia::No, Nvidia::Ask, Nvidia::Yes]
+                .into_iter()
+                .find(|answer| told().any(|t| t == *answer))
         })
+    }
+
+    /// The install of NVIDIA support begins. Said before it: one that is cut off has not worked either.
+    pub fn nvidia_begins(&mut self) {
+        self.nvidia = Some(Nvidia::Ask);
+    }
+
+    /// It ended, and works or not. "Continue on the processor", pressed meanwhile, stays a "no".
+    pub fn nvidia_ended(&mut self, works: bool) {
+        if works && self.nvidia == Some(Nvidia::Ask) {
+            self.nvidia = Some(Nvidia::Yes);
+        }
     }
 
     /// After going back from `app`: do not update to it again.
@@ -298,7 +391,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_answer_about_nvidia_outlives_an_update() {
-        for answer in [true, false] {
+        for answer in [Nvidia::Yes, Nvidia::No, Nvidia::Ask] {
             let data = folder("nvidia-answer");
             let (path, engines) = (data.join("state.json"), Engines::new(&data));
             let mut state = State {
@@ -323,18 +416,109 @@ pub(crate) mod tests {
         assert_eq!(state.nvidia_answer(&engines, "0.5.0"), None, "never asked");
         state.studio_shown("0.4.0", "0.4.0");
         for (kept, answer) in [
-            ("cuda", Some(true)),
-            ("skipped", Some(false)),
-            ("failed", None), // stopped by hand, or did not work: that alone starts no large download
+            ("cuda", Some(Nvidia::Yes)),
+            ("skipped", Some(Nvidia::No)),
+            ("failed", Some(Nvidia::Ask)), // stopped by hand, or did not work: that alone starts no large download
             ("cpu", None),
         ] {
             engine(&engines, "0.4.0", kept);
             assert_eq!(state.nvidia_answer(&engines, "0.5.0"), answer, "{kept}");
         }
         engine(&engines, "0.5.0", "skipped"); // the state file was lost
-        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(false));
-        state.nvidia = Some(true); // what was saved comes first
-        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(true));
+        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(Nvidia::No));
+        state.nvidia = Some(Nvidia::Yes); // what was saved comes first
+        assert_eq!(state.nvidia_answer(&engines, "0.5.0"), Some(Nvidia::Yes));
+    }
+
+    #[test]
+    fn after_an_nvidia_install_that_failed_the_next_version_asks() {
+        for (works, next) in [(true, Nvidia::Yes), (false, Nvidia::Ask)] {
+            let data = folder("nvidia-failed");
+            let (path, engines) = (data.join("state.json"), Engines::new(&data));
+            engine(&engines, "0.4.0", "cuda"); // it worked with the version before
+            engine(&engines, "0.5.0", "failed"); // as while it installs
+            let mut state = State {
+                nvidia: Some(Nvidia::Yes),
+                ..State::default()
+            };
+            state.studio_shown("0.4.0", "0.4.0");
+            state.nvidia_begins();
+            state.save(&path).unwrap(); // the computer may go off here
+            let mut state = State::load(&path);
+            assert_eq!(
+                state.nvidia_answer(&engines, "0.5.0"),
+                Some(Nvidia::Ask),
+                "cut off"
+            );
+            state.nvidia_ended(works);
+            state.studio_shown("0.5.0", "0.5.0");
+            state.save(&path).unwrap();
+            engine(&engines, "0.6.0", "cpu");
+            assert_eq!(
+                State::load(&path).nvidia_answer(&engines, "0.6.0"),
+                Some(next)
+            );
+        }
+        let mut state = State::default();
+        state.nvidia_begins();
+        state.nvidia = Some(Nvidia::No); // "Continue on the processor"
+        state.nvidia_ended(true);
+        assert_eq!(state.nvidia, Some(Nvidia::No));
+    }
+
+    #[test]
+    fn the_answer_about_nvidia_outlives_going_back_a_version() {
+        // (answered in 0.5, what 0.4 left with its engine, what 0.6 does)
+        for (answer, left, next) in [
+            (Nvidia::No, "cuda", Nvidia::No),
+            (Nvidia::No, "cpu", Nvidia::No),
+            (Nvidia::Ask, "cuda", Nvidia::Ask),
+            (Nvidia::Yes, "cuda", Nvidia::Yes),
+            (Nvidia::Yes, "cpu", Nvidia::Yes),
+            (Nvidia::Yes, "skipped", Nvidia::No), // said "no" in 0.4, after the "yes"
+            (Nvidia::Yes, "failed", Nvidia::Ask),
+        ] {
+            let data = folder("nvidia-back");
+            let (path, engines) = (data.join("state.json"), Engines::new(&data));
+            State {
+                nvidia: Some(answer),
+                ..State::default()
+            }
+            .save(&path)
+            .unwrap();
+            // 0.4 reads and writes the file without knowing the field
+            let mut old: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert!(old.as_object_mut().unwrap().remove("nvidia").is_some());
+            old["good"] = serde_json::json!({"app": "0.4.0", "engine": "0.4.0"});
+            fs::write(&path, old.to_string()).unwrap();
+            engine(&engines, "0.4.0", left);
+            engine(&engines, "0.6.0", "cpu");
+            let state = State::load(&path);
+            assert_eq!(state.nvidia, None);
+            assert_eq!(
+                state.nvidia_answer(&engines, "0.6.0"),
+                Some(next),
+                "{answer:?}, {left}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_not_known_asks_and_loses_nothing_else() {
+        let path = folder("nvidia-word").join("state.json");
+        for word in [r#""maybe""#, "true", "3"] {
+            fs::write(&path, format!(r#"{{"welcomed": true, "nvidia": {word}}}"#)).unwrap();
+            fs::write(path.with_file_name("nvidia.json"), word).unwrap();
+            let state = State::load(&path);
+            assert!(state.welcomed);
+            assert_eq!(state.nvidia, Some(Nvidia::Ask));
+            assert_eq!(state.nvidia_kept, Some(Nvidia::Ask));
+        }
+        fs::write(path.with_file_name("nvidia.json"), "").unwrap(); // damaged
+        assert_eq!(State::load(&path).nvidia_kept, Some(Nvidia::Ask));
+        fs::write(&path, r#"{"nvidia": null}"#).unwrap();
+        assert_eq!(State::load(&path).nvidia, None);
     }
 
     #[test]

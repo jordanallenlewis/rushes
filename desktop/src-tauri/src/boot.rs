@@ -14,7 +14,7 @@ use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
 use rushes_desktop_core::runs::{self, Watcher};
-use rushes_desktop_core::state::Theme;
+use rushes_desktop_core::state::{Nvidia, Theme};
 use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -156,14 +156,14 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
     }
     match id.as_str() {
         // clearing the button above cancels the running step
-        "skip-graphics" => shared.change(|s| s.nvidia = Some(false)),
+        "skip-graphics" => shared.change(|s| s.nvidia = Some(Nvidia::No)),
         "welcome" | "welcome-nvidia" | "welcome-cpu" => {
             shared.change(|s| {
                 s.welcomed = true;
                 s.auto_update = ticked.unwrap_or(s.auto_update);
                 match id.as_str() {
-                    "welcome-nvidia" => s.nvidia = Some(true),
-                    "welcome-cpu" => s.nvidia = Some(false),
+                    "welcome-nvidia" => s.nvidia = Some(Nvidia::Yes),
+                    "welcome-cpu" => s.nvidia = Some(Nvidia::No),
                     _ => {}
                 }
             });
@@ -519,16 +519,17 @@ fn open_current(
     }
     if let Some(mb) = nvidia_download(shared) {
         if engines.graphics(version) == "cpu" {
-            let wanted = answer.unwrap_or_else(|| {
+            let mut answer = answer;
+            if matches!(answer, None | Some(Nvidia::Ask)) {
                 let yes = window::ask(
                     app, "Use your NVIDIA card?",
                     &format!("NVIDIA support downloads about {mb} MB from NVIDIA, under NVIDIA's own licence. You can also install it later in Hardware."),
                     "Install", "Use processor",
                 );
-                shared.change(|s| s.nvidia = Some(yes));
-                yes
-            });
-            if wanted {
+                answer = Some(if yes { Nvidia::Yes } else { Nvidia::No });
+                shared.change(|s| s.nvidia = answer);
+            }
+            if answer == Some(Nvidia::Yes) {
                 install_graphics(shared, bundle, mb);
             } else {
                 let _ = engines.mark_graphics(bundle, "skipped");
@@ -541,6 +542,7 @@ fn open_current(
                 Err(e) => {
                     shared.log(&format!("NVIDIA engine did not start: {e}"));
                     engines.discard_graphics(bundle);
+                    shared.change(|s| s.nvidia = Some(Nvidia::Ask));
                 }
             }
         }
@@ -551,6 +553,7 @@ fn open_current(
 
 fn install_graphics(shared: &Shared, bundle: &Bundle, mb: u32) {
     let engines = &shared.engines;
+    shared.change(|s| s.nvidia_begins());
     engines.install_graphics(
         bundle,
         std::env::consts::OS,
@@ -604,7 +607,9 @@ fn install_graphics(shared: &Shared, bundle: &Bundle, mb: u32) {
             false
         },
     );
-    if engines.graphics(&bundle.version) != "cuda" {
+    let works = engines.graphics(&bundle.version) == "cuda";
+    shared.change(|s| s.nvidia_ended(works));
+    if !works {
         shared.log("NVIDIA installation or model check failed. Using the processor.");
     }
 }
@@ -645,7 +650,6 @@ pub fn retry_graphics(app: &AppHandle) {
         {
             return;
         }
-        shared.change(|s| s.nvidia = Some(true));
         *lock(&shared.route) = window::current_route(&app);
         window::show_start_page(&app);
         shared.stop_engine();

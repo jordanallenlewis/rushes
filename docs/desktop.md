@@ -81,7 +81,8 @@ The app does this by itself, each once:
    Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
    the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
    The app remembers your answer: an update does not ask again. If you chose NVIDIA support, it installs the files the new version
-   needs. If you chose the processor, you can still install NVIDIA support in Hardware.
+   needs. If that install fails or is cut off, the next version asks before it downloads again. If you chose the processor, you
+   can still install NVIDIA support in Hardware.
    The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
    Other graphics cards need no download. Models run on the processor, and video export can still use the card.
 
