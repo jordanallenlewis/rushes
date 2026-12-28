@@ -11,9 +11,9 @@ Invariants:
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
 - A picture that is black for ``BLACK_S`` or longer is never kept, even when nothing else remains. A short fade may stay.
   Test: tests/test_loud_moments.py::test_black_alone_or_with_only_a_flash_is_never_kept
-- Where black divides a moment, keep the strongest visible part. Test: tests/test_loud_moments.py::test_the_strongest_visible_part_of_one_moment_wins
-
-Pure functions, numpy only.
+- Rank usable parts before limiting their length. Test: tests/test_loud_moments.py::test_rank_the_whole_visible_part_before_limiting_it
+- Doubtful fragments can lie inside a loud moment without changing the transcript.
+  Test: tests/test_made_up_words.py::test_words_in_noise_cannot_move_the_loud_moment_into_black
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .cut_spans import minus
+from .voice_activity import lines
 
 OVER_DB = 8.0  # measured on 11 takes with speech: at most +4 dB between their words; engines lighting: +29 dB
 LEAST_S = 1.0
@@ -39,6 +40,7 @@ WHY = "something much louder than the voice happens here"
 AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
 MORE = "the rest of the loud moment"
 BLACK = "the picture is black while the loud moment goes on"
+DAMAGED = "the picture is damaged"
 
 Span = tuple[float, float]
 
@@ -105,13 +107,26 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
     return out
 
 
-def measured_by(y: np.ndarray, rate: int, words: list[dict], sure: list[dict]) -> list[dict]:
-    """The words the moments are found by: those a voice was surely heard under (``sure``), whose level is the voice's. If
-    another one lies in such a moment, all ``words``: somebody speaks there, and the moment is what lies around it."""
+def measured_by(
+    y: np.ndarray, rate: int, words: list[dict], sure: list[dict], heard: Callable[[float, float], float] | None = None
+) -> list[dict]:
+    """Use confirmed speech for the reference level. A short, isolated fragment over sustained noise need not
+    split the moment if neither listen nor the aligner confirms it. This changes only the search for moments."""
+    if len(sure) == len(words):
+        return words
     there = {id(w) for w in sure}
-    others = [w for w in words if id(w) not in there]
-    spans = [span for span, _ in find(y, rate, sure)] if others else []
-    return words if any(w["t0"] < b and a < w["t1"] for w in others for a, b in spans) else sure
+    spans = [span for span, _ in find(y, rate, sure)]
+    over = {id(w) for w in words if id(w) not in there and any(w["t0"] < b and a < w["t1"] for a, b in spans)}
+    if not over:
+        return sure
+    if heard is None:
+        return words
+    doubtful = set()
+    for line in lines(words):
+        if len(line) <= 2 and all(id(w) in over and not w.get("aligned") for w in line):
+            if not heard(line[0]["t0"], line[-1]["t1"]):
+                doubtful.update(id(w) for w in line)
+    return [w for w in words if id(w) not in doubtful]
 
 
 def held(y: np.ndarray, rate: int, span: Span, most: float) -> float:
@@ -155,24 +170,41 @@ def _limit(y: np.ndarray, rate: int, span: Span, most: float) -> Span:
     return a, held(y, rate, (a, b), most)
 
 
-def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = ()) -> Span | None:
-    """The visible part with the loudest sustained second, preferring the first at the same whole dB."""
-    dark = [(a - HOP, b + HOP) for a, b in sorted(black)]
-    seen = [_limit(y, rate, (a, b), most) for a, b in minus([span], dark) if b - a >= LEAST_S]
-    if len(seen) < 2:
-        return seen[0] if seen else None
-
-    def strength(part: Span) -> int:
-        a, b = part
+def chosen(
+    y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = (), avoid: Sequence[Span] = ()
+) -> Span | None:
+    """Rank whole usable parts by their loudest sustained second. Keep the earlier one on a tie."""
+    dark = [(a - HOP, b + HOP) for a, b in black]
+    n = round(LEAST_S / HOP)
+    best = -np.inf
+    kept = None
+    for a, b in minus([span], [*dark, *avoid]):
         level = _levels(y[round(a * rate) : round(b * rate)], rate)
-        n = min(len(level), round(LEAST_S / HOP))
-        return round(float(np.convolve(level, np.ones(n) / n, "valid").max()))
-
-    return max(seen, key=strength)
+        if len(level) < n:
+            continue
+        if not black and not avoid and np.isfinite(level).all():
+            return _limit(y, rate, span, most)
+        mean = np.convolve(level, np.ones(n) / n, "valid")
+        mean[~np.isfinite(mean)] = -np.inf
+        k = int(np.argmax(mean))
+        if mean[k] <= best:
+            continue
+        best = mean[k]
+        peak = a + k * HOP
+        kept = _limit(y, rate, (a, b), most)
+        if peak < kept[0] or peak + LEAST_S > kept[1]:
+            start = max(a, min(peak - (most - LEAST_S) / 2, b - most))
+            kept = start, min(b, start + most)
+    return kept
 
 
 def moments(
-    y: np.ndarray, rate: int, words: Sequence[dict], most: float, black: Callable[[float, float], list[Span]]
+    y: np.ndarray,
+    rate: int,
+    words: Sequence[dict],
+    most: float,
+    black: Callable[[float, float], list[Span]],
+    avoid: Sequence[Span] = (),
 ) -> list[Moment]:
     """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span with a black picture,
     however short."""
@@ -183,11 +215,13 @@ def moments(
             if dark and a - dark[-1][1] < FLASH_S:
                 a = dark.pop()[0]
             dark.append((a, b))
-        dark = [(a, b) for a, b in dark if b - a >= BLACK_S]
-        kept = chosen(y, rate, span, most, dark)
+        dark = [(a, b) for a, b in dark if b - a + 1e-6 >= BLACK_S]
+        damaged = [(max(a, span[0]), min(b, span[1])) for a, b in avoid if a < span[1] and b > span[0]]
+        kept = chosen(y, rate, span, most, dark, damaged)
         if kept is None:
             continue
-        rest = [(a, b, MORE) for a, b in minus([span], sorted([kept, *dark]))]
-        rest += [(a, b, BLACK) for a, b in minus(dark, [kept])]
-        out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] >= LEAST_S)))
+        rest = [(a, b, MORE) for a, b in minus([span], [kept, *dark, *damaged])]
+        rest += [(a, b, BLACK) for a, b in minus(dark, damaged)]
+        rest += [(a, b, DAMAGED) for a, b in damaged]
+        out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] + 1e-6 >= LEAST_S)))
     return out

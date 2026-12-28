@@ -259,11 +259,23 @@ exported timelines and the last check go by it. An edit without `split` is heard
 
 ### Loud moments without words
 
-An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
+An engine starting or a crowd roaring can be worth keeping. Rushes looks for at least 1 s of sound that averages
+8 dB or more above the median speech level. It can include up to 0.3 s before the rise. One or two isolated words
+over that sound need not split the moment if neither voice check nor alignment confirms them. The words stay in
+the transcript for editing and privacy checks. The cut adds only footage the speech pieces do not already play.
 
-The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
+For a long moment, Rushes normally keeps the start. A second rise of at least 6 dB in the second half of the
+allowed time can move the cut to centre that rise. The sound usually ends at a quiet point near the limit
+(`cut.loud_max_s`). If the video ends while the sound is still loud, the picture does not fade.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
+The cut and storyboard skip black stretches of 1 s or more. Short fades can stay. The cut also excludes damaged
+footage it cannot cover with a still. When these exclusions split a moment, Rushes compares the remaining parts
+before shortening them. It keeps the loudest full second and the footage around it. An exact tie goes to the earlier
+part. If no full second remains, Rushes adds nothing.
+
+The cut skips a moment within 1 s of a sentence dropped by the privacy scan or between two cut sentences.
+Review lists the parts kept and the longer stretches left out. You can shorten, extend or remove a part there.
+Privacy and damage restrictions still apply to an approved storyboard.
 
 ### Pauses the edit keeps on purpose
 

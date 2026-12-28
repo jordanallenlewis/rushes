@@ -92,7 +92,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import speech_spans, voice_envelope, voiced
+from ..voice_activity import Ear, speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
@@ -377,7 +377,7 @@ def add_loud_moments(
     shut = [(lo_f(a), hi_f(b)) for a, b in avoid] + [(lo_f(w["t0"]), hi_f(w["t1"])) for w in words]
     last = math.floor(len(y) / rate * fps)
     near = round(loud_moments.LEAD_S * fps)
-    for (a, b), (g0, g1), (start, end), rest in loud_moments.moments(y, rate, words, most, black):
+    for (a, b), (g0, g1), (start, end), rest in loud_moments.moments(y, rate, words, most, black, avoid):
         if any(near_private((a, b), p) for p in private):
             notes.append(f"left out something loud at {mmss(a)}: it is next to a sentence with something private in it")
             continue
@@ -2490,10 +2490,16 @@ def build_edl(
             pieces = privacy.without_spans(pieces, frame_drops)
     loud_out: list[dict] = []
     hear_loud = eng == "words" and bool(words) and voice is not None and ctx.p("cut.loud_moments", True)
-    # words made up over an engine or a crowd would hide the loud moment they lie on
-    heard_words = (voiced(words, speech_spans(ctx.w("voice.wav"))) or words) if hear_loud else []
-    if hear_loud and _voice_checked(ctx):  # none of them is made up: a line in the loud part is somebody who speaks there
-        heard_words = loud_moments.measured_by(*voice, words, heard_words)
+    heard_words = []
+    if hear_loud:
+        wav = ctx.w("voice.wav")
+        spans = speech_spans(wav)
+        heard_words = voiced(words, spans) or words
+        if _voice_checked(ctx):
+            heard_words = loud_moments.measured_by(*voice, words, heard_words, Ear(wav, spans).heard)
+            if len(heard_words) < len(words):  # a loud moment must never restore a word cut by hand
+                heard = {w["i"] for w in heard_words}
+                heard_words = [w for w in words if w["i"] in heard or sent_of.get(w["i"]) not in kept or w["i"] in removed]
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
         if hear_loud:

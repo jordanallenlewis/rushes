@@ -283,7 +283,8 @@ def test_a_second_rise_too_late_in_it_is_seen_through():
 
 
 def test_what_is_kept_has_a_picture():
-    y = _swell([(10.0, 40.0, 0.2)], 41.0)
+    y = np.zeros(41 * RATE, np.float32)
+    y[10 * RATE : 40 * RATE] = 0.2  # exactly tied, so the first visible part wins
     span = (9.7, 40.0)
     assert loud_moments.chosen(y, RATE, span, 8.0, [(15.0, 25.0)]) == pytest.approx((9.7, 15.0), abs=0.1)
     assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 25.0)])[0] == pytest.approx(25.0, abs=0.1)
@@ -307,6 +308,71 @@ def test_black_alone_or_with_only_a_flash_is_never_kept():
 def test_the_strongest_visible_part_of_one_moment_wins():
     y = _swell([(2, 5, 0.1), (5, 8, 0.5), (8, 11, 0.3)], 12)
     assert loud_moments.chosen(y, RATE, (2, 11), 8, [(5, 8)]) == pytest.approx((8.05, 11))
+
+
+@pytest.mark.parametrize("end", [4.15, 7.15])
+def test_a_black_final_second_is_counted_to_its_last_frame(tmp_path, end):
+    import subprocess
+
+    from rushes.media import black_runs
+
+    clip = tmp_path / "end.mkv"
+    source = f"color=white:s=160x90:r=20:d={end},drawbox=color=black:t=fill:enable='gte(t,{end - 1:.2f})'"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "ffv1", clip], check=True)
+    y = _noise([(3.15, end)], 9, [(1, 3)])
+    found = loud_moments.moments(y, RATE, _words((1, 3)), 8, lambda a, b: black_runs(clip, a, b))
+    if end == 4.15:
+        assert not found
+    else:
+        assert found[0].kept[1] <= end - 1
+        assert found[0].rest == [(end - 1, end, loud_moments.BLACK)]
+
+
+def test_a_visible_second_survives_roundoff():
+    y = _noise([(7.1, 8.1)], 10, [(5, 6.95)])
+    (moment,) = loud_moments.moments(y, RATE, _words((5, 6.95)), 8, lambda a, b: [])
+    assert moment.kept == pytest.approx((7.1, 8.1))
+
+
+def test_rank_the_whole_visible_part_before_limiting_it():
+    y = np.full(23 * RATE, 0.1)
+    y[4 * RATE : 7 * RATE] = 0.2
+    y[19 * RATE :] = 0.5
+    a, b = loud_moments.chosen(y, RATE, (3.7, 23), 8, [(7, 9)])
+    assert 9 < a <= 19 and 20 <= b <= 23 and b - a <= 8.3
+
+
+def test_strength_is_not_rounded_to_whole_decibels():
+    y = np.full(12 * RATE, 0.2)
+    y[9 * RATE :] = 0.21
+    assert loud_moments.chosen(y, RATE, (4, 12), 8, [(7, 9)]) == pytest.approx((9.05, 12))
+
+
+@pytest.mark.parametrize("damage", [False, True])
+def test_rank_only_usable_picture(damage):
+    from rushes.stages.cut import add_loud_moments
+
+    y = _swell([(1, 3, 0.02), (4, 9, 0.2), (9, 12, 0.5)], 14)
+    avoid = [(9, 12)] if damage else []
+    pieces, rest, _ = add_loud_moments([], (y, RATE), _words((1, 3)), lambda w: True, [], avoid, 20, 8, lambda a, b: [(7, 9)])
+    (piece,) = pieces
+    assert (piece["src0"], piece["src1"]) == pytest.approx((3.7, 6.95) if damage else (9.05, 12))
+    assert [r for r in rest if r["why"] == loud_moments.BLACK] == [{"src0": 7, "src1": 9, "why": loud_moments.BLACK}]
+    if damage:
+        assert any(r["src0"] == 9 and r["src1"] == 12 and "damaged" in r["why"] for r in rest)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_only_finite_seconds_compete(bad):
+    y = np.full(12 * RATE, 0.2)
+    y[9 * RATE :] = 0.1
+    y[5 * RATE] = bad
+    assert loud_moments.chosen(y, RATE, (4, 12), 8, [(7, 9)]) == pytest.approx((4, 6.95))
+    y[: 7 * RATE] = bad
+    assert loud_moments.chosen(y, RATE, (4, 12), 8, [(7, 9)]) == pytest.approx((9.05, 12))
+    y[:] = bad
+    assert loud_moments.chosen(y, RATE, (4, 12), 8, [(7, 9)]) is None
+    assert loud_moments.chosen(y, RATE, (4, 12), 8) is None
 
 
 def test_a_black_picture_is_found_in_a_file(tmp_path):

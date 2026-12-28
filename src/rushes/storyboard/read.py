@@ -186,13 +186,16 @@ def loud_parts(row: dict, most: float) -> list[dict]:
 
     from .. import loud_moments  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
-    from ..voice_activity import speech_spans, voiced  # noqa: PLC0415
+    from ..voice_activity import Ear, speech_spans, voiced  # noqa: PLC0415
 
     wav = voice_files(row)[1]
     y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
-    words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
+    spans = speech_spans(wav)
+    sure = voiced(row["words"], spans) or row["words"]
+    heard = None if row.get("timing") == "sidecar" else Ear(wav, spans).heard
+    words = loud_moments.measured_by(y, rate, row["words"], sure, heard)
     found = loud_moments.moments(y, rate, words, most, black)
     return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
 

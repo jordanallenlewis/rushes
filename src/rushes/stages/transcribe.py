@@ -851,7 +851,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -913,7 +913,7 @@ def _hear(
     if spans is None and words:
         log("Rushes could not check for a voice, so it kept the words.")
     said = voice_activity.Ear(wav16, spans).spoken(words)  # after the aligner, which hears a voice too quiet for the detector
-    left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
+    left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "speech was unclear")]
     words, gaps = said, []
     if wav16.is_file():
         words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters)
@@ -927,8 +927,7 @@ def _told_left_out(words: list[dict], kept: list[dict], why: str) -> list[dict]:
     there = {id(w) for w in kept}
     gone = [w for w in words if id(w) not in there]
     if gone:
-        said = ", ".join(f"'{w['w']}' at {w['t0']:.2f}s" for w in gone[:8]) + (" ..." if len(gone) > 8 else "")
-        log(f"transcribe: {len(gone)} words left out because {why}: {said}")
+        log(f"transcribe: left out {len(gone)} words starting at {gone[0]['t0']:.2f}s because {why}")
     return gone
 
 
@@ -1114,10 +1113,9 @@ def transcribe(ctx: Ctx) -> None:
         from_board["said"] = hearing.said(words)
         if got.get("left"):
             from_board["no_voice"] = got["left"]
-            line = " ".join(w["w"] for w in got["left"][:12]) + (" ..." if len(got["left"]) > 12 else "")
-            message = f'Left out because nobody was heard speaking there: "{line}" at {mmss(got["left"][0]["t0"])}.'
+            message = f"Speech was unclear at {mmss(got['left'][0]['t0'])}. Check the words left out of the transcript."
             ctx.events.notice("notice", message)
-        if not words:
+        elif not words:
             ctx.events.notice("notice", "Nobody was heard speaking in the recording, so there are no words to read.")
         board = hearing.shown(ctx)
         if board is not None and (more := hearing.added(board, words)):

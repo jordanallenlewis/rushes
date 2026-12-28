@@ -1,1 +1,1 @@
-An edit by words and its storyboard now check short lines the recogniser writes over noise after a pause. When black footage divides a loud moment, both keep the visible part with the loudest sustained second. They skip the moment if no usable picture remains.
+Short, uncertain words over loud noise can stay in the transcript without hiding a launch or a roar. When black footage splits a loud moment, the cut and storyboard favour the loudest visible second. They skip the moment if no full second remains.
