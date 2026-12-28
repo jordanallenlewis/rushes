@@ -15,7 +15,7 @@
   let pins = $state(initial.pins);
   let saving = $state(false);
   const modes = [
-    { id: 'local', name: 'This computer only', about: 'A model server on this computer helps. Nothing is sent anywhere.' },
+    { id: 'local', name: 'This computer only', about: 'A local model helps. Nothing is sent anywhere.' },
     { id: 'first', name: 'This computer first', about: 'A service you allow helps with the hard jobs when this computer cannot.' },
     { id: 'best', name: 'Best available', about: 'Each job goes to the service that measured best at it, among those you allow. Until you measure them, this computer comes first.' },
   ];

@@ -182,7 +182,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. With
-**Allow frames** on, a model on this computer may look at the stills of a storyboard; what it saw and read in them is
+**Allow frames** on, a local model may look at the stills of a storyboard; what it saw and read in them is
 then text too, and can go to a service that gets no pictures. To keep both here, keep the jobs `copilot` and
 `storyboard` on this computer. No raw audio is sent. The existing disclosure checks apply to every external request in
 this table. Sampled OCR cannot clear pictures, so a local vision model is the practical choice for frame jobs. Signed-in

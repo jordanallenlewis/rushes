@@ -67,7 +67,7 @@ function localRow(d: AiServices): ServiceRow {
   if (!l.url) {
     return {
       ...base, tone: 'off', state: 'Not found', detail: l.why,
-      step: { kind: 'install', label: 'Start one', text: 'Start an OpenAI-compatible model server on this computer (for example llama.cpp server, Ollama, vLLM or LM Studio), then check again.' },
+      step: { kind: 'install', label: 'Start one', text: 'Start a server for local models on this computer (for example llama.cpp server, Ollama, vLLM or LM Studio), then check again.' },
     };
   }
   const detail = `${l.model ?? 'a model'} at ${l.url}`;

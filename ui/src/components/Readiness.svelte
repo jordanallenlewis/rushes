@@ -100,7 +100,7 @@
     {/if}
     {#if nvidia}
       <section class="extra">
-        <p class="what"><b>NVIDIA support</b> Runs the models on this computer's graphics card. The files come from NVIDIA, under <a href={EULA} target="_blank" rel="noreferrer">NVIDIA's own licence</a>.</p>
+        <p class="what"><b>NVIDIA support</b> Runs local models on the graphics card. The files come from NVIDIA, under <a href={EULA} target="_blank" rel="noreferrer">NVIDIA's own licence</a>.</p>
         <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support{nvidia.size ? ` (${size(nvidia.size)})` : ''}</button>
       </section>
     {/if}

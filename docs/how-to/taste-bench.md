@@ -91,7 +91,7 @@ The model that *makes* the storyboards is the same for both versions. Set it wit
 only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, `judge=off`, a service left out of `llm.services`)
 holds for it as well.
 
-Ten recordings need about 200 to 230 short questions. A model on your computer gets them one at a time, a service four at a
+Ten recordings need about 200 to 230 short questions. A local model gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.
 
 Recordings, frozen versions and results are kept in the `taste-bench` folder of the Rushes cache (`--work` names another
@@ -117,7 +117,7 @@ command ends with 3. After your last vote you can look at what the judges said.
 `folder` instead of `url`. Each has to be another recording: two that hold the same film, whatever its name, are
 refused. Shared project notes and metadata are fine. A shared jingle is fine when both folders contain video.
 
-Your own recordings are **judged** only by a model on this computer, never by a service. **Making** the storyboards or
+Your own recordings are **judged** only by a local model, never by a service. **Making** the storyboards or
 thumbnails is something else: that is done by the model your Rushes is connected to, as always. If that is a service, it
 can get the words of your recordings, and the pictures too if you allowed them. The command lists those services before
 it starts, even with `--no-judge`. To use the rules alone, set `--set llm.provider=none`. For thumbnails, also set
