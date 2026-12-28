@@ -164,16 +164,21 @@ def ffmpeg_major(version_line: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-@lru_cache(maxsize=1)
-def _before_ffmpeg_7() -> bool:
-    """Whether the installed ffmpeg is 6.x (Ubuntu 24.04). Git snapshots and unparsable versions are new builds."""
+def ffmpeg_version() -> str:
+    """The first line of ``ffmpeg -version``; empty when it does not run."""
     try:
-        first = subprocess.run(
+        said = subprocess.run(
             ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return False
-    major = ffmpeg_major(first.splitlines()[0] if first else "")
+        return ""
+    return said.splitlines()[0] if said else ""
+
+
+@lru_cache(maxsize=1)
+def _before_ffmpeg_7() -> bool:
+    """Whether the installed ffmpeg is 6.x (Ubuntu 24.04). Git snapshots and unparsable versions are new builds."""
+    major = ffmpeg_major(ffmpeg_version())
     return major is not None and major < 7
 
 
