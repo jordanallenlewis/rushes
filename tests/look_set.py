@@ -29,6 +29,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from rushes.cache import file_lock
+
 REPO = Path(__file__).parents[1]
 OURS = REPO / "src/rushes/data/fonts"
 SYSTEM = Path("/usr/share/fonts/truetype")
@@ -241,8 +243,10 @@ def _pillow(c: Clip):
     w, h = c.size
     px = _px(c.font.file, c.cap * h)
     font, cap = ImageFont.truetype(str(c.font.file), px), c.cap * h
-    all_, kept = phrases(c), {}
+    all_ = phrases(c)
 
+    # Phrase and highlight only advance. Keep one full-sized layer, even for long clips.
+    @lru_cache(maxsize=1)
     def layer(k: int, said: int) -> np.ndarray:
         words = all_[k][2]
         if c.large:
@@ -282,9 +286,7 @@ def _pillow(c: Clip):
             yield pic
             continue
         said = _spoken(all_[k], t) if (c.accent and not c.large) or c.style == "build" else 0
-        if (k, said) not in kept:
-            kept[k, said] = layer(k, said)
-        lay, u = kept[k, said], 1.0 if c.entrance == "none" else min(1.0, (t - all_[k][0] + 1 / FPS) / 0.28)
+        lay, u = layer(k, said), 1.0 if c.entrance == "none" else min(1.0, (t - all_[k][0] + 1 / FPS) / 0.28)
         if u < 1 and c.entrance == "rise":
             lay = np.roll(lay, round(0.9 * cap * (1 - u)), axis=0)
         if u < 1 and c.entrance == "pop":
@@ -294,6 +296,12 @@ def _pillow(c: Clip):
             u = 1.0
         a0, a1 = (0, h) if c.large else (max(0, int(c.y * h - 6 * cap)), min(h, int(c.y * h + 3 * cap)))
         out = pic.copy()
+        # Only blend the rows containing ink, inside the original clipping window.
+        visible = np.flatnonzero(lay[a0:a1, :, 3].any(axis=1))
+        if not visible.size:
+            yield out
+            continue
+        a0, a1 = a0 + visible[0], a0 + visible[-1] + 1
         alpha = lay[a0:a1, :, 3:].astype(np.float32) / 255 * u
         out[a0:a1] = (out[a0:a1] * (1 - alpha) + lay[a0:a1, :, :3] * alpha + 0.5).astype(np.uint8)
         yield out
@@ -364,9 +372,14 @@ def make(c: Clip, folder: Path) -> Path:
     """The clip as a file; made once per folder."""
     said = repr(sorted((k, str(v)) for k, v in asdict(c).items())) + str(VERSION)
     out = folder / f"{c.name}-{hashlib.sha256(said.encode()).hexdigest()[:10]}.mp4"
-    if out.is_file():
-        return out
-    folder.mkdir(parents=True, exist_ok=True)
+    with file_lock(out.with_suffix(".lock")):
+        if not out.is_file():
+            _encode(c, out)
+    return out
+
+
+def _encode(c: Clip, out: Path) -> None:
+    folder = out.parent
     w, h = c.size
     vf, sub = [], out.with_suffix(".ass")
     if c.maker == "libass":
@@ -399,7 +412,6 @@ def make(c: Clip, folder: Path) -> Path:
         raise RuntimeError(f"{c.name}: ffmpeg could not make it")
     part.replace(out)
     sub.unlink(missing_ok=True)
-    return out
 
 
 # ------------------------------------------------------------------------------------------------ the two halves
@@ -632,7 +644,7 @@ def folder() -> Path:
     return Path(os.environ.get("RUSHES_LOOK_SET") or Path(tempfile.gettempdir()) / "rushes-look-set")
 
 
-def _one(c):
+def _measure(c):
     import cv2
 
     from rushes.look import read as R
@@ -642,18 +654,27 @@ def _one(c):
 
     cv2.setNumThreads(1)
     if isinstance(c, W.Sound):
-        return c, W.judge(c)
+        return c, W.judge(c), None
     if isinstance(c, Q.Scene):
-        return c, Q.judge(c, R.read(Q.make(c))["values"])
-    return c, judge(c, R.read(make(c, folder()))["values"])
+        return c, Q.judge(c, R.read(Q.make(c))["values"]), None
+    doc = R.read(make(c, folder()))
+    return c, judge(c, doc["values"]), doc
 
 
-def measure(clips: list, workers: int = 4) -> list[tuple]:
+def _one(c):
+    clip, result, _ = _measure(c)
+    return clip, result
+
+
+def measure(clips: list, workers: int = 4, *, readings: dict | None = None) -> list[tuple]:
     from concurrent.futures import ProcessPoolExecutor
 
     # fresh workers: a copy of a process that has used cv2's threads can wait for them for ever
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-        return list(pool.map(_one, clips))
+        rows = list(pool.map(_measure, clips))
+    if readings is not None:
+        readings.update((c.name, doc) for c, _, doc in rows if doc is not None)
+    return [(c, result) for c, result, _ in rows]
 
 
 def table(got: list[tuple[Clip, dict]]) -> dict[str, tuple[int, int, int, int]]:

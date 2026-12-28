@@ -20,7 +20,7 @@ from rushes.look import read as R
 from . import look_scenes, look_set
 from . import look_scripts as W
 
-pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+pytestmark = [pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg"), pytest.mark.usefixtures("look_media")]
 
 # lines and single words, on a flat ground and over footage; of these the reader once said "no words" with 100 %
 CLIPS = {

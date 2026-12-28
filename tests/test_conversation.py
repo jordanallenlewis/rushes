@@ -187,6 +187,21 @@ def test_no_matching_decision_does_not_change_a_nearby_piece(ctx, text):
     assert not result["next"] and not (ctx.take / "edits.json").exists()
 
 
+def test_shared_graph_keeps_changes_local_and_reads_new_declarations(monkeypatch):
+    from rushes import sched
+
+    from .test_standing import _share_graph
+
+    _share_graph(monkeypatch)
+    needs, makes = {"second": ["a"]}, {"first": ["a"]}
+    sched.derive_deps(needs, makes)["second"].clear()
+    assert sched.derive_deps(needs, makes) == {"second": {"first"}}
+    needs["second"][0] = "b"
+    assert sched.derive_deps(needs, makes) == {"second": set()}
+    makes["first"][0] = "b"
+    assert sched.derive_deps(needs, makes) == {"second": {"first"}}
+
+
 @pytest.mark.parametrize("mode", ["ask", "change"])
 def test_studio_keeps_context_for_sixty_turns(tmp_path, monkeypatch, mode):
     import json

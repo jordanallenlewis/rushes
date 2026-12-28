@@ -13,6 +13,8 @@ from rushes.look import match, read, save
 
 from . import look_clips as C
 
+pytestmark = pytest.mark.usefixtures("look_media")
+
 SAMPLE = Path(__file__).parents[1] / "examples" / "sample-take"
 
 

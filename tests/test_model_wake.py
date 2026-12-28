@@ -11,7 +11,7 @@ from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, reserved_port_url
 
 PLAN = json.dumps(
     {
@@ -225,7 +225,8 @@ def test_nothing_answers_is_said_at_once(project, monkeypatch):
     set beyond the end of any test here."""
     monkeypatch.setattr(wake, "QUIET_S", 3600.0)
     started = time.monotonic()
-    ctx, plan, events = project(closed_port_url(), **{"llm.timeout": 3600})()
+    with reserved_port_url() as url:
+        ctx, plan, events = project(url, **{"llm.timeout": 3600})()
     assert time.monotonic() - started < 60, "it waited for something other than the refusal"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
@@ -236,7 +237,8 @@ def test_a_server_that_is_not_there_is_not_asked_again_and_again(project, monkey
     asked = []
     real = llm._DIRECT.open
     monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, **k: asked.append(r.full_url) or real(r, *a, **k))
-    project(closed_port_url())()
+    with reserved_port_url() as url:
+        project(url)()
     assert 1 <= len(asked) <= 2, asked
 
 

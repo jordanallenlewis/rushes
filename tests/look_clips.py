@@ -107,10 +107,9 @@ def _layout(look: Look, i: int) -> list[tuple[str, float, float, ImageFont.FreeT
     return out
 
 
-def _text(look: Look, i: int, t: float, length: float) -> Image.Image | None:
+def _text(look: Look, rows: list, t: float, length: float) -> Image.Image:
     """The phrase ``t`` seconds after it came in, on a clear picture."""
     w, h = look.size
-    rows = _layout(look, i)
     each = min(0.32, 0.7 * length / len(rows))
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     u = 1.0 if look.entrance in ("none", "words") else min(1.0, (t * FPS + 1) / (look.fade_s * FPS))
@@ -201,7 +200,8 @@ def make(path: Path, look: Look) -> Path:
     ]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     stampf = ImageFont.truetype(str(SANS), round(h * 0.045))
-    kept: dict[tuple, Image.Image | None] = {}
+    layouts = [_layout(look, i) for i in range(int(look.seconds / 2.5) + 1)]
+    previous = None
     for f in range(n):
         t = f / FPS
         if look.ground == "footage":
@@ -214,9 +214,20 @@ def make(path: Path, look: Look) -> Path:
         i, at = int(t / 2.5), t % 2.5
         if 0.1 <= at < 2.3:
             age = round(at - 0.1, 4)
-            key = (i, round(age * FPS))
-            layer = kept.get(key) or _text(look, i, age, 2.2)
-            frame.paste(layer, (0, 0), layer)
+            # Once the entrance is over, only a change of highlighted word changes the layer.
+            rows = layouts[i]
+            each = min(0.32, 0.7 * 2.2 / max(1, len(rows)))
+            active = next((k for k in range(len(rows)) if k * each <= age < (k + 1) * each), None)
+            moving = look.entrance == "words" or (look.entrance != "none" and age < look.fade_s)
+            key = (i, age if moving else None, active if look.accent and not look.large else None)
+            if key != previous:
+                layer = _text(look, rows, age, 2.2)
+                box = layer.getbbox()
+                if box:
+                    layer = layer.crop(box)
+                previous = key
+            if box:
+                frame.paste(layer, box, layer)
         d = ImageDraw.Draw(frame)
         if look.stamp:
             d.text((round(w * 0.03), round(h * 0.03)), f"00:{int(t):02d}:{f % 30:02d}", font=stampf, fill=(235, 235, 235))

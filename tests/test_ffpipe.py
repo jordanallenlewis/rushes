@@ -122,19 +122,22 @@ def test_no_streaming_popen_pipes_stderr(module):
 # ------------------------------------------------------------------------------------------------- readers' ends
 def _fake_decoder(monkeypatch, module, script: str) -> None:
     """``module``'s Pipe runs ``script`` (a Python stand-in for ffmpeg) whatever command it is given."""
-    monkeypatch.setattr(module, "Pipe", lambda cmd, **kw: Pipe([sys.executable, "-c", script], **kw))
+    monkeypatch.setattr(module, "Pipe", lambda cmd, **kw: Pipe([sys.executable, "-c", script], stdin=True, **kw))
 
 
-# 2 frames of 480x270 grey, then stdout closes and the process lingers before its exit (as ffmpeg does while it
-# flushes and tears down): a natural end must wait for the real exit code, not kill the process
-LINGER = "import sys, time, os; sys.stdout.buffer.write(b'g' * (480 * 270 * 2)); sys.stdout.close(); os.close(1); time.sleep(0.4); {tail}"
+def _linger(n, tail):
+    # Remain alive after EOF until Pipe.finish closes stdin. Calling stop instead kills
+    # the decoder before it can report its real exit status, even on a busy worker.
+    return (
+        f"import sys, os; sys.stdout.buffer.write(b'g' * {n}); sys.stdout.close(); os.close(1); sys.stdin.buffer.read(); {tail}"
+    )
 
 
 def test_screen_samples_natural_end_waits_for_the_exit_code(monkeypatch):
     from rushes.stages import camoverlay as S
 
     monkeypatch.setattr(S, "display_size", lambda p: (480, 270))
-    _fake_decoder(monkeypatch, S, LINGER.format(tail="sys.exit(0)"))
+    _fake_decoder(monkeypatch, S, _linger(480 * 270 * 2, "sys.exit(0)"))
     frames = list(S.screen_samples(Path("screen.mp4"), 0.0, 10.0))
     assert len(frames) == 2 and frames[0].shape == (270, 480)
 
@@ -143,7 +146,7 @@ def test_screen_samples_natural_end_reports_a_failed_decode(monkeypatch):
     from rushes.stages import camoverlay as S
 
     monkeypatch.setattr(S, "display_size", lambda p: (480, 270))
-    _fake_decoder(monkeypatch, S, LINGER.format(tail="sys.stderr.write('corrupt input'); sys.exit(1)"))
+    _fake_decoder(monkeypatch, S, _linger(480 * 270 * 2, "sys.stderr.write('corrupt input'); sys.exit(1)"))
     with pytest.raises(RuntimeError, match="corrupt input"):
         list(S.screen_samples(Path("screen.mp4"), 0.0, 10.0))
 
@@ -166,7 +169,6 @@ def test_bokeh_planes_natural_end_logs_a_failed_decode(monkeypatch):
     n = lay.frame_bytes(480, 270) * 2
     logged = []
     monkeypatch.setattr(B, "log", logged.append)
-    script = f"import sys, time, os; sys.stdout.buffer.write(b'g' * {n}); sys.stdout.close(); os.close(1); time.sleep(0.4); "
-    _fake_decoder(monkeypatch, B, script + "sys.stderr.write('corrupt input'); sys.exit(1)")
+    _fake_decoder(monkeypatch, B, _linger(n, "sys.stderr.write('corrupt input'); sys.exit(1)"))
     out = list(B._planes(Path("base.mkv"), 0, 2, 30.0, lay, (480, 270)))
     assert len(out) == 2 and any("corrupt input" in m for m in logged)

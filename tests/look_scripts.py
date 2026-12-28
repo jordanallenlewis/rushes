@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, features
 
+from rushes.cache import file_lock
+
 from . import look_set as S
 
 SHARED = Path("/usr/share/fonts")
@@ -134,9 +136,13 @@ def frames(c: Spoken):
 
 def make(c: Spoken) -> Path:
     out = S.folder() / f"{c.name}.mp4"
-    if out.is_file():
-        return out
-    out.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(out.with_suffix(".lock")):
+        if not out.is_file():
+            _encode(c, out)
+    return out
+
+
+def _encode(c: Spoken, out: Path) -> None:
     part = out.with_suffix(".part.mp4")
     w, h = c.size
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(S.FPS), "-i", "-"]
@@ -149,4 +155,3 @@ def make(c: Spoken) -> Path:
     if p.wait():
         raise RuntimeError(f"{c.name}: ffmpeg could not make it")
     part.replace(out)
-    return out

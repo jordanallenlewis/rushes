@@ -23,6 +23,7 @@ def test_the_client_knows_no_tool():
 
 
 @pytest.mark.e2e
+@pytest.mark.usefixtures("subprocess_sounds")
 @needs_mcp
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_stranger_makes_the_example_into_a_signed_off_video_and_a_second_version(tmp_path):

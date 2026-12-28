@@ -30,9 +30,10 @@ def _subs(text, brand, **kwargs):
     return build_subs([_words(text)], {"captions": CAP | kwargs, "brand": brand}, W, H)
 
 
-def test_no_system_fonts_needed(monkeypatch, tmp_path):
+def test_no_system_fonts_needed(monkeypatch, tmp_path, request):
     monkeypatch.setattr(shutil, "which", lambda _: None)
     font_file.cache_clear()
+    request.addfinalizer(font_file.cache_clear)
     assert caption_fontsdir(SimpleNamespace(p={}.get)) == str(INTER_DIR)
     for bold, path in [(False, REGULAR), (True, BOLD)]:
         style = _subs("Hello", {}, bold=bold).styles["Cap"]

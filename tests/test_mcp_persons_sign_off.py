@@ -18,6 +18,7 @@ from .test_agent import needs_mcp
 
 
 @pytest.mark.e2e
+@pytest.mark.usefixtures("subprocess_sounds")
 @needs_mcp
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_the_final_video_waits_for_the_person_who_asked_for_the_sign_off(tmp_path):

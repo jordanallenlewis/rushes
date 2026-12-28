@@ -21,8 +21,32 @@ def _words(n):
     return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 8
 
 
+def _share_graph(monkeypatch):
+    """A sixty-turn conversation computes the same graph 1,680 times. Keep the declarations
+    as the key so a changed need or output still gives the real, new graph on that turn."""
+    from functools import lru_cache
+
+    from rushes import sched
+
+    derive = sched.derive_deps
+
+    def freeze(rows):
+        return tuple((name, tuple(paths)) for name, paths in rows.items())
+
+    @lru_cache(maxsize=8)
+    def graph(needs, makes):
+        return derive(dict(needs), dict(makes))
+
+    def shared(needs, makes):
+        result = graph(freeze(needs), freeze(makes))
+        return {name: deps.copy() for name, deps in result.items()}
+
+    monkeypatch.setattr(sched, "derive_deps", shared)
+
+
 def _project(tmp_path, monkeypatch, context):
     """A take with a brief, the person's rules and one applied decision, and a local model that never changes anything."""
+    _share_graph(monkeypatch)
     monkeypatch.setenv(llm.DETECT_ENV, "1")
     take, run, pack = _synthetic_run(tmp_path)
     base = load("talking-head", hardware="cpu")

@@ -7,6 +7,7 @@ import shutil
 
 import pytest
 
+from rushes.cache import file_lock
 from rushes.contract import RushesError
 from rushes.look import read as R
 from rushes.look import sound
@@ -26,10 +27,18 @@ CASES = {
 
 
 @pytest.fixture(scope="module", params=list(CASES))
-def one(request, tmp_path_factory):
+def one(request, look_media):
+    """Work stealing may send the three checks of one reading to three workers."""
     look = CASES[request.param]
-    file = C.make(tmp_path_factory.mktemp("look") / "a-secret-name.mp4", look)
-    return request.param, look, R.read(file)
+    folder = look_media / request.param
+    reading = folder / "reading.json"
+    with file_lock(folder / "reading.lock"):
+        if not reading.exists():
+            file = C.make(folder / "a-secret-name.mp4", look)
+            part = reading.with_suffix(".part")
+            part.write_text(json.dumps(R.read(file)), encoding="utf-8")
+            part.replace(reading)
+    return request.param, look, json.loads(reading.read_text(encoding="utf-8"))
 
 
 def test_the_look_is_read_right(one):
