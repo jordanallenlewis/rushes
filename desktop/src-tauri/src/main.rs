@@ -4,6 +4,8 @@
 
 mod boot;
 mod menu;
+#[cfg(windows)]
+mod redirection;
 mod shared;
 mod tray;
 mod update;
@@ -16,6 +18,10 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 
 fn main() {
+    #[cfg(windows)]
+    if redirection::handed_over() {
+        return;
+    }
     tauri::Builder::default()
         // first, so a second start ends here and hands its arguments to the window that is already open
         .plugin(tauri_plugin_single_instance::init(|app, args, _folder| {

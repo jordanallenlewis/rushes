@@ -29,3 +29,18 @@ tauri-plugin-updater = "2.9"
 # Asking whether the desktop shows tray icons (src/tray.rs). The version Tauri's own plugins use.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5" # MIT
+
+# Leaving the rules Windows Installer puts on what it starts (src/redirection.rs). The version the installer windows use.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62" # MIT / Apache-2.0
+features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+]

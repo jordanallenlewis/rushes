@@ -2968,6 +2968,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "windows",
  "zbus 5.19.0",
 ]
 
