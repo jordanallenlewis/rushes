@@ -182,8 +182,37 @@ def test_a_large_camera_beside_a_small_screen_counts_by_its_own_size(ctx):
     alone = several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2)
     S.cam, S.pip = [(k * 30, Source("cam.mp4", k * 30, 30)) for k in range(8)], {"size": 0.3}
     assert several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2) - alone == pytest.approx(
-        8 * 12.0 * (several.READ_PICTURES + 2 * several.THREAD_PICTURES)
+        8 * 12.0 * (several._takes()[2] + 2 * several._takes()[3])
     )
+
+
+# MB a real ffmpeg took for one window of so many files, on Linux and on a Mac (the last two of 9.1)
+@pytest.mark.parametrize(
+    ("version", "height", "files", "threads", "took"),
+    [
+        ("8.0.1-3ubuntu2", 720, 8, 2, 408),
+        ("8.0.1-3ubuntu2", 2160, 8, 4, 3285),
+        ("n8.1.4-49-gaa9f7a5289-20261227", 1080, 1, 1, 142),
+        ("n8.1.4-49-gaa9f7a5289-20261227", 2160, 8, 2, 1601),
+        ("9.1", 720, 8, 2, 230),
+        ("10.0", 720, 8, 2, 230),
+        ("9.1", 720, 8, 1, 142),
+        ("9.1", 1080, 20, 2, 535),
+        ("N-118000-g1234abcd", 2160, 8, 4, 3285),  # it does not say: the careful figures
+    ],
+)
+def test_the_reckoning_follows_the_installed_ffmpeg(monkeypatch, version, height, files, threads, took):
+    monkeypatch.setattr(several, "ffmpeg_version", lambda: f"ffmpeg version {version} Copyright")
+    several._takes.cache_clear()
+    try:
+        width = height * 16 // 9
+        cuts = [(k * 30, Source("take.mp4", k * 30, 30)) for k in range(files)]
+        S = WindowSources(FPS, "30/1", width, height, "yuv420p", cuts)
+        w = Window(0.0, float(files), 0, files * 30, ())
+        reckoned = several.window_mb(w, S, several.picture_mb(width, height, "yuv420p"), threads)
+    finally:
+        several._takes.cache_clear()
+    assert 0.4 * reckoned < took < reckoned
 
 
 def test_free_memory_is_what_the_system_says(monkeypatch):
