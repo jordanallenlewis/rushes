@@ -77,7 +77,7 @@ def _states(group: int, until: float) -> set[str] | None:
         if left <= 0:
             return None
         cmd = ["/bin/ps", "-A", "-o", "pgid=,state="]
-        rows = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=left).stdout
+        rows = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=True, timeout=left).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return {r[1][0] for r in map(str.split, rows.splitlines()) if len(r) == 2 and r[0] == str(group)}
