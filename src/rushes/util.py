@@ -160,7 +160,7 @@ def stderr_of(cmd: Iterable[Any]) -> str:
 
 def ffmpeg_major(version_line: str) -> int | None:
     """Major version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
-    m = re.match(r"\s*ffmpeg version n?(\d+)\.", version_line)
+    m = re.match(r"\s*ffmpeg version n?(\d{1,4})\.", version_line)
     return int(m.group(1)) if m else None
 
 

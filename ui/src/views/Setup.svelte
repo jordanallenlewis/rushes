@@ -13,7 +13,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
-  import type { DoctorRow } from '../lib/doctor';
+  import type { DoctorAnswer } from '../lib/doctor';
   import Icon from '../components/Icon.svelte';
   import { hub } from '../lib/hub.svelte';
   import SignIn from '../components/styles/SignIn.svelte';
@@ -43,8 +43,7 @@
   let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' }); let failed = $state(false);
   let ai = $state<string | null>(null); let busy = $state(false); let check = $state<SetupCheck | null>(null);
   let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
-  // what stops a run is said on the page; the list it comes from is folded away
-  let doctor = $state<ReturnType<typeof DoctorCheck> | null>(null); let blocking = $state<DoctorRow[]>([]); let toolsLine = $state('');
+  let doctor = $state<ReturnType<typeof DoctorCheck> | null>(null); let blocking = $state<DoctorAnswer['error']>(null); let toolsLine = $state('');
   const at = $derived(steps.findIndex((s) => s.id === step));
   const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
   const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
@@ -169,11 +168,11 @@
       {#if step === 'hardware'}
         <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will run its models on the CPU' : 'Choose the hardware Rushes may use'}</h2>
         <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
-        {#if blocking.length}
-          <!-- a part that is missing and stops every run is never folded away -->
+        {#if blocking}
           <div class="blocking" role="alert">
-            <h3><Icon name="warn" size={14} />{blocking.length === 1 ? '1 thing' : `${blocking.length} things`} to fix before a run.</h3>
-            <ul>{#each blocking as part (part.id)}<li><b>{part.title}</b> <span class="dim">{part.detail}</span> {part.fix}</li>{/each}</ul>
+            <h3><Icon name="warn" size={14} />{toolsLine}</h3>
+            <p>{blocking.message}</p>
+            <p>{blocking.fix}</p>
             <button class="btn" onclick={() => doctor?.check()}>Check again</button>
           </div>
         {/if}
@@ -319,8 +318,7 @@
   .account[open] :global(.signin) { padding-top: var(--s-3); }
   .blocking { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-4); padding: var(--s-5); border-radius: var(--r-md); background: var(--c-danger-tint); }
   .blocking h3 { display: flex; align-items: center; gap: var(--s-3); color: var(--c-danger); font-size: var(--fs-md); }
-  .blocking ul { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-  .blocking .dim { color: var(--c-text); }
+  .blocking p { overflow-wrap: anywhere; }
   .tools { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-6); }
   /* the one drop zone */
   .zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; height: 160px; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease); }

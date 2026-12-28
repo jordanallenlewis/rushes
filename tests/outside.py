@@ -81,6 +81,7 @@ READERS = frozenset(
         "tests/test_hub_api_rules.py",
         "tests/test_hub_contract.py",
         "tests/test_image_context.py",
+        "tests/test_install_guide.py",
         "tests/test_lease.py",
         "tests/test_library_telemetry.py",
         "tests/test_live_plan.py",

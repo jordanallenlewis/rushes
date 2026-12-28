@@ -281,9 +281,9 @@ def test_doctor_json_carries_stage_plan(capsys, monkeypatch):
 
 
 def test_doctor_bad_profile_is_a_warning_not_a_crash(capsys, monkeypatch):
-    monkeypatch.setattr(
-        hardware, "detect", lambda probe_encoders=True, **_: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={})
-    )
+    ffmpeg = {"present": True, "encoders": ["libx264"], "working_encoders": {"libx264": True}}
+    caps = dict(CPU_ONLY, tools={"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}, ffmpeg=ffmpeg, python={})
+    monkeypatch.setattr(hardware, "detect", lambda **kw: caps)
     main(["doctor", "--json", "--profile", "no-such-profile"])
     env = json.loads(capsys.readouterr().out)
     assert env["ok"] is True and env["data"]["caps"]["cpu_count"] == 8

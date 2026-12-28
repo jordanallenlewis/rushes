@@ -39,6 +39,8 @@ def _build(tree: Path, tmp_path: Path, **env: str) -> tuple[subprocess.Completed
     bin_.mkdir(exist_ok=True)
     (bin_ / "npm").write_text(FAKE_NPM)
     (bin_ / "npm").chmod(0o755)
+    (bin_ / "node").write_text("#!/bin/sh\nexit 0\n")
+    (bin_ / "node").chmod(0o755)
     log = tmp_path / "npm.log"
     e = os.environ | {"PATH": f"{bin_}:{os.environ['PATH']}", "NPM_LOG": str(log)} | env
     out = tmp_path / "wheel"
@@ -153,3 +155,15 @@ def test_ui_build_eacces_names_the_fix(tmp_path, monkeypatch):
     assert "npm ci" in msg and "EACCES" in msg and "exit 243" in msg
     assert "npm_config_cache=" in msg and "uv build" in msg
     assert "sudo chown -R $USER ~/.npm" in msg
+
+
+@pytest.mark.parametrize("missing", ["node", "npm"])
+def test_wheel_explains_missing_node_or_npm(tmp_path, monkeypatch, missing):
+    hb = _hook(monkeypatch)
+    hook = hb.UIBuildHook()
+    hook.root, hook.target_name = str(_ui(tmp_path)), "wheel"
+    monkeypatch.delenv("RUSHES_UI_PREBUILT", raising=False)
+    monkeypatch.setattr(hb.shutil, "which", lambda name: None if name == missing else name)
+    monkeypatch.setattr(hb.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected build"))
+    with pytest.raises(RuntimeError, match="Install Node.js 22.12 or newer with npm"):
+        hook.initialize("standard", {"force_include": {}})

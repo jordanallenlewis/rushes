@@ -371,12 +371,15 @@ wrong always shows.
 
 The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
 
-## If the page says the UI is not built
+## If the page says the studio is missing
 
-A pip-installed Rushes ships the built studio. In a source checkout, build it once (Node 22 or newer):
+Published wheels include the studio pages. In a source checkout, build them with Node.js 22.12 or newer and npm,
+then restart the server.
 
 ```bash
-cd ui && npm ci && npm run build
+cd ui
+npm ci
+npm run build
 ```
 
 or point `--ui` (or `RUSHES_UI_DIR`) at a built `dist` folder.

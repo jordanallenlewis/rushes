@@ -36,8 +36,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .. import firstaid, projects, speech_model
 from .. import hidden as hidden_mod
-from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..footage import find as footage_find
@@ -3012,9 +3012,7 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve doctor")
     async def doctor_ep(request: Request) -> Response:
-        """`rushes doctor --json` for the first run (#44): ffmpeg, the encoder the render uses, the models and the
-        tools, each failure with its fix. Answered whole even when doctor fails (no ffmpeg): ``ok``, ``report`` (its
-        data), ``error`` and ``warnings``."""
+        """Return the CLI verdict without local paths or network diagnostics."""
         from ..cli import call  # noqa: PLC0415
 
         if not doctoring.acquire(blocking=False):
@@ -3023,7 +3021,14 @@ def build_app(cfg: Config) -> Starlette:
             env, _rc = await anyio.to_thread.run_sync(call, ["doctor"])
         finally:
             doctoring.release()
-        data = {"ok": env["ok"], "report": env["data"], "error": env["error"], "warnings": env["warnings"]}
+        error = env["error"]
+        report = None
+        if error and error["kind"] != "missing_tool":
+            error = RushesError(error["kind"], "The check failed.", fix="Run rushes doctor on the server.").as_dict()
+        else:
+            tools = env["data"]["caps"]["tools"]
+            report = {"caps": {"tools": {name: True if tools.get(name) else None for name in ("ffmpeg", "ffprobe")}}}
+        data = {"ok": env["ok"], "report": report, "error": error, "warnings": []}
         return _ok("serve doctor", data)
 
     # -------------------------------------------------------------------------------- UI
@@ -3782,14 +3787,13 @@ def _int(v: str | None, default: int, lo: int, hi: int, name: str) -> int:
     return x
 
 
-_PLACEHOLDER = """<!doctype html>
+_PLACEHOLDER = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Rushes</title>
 <meta name="color-scheme" content="dark light">
-<style>body{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}code{font-size:90%}</style>
+<style>body{{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}</style>
 </head><body>
-<h1>Rushes</h1>
-<p>The local API is running. The web UI is not built into this install.</p>
-<p>API: <a href="/api/takes">/api/takes</a>, <a href="/api/contract">/api/contract</a>.
-The spec is <code>docs/reference/serve-api.yaml</code>.</p>
+<h1>The studio pages are missing</h1>
+<p>The local API is running. Ask the server owner to
+<a href="{firstaid.INSTALL_PAGE}#from-git">build the studio pages</a> and restart Rushes.</p>
 </body></html>
 """

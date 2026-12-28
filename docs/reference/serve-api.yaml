@@ -2389,7 +2389,7 @@ paths:
   /api/doctor:
     get:
       tags: [serve]
-      summary: "rushes doctor --json for the first run: {ok, report (doctor's data), error, warnings}, answered whole even when doctor fails (no ffmpeg); 429 while a check runs"
+      summary: "First-run checks {ok, report (FFmpeg and ffprobe availability or null), error, warnings}. Returns 429 while a check runs"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "429": {$ref: "#/components/responses/Error"}

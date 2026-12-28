@@ -1,0 +1,1 @@
+The first-start check in the studio shows the server’s FFmpeg instructions verbatim and says when it could not check. Commands that need a missing FFmpeg or ffprobe report `missing_tool`, including partial runs.

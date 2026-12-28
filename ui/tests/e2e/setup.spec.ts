@@ -92,11 +92,11 @@ test('the Hardware screen and the settings change the same choices, and the GPU 
 
 test.describe('the hardware step', () => {
   const plan = { items: [{ id: 'one', name: 'Example tool', size: '120 MB', licence: 'MIT' }], guides: ['An example hint.'] };
-  const report = (ffmpeg: boolean) => ({ caps: { tools: { ffmpeg, ffprobe: ffmpeg } }, plan: ffmpeg ? { 'render/shorts encode': 'libx264' } : {}, core_models: { missing: [] }, best_tools: { 'Example extra': { ready: false, fix: 'Install the extra.' } } });
+  const error = { kind: 'missing_tool', message: 'ffprobe not found on PATH.', fix: 'brew install ffmpeg-full' };
   async function open(page: Page, ffmpeg = true) {
     const envelope = (data: object) => ({ json: { rushes_json: 1, command: 'x', ok: true, warnings: [], error: null, data } });
     await page.route('**/api/setup/tools', (r) => r.fulfill(envelope(plan)));
-    await page.route('**/api/doctor', (r) => r.fulfill(envelope({ ok: ffmpeg, report: report(ffmpeg), error: null, warnings: [] })));
+    await page.route('**/api/doctor', (r) => r.fulfill(envelope({ ok: ffmpeg, report: null, error: ffmpeg ? null : error, warnings: [] })));
     await page.goto('#/setup');
     await expect(sheetOf(page).locator('.device').first()).toBeVisible();
     return sheetOf(page);
@@ -117,7 +117,7 @@ test.describe('the hardware step', () => {
       await expect(sheet.getByText('Example tool · 120 MB · MIT')).toBeVisible();
       await expect(sheet.getByRole('button', { name: 'Install first-choice tools' })).toBeVisible();
       await expect(sheet.getByText('An example hint.')).toBeVisible();
-      await expect(sheet.getByText('Example extra')).toBeVisible();
+      await expect(sheet.getByText('Check passed.', { exact: true }).last()).toBeVisible();
       await expect(sheet.getByRole('button', { name: 'Check this computer again' })).toBeVisible();
     });
   }
@@ -125,9 +125,9 @@ test.describe('the hardware step', () => {
   test('a missing part that blocks work is on the page with its fix, never folded away', async ({ page }) => {
     const sheet = await open(page, false);
     const alert = sheet.getByRole('alert');
-    await expect(alert).toContainText('2 things to fix before a run.');
-    await expect(alert).toContainText('ffmpeg is not on PATH.');
-    await expect(alert).toContainText('Install ffmpeg 6 or newer');
+    await expect(alert).toContainText('Not ready.');
+    await expect(alert).toContainText(error.message);
+    await expect(alert).toContainText(error.fix);
     await expect(alert).not.toContainText('Example extra');
     await expect(alert).toBeInViewport({ ratio: 1 });
     expect(await alert.evaluate((el) => !!el.closest('details'))).toBe(false);

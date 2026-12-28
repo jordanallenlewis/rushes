@@ -1326,7 +1326,12 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     workfiles = importlib.import_module(".workfiles", __package__)
     workfiles.step_begins(ctx.outdir, st.name)
     try:
-        st.fn(ctx)
+        try:
+            st.fn(ctx)
+        except FileNotFoundError as e:
+            if missing := importlib.import_module(".firstaid", __package__).missing_program(e):
+                raise missing from None
+            raise
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}

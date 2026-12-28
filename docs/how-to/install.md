@@ -3,8 +3,14 @@
 Goal: `rushes` and FFmpeg on your `PATH`, checked with `rushes doctor`. This is the one install page; the README, the
 tutorial and the use cases link here.
 
-Rushes needs Python 3.11 or newer and FFmpeg with the libass subtitle renderer (for burned-in captions). If an extra
-has no package for your newest Python yet, use Python 3.13.
+## What you need
+
+- **Python 3.11 or newer.** If an extra has no package for your newest Python yet, use Python 3.13.
+- **FFmpeg 6 or newer** with ffprobe, the libass caption filter and a working H.264 encoder.
+- A graphics card is optional. See [Hardware](../hardware.md).
+- Installing [from Git](#from-git) needs Node.js 22.12 or newer and npm to build the studio pages.
+
+Run `rushes doctor` to check your setup. Look for `fix:` or see [Troubleshooting](#troubleshooting).
 
 ## Pick your install
 
@@ -21,10 +27,40 @@ The sample take is in the package. The studio can open it, and this puts a copy 
 rushes project example my-take
 ```
 
-Other ways to run it: `uvx rushes --help` (no install, needs [uv](https://docs.astral.sh/uv/)), or the CPU container
-`docker run --rm ghcr.io/jordanallenlewis/rushes --help` (FFmpeg and transcription included). To work on Rushes
-itself, see [CONTRIBUTING](../../CONTRIBUTING.md). A daily pre-release is described in [nightly](nightly.md); it is
-unstable, not for real work.
+Then make the first video:
+
+```bash
+rushes run my-take --profile talking-head
+```
+
+It is `my-take/_rushes/talking-head/out/master.mp4`.
+
+### Other ways
+
+| Way | Install | Remove |
+|---|---|---|
+| [uv](https://docs.astral.sh/uv/) | `uv tool install rushes` | `uv tool uninstall rushes` |
+| uv, without installing | `uvx rushes --help` | `uv cache clean rushes` |
+| pip, in an environment of its own | `python3 -m venv rushes-env`, then `rushes-env/bin/pip install rushes` (Windows: `py -m venv rushes-env`, then `rushes-env\Scripts\pip install rushes`) | delete the folder `rushes-env` |
+| Container, processor only | `docker run --rm ghcr.io/jordanallenlewis/rushes --help` | `docker rmi ghcr.io/jordanallenlewis/rushes` |
+| Desktop app | [an installer for each system](../desktop.md) | [Uninstall](../desktop.md#uninstall) |
+
+To work on Rushes itself, see [CONTRIBUTING](../../CONTRIBUTING.md). A daily pre-release is described in
+[nightly](nightly.md); it is unstable, not for real work.
+
+### From Git
+
+Install Node.js 22.12 or newer with npm, then open a new terminal. To try the current development version, run
+
+```bash
+pipx install "rushes[serve] @ git+https://github.com/jordanallenlewis/rushes@main"
+```
+
+This builds the studio pages. The published wheels include them, so you can use
+`pipx install "rushes[serve]"` without Node.js. Start the studio with `rushes serve`.
+
+If the studio pages are missing in a source checkout, follow
+[the studio build steps](gui.md#if-the-page-says-the-studio-is-missing).
 
 ## The container
 
@@ -38,12 +74,14 @@ docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
   ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
 ```
 
-It runs as uid 1000; add `--user "$(id -u):$(id -g)"` if your files belong to another user.
+It runs as uid 1000. If you see `Permission denied`, add `--user "$(id -u):$(id -g)"` after
+`docker run`. Use pipx for the studio or GPU support.
 
 ## Linux
 
 Goal: install Rushes on Debian 13 or later or Ubuntu 24.04 or later. Their `apt` ships Python 3.11 or newer and
-FFmpeg 6 or newer. Debian 12 ships FFmpeg 5.1, which is too old: install a newer FFmpeg first.
+FFmpeg 6 or newer. On an older one, see [Python is too old](#python-is-too-old) and
+[ffmpeg is too old](#ffmpeg-is-too-old).
 
 1. Install FFmpeg and pipx. The distribution FFmpeg includes libass.
 
@@ -52,7 +90,7 @@ FFmpeg 6 or newer. Debian 12 ships FFmpeg 5.1, which is too old: install a newer
    pipx ensurepath
    ```
 
-2. Open a new terminal, then check FFmpeg. The first line starts with `ffmpeg version`.
+2. Open a new terminal, then check FFmpeg. The first line starts with `ffmpeg version` and a number from 6 on.
 
    ```bash
    ffmpeg -version
@@ -86,7 +124,7 @@ Goal: install Rushes natively on Windows.
    py -m pipx ensurepath
    ```
 
-2. Open a new PowerShell, then install Rushes and check the setup.
+2. Open a new PowerShell, so that it knows the new programs. Then install Rushes and check the setup.
 
    ```powershell
    pipx install rushes
@@ -136,7 +174,7 @@ Goal: install Rushes with [Homebrew](https://brew.sh).
    rushes doctor
    ```
 
-### Healthy output
+## Healthy output
 
 Trimmed output from an Apple Silicon Mac. Versions, chip and counts differ per machine.
 
@@ -148,11 +186,15 @@ ffmpeg: ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers
   encoders: h264_videotoolbox, hevc_videotoolbox, libsvtav1, libx264, libx265
   filters: ass, loudnorm, ebur128, libvmaf, lut3d
 suggested hardware profile: apple  (rushes run ... --hardware apple)
+
+FFmpeg checks passed.
 ```
 
-The setup is healthy when `ffmpeg` is found, and `ass`, `ffmpeg` and `ffprobe` are not marked `(missing)`.
+`rushes doctor` returns 0 when the FFmpeg checks pass. It returns 127 if FFmpeg or ffprobe is missing,
+FFmpeg is older than 6, the caption filter is missing or the selected H.264 encoder fails its probe.
+Follow the `fix:` line and run the check again. Optional tools are listed separately.
 
-### Lines you can ignore
+## Lines you can ignore
 
 A plain `pipx install rushes` has no optional engines, so these are expected:
 
@@ -170,10 +212,7 @@ To transcribe your own footage and cut filler words (the `asr` warning), use the
 
 ## Extras
 
-Extras are optional engines, named in brackets: `pipx install "rushes[asr,align,face]"`. To change the set,
-reinstall with the full list: `pipx install --force "rushes[...]"`. Some reference pages write
-`pip install "rushes[...]"`: that is for a Python environment of your own; with pipx use the line above. `--force` keeps the old Python; to change it add
-`--python /path/to/python3.13`.
+Extras add optional features. To change them, see [Add a part, update](#add-a-part-update).
 
 | Extra | What it adds | Used by |
 |---|---|---|
@@ -210,19 +249,181 @@ The `gpu` extra alone does not select a vendor build.
 If pip reports that a CPU wheel already satisfies the requirement, reinstall `torch` with `--force-reinstall`
 using the selected index. Run `rushes doctor` again to check availability.
 
-## Troubleshooting on macOS
+## Add a part, update
 
-`command not found: rushes`:
+Use the row for your installation. For a worker, do this on the worker. These examples add `serve` for the studio.
+Replace `serve` with the extras you need, separated by commas. Include any extras and version pin you want to keep.
+For Git installs, use [the Git instructions](#from-git).
+
+| Installed with | Add a part | Update |
+|---|---|---|
+| pipx | `pipx install --force "rushes[serve]"` | `pipx upgrade rushes` |
+| uv tool | `uv tool install "rushes[serve]"` | `uv tool upgrade rushes` |
+| uvx | `uvx --from "rushes[serve]" rushes serve` | `uvx rushes@latest --help` |
+| pip in an active environment | `python -m pip install "rushes[serve]"` | `python -m pip install -U "rushes[serve]"` |
+| Source checkout | `uv sync --inexact --extra serve` | [Contributing](../../CONTRIBUTING.md) |
+| Container | Use a Python installation for other extras | `docker pull ghcr.io/jordanallenlewis/rushes` |
+| Desktop | Use Hardware for supported add-ons | [Desktop guide](../desktop.md) |
+
+With uvx, include the extra each time. For example, start the MCP server with
+`uvx --from "rushes[agent]" rushes mcp`. In the desktop app, if auto-editor is missing, choose the silence cutting engine.
+
+For browser captures, add the `cards` extra, then install Chromium.
+
+- In an active pip environment, run `python -m playwright install chromium`.
+- With pipx, read the version from `pipx runpip rushes show playwright`. Replace `VERSION` in
+  `pipx run --spec "playwright==VERSION" playwright install chromium` with that number.
+- With uvx or uv tool, use `uvx --from "rushes[cards]" playwright install chromium` with the same Rushes version.
+- In a source checkout, run `uv run --extra cards playwright install chromium`.
+
+## Uninstall
+
+The table shows the default folders. Check `RUSHES_CACHE`, `RUSHES_DATA`, `RUSHES_SETTINGS`,
+`XDG_CACHE_HOME` and `XDG_DATA_HOME` for custom locations.
+
+1. Remove Rushes with `pipx uninstall rushes`, `uv tool uninstall rushes`, or `python -m pip uninstall rushes`
+   in its environment. For the container, use `docker rmi ghcr.io/jordanallenlewis/rushes`.
+2. Check the folders below before removing saved data. In shared or custom locations, remove only Rushes files.
+   `RUSHES_SETTINGS` names one file. Leave its parent folder alone.
+
+   | | Cache | Data | Settings and profiles |
+   |---|---|---|---|
+   | Linux | `~/.cache/rushes` | `~/.local/share/rushes` | `~/.config/rushes` |
+   | macOS | `~/Library/Caches/rushes` | `~/Library/Application Support/rushes` | `~/.config/rushes` |
+   | Windows | `%LOCALAPPDATA%\rushes\cache` | `%LOCALAPPDATA%\rushes\data` | `%USERPROFILE%\.config\rushes` |
+
+Keep the `_rushes` folder beside each recording if you want to keep your edits and finished videos.
+
+## Troubleshooting
+
+### rushes: command not found
+
+Also: `The term 'rushes' is not recognized` (Windows). The folder of the program is not on your `PATH` yet:
 
 ```bash
-pipx ensurepath
+pipx ensurepath        # with uv: uv tool update-shell
 ```
 
 Then open a new terminal.
 
-`command not found: ffmpeg`, or `ass (missing)` in `rushes doctor`: put `ffmpeg-full` on your `PATH`, then open a new
-terminal.
+### pipx: command not found
+
+On Windows, write `py -m pipx` instead of `pipx`, or open a new PowerShell after `py -m pipx ensurepath`. On Linux and macOS
+install it again with the first step for your system above.
+
+### pipx cannot trust the Python interpreter
+
+pipx 1.22 and newer install Rushes, but then refuse to update it or to add a part, when other users of this computer may write
+to the folder of its Python. Python from python.org on macOS is such a case. Give Rushes a Python from Homebrew, uv or your
+system instead:
 
 ```bash
-echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
+pipx reinstall --python python3.13 rushes
 ```
+
+Or, on a computer of your own, take that right away from the folder that pipx names, on macOS usually:
+`sudo chmod -R go-w /Library/Frameworks/Python.framework/Versions`.
+
+### Python opens the Microsoft Store
+
+On Windows, `python` without Python installed opens the Store. Run `winget install Python.Python.3.13`, open a new
+PowerShell and use `py` instead of `python`.
+
+### Python is too old
+
+`requires a different Python`, or `Could not find a version that satisfies the requirement rushes`: this Python is older than
+3.11 (Ubuntu 22.04 has 3.10, macOS brings 3.9). uv brings a Python of its own and leaves yours alone:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh      # Windows: winget install astral-sh.uv
+uv tool install --python 3.13 rushes
+```
+
+With pipx and a newer Python that is already there: `pipx install --python python3.13 rushes`.
+
+### externally-managed-environment
+
+Debian, Ubuntu, Fedora and Homebrew protect the Python of the system from `pip install`. Use pipx, as above, or an
+environment of its own ([Other ways](#other-ways)).
+
+### ffmpeg not found
+
+- **Linux:** `sudo apt install ffmpeg`, or with your package manager. Debian 12 and Ubuntu 22.04 have one that is
+  [too old](#ffmpeg-is-too-old).
+- **Windows:** `winget install Gyan.FFmpeg`, then open a new PowerShell. Old windows do not know the new `PATH`.
+- **macOS:** `brew install ffmpeg-full`, then put it on your `PATH`, because Homebrew does not:
+
+  ```bash
+  echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
+  ```
+
+  Then open a new terminal.
+
+### ffmpeg is too old
+
+Debian 12 has FFmpeg 5.1 and Ubuntu 22.04 has 4.4. Rushes needs 6. Upgrade the system, use
+[the container](#the-container), which has its own, or put a newer build for Linux from
+[ffmpeg.org](https://ffmpeg.org/download.html#build-linux) in a folder on your `PATH`.
+
+### ffmpeg cannot draw captions
+
+`ass (missing)` in `rushes doctor`: this build has no libass. On macOS plain `ffmpeg` is such a build: install `ffmpeg-full`
+as [above](#ffmpeg-not-found).
+
+### H.264 encoder unavailable
+
+Run `ffmpeg -encoders` and check for `libx264`. If it is missing or fails the test in `rushes doctor`,
+install a build with a working libx264 encoder and check again.
+
+### Fedora: Unknown encoder 'libx264'
+
+Fedora's own `ffmpeg-free` cannot write H.264. Switch on [RPM Fusion](https://rpmfusion.org/Configuration), then
+`sudo dnf swap ffmpeg-free ffmpeg --allowerasing`.
+
+### The disk is full
+
+If pip runs out of space during installation, set `TMPDIR` (Windows `TEMP`) to a folder on a larger disk and try again.
+
+### A slow connection, or one that breaks
+
+If installation times out, try `pipx install --pip-args="--timeout 120 --retries 10" rushes`
+or `UV_HTTP_TIMEOUT=600 uv tool install rushes`.
+
+### The certificate is not trusted
+
+If you see `CERTIFICATE_VERIFY_FAILED`, check the date and time on your computer.
+
+- **macOS** with Python from python.org: open the folder Python 3.x in Applications and run `Install Certificates.command`.
+- **Behind a company network:** ask for its certificate file and set `SSL_CERT_FILE` to it.
+
+### no permission to use a folder
+
+- **Linux and macOS:** choose a folder you can read and write to.
+- **Container:** see [The container](#the-container).
+- **Windows:** "Controlled folder access" protects Documents and Videos. Use another folder, or allow Python in Windows
+  Security, Virus and threat protection, Ransomware protection.
+
+### DLL load failed
+
+On Windows, `DLL load failed while importing` (`cv2`, `onnxruntime` or `ctranslate2`) can mean the Microsoft runtime is
+missing. Try `winget install Microsoft.VCRedist.2015+.x64`, then open a new PowerShell. On Windows N, also add the Media Feature
+Pack in Settings, Optional features.
+
+### libGL.so.1 or libgthread-2.0.so.0 is missing
+
+A slim Linux image without the desktop libraries: `sudo apt install libgl1 libglib2.0-0`.
+
+### Windows or Linux on ARM
+
+MediaPipe has no package for these. Faces are still found; the parts that need MediaPipe are reported as missing. On Windows on ARM, try x64 Python if an extra is missing.
+
+### npm failed while installing from git
+
+Check `node --version` and `npm --version` in the terminal where you install Rushes.
+Install Node.js 22.12 or newer with npm if needed, then open a new terminal and try again.
+You can also use [a published wheel](#pick-your-install).
+
+### Something else
+
+If you [report an issue](https://github.com/jordanallenlewis/rushes/issues), include the Rushes version and the error.
+Remove private paths and network details first.
