@@ -57,6 +57,8 @@ export function writeJsonPref(key: string, value: unknown): void {
 export class NamedChoices<T> {
   private client?: Client;
   private pending = Promise.resolve();
+  /** Chosen while the saved choices were still on their way: these win over them. */
+  private early: Record<string, T> = {};
 
   constructor(private key: string, private store: 'devices' | 'profiles') {}
 
@@ -67,6 +69,12 @@ export class NamedChoices<T> {
       try {
         localStorage.removeItem(this.key);
       } catch { /* private mode */ }
+      const early = Object.entries(this.early);
+      this.early = {};
+      for (const [name, value] of early) {
+        saved[name] = { ...saved[name], ...value };
+        this.save(name, saved);
+      }
       return saved;
     } catch {
       return values;
@@ -80,7 +88,10 @@ export class NamedChoices<T> {
       } catch { /* private mode */ }
     };
     const client = this.client;
-    if (!client) return fallback();
+    if (!client) {
+      this.early[name] = values[name];
+      return fallback();
+    }
     // Serialize quick successive changes so an earlier response cannot undo a reset.
     this.pending = this.pending.then(async () => {
       await client.post('api/studio/choices', { store: this.store, values: { [name]: values[name] } });

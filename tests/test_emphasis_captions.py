@@ -267,7 +267,8 @@ def test_running_renderer_is_byte_identical_when_mode_is_explicit():
     assert a == b
 
 
-def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path):
+@pytest.mark.parametrize("salience", [None, "null", "3"])
+def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path, salience):
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
@@ -288,6 +289,8 @@ def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path):
     )
     ctx = Ctx(take=take, outdir=out, profile=prof)
     ctx.stage = "captions"
+    if salience is not None:
+        ctx.w("salience.json").write_text(salience, encoding="utf-8")
     source = []
     for text, start in (("We saved 42 percent.", 1.0), ("I think this works.", 25.0), ("The biggest change.", 50.0)):
         source += [{"i": len(source) + i, "w": w[2], "t0": w[0], "t1": w[1]} for i, w in enumerate(words(text, start=start))]

@@ -16,6 +16,7 @@ from .footage import owed
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
 from .util import fhash, jload, put_in_place, restore_replaced
+from .util import link_into_place as _copy_file
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -354,17 +355,6 @@ def _run_digest(run: Path) -> str:
     files += [p for p in sorted((run / "work").rglob("*")) if p.is_file() and p.suffix in (".json", ".ass")]
     files += [run / "out" / "master.json", run / "out" / "qa.json"]
     return fhash(files)
-
-
-def _copy_file(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    put_in_place(tmp, dst)
 
 
 def _copy_run(src: Path, dst: Path) -> None:

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import AiChoice from '../../src/components/AiChoice.svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { serviceGroups, testText } from '../../src/lib/aiServices';
+import { serviceGroups, testText, serviceName } from '../../src/lib/aiServices';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { AiAgent, AiProvider, AiServices } from '../../src/lib/types';
 
@@ -209,4 +209,8 @@ describe('Program sign-in', () => {
     await fireEvent.click(screen.getByRole('button', {name:'Sign in: claude-code'}));
     expect(screen.getByText(/\/login/)).toBeVisible();
   });
+});
+
+it('never shows the id of a program', () => {
+  expect(['cli:claude-code', 'cli:codex'].map(serviceName)).toEqual(['Claude Code', 'Codex']);
 });

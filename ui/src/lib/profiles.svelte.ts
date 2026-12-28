@@ -13,7 +13,7 @@ const FRESH = 'rushes.profiles.fresh';
 function read<T>(key: string, fallback: T, store: () => Storage = () => localStorage): T {
   try {
     const raw = store().getItem(key);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
+    return raw === null ? fallback : ((JSON.parse(raw) as T | null) ?? fallback);
   } catch {
     return fallback;
   }

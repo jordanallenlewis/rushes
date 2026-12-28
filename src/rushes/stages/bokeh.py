@@ -117,6 +117,7 @@ from ..picture.yuv import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
+from ..util import link_into_place as _link
 from ..util import log, put_in_place
 from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, _shows_face, matte_asset, rush_frames
@@ -214,17 +215,6 @@ def _sha(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def _link(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    put_in_place(tmp, dst)
 
 
 # ------------------------------------------------------------------------------------------------- io
