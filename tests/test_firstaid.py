@@ -501,7 +501,7 @@ def test_the_words_of_a_program_started_here_count_below_an_engines_error():
     from rushes.engines.ports import EngineError
 
     ffmpeg = subprocess.CalledProcessError(1, "ffmpeg", stderr=b"x.mov: No space left on device")
-    engine = _caught(ffmpeg, EngineError("unavailable", f"matte/x on cuda: {ffmpeg}"), cause=True)
+    engine = _caught(ffmpeg, EngineError("unavailable", "matte/x on cuda: No space left on device"), cause=True)
     assert firstaid.disk_full(_caught(engine, pipeline.StageFailed(f"matte: {engine}"), cause=True))
 
 
@@ -939,6 +939,7 @@ def test_powershell_starts_a_python_in_every_folder(folder, written, installed, 
         (GIT | {"url": "https://example.org/r?private_token=SECRET"}, f"git+https://example.org/r@{'a' * 40}"),
         ({"url": "https://jane:SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "https://example.org/w/rushes-0.zip"),
         ({"url": "https://example.org/w/rushes-0.zip#token=SECRET", "archive_info": {}}, "https://example.org/w/rushes-0.zip"),
+        ({"url": "ftp://jane:SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "ftp://example.org/w/rushes-0.zip"),
         ({"url": "HTTPS://SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "HTTPS://example.org/w/rushes-0.zip"),
         (GIT | {"url": "ssh://git:SECRET@example.org/r"}, f"git+ssh://git@example.org/r@{'a' * 40}"),
         (GIT | {"url": "ssh://git@example.org/r"}, f"git+ssh://git@example.org/r@{'a' * 40}"),
