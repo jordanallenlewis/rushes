@@ -70,7 +70,8 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)).
+A **desktop app** for Windows and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)). The Mac app
+follows shortly; on a Mac the install above works now.
 
 This repository is **Rushes OSS**, the free, open source version for your own computer.
 **[Rushes Cloud](https://rushes.cloud)** is the hosted service, for people without the hardware. It opens soon.

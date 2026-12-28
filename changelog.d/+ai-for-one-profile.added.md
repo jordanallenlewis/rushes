@@ -1,1 +1,0 @@
-Choose a text service or **No AI** for a saved profile in **Profiles**. Switches in **Settings** say when they apply to all profiles. The storyboard, assistant and thumbnails use the profile’s choice. Services receive earlier messages only from the same profile.

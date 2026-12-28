@@ -1,1 +1,0 @@
-Find a style now invites the first style when nobody has shared one, asks for one more while there are only a few, says so when a person shares none, and shows the outline of a page while it loads. After signing in, the keyboard goes on where you were.

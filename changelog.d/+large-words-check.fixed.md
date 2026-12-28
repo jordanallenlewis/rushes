@@ -1,1 +1,0 @@
-Large words stay clear of the next sentence and wait for a safe place after an edit. The final check catches fleeting faces and faint letters on phones. If an edited block cannot fit, captions keep your words.

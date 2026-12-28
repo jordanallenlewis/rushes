@@ -1,1 +1,0 @@
-The picture no longer jumps by 8 to 10 % at a cut beside a source card, or at the end of a move in that you approved in the storyboard: the camera stops a little less close there. Edits without such a jump keep their camera moves exactly as they were.

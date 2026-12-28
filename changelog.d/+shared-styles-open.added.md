@@ -1,1 +1,0 @@
-Shared styles are open: `rushes profile search`, `get`, `try` and `publish`, and the Styles page in the studio, find and share editing styles at `rushes.cloud`. Looking around and getting a style need no account, and Rushes never asks the site by itself.

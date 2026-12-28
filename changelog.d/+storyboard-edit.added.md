@@ -1,1 +1,0 @@
-`rushes storyboard view` and `rushes storyboard edit` read and change a storyboard from the command line: add, swap or take out the picture on a part, end a part at a given word, change the order, and answer its questions. Both tell you when the style changed after the storyboard was made.

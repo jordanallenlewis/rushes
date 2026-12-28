@@ -1,1 +1,0 @@
-The look of a video no longer says for sure that there are no words when captions in Arabic, Hindi and other scripts come and go in it: where it cannot make out the letters it asks, and your captions stay on until you answer. A very blurred copy can still be misread.

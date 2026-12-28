@@ -1,1 +1,0 @@
-Loud moments no longer bring back cut sentences from supplied or older transcripts. Short quiet replies are less likely to make speech sound like a loud event. Rushes now checks for black footage beyond both ends of a loud moment.

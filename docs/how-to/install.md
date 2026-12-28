@@ -136,7 +136,8 @@ Or use WSL2: install Ubuntu in WSL2 and follow [Linux](#linux) inside it.
 
 ## macOS
 
-Goal: install Rushes with [Homebrew](https://brew.sh).
+Goal: install Rushes with [Homebrew](https://brew.sh). The desktop app for the Mac follows shortly; this install works now
+and has the same studio, in your browser.
 
 1. Install FFmpeg and pipx. Use `ffmpeg-full`: plain `ffmpeg` cannot burn in captions (no libass).
 

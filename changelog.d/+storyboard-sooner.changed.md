@@ -1,1 +1,0 @@
-Listening to a recording wastes less time on a computer without a graphics card: the speech model is loaded once, word times are worked out while it listens, and a cut-off last word no longer costs up to a minute.

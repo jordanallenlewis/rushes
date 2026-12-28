@@ -19,6 +19,8 @@ certificate, so Windows and macOS ask once at first start
 GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for Rushes OSS
 ([brand rules](../assets/brand/README.md)).
 
+The desktop app for the Mac follows shortly. The [command line install](../how-to/install.md#macos) works on a Mac now.
+
 ## The browser studio is not a website
 
 `rushes serve` runs on your machine. It reads your take folders, uses your GPU and reaches your local models, exactly

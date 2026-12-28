@@ -1,1 +1,0 @@
-Review clears changes you made and offers to download a missing face model. “Not now” stays with the project. The inspector leaves room for the player, and the title and Keep button fit on small screens.

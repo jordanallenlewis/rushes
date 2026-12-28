@@ -16,7 +16,7 @@ name from the newest version there.
 | Computer | Download | How |
 |---|---|---|
 | Windows 10 or 11 | [Rushes-windows-x64.msi](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64.msi) | Open it and press Install. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it, drag Rushes to Applications, then [open it the first time](#on-a-mac) |
+| Mac with Apple silicon, macOS 15 or newer | Follows shortly | Until then use the [command line install](how-to/install.md#macos). It works on a Mac now, with the same studio in your browser |
 | Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
 | Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
 
@@ -45,6 +45,8 @@ You need no terminal on any system.
 You can [check that a file is the one this project built](#what-is-signed-and-how-to-check-it) first.
 
 ### On a Mac
+
+The Mac app follows shortly. These are the steps once it is there.
 
 The same steps with pictures: [rushes.cloud/install/mac](https://rushes.cloud/install/mac).
 
@@ -366,3 +368,9 @@ Signing is the cheapest, has no key that can be stolen, and keeps its reputation
 
 If a desktop release fails, the rest of the release is not affected. Start it again alone:
 `gh workflow run desktop-release.yml --ref vX.Y.Z`.
+
+**The Mac app may come later.** GitHub often has no Mac free, and cancels the job after about 25 minutes. The release does
+not wait: Linux and Windows go out when both are built, and `latest.json` names only them. The run then asks for the Mac
+part again by itself, up to four times in about three hours ([no-runner-retry.yml](../.github/workflows/no-runner-retry.yml)).
+After that, run the failed jobs of that same run again: `gh run rerun ID --failed`. That works for 14 days. It adds the
+`.dmg` and the Mac's entry, and the share of computers stays as it is. Until then an installed Mac app offers no update.

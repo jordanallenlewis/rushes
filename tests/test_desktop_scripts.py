@@ -153,9 +153,9 @@ def test_every_download_link_names_a_file_of_the_release(files):
     links = set()
     for page in ("README.md", "docs/desktop.md"):
         links |= set(re.findall(r"releases/latest/download/([\w.-]+)", (dm.ROOT / page).read_text(encoding="utf-8")))
-    assert {n for n in links if n.startswith("Rushes-")} == {
+    # the Mac app may come after the others, and has no link until then
+    assert {n for n in links if n.startswith("Rushes-")} - {"Rushes-macos-arm64.dmg"} == {
         "Rushes-windows-x64.msi",
-        "Rushes-macos-arm64.dmg",
         "Rushes-linux-x86_64.AppImage",
         "Rushes-linux-x86_64.deb",
     }
@@ -194,8 +194,45 @@ def test_a_manifest_no_app_could_use_is_not_written(files):
     with pytest.raises(dm.Refused, match="another key"):
         dm.make(files, "v1.2.3", 10, _minisign(OTHER, False))
     (files / "Rushes-windows-x64.msi.sig").unlink()
-    with pytest.raises(dm.Refused, match="windows-x64.msi or its signature is missing"):
+    with pytest.raises(dm.Refused, match="missing: Rushes-windows-x64.msi.sig"):
         dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+
+
+def _without(files: Path, part: str) -> None:
+    for path in files.glob(f"*{part}*"):
+        path.unlink()
+
+
+def test_a_release_does_not_wait_for_the_mac_app(files):
+    _without(files, "macos")
+    m = dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+    assert set(m["platforms"]) == {"linux-x86_64", "windows-x86_64"}
+
+
+@pytest.mark.parametrize("part", ["linux", "windows", "x86_64.deb", "macos-arm64.dmg", "app.tar.gz", "app.tar.gz.sig"])
+def test_linux_and_windows_and_a_whole_mac_app_or_nothing(files, part):
+    _without(files, part)
+    with pytest.raises(dm.Refused, match="missing: "):
+        dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+
+
+@pytest.mark.parametrize(
+    ("version", "there", "then"), [("1.2.3", 50, 50), ("1.2.3", 100, 100), ("1.2.3", 0, 0), ("1.2.3-beta.2", 100, 10)]
+)
+def test_the_mac_app_later_leaves_the_share_as_it_is(files, tmp_path, monkeypatch, version, there, then):
+    conf = tmp_path / "tauri.conf.json"
+    conf.write_text(json.dumps({"plugins": {"updater": {"pubkey": _minisign(KEY, False)}}}))
+    monkeypatch.setattr(dm, "CONF", conf)
+    before = tmp_path / "before.json"
+    dm.write(before, {"version": version, "rollout": {"percent": there}, "platforms": {}})
+    assert dm.main(["make", str(files), "--tag", "v1.2.3", "--percent", "10", "--before", str(before)]) == 0
+    now = json.loads((files / "latest.json").read_text())
+    assert now["rollout"] == {"percent": then} and "darwin-aarch64" in now["platforms"]
+
+
+def test_a_share_nobody_understands_stops_it():
+    with pytest.raises(dm.Refused, match="'all' percent"):
+        dm.share({"version": "1.2.3", "rollout": {"percent": "all"}}, "v1.2.3", 10)
 
 
 def test_the_rollout_changes_only_the_percentage(files, capsys):

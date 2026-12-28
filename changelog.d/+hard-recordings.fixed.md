@@ -1,1 +1,0 @@
-Rushes uses recording timestamps for the voice and for joins. It can recover readable footage from some cut-off files, deinterlace video and correct stretched pixels. Errors name the damaged recording or the location of a full or read-only disk.

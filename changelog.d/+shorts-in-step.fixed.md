@@ -1,1 +1,0 @@
-`rushes publish --short` no longer uploads a Short that is older than the edit, for example one without a blur or a caption you added since. It says why and names the command that makes the Shorts again, and the studio says it on the Run and Outputs pages.

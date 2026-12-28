@@ -2,11 +2,13 @@
 """The files of a desktop release, and latest.json, which tells installed apps about it (stdlib only).
 
   desktop_manifest.py collect BUNDLE --triple T --out DIR   copy what `tauri build` made, under the names people download
-  desktop_manifest.py make DIR --tag v0.4.0 [--percent N]   write DIR/latest.json for the files of every platform
+  desktop_manifest.py make DIR --tag v0.4.0 [--percent N] [--before OLD]   write DIR/latest.json for the files in DIR
   desktop_manifest.py rollout latest.json --percent N       change who is offered the release (0 calls it back)
 
-`make` wants every platform, each with the signature the app checks, made with the key whose public half is in
-desktop/src-tauri/tauri.conf.json: a manifest that would leave some computers with a failing update is not written.
+`make` wants every file of Linux and Windows, each update with the signature the app checks, made with the key whose public
+half is in desktop/src-tauri/tauri.conf.json: a manifest that would leave some computers with a failing update is not
+written. The Mac app may come later: with none of its files the manifest leaves it out, with only some of them nothing is
+written. OLD is the latest.json on the release: for the same version its share of computers stays, also 0.
 Who takes an update at N percent: desktop/core/src/updates.rs.
 """
 
@@ -38,6 +40,7 @@ FILES = {
     "macos": [("dmg/*.dmg", ".dmg", False), ("macos/*.app.tar.gz", ".app.tar.gz", True)],
     "windows": [("msi/*.msi", ".msi", True)],
 }
+LATER = {"macos"}  # GitHub often has no Mac free, so a release does not wait for this one
 
 
 class Refused(Exception):
@@ -105,18 +108,32 @@ def _pep440(version: str) -> str:
     return re.sub(r"-?(alpha|beta|rc)\.?(\d+)$", lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2], version)
 
 
+def share(before: dict | None, tag: str, percent: int) -> int:
+    """The share this release is offered to by now, when it is out already; else ``percent``."""
+    if not before or before.get("version") != tag.removeprefix("v"):
+        return percent  # nothing there, or the file of another version (which apps read until this one is written)
+    kept = before["rollout"]["percent"]
+    if type(kept) is not int or not 0 <= kept <= 100:
+        raise Refused(f"the latest.json on the release offers it to {kept!r} percent")
+    return kept
+
+
 def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None, news: str = "") -> dict:
     if not pubkey:
         raise Refused("tauri.conf.json has no updater public key (docs/desktop.md, Signing setup)")
     version = tag.removeprefix("v")
     platforms = {}
     for ours, theirs in PLATFORMS.values():
-        end = next(end for _, end, update in FILES[ours.split("-")[0]] if update)
+        system = ours.split("-")[0]
+        wanted = [asset(ours, end) + sig for _, end, update in FILES[system] for sig in ("", ".sig") if update or not sig]
+        missing = [name for name in wanted if not (files / name).is_file()]
+        if system in LATER and missing == wanted:
+            continue
+        if missing:
+            raise Refused(f"missing: {', '.join(missing)}")
+        end = next(end for _, end, update in FILES[system] if update)
         name = asset(ours, end)
-        signature = files / f"{name}.sig"
-        if not (files / name).is_file() or not signature.is_file():
-            raise Refused(f"{name} or its signature is missing")
-        text = signature.read_text(encoding="utf-8").strip()
+        text = (files / f"{name}.sig").read_text(encoding="utf-8").strip()
         if key_id(text) != key_id(pubkey):
             raise Refused(f"{name} is signed with another key than the one in tauri.conf.json: no app would take it")
         platforms[theirs] = {"signature": text, "url": f"{DOWNLOADS}/{tag}/{name}"}
@@ -145,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("files", type=Path)
     m.add_argument("--tag", required=True)
     m.add_argument("--percent", type=percentage, default=100)
+    m.add_argument("--before", type=Path)
     r = sub.add_parser("rollout")
     r.add_argument("manifest", type=Path)
     r.add_argument("--percent", type=percentage, required=True)
@@ -155,7 +173,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.do == "make":
             pubkey = json.loads(CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
             news = summary(args.tag, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
-            write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey, news=news))
+            before = json.loads(args.before.read_text(encoding="utf-8")) if args.before else None
+            percent = share(before, args.tag, args.percent)
+            write(args.files / "latest.json", make(args.files, args.tag, percent, pubkey, news=news))
         else:
             manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
             before = manifest.get("rollout", {}).get("percent", 100)

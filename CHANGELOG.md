@@ -7,6 +7,257 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.0] - 2026-12-28
+
+Rushes OSS 0.4.0, the free open-source version for your own computer, shows you a storyboard before it builds the video. You change the edit by hand or in plain words, and can undo each change. A desktop app for Windows and Linux is new.
+
+This is what is new since 0.3.1. The sections of the two betas, further down in the changelog, list their part in full.
+
+### Highlights
+
+- **Start with a video, decide on a storyboard.** Drop in a recording and say what the video should be. Rushes proposes a storyboard you can play before anything is rendered: what comes first, what is left out, and why. Change it, press "Approve and build", and the finished file is checked against what you approved.
+- **Change the edit, take back anything.** After the storyboard, the edit plays as soon as it is planned. Click a word to take it out, drag a cut, or write what you want. Only what a change touches is made again. History lists every change, by you or an assistant, and you can undo an older one and keep the later ones.
+- **Show what you talk about.** Turn a table into charts and maps that arrive on the words. Show the real web page you name, find free footage with its source and credit, let Rushes draw what you explain, or set the spoken words as large type.
+- **Your look, again and again.** Give Rushes a finished video whose look you like, and it saves the letters, colours, pace and sound as a style. You can also find ready styles at rushes.cloud and try one on your own video first.
+- **An app, on one computer or several.** The desktop app for Windows and Linux needs no terminal and updates itself. The Mac app follows shortly. Pair a second computer with a six-digit code and both work on the same video.
+
+### Install
+
+    pip install -U rushes
+
+Or [get the desktop app](https://github.com/jordanallenlewis/rushes/blob/main/docs/desktop.md). It is for Windows and Linux; the Mac app follows shortly, and the command above works on a Mac now. The app carries no paid certificate, so Windows asks once before it opens it. Coming from 0.3.1? Read "Upgrading from 0.3.1" at the end first.
+
+### Added
+
+#### Storyboard
+- A storyboard before the heavy work: what is heard and seen in each part, why it is there and what is left out. Settle purpose, title, opening, order and length together with the agent, answer its questions, or let it decide and write down its reasons. Nothing is rendered until you approve. On the command line it is off unless you set `review.storyboard`.
+- Choose a recording and style. Your words go to the storyboard and set any shape or length you name. Rushes warns if a style would crop a quarter of the picture or more. For upright footage in a wide video, switch to upright in one click.
+- Rushes picks whole sentences to fit your length and keeps answers with questions. Each part left out says why. In the studio, use words to set the length, drop, restore or reorder parts without an AI service. One Undo takes back the whole message.
+- `rushes storyboard view` and `rushes storyboard edit` read and change a storyboard from the command line.
+
+#### Charts, pages, footage and drawings
+- Show numbers from a table (`.csv` or pasted) as bars, lines, two averages compared, the highest value so far, dots on a map or a globe. Say in words what to show, or fill in the fields. The source is always shown, and every value is checked against the file.
+- Tables may come from any country and any spreadsheet. When a value can be read in two ways, Rushes asks.
+- A picture of numbers takes as long as the words that explain it and leaves its last value time to be read.
+- Show the real page when you name it: paste an address, choose the part and the line to mark. An address opens on Linux only. Elsewhere a screenshot of your own takes its place.
+- Find free footage in NASA, Wikimedia Commons and the Prelinger films, preview it and put it on a part. The source and terms stay beside the file, and the credit goes into the description by itself. Only the search words are sent, and only when you ask.
+- Rushes can draw what you explain: things that turn into each other, crowds, shares, routes and charts, each change on its word. A number nobody said never appears (`scenes.enabled = true`, off by default).
+- These scenes can also be made of cut paper or ink pictures by an image service you choose, with maps, travelling vehicles and charts (`scenes.style`). Without a service they are drawn with icons.
+- The spoken words as large type beside the speaker (`graphics.type.where`, off by default). The storyboard plays them, and you can change their text, size, place and time there.
+- `graphics.logos` shows a logo you supply when its name is first said.
+
+#### Cut, camera, captions and sound
+- A highlights cut for action footage and recordings with little speech, on the beat of the music, and a cold open on your strongest line.
+- Take a single word out, or put it back: click it in Review, or write "take out the uh at 1:44". Rushes says beforehand when a word runs into the next one. Caption text is corrected in the same place.
+- J-cuts and L-cuts: the sound starts a few frames before the picture, or runs on after it (`cut.split_edits`, off by default).
+- `moves.close_up` cuts to a held close-up on a sentence that matters. Off by default.
+- Captions can be set in Instrument Serif, Anton or Abril Fatface, which come with Rushes.
+- Choose subtitles in **Start** or change them under **Look** in Review. A style can lock or skip subtitles.
+- Your own music can start where you want, or end the video with its own ending (`audio.music_start_s`, `audio.music_end`).
+- `sound.sfx_family` gives an edit sound effects that belong together.
+- `rushes voiceover` narrates a recording from a written script, `rushes export` writes a layered timeline for other editing programs, and `rushes log` makes a footage log of a folder.
+
+#### Studio and desktop app
+- A desktop app for Windows and Linux with its own engine. The Mac app follows shortly. It can keep running with its window closed.
+- Review plays the planned edit at once, with cuts, camera, captions, cards and sound on tracks. Changes show even during a run. After a typed change, Review and Outputs refresh by themselves.
+- Plain sentences become edits. Quote a sentence or give its number. "Last" means last in the edit. Rushes asks if "this" is unclear or a timed change would affect the whole video. Decisions, questions and messages share one conversation. You can draw on the frame.
+- In **Profiles**, choose a text service or **No AI** for each saved profile. The storyboard, assistant and thumbnails follow that choice. Services see past messages only from that profile. **No AI** blocks thumbnail and media generation services. Copying or replacing a profile keeps AI off if either has it off. **Settings** marks choices for all profiles.
+- Updates show up in the studio. One press updates and restarts the desktop app, or waits until your edit has finished.
+- Choose which notices to see. The bell keeps them, and a warning about a missing result stays in view.
+- The studio suggests missing models, with size and licence. Review remembers "Not now" for a face model on that project.
+- The desktop app can add the graphics filters (2.1 GB on Windows with an NVIDIA card), so that skin smoothing and background blur run on the graphics card.
+- `rushes publish`, `rushes status` and Outputs say when a change is not in the finished video yet.
+- A server that fetches files itself can offer Google Drive and Dropbox. Rushes on your own computer does not.
+
+#### Several computers
+- Pair computers on your network with a six-digit code, over an encrypted link. Each run plans who does what, and says what each device did or why not. Each device keeps its own switch for sharing.
+- Each computer says whether it is ready and what is missing. The studio may say "Not known yet" during a graphics card check. The owner allows a download once.
+- A download pauses when the disk is full and goes on where it stopped.
+
+#### Styles
+- Describe a style, import a brand kit or let Rushes suggest changes from your corrections. If Rushes understands a typed edit without a language model, it can offer to keep it for your next video. You decide.
+- Use the look of a video: Rushes reads its letters, colours, places, pace, sound and camera moves on your computer, asks about what it cannot read well, and saves a profile. `rushes style-match --look` says how close an edit came.
+- Find, look at, try and get shared styles from `rushes.cloud`, in the studio or with `rushes profile search`, `try` and `get`. That needs no account, and Rushes never asks the site by itself.
+- Try a style on the first 30 seconds of your own video. Your project stays as it is.
+- Save a style for later, browse shelves by kind of video, and open a style from a `rushes://style/...` link. A link only shows the page.
+- Publishing, rating and commenting are built in and need an account, under **Settings, Account**. They work only while `rushes.cloud` takes new entries, and Rushes says so when it does not. Everything else works without an account.
+- Ten starter styles to copy, in `examples/styles`.
+
+#### Agent programs
+- An agent program connected with `rushes mcp` can make a whole video, from the footage to a new version. You decide whose sign-offs count (`--sign-off`) and whether it sees pictures (`--pictures`).
+- Every answer says what to do next, so an agent that knows nothing else about Rushes can finish a video.
+- Agents can look at thumbnails and upright cuts, and get a shared style when you allow it (`--shared-styles`).
+- The bundled editing skills go with every AI job, and your house rules come first.
+
+#### Command line and project
+- `rushes project new`, `example`, `add`, `overview` and `show` start a project and say where it stands. `rushes look` writes frames as small pictures.
+- `rushes doctor` suggests a fix and returns 127 if FFmpeg or ffprobe is missing, FFmpeg is too old, the caption filter is missing or your H.264 encoder fails its test. On first start the studio shows FFmpeg instructions or says if it could not check.
+- `rushes serve --runner COMMAND` starts your own command for every edit.
+- Everyone whose change is merged is credited in the README, and no release goes out until they are.
+- For developers: `scripts/taste_bench.py` compares the storyboards or thumbnails of two versions blind.
+
+### Changed
+
+#### Look and defaults
+- Captions are one bold line, and the spoken word lights up. Backdrops, title, chapter and end cards are off unless a style asks for them.
+- Screen recordings stay still and whole. For closer framing ask in Review or set `screen.reframe = "follow"`.
+- The built-in profiles no longer switch background blur on without the cut-out of the speaker it needs.
+- Charts from your table and charts from your words look alike.
+- With `sound.sfx_family`, a sweep arrives together with its card or drawing.
+- With `graphics.credit.found`, the final check asks for the maker's own line over each found clip.
+
+#### Speed
+- A small change redoes only what depends on it.
+- Background blur does more of its work on the graphics card. On an RTX 5080 that is 12 instead of 6 frames a second at 1080p, and 4.9 instead of 3.1 at 4K.
+- The pieces of a long video are put together several at a time, with the same pictures. FFmpeg 8.1 and later use less memory, so more pieces can run at once.
+- Listening to a recording takes less time without a graphics card, and `rushes status` answers sooner.
+- A device that shares its graphics card rests while no job runs.
+
+#### Studio
+- In **Hands-on**, Review plays the cut with the recorded sound. The studio waits for your approval before cut-out, blur and colour grading.
+- New screens for home, run, review, outputs and hardware in black, white and grey. A gold line shows your place in the video. Soft blue marks keyboard focus, the selected clip and cuts you moved. Windows setup uses the same colours. On a screen with HDR and wide colours the gold and blue are brighter and richer.
+- Switches, toolbar buttons and tabs are easier to hit. On small screens the toolbar wraps to make room for project and style names.
+- A shared style's page says what was measured on its sample and what it changes, in plain words. You rate a style only after you tried or used it.
+- A small "Beta" stands beside the name Rushes. The studio, README and guides show the name without the separate mark.
+- The podcast style says it keeps the wide view throughout. The gameplay style says it cuts silent stretches. Buttons and formats that do nothing yet are hidden.
+
+#### Name, installing, checks and documentation
+- The free open-source version is now Rushes OSS, beside the hosted service Rushes Cloud. The `rushes` command, package and licence stay the same. In the studio and guides, local AI models are those on your own computer.
+- The Mac app, which follows shortly, will open in a window that shows how to install it.
+- `rushes showcase` and `rushes montage` need an output name that ends in `.mp4`.
+- A sign-off counts again when you undo a change or go back to what you signed.
+- When a first-choice tool did not deliver, the final check says for which job.
+- The guides are checked against the code. There are sixteen new guides, a second tutorial and a shorter README. The install guide covers Git builds, updates, extras, removal and common problems on Linux, Mac and Windows. Git installs explain how to get Node.js or npm if missing.
+- Pull requests need fewer machines and should wait less. Changes to guides or screens run the tests that read them.
+
+### Fixed
+
+#### Words, cuts and pauses
+- Stutters, broken-off words, restarts and fillers are cut more reliably, and "not" or "never" stays. An "uh" shown as cut stays cut.
+- The storyboard hears the same words as the finished edit. Words that were never said are left out, and speech nobody could understand is shown as its own part.
+- A loud moment between words can have its own part on the storyboard without bringing back cut sentences. Restore longer stretches from "Left out". A video can end on a loud moment without fading to black.
+- When a video opens or closes with speech, the cut falls in a pause, clear of the words and the first sound of the next sentence.
+- A sentence taken out also closes the wait beside it.
+- Recordings without sound are edited as silent videos.
+- German and Swedish words such as "er" are no longer taken for an English filler.
+- Rushes flags estimated word times and says what they affect. It fixes words that end before they start and gives a count. If it cannot fix a time, it stops early and names the word.
+
+#### Storyboard and edits
+- When you asked to see the storyboard first, only you can switch that off. An agent or a script no longer can.
+- Two clips close together no longer show a flash of the speaker between them, and clips keep their own settings, years and start.
+- Pictures added to a style later are offered on their part instead of being passed over.
+- A storyboard approved after an edit now fits that edit.
+- An emoji, a drawn scene or large words can no longer keep a project from opening.
+- Dragging the edge of a cut shows the new picture at once and opens the wait it brings back.
+- Comparing two versions names only real differences. After going back, the right files, sign-offs and sound effects belong to that version.
+- An agent says what it understood before a change that takes minutes.
+- "Remove filler words" and "Cut the dead air" change this video's settings without cutting the sentence at the playhead. Each "Bigger captions" starts from the current size. Retrying an interrupted edit counts once.
+- “Cut its volume” and “Remove the background” no longer cut a sentence. Rushes cuts one only when the whole note asks for it.
+- “Add captions” works without a language model. A local model has to give a complete change, and when it can't, Rushes shows an example to try.
+- Move or rename a project folder without repeating finished steps. Resume checks every step and repeats any that changed in an update.
+
+#### Captions and large words
+- Captions keep clear of faces, text in a clip and charts, and say when there is no room. Checks for text covering a caption count the same text once.
+- Trimming one cut leaves other captions grouped as before. Anton is measured at its true size. On a Mac, Arabic and Chinese captions fit and emoji in captions or titles no longer stop the edit.
+- Large words keep names and numbers whole, keep off people and platform controls, and give way to captions when they do not fit.
+- Word cards are sharp, stay up for at least a second once every word is there, and no longer end on a word like "of".
+- With emphasis captions, SRT and VTT match the screen after an intro. A caption file you switched off is removed and no longer uploaded.
+
+#### Charts and drawn scenes
+- Charts no longer guess. Units, weeks, dates, places, signs and missing values are read as the file says, or asked about.
+- The storyboard draws a picture of numbers as the finished video does, and its form has every field.
+- Drawn scenes keep your colours and fonts, open on their first picture and show their source.
+
+#### Picture and sound
+- Cuts between views blend only when hands line up. The picture stays steady beside a source card. Crossfades from intros and inserts show each frame once. With FFmpeg 9.1, AAC padding no longer delays the next clip.
+- Recording timestamps keep voices and joins in step. Rushes can salvage some cut-off files. Faded footage, uneven frame times and camera streams (`.mts`, `.mpg`) give the right pictures. The desktop app's FFmpeg 9.1 imports HDR, interlaced and stretched video again.
+- Tagged HLG and PQ video and 10-bit footage use 8-bit BT.709 in the edit, storyboard and thumbnails. Full-range video keeps its contrast with FFmpeg 6.1 and no longer turns magenta when Rushes matches the light.
+- Cut-outs keep the gap between arm and body, and background blur passes on dark edges without a visible fault.
+- A run goes on with the best cut-out model that is downloaded instead of stopping.
+- Voices are levelled with one gain, generated music no longer falls silent, and a rejected sound leaves its place quiet.
+- Rushes corrects excess bass in the words you keep and checks voice brightness after limiting peaks. Loud moments without speech no longer skew the final check of your voice.
+- Long videos and the local AI model for pictures need much less memory.
+
+#### Shorts, thumbnails and publishing
+- `rushes publish --short` refuses a Short that is older than the edit, says why and names the command that makes it again. The studio says it too.
+- Rushes makes the Shorts you choose, from sentence to sentence, with their current words.
+- Videos without a person on camera get three different thumbnails of the footage. A fixed headline alone works in the `face` style. Headlines from speech keep whole sentences and skip lines that would lose a minus or percent sign. Poster text fits the crop.
+- `rushes publish` stops when the title, captions, thumbnails or credits belong to an earlier edit, and gives you the command to update them.
+- Videos with generated pictures, clips or voices are marked as such by themselves. When Rushes cannot tell, it asks.
+- Credits stay with their footage, also in copies and after a stopped run.
+
+#### Runs and final checks
+- Fewer false alarms in the final check, and the sample passes it. If checks fail, the studio says how many failed and no longer calls the video ready.
+- Rushes wakes sleeping local AI models early and notices missing ones sooner.
+- After a small change the video no longer waits for thumbnails.
+- Old working files are cleaned up, and a run says beforehand when space is short.
+- Waiting for you is no longer reported as an error, and a GPU problem names its real reason.
+- Rushes works with separate programs for graphics, faces and depth. It reports missing or unknown fields and files outside the job folder.
+- On Linux and Mac, pausing also pauses the programs making pictures and video. Rushes can finish cancelling a stuck edit after the studio closes. On a Mac the studio checks that the edit stopped before reporting a pause.
+
+#### Studio
+- AI settings distinguish programs such as Claude Code from online services. The storyboard says when the picture has not been checked.
+- Uploads go on when you leave the page, and recordings with the same name stay apart.
+- Two windows on one video no longer replace each other's choices. The studio keeps choices made while it loads.
+- Open on a finished project opens the edit, on its first good picture.
+- **Finish later** keeps the project, and a damaged project file is kept beside the new one.
+- Review can recover unsaved choices, notes and drafts after a reload or tab crash. They stay in this browser at the same address for up to 30 days. Save before quitting. The address can change on restart.
+- Pages no longer jump while they load, the keyboard focus stays visible, and reduced motion shows changes at once.
+- Notes are in plain words, and a left-out part says why and comes back with one press.
+
+#### Styles and profiles
+- A shared style you use, try or rate is the version you were looking at, and its list of settings is complete.
+- Profile names with a dot or accent work everywhere, and odd text in a description stays text. In agent sessions, style changes keep your notes and Rushes checks a profile before restoring it.
+- The look of a video is read in more scripts and drawn in the right font.
+
+#### Agent programs
+- An agent cannot change how much you are asked, finish a video that waits for your sign-off, or replace one you signed.
+- Agents get the exact form of reply Rushes needs. Privacy checks no longer block a request or reply because a number in a project looks like a phone or card number.
+
+#### Several computers and Windows
+- Hardware says when a firewall keeps a device out, which update is needed and what to do. On Linux, switching sharing off closes the port at once.
+- On Windows, stopping a run stops every program it started and leaves no folder behind.
+- On Windows, accented names, long videos and files in use no longer stop an edit.
+
+#### Documentation
+- The guides and the pages on privacy say what is true now, and what a hosted AI service can get.
+
+### Security
+
+- Rushes starts programs only from trusted places and checks the files that come with a folder. **Update if you open folders of videos from other people, pair devices or give out a worker token.**
+- Finished videos and exports no longer carry GPS location, device, owner or recording time from your camera files.
+- A sentence dropped for a secret stays out of the video, captions, thumbnails and exports. Text is not sent to a hosted model while a recording holds a secret.
+- Workers take only files sent with a job, and imported profiles cannot start programs or choose a server.
+- Words you hide with `scan.words` no longer reach an agent program through lists, styles or error messages.
+- A studio opened from another device or through a proxy no longer sees who is signed in, and cannot sign in, publish or rate.
+- What a paired computer writes about a download is no longer shown on the other one.
+- The address of a video linked to a shared style is refused when it holds an e-mail address, a key or the name of your computer.
+- Anonymous usage reports are prepared but not switched on. Nothing is collected or sent.
+
+### Known limits
+
+- After an update, the desktop app asks again whether to install NVIDIA support.
+
+### Upgrading from 0.3.1
+
+- **Update.** `pipx upgrade rushes`, or `pip install -U rushes` with the extras you use. Shared styles need `rushes[hub]` or `rushes[serve]`, pairing needs `rushes[serve,lan]`.
+- **More than one computer.** Update Rushes on every computer that helps, not only the one you edit on.
+- **A `profiles` folder beside your videos** can still say how a video looks, but no longer set services, keys, programs or paired workers. If it is yours, move it to `~/.config/rushes/profiles` or name it with `--profile-path`. A `_rushes` folder that is itself a link is refused: delete the link; if you made it, move the folder it leads to into its place.
+- **Your profiles.** No setting was removed. Some defaults changed, so a new run of an old project can look different. To get two caption lines, coloured keywords or cards back, set `captions.lines`, `captions.highlight` and `[graphics]`.
+- **Background blur.** Set both `bokeh.enabled = true` and `matte.enabled = true`.
+- **First run.** The first run of an older project makes every step again.
+- **Videos you made before** may still hold location and device data. Make them again before you share them.
+- **Publishing from a script.** `publish.synthetic_media` is now `auto`. `rushes publish` stops and asks when it cannot tell whether a video holds generated media. Set it to `true` or `false` to avoid that.
+- **From a test version of the desktop app.** It updates itself, or install the new version over it. The `.deb` does not update itself.
+
+Thanks to these people for their first contributions: @Dani-Google (accented letters in word matching), @vidde7 (a remote worker fix), @NANA-YMS (tests for cutting), @kanalia7355 (tests for the platform files) and @2572604069-wq (tests for project names and text helpers). Thanks again to @Iamgs05, who fixed the veto of flow camera moves and added tests.
+
+Questions, ideas or a video to show? Join us on [Discord](https://rushes.cloud/discord).
+
+[Quick start](https://github.com/jordanallenlewis/rushes#quick-start) ·
+[Docs](https://github.com/jordanallenlewis/rushes/tree/main/docs) · [rushes.cloud](https://rushes.cloud)
+
+
 ## [0.4.0b2] - 2026-12-24
 
 Rushes 0.4 beta 2 lets you decide on a storyboard and approve it before the heavy work starts, undo any change in any order, and share the work across your device mesh.

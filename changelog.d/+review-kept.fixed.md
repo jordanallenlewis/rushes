@@ -1,1 +1,0 @@
-Review can recover unsaved choices, notes and drafts after a reload or a tab crash. They stay in this browser for up to 30 days at the same address. Save before quitting Rushes. Restarting can change the address.

@@ -1,1 +1,0 @@
-After the edit is planned it plays at once in Review, with its cuts, camera, captions, cards and sound on tracks under the picture. A change shows straight away, also while a run works: the run picks it up or says why not.

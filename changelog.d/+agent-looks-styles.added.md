@@ -1,1 +1,0 @@
-Agent programs can look at thumbnails and vertical cuts (`rushes look --of thumbnails` and `--of vertical`), change the words shown large in a storyboard, and get a shared style when you start the server with `rushes mcp --shared-styles`.

@@ -1,1 +1,0 @@
-The guide to publishing now says that a run with `--to qa` leaves the old title, description, chapters, thumbnails and Shorts, that the old text can still go out with the long video, and how to make them again.

@@ -494,7 +494,13 @@ fn look_up(
             .version_comparator(move |_, release| release.version.to_string() == wanted);
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
-    let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())?;
+    use tauri_plugin_updater::Error::{TargetNotFound, TargetsNotFound};
+    let found = match tauri::async_runtime::block_on(updater.check()) {
+        Ok(found) => found,
+        // the newest version has no file for this system yet (the Mac app can come later): nothing to offer
+        Err(TargetNotFound(_) | TargetsNotFound(_)) if to.is_none() => None,
+        Err(e) => return Err(e.to_string()),
+    };
     let shared = app.state::<Shared>();
     let state = lock(&shared.state).clone();
     Ok(found.filter(|u| {

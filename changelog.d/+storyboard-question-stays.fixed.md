@@ -1,1 +1,0 @@
-When you asked to see the storyboard before the video is made, an agent or a script can no longer switch that off with `--set review.storyboard=off` or `auto`. Only you can, in the studio or at a terminal. A script that needs no storyboard still runs as before where you did not ask for one.
