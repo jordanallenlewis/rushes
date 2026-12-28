@@ -159,7 +159,7 @@ def test_shutdown_waits_for_accepted_feedback(c, tmp_path, monkeypatch):
     run = Run("r", "take1", "p", tmp_path, [], state="cancelled", cancelled=True)
     run.done.set()
     closing, save, closed = threading.Event(), threading.Event(), threading.Event()
-    monkeypatch.setattr(c.app.state.runs, "shutdown", closing.set)
+    monkeypatch.setattr(c.app.state.makers, "shutdown", closing.set)
 
     def serve():
         with c:
@@ -258,3 +258,24 @@ def test_what_answers_a_paired_device_past_the_gate_counts_and_is_refused_too(c)
     with pytest.raises(KeyError), g.taking("POST", "/api/takes/take1/run"):
         raise KeyError  # a handler that fails is counted out as well
     assert "other" not in work(c)
+
+
+@pytest.mark.parametrize("slow_work", ["storyboard", "lease", "tidier"])
+def test_shutdown_uses_the_same_deadline_for_other_work(c, monkeypatch, slow_work):
+    from rushes import copies, lease, paused
+
+    monkeypatch.setattr(paused, "ANSWER_S", 0.05)
+    slow = threading.Event()
+    if slow_work == "storyboard":
+        monkeypatch.setattr(c.app.state.makers, "shutdown", lambda: slow.wait(2))
+    elif slow_work == "lease":
+        monkeypatch.setattr(lease, "release_all_of", lambda device: slow.wait(2))
+    else:
+        stop = copies.Tidier.stop
+        monkeypatch.setattr(copies.Tidier, "stop", lambda tidier: stop(tidier) or slow.wait(2))
+    try:
+        with c:
+            start = time.monotonic()
+        assert time.monotonic() - start < 1
+    finally:
+        slow.set()

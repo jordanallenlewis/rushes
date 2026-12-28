@@ -12,6 +12,7 @@ Invariants:
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
 - A refused signal is an error unless nothing is left to end. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
 - macOS must show the group stopped before Pause succeeds. Test: tests/test_paused.py::test_mac_pause_needs_evidence_before_the_deadline
+- A second pause sends no signal. Test: tests/test_paused.py::test_second_pause_sends_no_signal
 - A late reply updates the next view. Test: tests/test_paused.py::test_a_late_answer_shows_up_without_another_command
 - The edit's exit code is always collected. Test: tests/test_paused.py::test_the_exit_code_is_collected_when_the_last_signal_is_refused
 """
@@ -26,7 +27,6 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 from sys import executable
 from typing import Any, BinaryIO
@@ -95,12 +95,12 @@ def _pause(pid: int) -> None:
         time.sleep(0.02)
 
 
-def _end(pid: int, sig: int) -> None:
+def _end(pid: int) -> None:
     """Send the edit's group a signal that ends it. A refusal is an error, unless nothing is left in the group."""
     until = time.monotonic() + 1.0  # an edit that is just ending is not counted as ended for a moment
     while True:
         try:
-            return os.killpg(pid, sig)
+            return os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             return None
         except PermissionError:
@@ -112,7 +112,7 @@ def _end(pid: int, sig: int) -> None:
         time.sleep(0.02)
 
 
-def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
+def _serve(child: subprocess.Popen, channel: BinaryIO) -> int:
     """Acknowledge a control only after applying it. EOF means the server is gone."""
     pid = child.pid
     try:
@@ -123,13 +123,16 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
                 line = channel.readline()
                 if exited([], 0):
                     break
-                if not line and not (held or agent):
+                if not line and not held:
                     exited([], None)  # a running Studio edit can finish on its own
                     break
                 if line in (b"pause\n", b"resume\n"):
                     hold = line == b"pause\n"
                     try:
-                        _pause(pid) if hold else os.killpg(pid, signal.SIGCONT)
+                        if not hold:
+                            os.killpg(pid, signal.SIGCONT)
+                        elif not held:
+                            _pause(pid)
                         held, said = hold, b"ok\n"
                     except (ProcessLookupError, PermissionError):
                         if exited([], 0):  # just now
@@ -140,10 +143,7 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
                     continue
                 # Once cancellation starts it needs no further message from the server.
                 grace = float(line.split()[1]) if line else GRACE_S
-                if line.startswith(b"whole "):
-                    _end(pid, signal.SIGTERM)
-                else:
-                    os.kill(pid, signal.SIGTERM)
+                os.kill(pid, signal.SIGTERM)
                 if held:
                     with contextlib.suppress(ProcessLookupError, PermissionError):  # refused: SIGKILL needs no resume
                         os.killpg(pid, signal.SIGCONT)
@@ -153,7 +153,7 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
                 break
     finally:
         try:
-            _end(pid, signal.SIGKILL)
+            _end(pid)
         finally:
             code = child.wait()
     return code
@@ -162,7 +162,7 @@ def _serve(child: subprocess.Popen, channel: BinaryIO, agent: bool) -> int:
 def main(argv: list[str]) -> int:
     import fcntl  # POSIX only
 
-    inherited, mode, lock, passed, *cmd = argv
+    inherited, lock, passed, *cmd = argv
     channel_fd = os.dup(int(inherited))  # the lowest free number: ``select`` takes none above 1023
     os.close(int(inherited))
     fds = tuple(map(int, passed.split())) if passed else ()
@@ -179,7 +179,7 @@ def main(argv: list[str]) -> int:
         for fd in fds:
             if str(fd) != lock:
                 os.close(fd)
-        code = _serve(child, channel, mode == "agent")
+        code = _serve(child, channel)
         if lock:
             fcntl.flock(int(lock), fcntl.LOCK_UN)  # Studio may still have its copy
     if code < 0:  # report the child's signal through Popen.wait()
@@ -190,15 +190,14 @@ def main(argv: list[str]) -> int:
 
 
 class Watch:
-    """Server end of the private channel. The PID is for display only."""
+    """Server end of the private channel, protected by the run lock. The PID is for display only."""
 
-    def __init__(self, argv: list[str], *, agent: bool = False, lock_fd: int | None = None, pass_fds=(), **kw: Any):
-        self._lock = threading.Lock()
+    def __init__(self, argv: list[str], *, lock_fd: int | None = None, pass_fds=(), **kw: Any):
         self._channel, child = socket.socketpair()
         self._owed: list[str] = []
         self._state, self._line = "running", b""
         with child:
-            args = [str(child.fileno()), "agent" if agent else "studio", str(lock_fd or ""), " ".join(map(str, pass_fds))]
+            args = [str(child.fileno()), str(lock_fd or ""), " ".join(map(str, pass_fds))]
             cmd = [executable, "-I", "-S", os.path.abspath(__file__), *args, *argv]
             try:
                 self.proc = subprocess.Popen(cmd, pass_fds=(*pass_fds, child.fileno()), start_new_session=True, **kw)
@@ -237,28 +236,26 @@ class Watch:
 
     def control(self, command: str) -> None:
         """TimeoutError: the supervisor does not answer. It still does what it was told once it goes on."""
-        with self._lock:
-            try:
-                self._channel.settimeout(ANSWER_S)
-                self._channel.sendall(f"{command}\n".encode())
-                self._owed.append(command)
-                while self._owed:  # answers that came too late for earlier commands go first
-                    said = self._answer(ANSWER_S)
-                    if not said:
-                        break
-            except TimeoutError:
-                raise
-            except OSError:
-                said = b""
-            if said == b"ok\n":
-                return
-            if said == b"refused\n":
-                raise PermissionError(f"the system refused to {command} the edit")
-            raise ProcessLookupError("the edit has ended")
+        try:
+            self._channel.settimeout(ANSWER_S)
+            self._channel.sendall(f"{command}\n".encode())
+            self._owed.append(command)
+            while self._owed:  # answers that came too late for earlier commands go first
+                said = self._answer(ANSWER_S)
+                if not said:
+                    break
+        except TimeoutError:
+            raise
+        except OSError:
+            said = b""
+        if said == b"ok\n":
+            return
+        if said == b"refused\n":
+            raise PermissionError(f"the system refused to {command} the edit")
+        raise ProcessLookupError("the edit has ended")
 
     def close(self) -> None:
-        with self._lock:
-            self._channel.close()
+        self._channel.close()
 
 
 def check(edit: Any) -> None:
@@ -267,7 +264,7 @@ def check(edit: Any) -> None:
         try:
             if edit.state == "checking":
                 watch = edit.proc
-                with watch._lock, contextlib.suppress(OSError):
+                with contextlib.suppress(OSError):
                     while watch._owed and watch._answer(0):
                         pass
                     if not watch._owed:

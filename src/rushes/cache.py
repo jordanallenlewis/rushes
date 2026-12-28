@@ -423,25 +423,25 @@ def file_lock(path: Path, waiting: Callable[[], None] | None = None) -> Iterator
 
 # A run started by ``rushes serve`` inherits the folder's lock, already taken by the server when it accepted the run
 # (so no delete or second run can get in between the acceptance and the run's own lock): the open descriptor's number
-# is in this variable, and the first ``RunLock`` of that same file adopts it instead of opening the file again.
+# is in this variable. The edit keeps one private copy for the draft, feedback and full run.
 INHERITED_LOCK_ENV = "RUSHES_RUN_LOCK_FD"
+_inherited: tuple[int, int] | None = None  # process, descriptor
 
 
 def _inherited_lock(path: Path) -> int | None:
-    """The inherited descriptor of ``path``'s lock file, or None (no variable, a bad number, another file)."""
-    raw = os.environ.get(INHERITED_LOCK_ENV)
-    if not raw:
-        return None
+    """Borrow the supervisor's lock only in the edit process and only for the same file."""
+    global _inherited
     try:
-        fd = int(raw)
-        held, here = os.fstat(fd), os.stat(path)
-    except (ValueError, OSError):
+        pid, fd = _inherited or (os.getpid(), int(os.environ[INHERITED_LOCK_ENV]))
+        if pid != os.getpid() or not os.path.samestat(os.fstat(fd), os.stat(path)):
+            return None
+    except (KeyError, ValueError, OverflowError, OSError):
         return None
-    if (held.st_dev, held.st_ino) != (here.st_dev, here.st_ino):
-        return None
-    os.environ.pop(INHERITED_LOCK_ENV, None)  # adopted once; never handed on to this process's own children
-    os.set_inheritable(fd, False)
-    return fd
+    if _inherited is None:
+        os.set_inheritable(fd, False)
+        _inherited = pid, fd
+        os.environ.pop(INHERITED_LOCK_ENV, None)
+    return os.dup(fd)
 
 
 class RunLock:
@@ -487,7 +487,7 @@ class RunLock:
             if not (plain := stat.S_ISREG(os.fstat(fd).st_mode)):
                 os.close(fd)
         if not plain:  # its text would be written into whatever is there
-            raise RushesError("locked", f"{self.path} is not a plain file", fix=f"remove {self.path}, then try again")
+            raise RushesError("locked", "the project lock is not a plain file", fix="remove the damaged lock, then try again")
         self._take(fd)
         return self
 

@@ -22,7 +22,7 @@ result) and so must be treated as untrusted:
 - ``set`` values must be finite (no nan or inf), and a key in the profile's ``locks`` is refused as
   ``blocked_by_lock`` by the child's profile load (``profiles.load`` under ``RUSHES_AGENT_GUARD``).
 - Each child runs in its own process group with a timeout (``RUSHES_AGENT_TOOL_TIMEOUT`` seconds, default 7200);
-  on timeout or cancel the tool gets SIGTERM, then its group gets SIGKILL after a grace period (``procs``).
+  on timeout or cancel the group gets SIGTERM, then SIGKILL after a grace period (``procs``).
 """
 
 from __future__ import annotations
@@ -506,7 +506,7 @@ def call_tool(
     *,
     root: Path | None = None,
     timeout: float | None = None,
-    on_start: Callable[[procs.Process], None] | None = None,
+    on_start: Callable[[subprocess.Popen], None] | None = None,
     extra: tuple[str, ...] = (),
 ) -> dict:
     """Run one tool call as `rushes <argv>` (through ``rushes.agent.child``: the same ``cli.main`` with the agent
@@ -575,35 +575,33 @@ def _run_child(
     argv: list[str],
     root: Path,
     timeout: float | None,
-    on_start: Callable[[procs.Process], None] | None,
+    on_start: Callable[[subprocess.Popen], None] | None,
     stdin: str | None = None,
 ) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
     child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
-    try:
-        p = procs.popen(
-            child,
-            cwd=root,
-            stdout=subprocess.PIPE,
-            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except OSError:
-        return envelope(argv[0], False, {}, RushesError("internal", "the command could not start", fix="try again"))
+    p = procs.popen(
+        child,
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     try:
         if on_start:
             on_start(p)
         try:
             out, _ = p.communicate(stdin, timeout=limit)
+            procs.reap_group(p)  # the leader exited: nothing it left running in its group outlives the call
         except subprocess.TimeoutExpired:
             procs.stop_group(p)
             p.communicate()
             err = RushesError(
                 "stage_failed",
-                f"`rushes {argv[0]}` did not finish within {limit:g} s and was stopped",
+                f"`rushes {' '.join(argv)}` did not finish within {limit:g} s and was stopped",
                 fix="start it with background, which has no such limit, or run fewer stages per call (from, to, only)",
             )
             return envelope(argv[0], False, {}, err)
@@ -620,7 +618,7 @@ def _run_child(
         pass
     err = RushesError(
         "internal",
-        f"`rushes {argv[0]}` exited {p.returncode} without a JSON envelope",
+        f"`rushes {' '.join(argv)}` exited {p.returncode} without a JSON envelope",
         fix="try it once more; if it stays, tell the person",
     )
     return envelope(argv[0], False, {}, err)

@@ -504,3 +504,49 @@ def test_draft_skill_wire_and_failure(take, monkeypatch, broken):
             assert missing in str(visible) and "reinstall rushes" in str(visible)
     else:
         assert sent == ["copilot", "copilot", "critic"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows probes the lock instead of passing it")
+def test_studio_lock_covers_draft_feedback_and_full_run(take, tmp_path):
+    import sys
+
+    from rushes.serve.runs import Runs
+
+    folder, out, pack = take
+    graphic = pack["graphics"][0]
+    script = """
+import os, subprocess, sys
+from pathlib import Path
+from rushes import draft, kept, pipeline
+from rushes.agent.tools import draft_tool
+from rushes.cache import INHERITED_LOCK_ENV
+from rushes.serve.history import context
+
+out = Path(sys.argv[1])
+ctx, profile = context(out.parent.parent, out, "talking-head", [])
+inherited = int(os.environ[INHERITED_LOCK_ENV])
+draft._run = pipeline._run = lambda *args: True
+draft.seed = kept.remember = lambda *args: None
+draft.place_placeholders = lambda *args: []
+draft.render_draft = lambda ctx: dict(file="draft.mp4", width=640, height=360, frames=1)
+draft.run_draft(ctx, reviewer=lambda *args: {})
+assert INHERITED_LOCK_ENV not in os.environ and not os.get_inheritable(inherited)
+stranger = '''
+import sys
+from rushes.cache import RunLock
+from rushes.contract import RushesError
+try:
+    with RunLock(sys.argv[1]):
+        raise AssertionError("another edit got in")
+except RushesError as e:
+    assert e.kind == "locked"
+'''
+subprocess.run([sys.executable, "-c", stranger, str(out)], close_fds=False, timeout=10, check=True)
+choice = dict(id=sys.argv[2], rev=sys.argv[3], action="reject")
+assert draft_tool("rushes_feedback_apply", ctx, profile, decisions=[choice])["edits_changed"]
+assert pipeline.run(ctx)
+"""
+    runs = Runs(tmp_path)
+    runs.prefix = [sys.executable, "-c", script]
+    run = runs.start(folder.name, "talking-head", out, [str(out), graphic["id"], graphic["rev"]], events=False)
+    assert run.done.wait(30) and run.exit_code == 0, run.stderr_tail()

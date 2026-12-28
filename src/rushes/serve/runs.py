@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -176,6 +177,7 @@ class Runs:
 
     def __init__(self, cwd: Path):
         self.cwd = cwd
+        self.deadline: float | None = None  # set once shutdown begins
         self._runs: dict[str, Run] = {}
         self._lock = threading.Lock()
         self._held: dict[str, int] = {}  # takes a server-side writer (feedback apply) holds: no run of them starts
@@ -254,6 +256,8 @@ class Runs:
     def start(self, take: str, profile: str, outdir: Path, argv: list[str], events: bool = True) -> Run:
         """Start ``rushes <argv> --json --events fd:N``. ``locked`` when this server or any process holds the folder."""
         with self._lock:
+            if self.deadline is not None:
+                raise RushesError("interrupted", "Studio is closing", fix="start the edit when Studio reopens")
             if mine := self._live_in(outdir):
                 raise mine.locked(
                     f"run {mine.run_id} of this server holds {outdir}",
@@ -316,6 +320,9 @@ class Runs:
         for t in readers:
             t.start()
         threading.Thread(target=self._wait, args=(run, readers, out), daemon=True).start()
+        if self.deadline is not None:  # shutdown may have missed a process that was still starting
+            with contextlib.suppress(RushesError):
+                self.cancel(run, grace_s=2.0)
         return run
 
     def _prune(self) -> None:
@@ -426,8 +433,10 @@ class Runs:
         if not hasattr(signal, "SIGSTOP"):
             raise NotImplementedError(f"{action} needs POSIX signals (SIGSTOP / SIGCONT)")
 
-    def shutdown(self) -> None:
-        """Server exit: cancel every live run so no orphan keeps the folder locked."""
+    def shutdown(self, *others: Callable[[], None]) -> float:
+        """Close admission and cancel live runs. The rest of shutdown shares this deadline."""
+        if self.deadline is None:
+            self.deadline = time.monotonic() + 2 * paused.ANSWER_S
 
         def stop(r: Run) -> None:
             try:
@@ -435,9 +444,11 @@ class Runs:
             except Exception as e:  # noqa: BLE001 (one run that cannot be cancelled must not keep others alive)
                 print(f"rushes serve: could not cancel run {r.run_id}: {e}", file=sys.stderr)
 
-        # side by side: one that does not answer holds up no other
-        stops = [threading.Thread(target=stop, args=(r,), daemon=True) for r in self.list() if r.state in LIVE]
+        # A start may still hold the registry lock. It checks the deadline after registering.
+        stops = [threading.Thread(target=stop, args=(r,), daemon=True) for r in self._runs.copy().values() if r.state in LIVE]
+        stops.extend(threading.Thread(target=fn, daemon=True) for fn in others)
         for t in stops:
             t.start()
         for t in stops:
-            t.join(paused.ANSWER_S * 2)
+            t.join(max(0, self.deadline - time.monotonic()))
+        return self.deadline

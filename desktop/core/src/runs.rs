@@ -31,7 +31,7 @@ pub struct Problem {
 
 impl Run {
     pub fn is_live(&self) -> bool {
-        matches!(self.state.as_str(), "running" | "paused")
+        matches!(self.state.as_str(), "running" | "paused" | "checking")
     }
 
     /// It stopped before the render, for the user's sign-off (`rushes.signoff`).
@@ -163,6 +163,7 @@ mod tests {
     fn a_finished_run_is_told_once() {
         let mut watcher = Watcher::default();
         assert!(watcher.update(&[run("a", "running")]).is_empty());
+        assert!(watcher.update(&[run("a", "checking")]).is_empty());
         let told = watcher.update(&[run("a", "done")]);
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].title, "Run finished");

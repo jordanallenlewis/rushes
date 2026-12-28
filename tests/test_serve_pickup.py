@@ -284,3 +284,104 @@ def test_a_message_during_a_run_is_picked_up(root):
 )
 def test_a_run_goes_on_over_all_steps(argv, to):
     assert pickup.go_on(argv) == to
+
+
+def test_restart_failure_releases_the_worker(root, monkeypatch):
+    runs = pickup.Runs(root)
+    changes = pickup.PickUp(runs)
+    run = pickup.Run("r", "take1", "p", root, [], state="done")
+    run.done.set()
+    monkeypatch.setattr(runs, "start", MagicMock(side_effect=OSError("read only")))
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    changes.add(run, "review", "1", set(), lambda: {"next": True})
+    workers.pop().run()
+    assert changes.count_going() == 0
+    changes.add(run, "review", "2", set(), lambda: {})
+    workers.pop().run()
+    assert [c["state"] for c in changes.view("take1", "p")] == ["applied", "applied"]
+
+
+def test_unexpected_failure_releases_the_worker(root, monkeypatch):
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [], state="done")
+    run.done.set()
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    monkeypatch.setattr(changes, "_apply", MagicMock(side_effect=RuntimeError))
+    changes.add(run, "review", "1", set(), lambda: {})
+    with pytest.raises(RuntimeError):
+        workers.pop().run()
+    assert changes.count_going() == 0
+
+
+def test_no_restart_after_shutdown_begins(root):
+    box = Box(root, [["render"], []])
+    run = box.start()
+    state = box.c.app.state
+
+    def change():
+        state.runs.shutdown()
+        return {"next": True}
+
+    state.pickup.add(run, "review", "1", {"render"}, change)
+    box.until(lambda: not state.pickup.count_going())
+    assert state.pickup.view(run.take, run.profile)[0]["state"] == "applied"
+    assert state.runs.list() == [run]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX supervisor")
+def test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls(root, monkeypatch):
+    import signal
+
+    from rushes import paused
+
+    box = Box(root, [["matte"]])
+    runs = box.c.app.state.runs
+    monkeypatch.setattr(paused, "ANSWER_S", 0.15)
+    with box.c:
+        run = box.start()
+        runs.pause(run)
+        assert box.remove_the_graphic().status_code == 202
+        saved = (box.take / "feedback.json").read_bytes()
+        os.kill(run.proc.proc.pid, signal.SIGSTOP)
+        rescue = threading.Timer(4, os.kill, args=(run.proc.proc.pid, signal.SIGCONT))
+        rescue.start()
+    try:
+        assert rescue.is_alive() and not run.done.is_set()
+        box.until(lambda: not box.c.app.state.pickup.count_going(), secs=1)
+        assert (box.take / "feedback.json").read_bytes() == saved
+        with make_client(root) as reopened:
+            data = reopened.get("/api/takes/take1/feedback", headers=AUTH).json()["data"]
+            assert data["decisions"] == json.loads(saved)["decisions"]
+    finally:
+        if rescue.is_alive():
+            rescue.cancel()
+            os.kill(run.proc.proc.pid, signal.SIGCONT)
+        assert run.done.wait(10)
+    assert len(box.starts()) == 1
+
+
+def test_failed_thread_start_releases_the_worker(root, monkeypatch):
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [])
+    monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        changes.add(run, "review", "1", set(), lambda: {})
+    assert changes.count_going() == 0
+
+
+def test_pickup_does_not_write_after_the_deadline(root, monkeypatch):
+    from rushes import paused
+
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [], state="cancelled", cancelled=True)
+    workers, apply = [], MagicMock(return_value={})
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    changes.add(run, "review", "1", set(), apply)
+    monkeypatch.setattr(paused, "ANSWER_S", 0)
+    changes.runs.shutdown()
+    run.done.set()
+    workers.pop().run()
+    apply.assert_not_called()
+    assert changes.count_going() == 0

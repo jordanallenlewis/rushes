@@ -1195,7 +1195,12 @@ def build_app(cfg: Config) -> Starlette:
         @handle(f"serve {action}")
         async def ep(request: Request) -> Response:
             run = _run_of(request)
-            await anyio.to_thread.run_sync(getattr(runs, action), run)
+            try:
+                await anyio.to_thread.run_sync(getattr(runs, action), run)
+            except RushesError as e:
+                if e.kind != "locked":  # control is locked only when the edit ended
+                    raise
+                return _json(envelope(f"serve {action}", False, {"code": "run_ended"}, e))
             return _ok(f"serve {action}", run.view())
 
         return ep
@@ -3180,7 +3185,7 @@ def build_app(cfg: Config) -> Starlette:
     async def periodic_cleanup() -> None:
         while True:
             await anyio.sleep(TRASH_EVERY_S)
-            await anyio.to_thread.run_sync(cleanup)
+            await anyio.to_thread.run_sync(cleanup, abandon_on_cancel=True)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):  # noqa: ANN202
@@ -3198,22 +3203,20 @@ def build_app(cfg: Config) -> Starlette:
         # old copies go while sharing is off, too; while it is on its worker sees to them
         tidier = copies.Tidier(lambda: None if "on" in shared else share_store(), log).start()
         threading.Thread(target=tidier.once, daemon=True, name="rushes-copies-start").start()
+
+        def stop_services() -> None:
+            closing.set()
+            tidier.stop()
+            keeper.stop()
+            lease.release_all_of(lease.STUDIO)
+
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
+            end = runs.shutdown(stop_services, makers.shutdown, speech.stop, finder.shutdown, looks.shutdown)
             tg.cancel_scope.cancel()
-        closing.set()
-        tidier.stop()
-        keeper.stop()
-        lease.release_all_of(lease.STUDIO)
-        makers.shutdown()
-        speech.stop()
-        finder.shutdown()
-        while pickup.count_going():
-            runs.shutdown()  # free the take so queued changes can be saved
-            await anyio.sleep(pickup_mod.LOOK_S)
-        runs.shutdown()  # no orphan run keeps a folder locked after the server stops
-        looks.shutdown()
+        while pickup.count_going() and (left := end - time.monotonic()) > 0:
+            await anyio.sleep(min(left, pickup_mod.LOOK_S))
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup

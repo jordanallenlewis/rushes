@@ -18,7 +18,7 @@ export function plainError(e: unknown): Plain {
     if (message.startsWith('a paused edit')) return { text: 'a paused edit is using this project', fix: 'Resume or cancel the edit where you paused it, then try again.' };
     if (/being deleted/.test(message)) return { text: 'this project is being deleted', fix: 'Wait a moment, then try again.' };
     if (/being applied/.test(message)) return { text: 'your changes are being applied', fix: 'Wait a moment, then try again.' };
-    if (/already ended|has ended/.test(message)) return { text: 'this edit has ended', fix: 'Start a new one if you need to.' };
+    if ((e.envelope?.data as { code?: string } | null)?.code === 'run_ended') return { text: 'this edit has ended', fix: 'Start a new one if you need to.' };
     if (/\brun\b|\brunning\b/.test(message)) return { text: 'a run is using this project', fix: 'Wait until it ends, or stop it, then try again.' };
   }
   if (!e.envelope?.error) return { text: 'Rushes had a problem', fix: 'Try again. If it happens again, restart Rushes.' };

@@ -198,6 +198,9 @@ A change shows at once. **Apply** puts it in the edit. While a run works you can
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
 
+If Studio closes before it applies your review changes, reopen the project. Check the saved
+choices in **Review** and press **Apply** if they are still pending.
+
 ## Arrange the picture by hand
 
 In the review view, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,

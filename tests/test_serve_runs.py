@@ -341,6 +341,7 @@ def test_control_after_exit_never_signals(root, fake, monkeypatch):
     for action in actions:
         r = c.post(f"/api/runs/{rid}/{action}", json={}, headers=AUTH)
         assert r.status_code == 409 and r.json()["error"]["kind"] == "locked", action
+        assert r.json()["data"] == {"code": "run_ended"}
     run.state = "running"  # the window the review found: exited, not yet marked done
     assert run.exited
     assert c.post(f"/api/runs/{rid}/{actions[0]}", json={}, headers=AUTH).status_code == 409
@@ -622,3 +623,58 @@ def test_pause_runs_off_the_event_loop(root, monkeypatch):
     monkeypatch.setattr(runs, "pause", pause)
     assert c.post("/api/runs/r/pause", headers=AUTH).json()["data"]["state"] == "paused"
     assert not on_loop
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_damaged_lock_error_names_no_folder(root, monkeypatch, windows):
+    import rushes.serve.runs as registry
+
+    c = make_client(root)
+    folder = root / "take1" / "_rushes" / "talking-head"
+    folder.mkdir(parents=True)
+    try:
+        (folder / ".lock").symlink_to(root / "take1" / "take.mp4")
+    except OSError:
+        pytest.skip("no links here")
+    if windows:
+        monkeypatch.setattr(registry, "os", SimpleNamespace(name="nt", path=os.path))
+    response = c.post("/api/takes/take1/run", json={}, headers=AUTH)
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert "take1" not in error["message"] + error["fix"]
+
+
+def test_control_lost_at_exit_has_a_reason_code(root):
+    c = make_client(root)
+    proc = Mock()
+    proc.control.side_effect = ProcessLookupError
+    c.app.state.runs._runs["r"] = Run("r", "take1", "p", root, [], proc=proc)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("rushes.serve.runs.os", SimpleNamespace(name="posix"))
+        r = c.post("/api/runs/r/cancel", headers=AUTH)
+    assert r.status_code == 409 and r.json()["data"] == {"code": "run_ended"}
+
+
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system):
+    import threading
+
+    from rushes import paused
+
+    runs = Runs(root)
+    release = threading.Event()
+    monkeypatch.setattr(paused, "ANSWER_S", 0.05)
+    monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name=system, path=os.path))
+    for n in range(6):
+        proc = Mock()
+        proc.control.side_effect = lambda command: release.wait(2)
+        runs._runs[str(n)] = Run(str(n), "take", str(n), root / str(n), [], proc=proc)
+    monkeypatch.setattr("rushes.procs.terminate_job", lambda job: release.wait(2))
+    started = time.monotonic()
+    try:
+        runs.shutdown()
+        assert time.monotonic() - started < 0.4
+        with pytest.raises(RushesError, match="closing"):
+            runs.start("take", "new", root / "new", [])
+    finally:
+        release.set()

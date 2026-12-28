@@ -12,7 +12,13 @@ describe('plainError', () => {
   });
 
   it('does not call an ended edit a running one', () => {
-    expect(plainError(failed('locked', 'run 20261223T101112Z-7b16629f already ended (done); cannot pause')).text).toBe('this edit has ended');
+    const ended = failed('locked', 'run stopped');
+    ended.envelope!.data = { code: 'run_ended' };
+    expect(plainError(ended).text).toBe('this edit has ended');
+  });
+
+  it('ignores words in a busy project name', () => {
+    expect(plainError(failed('locked', 'run abc of this server holds Summer has ended')).text).toBe('a run is using this project');
   });
 
   it.each(['holiday', 'my run'])('explains a paused edit without showing the folder or command for %s', (folder) => {

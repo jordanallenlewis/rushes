@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from rushes import paused
-from rushes.agent import procs
 from rushes.cache import RunLock
 from rushes.contract import RushesError
 
@@ -272,23 +271,6 @@ def test_windows_cannot_pause_so_nothing_changes(tmp_path, monkeypatch):
 
     monkeypatch.delattr(signal, "SIGSTOP", raising=False)
     monkeypatch.setattr(paused, "Watch", Mock(side_effect=AssertionError))
-    p = Mock()
-    p.poll.return_value = None
-    windows = Mock()
-    windows.name = "nt"
-    monkeypatch.setattr(procs, "os", windows)
-    monkeypatch.setattr(procs, "_LIVE", {p})
-    with pytest.raises(NotImplementedError):
-        procs.control(p, "pause")
-    p.control.assert_not_called()
-    terminate = Mock()
-    monkeypatch.setattr(procs.jobs, "terminate_job", terminate)
-    procs.control(p, "cancel 0")
-    terminate.assert_called_once_with(p._rushes_job)
-    p.poll.return_value = 0
-    with pytest.raises(ProcessLookupError):
-        procs.control(p, "cancel 0")
-    terminate.assert_called_once()
     run = Run("r", "take", "talking-head", tmp_path, [])
     with pytest.raises(NotImplementedError):
         Runs(tmp_path).pause(run)
@@ -493,7 +475,7 @@ def test_child_is_never_reaped_before_group_cleanup(monkeypatch, platform):
     server, helper = socket.socketpair()
     with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
         os.write(server.fileno(), b"pause\n")  # pending as the child exits
-        paused._serve(child, pipe, False)
+        paused._serve(child, pipe)
     assert events == ["group", "reaped"]
     if platform == "darwin":
         queue.close.assert_called()
@@ -545,7 +527,7 @@ def test_no_pidfd_still_reserves_the_group(monkeypatch):
     child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
     server, helper = socket.socketpair()
     with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
-        assert paused._serve(child, pipe, False) == 0
+        assert paused._serve(child, pipe) == 0
     assert child.returncode == 0
 
 
@@ -593,16 +575,16 @@ def test_a_refused_signal_is_an_error_while_anything_lives(group, monkeypatch):
     has_ended(leader)
     refuse(monkeypatch)
     monkeypatch.setattr(paused, "MAC", True)
-    paused._end(alone.pid, signal.SIGKILL)  # what macOS says of an ended edit
+    paused._end(alone.pid)  # what macOS says of an ended edit
     for child in (leader, alive):
         with pytest.raises(PermissionError):
-            paused._end(child.pid, signal.SIGKILL)
+            paused._end(child.pid)
     with monkeypatch.context() as m, pytest.raises(PermissionError):  # nobody can say what lives
         m.setattr(paused.subprocess, "run", Mock(side_effect=FileNotFoundError))
-        paused._end(alone.pid, signal.SIGKILL)
+        paused._end(alone.pid)
     monkeypatch.setattr(paused, "MAC", False)  # no other system does that
     with pytest.raises(PermissionError):
-        paused._end(alone.pid, signal.SIGKILL)
+        paused._end(alone.pid)
 
 
 @posix
@@ -617,9 +599,9 @@ def test_the_exit_code_is_collected_when_the_last_signal_is_refused(group, monke
     with server, helper, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
         if code == LEADER:
             with pytest.raises(PermissionError):
-                paused._serve(child, pipe, False)
+                paused._serve(child, pipe)
         else:
-            assert paused._serve(child, pipe, False) == 3
+            assert paused._serve(child, pipe) == 3
     assert child.returncode == 3
 
 
@@ -633,7 +615,7 @@ def test_a_refused_pause_is_told_at_once_and_the_edit_goes_on(group, monkeypatch
     monkeypatch.setattr(paused.time, "sleep", Mock(side_effect=AssertionError("it waited")))
     server, helper = socket.socketpair()
     with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
-        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe, False)))
+        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe)))
         t.start()
         server.settimeout(20)
         assert server.recv(99) == f"{child.pid}\n".encode()
@@ -672,7 +654,7 @@ def test_macos_refuses_a_signal_to_a_group_that_has_ended(group):
     until(lambda: not there(child.pid))
     with pytest.raises(PermissionError):
         os.killpg(child.pid, signal.SIGKILL)
-    paused._end(child.pid, signal.SIGKILL)
+    paused._end(child.pid)
     os.kill(child.pid, signal.SIGTERM)  # to the ended process alone it is no error
 
 
@@ -725,36 +707,28 @@ def test_a_helper_that_hangs_holds_up_nothing_else(tmp_path, monkeypatch):
 
 
 @posix
-@pytest.mark.parametrize("agent", [False, True], ids=["studio", "agent"])
-def test_a_late_answer_shows_up_without_another_command(tmp_path, monkeypatch, agent):
-    from rushes.agent.jobs import Job, Jobs
-    from rushes.serve.runs import Run, Runs
+def test_a_late_answer_shows_up_without_another_command(tmp_path, monkeypatch):
+    from rushes.serve.runs import Runs
 
-    watch = procs.popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    if agent:
-        jobs = Jobs(tmp_path, lambda *args: "")
-        jobs._jobs["j"] = Job("j", "rushes_run", {}, tmp_path / "events", proc=watch)
-        control = lambda action: jobs.control("j", action)
-        view = lambda: jobs.progress("j")[0]
-    else:
-        runs = Runs(tmp_path)
-        run = Run("r", "take", "p", tmp_path, [], proc=watch)
-        control = lambda action: getattr(runs, action)(run)
-        view = run.view
+    runs = Runs(tmp_path)
+    runs.prefix = [sys.executable, "-c", "import time; time.sleep(60)"]
+    run = runs.start("take", "p", tmp_path, [], events=False)
+    watch = run.proc
     monkeypatch.setattr(paused, "ANSWER_S", 0.1)
     try:
         for command, expected in (("pause", "paused"), ("resume", "running")):
             os.kill(watch.proc.pid, signal.SIGSTOP)
             until(lambda: stopped(watch.proc.pid))
             with pytest.raises(RushesError, match="does not answer"):
-                control(command)
-            assert view()["state"] == "checking"
+                getattr(runs, command)(run)
+            assert run.view()["state"] == "checking"
             os.kill(watch.proc.pid, signal.SIGCONT)
             until(lambda held=command == "pause": stopped(watch.pid) == held)
-            until(lambda state=expected: view()["state"] == state)
+            until(lambda state=expected: run.view()["state"] == state)
     finally:
         os.kill(watch.proc.pid, signal.SIGCONT)
-        procs.stop_group(watch)
+        runs.shutdown()
+        assert run.done.wait(10)
 
 
 @posix
@@ -791,16 +765,6 @@ def test_a_helper_that_never_starts_is_given_up(tmp_path, monkeypatch):
     assert time.monotonic() - begun < 4
 
 
-def test_what_a_tool_leaves_behind_does_not_hold_its_answer(tmp_path):
-    """On every system. On Windows the job ends with its first process, else a program that has the output open holds it."""
-    leaves = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print('done')"
-    p = procs.popen([sys.executable, "-c", leaves], stdout=subprocess.PIPE, text=True)
-    try:
-        assert p.communicate(timeout=20)[0].strip() == "done"
-    finally:
-        procs.stop_group(p)
-
-
 @pytest.mark.parametrize("start", ["direct", "studio"])
 def test_a_linked_lock_is_never_written_through(tmp_path, start):
     from rushes.serve.runs import Runs
@@ -835,7 +799,7 @@ def test_a_paused_edit_is_ended_when_it_cannot_go_on(group, monkeypatch, tmp_pat
     refuse(monkeypatch, signal.SIGCONT)
     server, helper = socket.socketpair()
     with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
-        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe, False)))
+        t = threading.Thread(target=lambda: codes.append(paused._serve(child, pipe)))
         t.start()
         server.settimeout(20)
         assert server.recv(99)
@@ -936,3 +900,32 @@ def test_an_edit_that_is_paused_as_it_starts_stands_still(tmp_path):
             watch.control("cancel 5")
             watch.wait(20)
             watch.close()
+
+
+@posix
+@pytest.mark.parametrize("mac", [False, True])
+def test_second_pause_sends_no_signal(group, monkeypatch, mac):
+    import socket
+    import threading
+
+    child = group("import time; time.sleep(30)")
+    monkeypatch.setattr(paused, "MAC", mac)
+    monkeypatch.setattr(paused, "PAUSE_S", 0)
+    monkeypatch.setattr(paused, "_states", Mock(side_effect=[{"T"}, None]))
+    sent = Mock(wraps=os.killpg)
+    monkeypatch.setattr(os, "killpg", sent)
+    server, helper = socket.socketpair()
+    with server, os.fdopen(helper.detach(), "r+b", buffering=0) as pipe:
+        worker = threading.Thread(target=paused._serve, args=(child, pipe))
+        worker.start()
+        server.settimeout(5)
+        assert server.recv(99) == f"{child.pid}\n".encode()
+        try:
+            for _ in range(2):
+                os.write(server.fileno(), b"pause\n")
+                assert server.recv(99) == b"ok\n"
+                until(lambda: stopped(child.pid))
+            sent.assert_called_once_with(child.pid, signal.SIGSTOP)
+        finally:
+            os.write(server.fileno(), b"cancel 0\n")
+            worker.join(5)

@@ -4,19 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import time
 
 import pytest
 
-from rushes import paused
 from rushes.agent import procs, tools
-from rushes.agent.jobs import Job, Jobs, _steps
+from rushes.agent.jobs import Jobs, _steps
 from rushes.contract import RushesError, envelope
-
-from .test_paused import RUN as RUN_IN_FOLDER
-from .test_paused import free, stopped, there, until
 
 RUN = {"take": "take", "background": True}
 
@@ -120,120 +115,11 @@ def test_progress_holds_only_steps_and_numbers(tmp_path):
     assert _steps(tmp_path / "gone") == {}
 
 
-# a server that pauses its run and is told what to do then, line by line
-SERVER = r"""
-import os, signal, sys
-from rushes.agent import procs
-p = procs.popen([sys.executable, sys.argv[1], sys.argv[2]])
-print(p.pid, flush=True)
-for line in sys.stdin:
-    {"pause": lambda: procs.control(p, "pause"), "resume": lambda: procs.control(p, "resume"), "stop": lambda: procs.stop_group(p),
-     "kill": lambda: os.kill(os.getpid(), signal.SIGKILL)}[line.strip()]()
-    print(len(procs.live()), flush=True)
-"""
-
-
-@pytest.mark.skipif(os.name == "nt", reason="Windows cannot pause a process")
-@pytest.mark.parametrize("then", ["kill", "stop", "resume"])
-def test_a_paused_job_never_outlives_its_server(tmp_path, then):
-    """Killed while a job is paused: the job ends and its project is free. Resume keeps the supervisor until exit."""
-    folder = tmp_path / "run"
-    arm = "import os\nfrom rushes.agent.child import arm\narm(os.getppid())\n"  # as a real tool child
-    (tmp_path / "run.py").write_text(arm + RUN_IN_FOLDER)
-    server = tmp_path / "server.py"
-    server.write_text(SERVER)
-    argv = [sys.executable, str(server), str(tmp_path / "run.py"), str(folder)]
-    s = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-
-    def tell(what):
-        s.stdin.write(what + "\n")
-        s.stdin.flush()
-        return s.stdout.readline().strip()
-
-    pid = int(s.stdout.readline())
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+def test_tool_timeout_targets_the_direct_child():
+    p = procs.popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        until(lambda: (folder / "kid").exists())
-        kid = int((folder / "kid").read_text())
-        assert tell("pause") == "1" and tell("pause") == "1"  # twice is still one helper
-        until(lambda: stopped(pid))
-        assert not free(folder)
-        left = tell(then)
-        if then == "resume":
-            assert left == "1" and there(pid) and not stopped(pid)
-            return
-        assert left == ("" if then == "kill" else "0")
-        until(lambda: not there(pid) and not there(kid))
-        assert free(folder)
+        assert os.getpgid(p.pid) == os.getsid(p.pid) == p.pid
     finally:
-        s.kill()
-        s.wait()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="Windows cannot pause a process")
-def test_helper_startup_error_is_private(tmp_path, monkeypatch):
-    def fail(*args, **kwargs):
-        raise PermissionError("private executable")
-
-    monkeypatch.setattr(paused, "Watch", fail)
-    result = tools._run_child(["run"], tmp_path, None, None)
-    assert result["error"]["kind"] == "internal" and "private executable" not in str(result)
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
-def test_job_loses_helper_without_a_second_pause(jobs):
-    it = jobs("import time; time.sleep(30)")
-    it.start("rushes_run", dict(RUN))
-    until(lambda: it._get("job-1").proc is not None)
-    p = it._get("job-1").proc
-    it.control("job-1", "pause")
-    until(lambda: stopped(p.pid))
-    helper = p.proc
-    helper.terminate()
-    with pytest.raises(subprocess.TimeoutExpired):
-        helper.wait(0.2)
-    helper.kill()
-    until(lambda: not there(p.pid), secs=4)
-    _until(it, "job-1", "failed")
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
-@pytest.mark.parametrize("action", ["pause", "resume", "stop"])
-@pytest.mark.parametrize("forgotten", [True, False])
-def test_no_control_after_exit(tmp_path, monkeypatch, action, forgotten):
-    monkeypatch.setattr("rushes.agent.jobs.STOP_S", 0)
-
-    it = Jobs(tmp_path, lambda *args: "")
-    p = procs.popen([sys.executable, "-c", "pass"])
-    job = it._jobs["j"] = Job("j", "rushes_run", {}, tmp_path / "events", proc=p)
-    p.wait()
-    if forgotten:
-        procs.forget(p)
-    sent = []
-    monkeypatch.setattr(os, "killpg", lambda pid, sig: sent.append(sig))
-    try:
-        with pytest.raises(RushesError):
-            it.control("j", action)
-        assert not sent and job.state == "running"
-    finally:
-        procs.forget(p)
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
-def test_exit_during_pause_setup(monkeypatch):
-    p = procs.popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
-    sent = []
-    monkeypatch.setattr(os, "killpg", lambda pid, sig: sent.append(sig))
-    control = p.control
-
-    def after_exit(command):
-        p.stdin.close()
-        p.wait(timeout=5)
-        control(command)
-
-    monkeypatch.setattr(p, "control", after_exit)
-    try:
-        with pytest.raises(ProcessLookupError):
-            procs.control(p, "pause")
-        assert not sent
-    finally:
-        procs.forget(p)
+        procs.stop_group(p, grace=0.1)
+    assert p.wait(timeout=2) != 0 and p not in procs.live()

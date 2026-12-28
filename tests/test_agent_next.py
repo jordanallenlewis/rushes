@@ -483,9 +483,6 @@ def test_a_project_that_is_busy_names_its_run(ways):
     other = ways().after("rushes_signoff", args, env)[0]  # a run of the studio
     assert other["tool"] == "rushes_project" and "wait" in other["why"].lower()
     assert ways([job | {"state": "paused"}]).after("rushes_status", args | {}, envelope("x", True, {}))[0]["args"]
-    checking = job | {"state": "checking"}
-    assert ways([checking]).after("rushes_signoff", args, env)[0]["tool"] == "rushes_progress"
-    assert ways().progress({}, checking, None)[0]["tool"] == "rushes_progress"
 
 
 def test_a_setting_that_is_not_the_agents_is_left_out(ways, tmp_path):

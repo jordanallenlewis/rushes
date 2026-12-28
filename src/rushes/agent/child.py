@@ -8,7 +8,7 @@ two session settings an agent cannot change:
 - ``RUSHES_AGENT_GUARD=1``: a profile layer that is not built in may not set network or credential keys
   (``profiles.AGENT_GUARDED``).
 
-On Linux it also arms PR_SET_PDEATHSIG: if the supervisor dies, even by SIGKILL, this child kills its
+On Linux it also arms PR_SET_PDEATHSIG: if the parent (``rushes mcp``) dies, even by SIGKILL, this child kills its
 whole process group (itself, ffmpeg, ...). On other systems this step is skipped (see ``procs``).
 
 Plugin engines run in their own session, outside this group. A SIGTERM (a cancelled or timed-out call) SIGKILLs
@@ -50,7 +50,7 @@ def arm(parent: int) -> bool:
     PR_SET_PDEATHSIG = 1
     if libc.prctl(PR_SET_PDEATHSIG, int(PDEATH_SIGNAL), 0, 0, 0) != 0:
         return False
-    if os.getppid() not in (parent, os.getsid(0)):  # the parent died before prctl: nobody will send the signal
+    if os.getppid() != parent:  # the parent died before prctl: nobody will send the signal
         _group_kill(int(PDEATH_SIGNAL), None)
     return True
 

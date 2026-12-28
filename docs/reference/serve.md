@@ -139,7 +139,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
 | `GET /api/runs`, `GET /api/runs/{id}` | `running`, `paused`, `checking` (waiting for a late pause or resume reply), `done`, `failed`, `cancelled` |
-| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. Windows supports only cancel, which ends the whole job. |
+| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. A second pause sends no signal. Windows supports only cancel, which ends the whole job. A control request for an ended run returns 409 with `data.code` set to `run_ended`. |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
@@ -247,7 +247,9 @@ machine, or inside your LAN when you ask for it.
   No shell is ever used. Pause, resume and cancel check for exit under the run's lock.
   On POSIX each run has a supervisor, a small process of its own that sends these signals and collects the run last,
   so the group ID stays reserved until what the run left behind has been ended. A signal the system refuses is an
-  error, except when only ended processes are left (macOS refuses it then). Ended runs past the last 50 are dropped and their logs closed
+  error, except when only ended processes are left (macOS refuses it then). On shutdown the server
+  stops accepting runs and gives queued changes a limited time to finish. Saved decisions remain in
+  `feedback.json`. Queued chat messages can be lost. Ended runs past the last 50 are dropped and their logs closed
   (the stderr tail is kept). The open-folder endpoint runs `xdg-open`, `open`
   or `explorer` with the path as one argument, and only for a client on the same machine (loopback).
 - **Load.** Work that runs ffmpeg on a GET (before / after frames, the first waveform) runs at most two at a time.
