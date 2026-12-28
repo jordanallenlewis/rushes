@@ -22,7 +22,9 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import math
 import os
+import re
 import shutil
 import time
 import urllib.error
@@ -200,10 +202,17 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _free(folder: Path) -> float:
+    """Bytes free on the disk of ``folder``. Some network disks report a size of 0: how much they hold is not known, and
+    only writing tells."""
+    disk = shutil.disk_usage(folder)
+    return disk.free if disk.total else math.inf
+
+
 def _room(need: int, what: str, root: Path) -> None:
     """Refuse a download the disk of ``root`` has no room for before it starts, not after half an hour."""
     there = next(p for p in (root, *root.absolute().parents) if p.exists())
-    free = shutil.disk_usage(there).free
+    free = _free(there)
     need += min(need, SPARE_BYTES)
     if free < need:
         other = ", or set RUSHES_MODELS to a folder on another disk" if models_dir() in (root, *root.parents) else ""
@@ -219,7 +228,7 @@ def _written(part: Path, *, new: bool, size: int) -> Iterator[IO[bytes]]:
     """``part`` to go on with. A ``new`` one that begins again takes its place only when more of it came, so that a line
     that breaks costs nothing; on a disk without room for both it is written over what is here."""
     had = part.stat().st_size if new and part.exists() else 0
-    if not had or shutil.disk_usage(part.parent).free <= size:
+    if not had or _free(part.parent) <= size:
         with open(part, "wb" if new else "ab") as out:
             yield out
         return
@@ -260,7 +269,9 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             req = urllib.request.Request(f["url"], headers=headers)
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:
                 said = getattr(r, "headers", None) or {}
-                if "text/html" in str(said.get("content-type", "")):  # the network's own page, as in a hotel
+                chunk = r.read1(CHUNK)
+                page = re.match(rb"\s*<(?:!doctype html|html)\b", chunk, re.I)  # some networks do not say its type
+                if page or "text/html" in str(said.get("content-type", "")):  # the network's own page, as in a hotel
                     raise RushesError(
                         "stage_failed",
                         f"{mid}: a web page came instead of the file, probably the login page of this network.",
@@ -276,13 +287,14 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                     raise _changed_upstream(f, mid, f"{'more than ' if more else ''}{f['size'] if more else have + int(length)}")
                 n = have
                 with _written(part, new=not have, size=f["size"]) as out:
-                    while chunk := r.read1(CHUNK):
+                    while chunk:
                         n += len(chunk)
                         if n > f["size"]:
                             raise _changed_upstream(f, mid, f"more than {f['size']}")
                         out.write(chunk)
                         if progress is not None:
                             progress(mid, f["name"], n, f["size"])
+                        chunk = r.read1(CHUNK)
             if n < f["size"]:
                 raise ConnectionResetError("the connection ended early")
         got = _sha256(part)

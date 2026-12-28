@@ -29,12 +29,17 @@ asked: list[str] = []  # the Range header of each request
 resumes = [True]  # whether the server can go on in the middle of a file
 
 
+def _disk(free: int, total: int = 10**12):
+    return lambda path: SimpleNamespace(total=total, used=total - free, free=free)
+
+
 @pytest.fixture
 def server(tmp_path):
     root = tmp_path / "www"
     root.mkdir()
     (root / "w.bin").write_bytes(BLOB)
     (root / "login.html").write_text("<html>Welcome to the hotel</html>")
+    (root / "login").write_text("\n<!DOCTYPE HTML>\n<title>Welcome to the hotel</title>")  # sent as application/octet-stream
     fails.clear()
     breaks.clear()
     asked.clear()
@@ -207,7 +212,7 @@ def test_a_whole_file_without_its_stamp_needs_no_room(server, store, monkeypatch
     for stamp in store.rglob("*.sha256"):
         stamp.write_text("", encoding="utf-8")
     asked.clear()
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(0))
     assert models.fetch_core(registry=reg) and not asked
 
 
@@ -236,9 +241,10 @@ def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
 
 
-def test_a_login_page_costs_nothing_that_arrived(server, store):
+@pytest.mark.parametrize("page", ["login.html", "login"])
+def test_a_login_page_costs_nothing_that_arrived(page, server, store):
     reg = _reg(server)
-    reg[0]["files"][0]["url"] = f"{server}/login.html"
+    reg[0]["files"][0]["url"] = f"{server}/{page}"
     (store / "toy").mkdir(parents=True)
     (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
     with pytest.raises(RushesError) as e:
@@ -354,7 +360,7 @@ def test_a_server_that_cannot_go_on_is_known_in_the_first_command_too(server, st
 
 
 def test_without_room_for_two_the_whole_file_is_written_over_the_part(server, store, waits, monkeypatch):
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": len(BLOB)})())
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(len(BLOB)))
     monkeypatch.setattr(models, "SPARE_BYTES", 0)
     (store / "toy").mkdir(parents=True)
     (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
@@ -386,12 +392,29 @@ def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store
 
 
 def test_a_small_model_needs_no_large_reserve(server, store, monkeypatch):
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 3 * len(BLOB)})())
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(3 * len(BLOB)))
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
 
 
+def test_a_disk_of_unknown_size_is_not_a_full_one(server, store, monkeypatch):
+    """Some network disks report 0 bytes for everything. What was loaded is not written over there either."""
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(0, total=0))
+    assert models.fetch_core(registry=_core_reg(server))
+    (store / "toy").mkdir(parents=True, exist_ok=True)
+    (store / "toy" / "w.bin").unlink(missing_ok=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    resumes[0] = False
+    breaks.append(1000)
+    with pytest.raises(RushesError):
+        models._download(_reg(server)[0]["files"][0], store / "toy" / "w.bin", "toy")
+    assert (store / "toy" / "w.bin.part").read_bytes() == BLOB[:15000]
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(0))
+    with pytest.raises(RushesError, match="not enough free space"):
+        models.fetch("toy", registry=_reg(server))
+
+
 def test_a_full_disk_is_said_before_the_download(server, store, monkeypatch):
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 * 10**6})())
+    monkeypatch.setattr(models.shutil, "disk_usage", _disk(10 * 10**6))
     for ask in (
         lambda: models.fetch("toy", registry=_reg(server, size=400 * 10**6)),
         lambda: models.fetch_core(registry=_core_reg(server, size=400 * 10**6)),

@@ -279,7 +279,7 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
 
 
 def test_no_room_for_a_download_is_said_as_such(parts, monkeypatch):
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(total=10**12, free=0))
     parts.request([MODEL])
     job = finish(parts)
     assert job["state"] == "paused" and "the disk is full" in job["message"]
@@ -553,7 +553,7 @@ def test_an_old_model_that_is_replaced_on_a_full_disk_says_so(parts, upstream, m
     old = models._files(models._entry(MODEL, None))[0]
     old.parent.mkdir(parents=True)
     old.write_bytes(b"x" * len(CONTENT))
-    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(total=10**12, free=0))
     monkeypatch.setattr(readiness, "available", lambda: 0)
     parts.request([MODEL])
     assert "the disk is full" in until(parts, "paused", "failed")["message"]
