@@ -1,5 +1,5 @@
 name: Try other systems
-# Only on this throw-away branch: memory of ffmpeg on Linux and macOS. It reads the repository and publishes nothing.
+# Only on this throw-away branch: how macOS stops a program that has just been started. It publishes nothing.
 on:
   push: {branches: [try/mac-probe]}
 permissions: {}
@@ -10,35 +10,14 @@ jobs:
     name: ${{ matrix.os }}, 3.13, 1/8
     runs-on: ${{ matrix.os }}
     permissions: {contents: read}
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [macos-latest, macos-15-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.13", enable-cache: false}
-      - run: uv sync --group dev --extra serve
-      - if: runner.os == 'Linux'
-        env: {GH_TOKEN: "${{ github.token }}"}
-        run: |
-          sudo apt-get update -q && sudo apt-get install -qy ffmpeg
-          echo "== packaged"; ffmpeg -version | head -1; uv run python probe_mem.py
-          for v in 8.1 9.1; do
-            mkdir "v$v" && gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-n$v-latest-linux64-gpl-$v.tar.xz" -D "v$v"
-            tar -xJf "v$v"/*.tar.xz -C "v$v" --strip-components=1
-            echo "== $v"; PATH="$PWD/v$v/bin:$PATH" ffmpeg -version | head -1; PATH="$PWD/v$v/bin:$PATH" uv run python probe_mem.py
-          done
-      - if: runner.os == 'macOS'
-        run: |
-          brew install ffmpeg-full
-          real="$(brew --prefix ffmpeg-full)/bin"
-          export PATH="$real:$PATH"
-          echo "== plain"; ffmpeg -version | head -1; uv run python probe_mem.py
-          mkdir "$RUNNER_TEMP/timed"
-          printf '#!/bin/bash\nexec /usr/bin/time -l -a -o "%s/time.txt" "%s/ffmpeg" "$@"\n' "$RUNNER_TEMP" "$real" > "$RUNNER_TEMP/timed/ffmpeg"
-          chmod +x "$RUNNER_TEMP/timed/ffmpeg"
-          export PATH="$RUNNER_TEMP/timed:$PATH"
-          echo "== timed"; uv run python probe_mem.py; grep -E "maximum resident|peak memory|swaps" "$RUNNER_TEMP/time.txt"
+      - run: uv run --no-project python probe_stop.py
