@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
-from . import subtitles
+from . import caption_scope
 
 SCOPES = ("video", "always")
 
@@ -119,13 +119,20 @@ def removal(text: str) -> bool:
 
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
-    t = _request(text)
-    subtitle = subtitles.MENTION.search(t)
+    found = _intent(_request(text))
+    if found and found != "negated":
+        target = STYLE[found][0] if found in STYLE else LOCAL.get(found, "hold")
+        if not caption_scope.accepts(text, target):
+            return None
+    return found
+
+
+def _intent(t: str) -> str | None:
     if re.search(r"\b(?:not|don'?t|never)\b", t):
         if re.search(rf"\b(?:not|don'?t|never) {_VERB} {_TARGET}$", t):
             return "keep_this"
         if re.fullmatch(r"(?:we |i )?(?:don'?t|do not) need (?:this|that|it)", t):
-            return None if subtitle else "cut_this"
+            return "cut_this"
         if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
             return "no_zoom"
         return "negated" if any(p.search(t) for _, p in _COMPILED) else None
@@ -241,7 +248,8 @@ def resolve(
     out: dict = {"t": t, "text": note["text"], "scope": scope}
     i = intent(note["text"])
     if i is None:
-        return out | {"status": "not_understood", "why": NOT_UNDERSTOOD}
+        why = NOT_UNDERSTOOD if caption_scope.accepts(note["text"]) else caption_scope.REFUSAL
+        return out | {"status": "not_understood", "why": why}
     if i == "negated":
         return out | {"status": "needs_pick", "why": "clarify which change to make before applying a negated note"}
     out["intent"] = i

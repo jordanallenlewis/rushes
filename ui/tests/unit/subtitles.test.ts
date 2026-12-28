@@ -40,6 +40,29 @@ describe('subtitles', () => {
       save.mockRestore();
     }
   });
+  it('retires the unchanged Off with its part and keeps a rejected setting across reload', async () => {
+    const { app } = await import('../../src/lib/app.svelte');
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+    const part = [{ from: 10, to: 11, show: true }];
+    const before = new Session('take', 'talking-head');
+    before.changes = besideWaiting(choose([], 'off', 'off', true), [
+      { id: 'profile:captions.subtitle_parts', label: 'part', profile: { 'captions.subtitle_parts': part, 'captions.size': 0.1 } }
+    ]).got;
+    try {
+      const s = new Session('take', 'talking-head');
+      s.changes = changesFrom(JSON.parse(JSON.stringify(before.feedbackFile())));
+      expect(s.feedbackFile().profile).toEqual({ 'captions.subtitles': 'off', 'captions.subtitle_parts': part, 'captions.size': 0.1 });
+      await s.dropApplied([], [
+        { source: 'profile', path: 'profile.captions.subtitles', op: 'set', value: 'off' },
+        { source: 'profile', path: 'profile.captions.subtitle_parts', op: 'set', value: part }
+      ]);
+      const next = new Session('take', 'talking-head');
+      next.changes = changesFrom(JSON.parse(JSON.stringify(save.mock.calls[0][2])));
+      expect(next.feedbackFile().profile).toEqual({ 'captions.size': 0.1 });
+    } finally {
+      save.mockRestore();
+    }
+  });
   it('draws a style with them only where the video would have them', () => {
     expect(drawing(withSubtitles(wide, 'auto')).captions).toBeNull();
     expect(drawing(withSubtitles(tall, 'auto')).captions).not.toBeNull();

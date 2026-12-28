@@ -14,7 +14,7 @@
   import { serviceInUse } from '../lib/aiServices';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { ABOUT_MOST, lengthChoices, longText } from '../lib/start';
+  import { ABOUT_MOST, lengthChoices, longText, mentionsCaptions } from '../lib/start';
   import { starting } from '../lib/starting.svelte';
   import { StartSession } from '../lib/startSession.svelte';
   import type { CopilotLevel, ProfileRow, TakeFile } from '../lib/types';
@@ -204,6 +204,7 @@
           {#if app.caps.start}
             <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
+            {#if mentionsCaptions.test(s.about)}<p role="status">This text mentions captions, so Rushes won’t use it as a storyboard brief. Choose subtitles below or ask for a specific part in Review.</p>{/if}
             {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
             <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
             {#if s.canSubtitles}<SubtitleChoice heading value={s.subtitlesNow} legacy={s.legacy} onpick={(subtitles) => s.choose({ subtitles })} />{/if}

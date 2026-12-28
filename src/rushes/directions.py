@@ -23,8 +23,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import caption_scope, notes, subtitles
 from . import feedback as fb
-from . import notes, subtitles
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -65,7 +65,7 @@ _T = rf"(?P<t>(?:this|that)(?: (?:{'|'.join(NOUNS)}))?|it|the [a-z0-9-]+(?: [a-z
 _CORNER = r"the (?P<v>top|upper|bottom|lower)[ -](?P<h>left|right)(?: corner)?"
 _PLACE = r"(?P<where>top|middle|centre|center|bottom)"
 # one word of the recording: in quotation marks (or "the word uh"), or bare with where it is ("take out the uh at 1:44")
-_QUOTED = r"(?:the |a |one )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
+_QUOTED = r"(?:the |a |one )?(?P<spoken>spoken )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
 _BARE = r"(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
 _AT = r" (?:at|around|near) (?P<when>\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?))"
 WORD_NEAR_S = 1.5  # s: a word said to be at 1:44 may be this far from it
@@ -76,8 +76,8 @@ _CAPTION = re.compile(
 CAMERA = ("camera", "webcam", "facecam")
 
 
-_SUBS = r"(?:the |my |any )?(?:subtitles|subs|captions)"
-_CLOCK = r"(?:\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?)?|the start|the beginning|the end)"
+_SUBS = r"(?:the |my |any )?(?:sub[ ‐‑–-]?titles|subs|(?:closed )?captions|on[ -]screen words)"
+_CLOCK = r"(?:\d+:[0-5]\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?)?|the start|the beginning|the end)"
 _PART = (
     rf"(?: (?:from )?(?P<a>{_CLOCK}) (?:to|until|till) (?P<b>{_CLOCK})| (?:from|after) (?P<since>{_CLOCK})(?: on| onwards?)?"
     rf"| (?:until|till|before) (?P<till>{_CLOCK})| (?:for|in) the (?P<side>first|last) {_A}"
@@ -158,7 +158,8 @@ def _seconds(amt: str) -> float:
 
 
 def _fmt(t: float) -> str:
-    return f"{int(t // 60)}:{t % 60:04.1f}"
+    minutes, ms = divmod(round(t * 1000), 60000)
+    return f"{minutes}:{ms / 1000:06.3f}" if ms % 100 else f"{minutes}:{ms / 1000:04.1f}"
 
 
 def name(sec: str, e: dict) -> str:
@@ -270,10 +271,9 @@ def parse(
     and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. ``shows``:
     the profile with this video's own values, for the subtitles it has now. Pure: nothing is written."""
     s, question = _words(text)
-    subtitle_request = subtitles.MENTION.search(s)
 
     def no(why: str) -> dict:
-        return {"understood": False, "changes": [], "message": why} | ({"refused": True} if subtitle_request else {})
+        return {"understood": False, "changes": [], "message": why} | ({} if caption_scope.accepts(text) else {"refused": True})
 
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
@@ -302,7 +302,7 @@ def parse(
     parts = _JOIN.split(_BETWEEN.sub(r"from \1 to \2", s))
     changes: list[dict] = []
     for part in parts:
-        got = _clause(part, pack, at, selected)
+        got = _clause(part, pack, at, selected, s)
         if isinstance(got, str):
             return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
         changes += got
@@ -324,15 +324,27 @@ def parse(
     return {"understood": True, "changes": changes, "message": "; ".join(c["say"] for c in changes)}
 
 
-def _clause(s: str, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+def _clause(s: str, pack: dict, at: float | None, selected: str | None, request: str) -> list[dict] | str:
     """One request matched whole by the grammar -> its changes, or why there are none."""
     for kind, pat in CLAUSES:
-        if kind in ("remove", "word") and subtitles.MENTION.search(s):
-            continue
         if m := pat.fullmatch(s):
-            return _HANDLE[kind](m, pack, at, selected)
-    if subtitles.MENTION.search(s):
-        return "I can't change that yet. Try “subtitles off from 0:10 to 0:20”"
+            result = _HANDLE[kind](m, pack, at, selected)
+            if isinstance(result, str):
+                return result
+            # A pronoun alone does not name a separate object in a compound request.
+            target = m.groupdict().get("t", s)
+            scope = request if target in (None, "this", "that", "it") else s
+            for c in result:
+                keys = [subtitles.KEY] if "subtitles" in c else list(c.get("profile", {}))
+                if "decision" in c:
+                    keys.append(fb._section(c["decision"]["id"]) or "")
+                if not caption_scope.accepts(scope, *keys, spoken=bool(m.groupdict().get("spoken"))):
+                    return caption_scope.REFUSAL
+            return result
+    if not caption_scope.accepts(s):
+        if "only" in s and "shorts" in s:
+            return "Automatic shows subtitles in Shorts and other upright videos. It cannot exclude an upright master"
+        return caption_scope.REFUSAL
     names = {w for sec, e in _index(pack).values() for w in re.findall(r"[a-z0-9-]+", name(sec, e).lower())}
     unknown = [w for w in re.findall(r"[^\s,]+", s) if w not in VOCAB | names and not re.fullmatch(r"[\d.]+s?", w)]
     said = f" (it does not know {', '.join(f'“{w}”' for w in dict.fromkeys(unknown))})" if unknown else ""
@@ -352,7 +364,12 @@ def _to(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list
 
 
 def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
-    hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
+    if m["t"] in ("this sentence", "that sentence"):
+        hit = _this(pack, ("cuts",), selected, at)
+        if not isinstance(hit, str) and len(hit[1].get("sids") or []) != 1:
+            return "This piece does not identify a single sentence. Ask for the cut separately"
+    else:
+        hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
     if isinstance(hit, str):
         # "take out the uh" can name a word. "remove the background" must never guess a spoken word.
         if not m[0].startswith("take "):
@@ -473,7 +490,7 @@ def _clock(said: str, end: float) -> float:
     return int(mins or 0) * 60 + float(re.match(r"[\d.]+", secs)[0])  # type: ignore[index]
 
 
-def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]]:
+def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]] | None:
     """The seconds of the recording that play from ``a`` to ``b`` of the video. What the cut left out in between belongs to
     them too, unless another part of the video shows it: words put back later are then treated like those around them."""
     cuts = sorted(pack.get("cuts") or [], key=lambda c: float(c["out0"]))
@@ -487,6 +504,8 @@ def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]]:
             rest += [(s0, s0 + x - o0), (s0 + y - o0, s1)]
         else:
             rest.append((s0, s1))
+    if any(min(y, q) - max(x, p) > 1e-6 for x, y in got for p, q in rest):
+        return None
     out: list[list[float]] = []
     for s0, s1 in sorted(got):
         if out and not any(p < s0 - 1e-6 and out[-1][1] + 1e-6 < q for p, q in rest if q - p > 1e-6):
@@ -526,6 +545,8 @@ def _subtitles(m: re.Match, pack: dict, at: float | None, selected: str | None) 
     if b <= a:
         return f"{_fmt(a)} to {_fmt(b)} is no part of a video"
     spans = _recorded(pack, a, b)
+    if spans is None:
+        return "This passage repeats elsewhere. I can only change subtitles for both copies together"
     if not spans:
         return f"the video ends at {_fmt(end)}"
     if any(x >= y for x, y in spans):
@@ -775,10 +796,17 @@ def parse_to_run(
     )
     intent = notes.intent(text)
     removal = notes.removal(text)
-    if intent == "remove_fillers" or (intent == "tighter" and removal):
+    style = notes.STYLE.get(intent or "")
+    if (
+        (style and style[0].startswith("captions.") and not _JOIN.search(text.lower()) and "?" not in text)
+        or intent == "remove_fillers"
+        or (intent == "tighter" and removal)
+    ):
         # Preview the same style change as a feedback note, before a named target or a model can claim it.
         note = {"text": text, "t": float(at or 0)}
         row = notes.resolve(note, pack, None, base_profile.get, fb._bounds, ctx.own)
+        if "why" not in row:
+            row["why"] = f"Set {row['key']} to {row['value']}"
         answer = {"understood": True, "via": "rules", "text": text, "message": row["why"], "changes": []}
         if row["status"] == "already":
             return answer

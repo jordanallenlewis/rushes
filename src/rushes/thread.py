@@ -4,7 +4,7 @@ what Rushes did with each message.
 A message is never a second way to edit. ``say`` reads it like ``rushes feedback parse`` (the direction grammar, and
 with ``llm`` the profile's language model, ADR 0002), turns it into normal ``feedback.json`` entries (a decision entry
 or a per-take profile value) or, when nothing reads it, a note at the playhead (the phrasebook of ``rushes.notes`` may
-still apply it; the rest stays listed for whoever drives Rushes), then applies the feedback file like ``rushes
+still apply it; the rest stays listed for whoever drives Rushes), then applies only that message like ``rushes
 feedback apply``. The answer says in the past tense what changed, the decision ids it touched and the earliest stage
 that reads them (``rerun_from``): a plain ``rushes run`` afterwards re-runs that stage and what depends on it, and the
 cache keeps every stage before it.
@@ -122,9 +122,14 @@ def say(
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
         # what a language model read into the message is the model's choice, not the person's
-        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-        res = fb.apply_to_run(ctx, base_profile)
+        if parsed.get("refused"):
+            res: dict = dict(
+                applied=[], changes=[], notes=[], conflicts=[], warnings=[], edits_changed=False, rerun_from=None, next=None
+            )
+        else:
+            with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
+                fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+                res = fb.apply_to_run(ctx, base_profile, direction=_merge({}, parsed, note))
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0

@@ -26,12 +26,12 @@ Invariants:
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import read_text_shared
+from .contract import RushesError
 
 if TYPE_CHECKING:
     from .profiles import Profile
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 KEY, PARTS = "captions.subtitles", "captions.subtitle_parts"
 MODE, BURN = "captions.mode", "captions.burn"
 AS_SET = "as_set"
-MENTION = re.compile(r"\b(?:subtitles?|subs|captions)\b")
+PRESERVED = "as this profile had it"
 DERIVED = "captions.subtitles = "  # how the source of a value reads that came from the choice
 
 
@@ -83,9 +83,24 @@ def parts(prof: Any) -> list[dict]:
     return [] if str(prof.get(KEY) or AS_SET) == AS_SET else list(prof.get(PARTS) or [])
 
 
+def part_errors(values: dict) -> list[str]:
+    """Check before merging feedback as well as before deriving burn. Compare before any float conversion."""
+    from jsonschema import Draft202012Validator  # noqa: PLC0415
+
+    from .schema import SPEC  # noqa: PLC0415
+
+    rows = values.get(PARTS, [])
+    typ, _, rules = SPEC["captions"]["subtitle_parts"]
+    if rows != [] and not Draft202012Validator({"type": typ, **rules}).is_valid(rows):
+        return [f"{PARTS} needs a list of parts with from, to and true/false show"]
+    if any(not 0 <= p["from"] < p["to"] < 1_000_000_000 for p in rows):
+        return [f"{PARTS} needs 0 <= from < to < 1000000000 seconds"]
+    return []
+
+
 def shown_at(t: float, usual: bool, own: Sequence[dict]) -> bool:
     """Whether the words at ``t`` seconds of the recording are shown."""
-    return next((bool(p["show"]) for p in reversed(own) if float(p["from"]) <= t < float(p["to"])), usual)
+    return next((bool(p["show"]) for p in reversed(own) if p["from"] <= t < p["to"]), usual)
 
 
 def layer(
@@ -121,7 +136,7 @@ def settle(prof: "Profile") -> "Profile":
 def to_keep(path: Path, keys: Iterable[str]) -> str:
     """What to write as ``captions.subtitles`` beside ``keys`` when Rushes changes a profile file: a new caption size must
     not also put the subtitles into the picture, as it would in a file its owner wrote by hand. Empty: nothing."""
-    from .profiles import ProfileError, load  # noqa: PLC0415
+    from .profiles import BUILTIN, ProfileError, load  # noqa: PLC0415
 
     new = {k for k in keys if k.startswith("captions.")}
     if not new or new & {KEY, MODE, BURN}:
@@ -131,13 +146,13 @@ def to_keep(path: Path, keys: Iterable[str]) -> str:
     except ProfileError:
         return ""  # what is wrong with the file is said where it is read
     choice = str(prof.get(KEY) or AS_SET)
-    return "" if choice == AS_SET or prof.source.get(KEY) == str(path.resolve()) else choice
+    return choice if prof.source.get(KEY) == str((BUILTIN / "base.toml").resolve()) else ""
 
 
 def with_locks(locks: Iterable[str]) -> set[str]:
     """The locked keys and what they hold besides: the choice decides what a locked ``burn`` or ``mode`` is."""
     got = set(locks)
-    if KEY in got or "captions" in got:
+    if got & {KEY, PARTS, "captions"}:
         got |= {BURN, MODE}
     if got & {BURN, MODE, PARTS}:
         got |= {KEY, PARTS}
@@ -147,7 +162,6 @@ def with_locks(locks: Iterable[str]) -> set[str]:
 def drop_older_choice(values: dict[str, Any], new: dict[str, Any]) -> None:
     """Clear saved parts with a whole choice, or drop the choice for a new mode or burn setting."""
     if KEY in new and not new.get(PARTS) and values.get(PARTS):
-        values.pop(KEY, None)  # Apply must report the whole choice even when only its parts change
         new[PARTS] = []
     if new.keys() & {MODE, BURN} and KEY not in new:
         values.pop(KEY, None)
@@ -158,6 +172,8 @@ def beside(waiting: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     it, and a part goes beside the parts and the choice that already wait."""
     out = {**waiting, **new}
     if PARTS in new and new[PARTS]:
+        if errors := part_errors(waiting) + part_errors(new):
+            raise RushesError("usage", errors[0], fix="correct the subtitle parts before merging")
         old = waiting.get(PARTS) or []
         out[PARTS] = [*(p for p in old if p not in new[PARTS]), *new[PARTS]]
         out |= {k: waiting[k] for k in (KEY,) if k in waiting}
@@ -194,7 +210,8 @@ def keep_as_made(prof: "Profile", outdir: Path) -> "Profile":
     from .profiles import BUILTIN, Profile  # noqa: PLC0415
 
     where = prof.source.get(KEY, "")
-    if prof.values.get(KEY) != "auto" or where != str((BUILTIN / "base.toml").resolve()) or not _made_before(outdir):
+    default = where == str((BUILTIN / "base.toml").resolve()) or prof.provenance.get(KEY) == PRESERVED
+    if prof.values.get(KEY) != "auto" or not default or not _made_before(outdir):
         return prof
     out = Profile(**{**vars(prof), "values": dict(prof.values), "source": dict(prof.source)})
     out.values[KEY], out.source[KEY] = AS_SET, "this project was made before the choice existed"

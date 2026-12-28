@@ -135,7 +135,7 @@ def set_keys(
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     if said:  # not locked: nobody asked for it
-        text = _edit(path, text, subtitles.KEY, said, "as this profile had it", False, ())
+        text = _edit(path, text, subtitles.KEY, said, subtitles.PRESERVED, False, ())
     snapshot(path, reason)
     with atomic_write(path) as tmp:
         Path(tmp).write_text(text, encoding="utf-8")

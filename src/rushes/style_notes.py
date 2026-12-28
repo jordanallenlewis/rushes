@@ -37,7 +37,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from . import subtitles
+from . import caption_scope, subtitles
 from .contract import RushesError
 from .notes import normal, style_value
 
@@ -157,7 +157,7 @@ def value(entry: dict, current: Any) -> Any:
     return style_value(entry["key"], op, v, current, _bounds(entry["key"]))
 
 
-def map_phrase(phrase: str) -> list[dict]:
+def map_phrase(phrase: str, request: str = "", warnings: list[str] | None = None) -> list[dict]:
     """Every phrasebook entry that matches ``phrase``, at most one per key (the first in the file). A match right after
     a negation ("not big captions") is no match: only a pattern that holds the negation itself counts."""
     negs = [n.span() for n in _NEGATION.finditer(phrase)]
@@ -170,7 +170,7 @@ def map_phrase(phrase: str) -> list[dict]:
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
             continue
         seen[e["key"]] = e
-    return list(seen.values())
+    return [e for k, e in seen.items() if caption_scope.accepts(request or phrase, k, warnings=warnings)]
 
 
 def no_setting(phrase: str) -> bool:
@@ -209,9 +209,10 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
         rows[key] = row
 
     # Keep qualifiers across commas, conjunctions and line breaks.
-    sentences = {s.strip(" -*") for s in re.split(r"[.!?]+", normal(text))}
+    sentences = [s.strip(" -*") for s in re.split(r"[.!]+|(?<=\?)", normal(text))]
     for p in ps:
-        hits = [e for e in map_phrase(p) if e["key"] != subtitles.KEY or p in sentences]
+        request = caption_scope.style_request(p, sentences, model=False)
+        hits = [e for e in map_phrase(p, request, warnings) if e["key"] != subtitles.KEY or p in sentences]
         if not hits:
             unmapped.append(p)
             continue
@@ -230,9 +231,12 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
     if provider is not None and (ask := [p for p in unmapped if not no_setting(p)]):
         got, ai = _ask_model(prof, ask, provider)
         warnings += [ai["message"]] if ai["message"] else []
+        mapped = set()
         for row in got:
-            add(row)
-        mapped = {r["phrase"] for r in got}
+            request = caption_scope.style_request(row["phrase"], sentences, model=True)
+            if caption_scope.accepts(request, row["key"], warnings=warnings):
+                add(row)
+                mapped.add(row["phrase"])
         unmapped = [p for p in unmapped if p not in mapped]
     open_rows, blocked = locked(prof, list(rows.values()))
     return {
@@ -262,6 +266,8 @@ def approved(prof: Any, rows: Any) -> list[dict]:
         if set(r) - {"key", "value", "phrase"} or "value" not in r or not isinstance(r.get("phrase", ""), str):
             raise usage("an approved row holds key, value and, if known, phrase")
         key = r.get("key")
+        if not caption_scope.accepts(r.get("phrase", ""), str(key)):
+            raise usage(caption_scope.REFUSAL)
         if key == "review.level":  # no wish maps to it: a person chose it beside the notes
             not_an_agent()
         elif key not in proposable():

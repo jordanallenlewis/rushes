@@ -116,3 +116,17 @@ def test_a_drawn_emphasis_card_stays_in_the_safe_width(ctx_factory, tmp_path):
     subs = short_caption_subs(ctx, 0.0, 5.0, cfg, W, H, [], 5.0, cx=(x0 + x1) // 2)
     cols = _drawn_columns(tmp_path, subs, 2000)
     assert cols and x0 <= cols[0] and cols[1] < x1
+
+
+@pytest.mark.parametrize(("start", "end", "shown"), [(0, 0.15, True), (0.15, 0.4, False)])
+def test_visibility_uses_displayed_cue_midpoint(ctx_factory, tmp_path, start, end, shown):
+    ctx = _ctx(ctx_factory, tmp_path, "Hi", **{"captions.min_duration": 0.5, "captions.subtitles": "on"})
+    ctx.profile.values["captions.subtitle_parts"] = [{"from": start, "to": end, "show": False}]
+    write_artifact(ctx.w("words.json"), "words", [{"t0": 0, "t1": 0.2, "w": "Hi"}])
+    cfg = caption_cfg(ctx, W, H, vertical_captions(ctx))
+    events = list(short_caption_subs(ctx, 0, 2, cfg, W, H, [], 2))
+    assert bool(events) == shown
+    if shown:
+        from rushes.stages.captions import frame_ms
+
+        assert events[-1].end == frame_ms(15, 30)

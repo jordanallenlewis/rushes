@@ -1,0 +1,14 @@
+{
+  "mentions": [
+    "cc|subs?|(?:closed[\\s‐‑–-]*)?captions?|captioning|sub[\\s‐‑–-]*titles?",
+    "on[\\s‐‑–-]*screens?[\\s‐‑–-]+(?:words?|text|writing)|words? on (?:the )?screen",
+    "(?:[a-z]?ap|c[a-z]?p|ca[a-z]?|[a-z]cap|c[a-z]ap|ca[a-z]p|acp|cpa)tions?|catpions?",
+    "cap(?:[a-z]?ion|t[a-z]?on|ti[a-z]?n|tio[a-z]?|[a-z]tion|t[a-z]ion|ti[a-z]on|tio[a-z]n|tion[a-z]|iton|toin|tino|tiosn|shun)s?",
+    "(?:[a-z]?ub|s[a-z]?b|su[a-z]?|[a-z]sub|s[a-z]ub|su[a-z]b|usb|sbu)titles?|sutbitles?",
+    "sub[\\s‐‑–-]*(?:[a-z]?itle|t[a-z]?tle|ti[a-z]?le|tit[a-z]?e|titl[a-z]?|[a-z]title|t[a-z]itle|ti[a-z]tle|tit[a-z]le|titl[a-z]e|title[a-z]|ittle|ttile|tilte|titel|titlse|tital)s?"
+  ],
+  "split": "[;!?\\n]|[.,](?!\\d)|\\s+(?:and then|and|then|but|with|without)\\s+",
+  "independent": "^\\s*(?:please )?(?:(?:make|keep|trim|cut) (?:it|this|that)|(?:make |create |give me |i want )?(?:an? |my |the )?(?:[\\w.:-]+ ){0,3}(?:video|film|clip|movie|edit|runtime|duration|length))\\b",
+  "length": "\\b(?:\\d+(?:[.,:]\\d+)?\\s*(?:s|m|h)|seconds?|secs?|minutes?|mins?|hours?|\\d+:\\d+)\\b",
+  "shape": "\\b(?:upright|wide|widescreen|vertical|horizontal|portrait|landscape|shorts?|reels?|phones?|\\d+\\s*:\\s*\\d+)\\b"
+}

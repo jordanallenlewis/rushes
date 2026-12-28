@@ -30,6 +30,7 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
+- Running captions use the midpoint of the displayed cue. Test: tests/test_shorts_captions_fit.py::test_visibility_uses_displayed_cue_midpoint
 - The picker and the upload see only the edited words. Test: tests/test_shorts_choice.py::test_only_kept_words_reach_the_picker_and_the_upload
 - Turning Shorts off keeps the choices but makes no clips. Test: tests/test_shorts_choice.py::test_off_makes_no_shorts_and_keeps_the_choices
 - On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
@@ -82,7 +83,7 @@ from ..render.fastpath import cut_chain, delivery_choices, encode
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
-from ..timeline import from_dicts, intro_frame_range, output_fps, to_take, video_offset_s, video_tail_clone_frames
+from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import cut_mark, log, norm_words, put_in_place
 from .captions import (
     HIGHLIGHTS,
@@ -91,8 +92,11 @@ from .captions import (
     build_subs,
     caption_cfg,
     chunk_words,
+    cue_frames,
     display_case,
     faces_in_output,
+    frame_times,
+    parts_off,
     reading_rules,
     row_width,
 )
@@ -658,17 +662,6 @@ def fit_chunks(
     return out
 
 
-def _shown_cues(ctx: Ctx, cues: list, T0: float, usual: bool, own: list[dict]) -> list:
-    """The cues of a Short (cards, or lists of words, in its own time) whose part of the video shows subtitles."""
-    if not own:
-        return cues
-    edl = read_artifact(ctx.w("edl.json"), "edl")
-    pieces = from_dicts(edl["pieces"], output_fps(edl))
-    middle = lambda c: (c["t0"] + c["t1"]) / 2 if isinstance(c, dict) else (c[0][0] + c[-1][1]) / 2  # noqa: E731
-    seen = [to_take(pieces, T0 + middle(c)) for c in cues]
-    return [c for c, t in zip(cues, seen) if (usual if t is None else subtitles.shown_at(t, usual, own))]
-
-
 def short_caption_subs(
     ctx: Ctx,
     T0: float,
@@ -687,13 +680,20 @@ def short_caption_subs(
     own, usual = subtitles.parts(ctx.profile), subtitles.in_shorts(ctx.profile)
     if mode == "off" or not (usual or any(p["show"] for p in own)):
         return pysubs2.SSAFile()
+
+    def hidden(times: list) -> set[int]:
+        if not own:
+            return set()
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        return set(parts_off(times, from_dicts(edl["pieces"], output_fps(edl)), usual, own, T0))
+
     C, B = cfg["captions"], cfg["brand"]
     x0, _, x1, _ = safe_box(W, H, vertical_platforms(ctx))
     mid = W // 2 if cx is None else cx
     safe_w = 2 * min(mid - x0, x1 - mid)  # the lines are centred: as far as the nearer side of the safe box allows
     if mode == "emphasis":
         report = read_artifact(ctx.w("captions.json"), "captions") if ctx.w("captions.json").exists() else {}
-        cards = []
+        cards: list[dict] = []
         for cue in report.get("cues") or []:
             if float(cue["t0"]) >= T1 or float(cue["t1"]) <= T0 or not cue.get("words"):
                 continue
@@ -707,7 +707,8 @@ def short_caption_subs(
                     "accent_i": int(cue.get("accent_i", 0)),
                 }
             )
-        cards = _shown_cues(ctx, cards, T0, usual, own)
+        gone = hidden([(c["t0"], c["t1"]) for c in cards])
+        cards = [c for i, c in enumerate(cards) if i not in gone]
         local_cfg = {**cfg, "captions": {**cfg["captions"], "emphasis_position": cfg["captions"]["position"]}}
         full = build_emphasis_subs(cards, local_cfg, W, H, cx=cx)
         fs = int(full.styles["Emphasis"].fontsize)
@@ -725,10 +726,11 @@ def short_caption_subs(
     if C.get("animate") == "bounce":  # it grows past its size on the way in
         room /= BOUNCE_PEAK
     chunks = fit_chunks(words, cfg, room, fs, rules, joins, runtime)
-    chunks = _shown_cues(ctx, chunks, T0, usual, own)
+    frames = cue_frames(chunks, rules, runtime)
+    gone = hidden(frame_times(frames, rules.fps))
     # the row is settled here: no later step may wrap it again
     one = {**cfg, "captions": {**C, "lines": 1, "max_chars": max((len(" ".join(w[2] for w in c)) for c in chunks), default=1)}}
-    return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room)
+    return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room, frames=frames, hidden=gone)
 
 
 def _check(dst: Path, frames: int, fps: float) -> None:

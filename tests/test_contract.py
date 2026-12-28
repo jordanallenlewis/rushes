@@ -122,23 +122,18 @@ def test_unexpected_exception_is_internal(monkeypatch, capsys):
     assert rc == 1 and env["error"]["kind"] == "internal" and "kaput" in env["error"]["message"] and "Traceback" in cap.err
 
 
-def test_publish_refused_is_exit_4_json(sample_take, tmp_path, monkeypatch, capsys):
+def test_publish_refused_is_exit_4_json(sample_take, monkeypatch, capsys):
     from rushes.publish.youtube import PublishError
 
-    out = tmp_path / "o" / "out"
-    out.mkdir(parents=True)
-    (out / "qa.json").write_text('{"pass": true}')
-    (out / "meta.json").write_text('{"snippet": {}}')
-    order = ("render", "qa")
-    monkeypatch.setattr("rushes.publish.in_step.outdated", lambda *_: None)  # reach the uploader refusal
-    done = {n: {"status": "done", "at": f"2026-01-01T00:00:0{k}Z"} for k, n in enumerate(order)}
-    (out.parent / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": done}))
+    from .test_publish_in_step import Project
+
+    Project(sample_take).make()
 
     def refuse(*a, **k):
         raise PublishError("no")
 
     monkeypatch.setattr("rushes.publish.youtube.build_body", refuse)
-    rc = main(["publish", str(sample_take), "--out", str(tmp_path / "o"), "--json"])
+    rc = main(["publish", str(sample_take), "-p", "talking-head", "--set", "publish.synthetic_media=false", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert rc == 4 and env["error"]["kind"] == "publish_refused"
 

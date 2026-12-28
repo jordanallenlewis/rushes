@@ -1,0 +1,21 @@
+{
+  "names": ["caption", "captions", "subtitle", "subtitles", "sub-titles", "sub titles", "subs", "closed captions", "on-screen words", "on screen words", "captoins", "captins", "subtitels", "subtiles", "catpions", "subitles"],
+  "requests": [
+    "delete this {}",
+    "remove the {} at 0:01",
+    "remove the ums from {}",
+    "remove repeated words from {} only",
+    "show {} from 10 to 20 seconds",
+    "{} only for Shorts",
+    "keep this {} longer"
+  ],
+  "extra": [
+    "make the captions bigger", "the captions are too small",
+    "delete caption at 1:23", "remove the sub-titles", "remove subtitles from 5 to 1",
+    "remove “caption” at 0:01", "remove the subititles", "take out the caption",
+    "no music in the captions", "subtitles are too slow", "no zoom on subtitles",
+    "show subtitles between 10 and 20 seconds", "show captions between 10 and 20 seconds of the video", "remove ums and uhs from captions",
+    "captions off, only for Shorts", "for Shorts, show subtitles", "captions off for 9:16",
+    "captions: no music", "no subtitles for the first 2 seconds", "subtitles off?"
+  ]
+}

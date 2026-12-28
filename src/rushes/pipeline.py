@@ -870,14 +870,18 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
-def style_values(ctx: Ctx, section: str) -> dict[str, Any]:
+def style_values(ctx: Ctx, section: str) -> str:
     """The output settings publish must be able to match, including any overrides."""
     values = ctx.profile.subset([section, "brand_values"])
     if section == "shorts":
         shorts = importlib.import_module(".stages.shorts", __package__)
         values.pop("shorts.enabled", None)  # controls whether to make them, not how they look
         values.update(shorts.caption_values(ctx, ctx.profile.subset(["captions", "platforms"])))
-    return values
+    return _style_fingerprint(values)
+
+
+def _style_fingerprint(values: dict) -> str:
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
@@ -917,7 +921,7 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
 
 # The layout decisions used for publishing. A missing file is different from a missing record.
 LAYOUT = {
-    "package": ("work/graphics.json",),
+    "package": ("work/graphics.json", "work/broll.json"),
     "thumbnails": ("work/graphics.json", "work/screen.json", "work/broll.json"),
 }
 
@@ -1149,6 +1153,10 @@ def load_state(ctx: Ctx) -> dict:
     # A later showcase must use the effective values of this run, including --set and per-take edits. The profile name
     # alone cannot reproduce a custom path or command-line override.
     st["profile_values"] = ctx.profile.values
+    for record in st.get("stages", {}).values():
+        for row in (record, record.get("before") or {}):
+            if isinstance(row.get("style"), dict):
+                row["style"] = _style_fingerprint(row["style"])
     if ctx.profile.shared_styles:  # the run folder has the style's name, not its version
         st["shared_styles"] = ctx.profile.shared_styles
     else:

@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- A hidden cue draws no events, even over a picture change. Test: tests/test_captions_edited_words.py::test_hidden_cue_has_no_picture_tail
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
@@ -1303,7 +1304,11 @@ def cue_times(
     pictures: Sequence[float] = (),
 ) -> list[tuple[float, float, list[str]]]:
     """``(t0, t1, flags)`` per chunk in output seconds (millisecond-rounded frame edges of ``cue_frames``)."""
-    return [(round(f0 / r.fps, 3), round(f1 / r.fps, 3), fl) for f0, f1, fl in cue_frames(chunks, r, runtime, pictures)]
+    return frame_times(cue_frames(chunks, r, runtime, pictures), r.fps)
+
+
+def frame_times(frames: list, fps: float) -> list[tuple[float, float, list[str]]]:
+    return [(round(a / fps, 3), round(b / fps, 3), flags) for a, b, flags in frames]
 
 
 PICTURE_SLIVER_S = 0.35  # a cue showing this little of its time over another picture is moved off it
@@ -2049,6 +2054,8 @@ def build_subs(
     cx: int | None = None,
     pictures: Sequence[float] = (),
     text_w: float | None = None,
+    frames: list | None = None,
+    hidden: Collection[int] = (),
 ) -> pysubs2.SSAFile:
     """ASS for the chunks. ``placed`` (one dict per chunk from ``captions_place.place_cues``) gives each cue its own
     baseline and style (``halo`` = wide soft dark glow); without it every cue sits at ``captions.position``. Cue times
@@ -2060,9 +2067,11 @@ def build_subs(
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     chunks = display_case(chunks, C)
     rules = rules or reading_rules(C)
-    frs = cue_frames(chunks, rules, runtime, pictures)
+    frs = frames if frames is not None else cue_frames(chunks, rules, runtime, pictures)
     tails = picture_tails(chunks, rules, runtime, pictures, frs)
-    touch = [frs[k + 1][0] - frs[k][1] <= rules.gap_frames for k in range(len(frs) - 1)]
+    touch = [
+        k not in hidden and k + 1 not in hidden and b[0] - a[1] <= rules.gap_frames for k, (a, b) in enumerate(zip(frs, frs[1:]))
+    ]
     ms = lambda f: frame_ms(f, rules.fps)  # noqa: E731
     subs = pysubs2.SSAFile()
     subs.info.update({"PlayResX": str(W), "PlayResY": str(H), "WrapStyle": "2", "ScaledBorderAndShadow": "yes"})
@@ -2142,6 +2151,8 @@ def build_subs(
     whole = lambda k: scrim(k) > 0 and placed[k].get("scrim_t0") is None  # noqa: E731  (a scrim that spans its whole cue)
     scrim_ass = (B.get("outline_color") or "#101010").lstrip("#")
     for ci, c in enumerate(chunks):
+        if ci in hidden:
+            continue
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
@@ -2392,17 +2403,15 @@ def step_aside(
     return gone
 
 
-def parts_off(subs: pysubs2.SSAFile, times: Sequence[Sequence], pieces: list, usual: bool, own: Sequence[dict]) -> list[int]:
+def parts_off(times: Sequence[Sequence], pieces: list, usual: bool, own: Sequence[dict], offset: float = 0) -> list[int]:
     """Take the burned-in lines off in the parts of the video whose subtitles are off (``captions.subtitle_parts``); the
     caption files keep every cue. A line belongs to the part its middle lies in. Returns the numbers of those cues."""
     gone = []
     for k, (t0, t1, *_) in enumerate(times):
-        at = to_take(pieces, (float(t0) + float(t1)) / 2)
+        at = to_take(pieces, offset + (float(t0) + float(t1)) / 2)
         if usual if at is None else subtitles.shown_at(at, usual, own):
             continue
         gone.append(k)
-        a, b = round(float(t0) * 1000), round(float(t1) * 1000)
-        subs.events = [e for e in subs.events if not a <= (e.start + e.end) / 2 < b]
     return gone
 
 
@@ -3060,7 +3069,7 @@ def captions(ctx: Ctx) -> None:
     )
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
-    times = cue_times(chunks, rules, runtime, pictures)
+    times = frame_times(frs, fps)
     shown = display_case(chunks, C)  # placement measures the text as it is burned in (captions.case)
     cue_list = [
         {
@@ -3123,10 +3132,10 @@ def captions(ctx: Ctx) -> None:
             p["highlight"], p["highlight_why"] = "plain", fault
     if n_plain := sum(p.get("highlight") == "plain" for p in placed or []):
         log(f"captions: {n_plain} cues keep the plain colour, their highlight is too close to the picture under it")
-    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
-    aside = step_aside(subs, spans, frs, groups, fps)
     own = subtitles.parts(ctx.profile)
-    gone = parts_off(subs, times, pieces, subtitles.whole(ctx.profile), own) if own else []
+    gone = parts_off(times, pieces, subtitles.whole(ctx.profile), own) if own else []
+    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures, frames=frs, hidden=set(gone))
+    aside = step_aside(subs, spans, frs, groups, fps)
     aside = sorted([*aside, *([float(times[k][0]), float(times[k][1])] for k in gone)])
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()

@@ -71,7 +71,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import cut_spans, notes, subtitles, word_cuts
+from . import caption_scope, cut_spans, notes, subtitles, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -307,7 +307,7 @@ def profile_errors(values: object) -> list[str]:
 
     if not isinstance(values, dict):
         return ["profile must be an object of profile keys"]
-    return [
+    return subtitles.part_errors(values) + [
         f"profile: {k}: not a profile key a take may set (rushes.setkeys.SAFE_SET_KEYS)" for k in values if not is_safe_set_key(k)
     ]
 
@@ -1067,9 +1067,12 @@ def apply(
             requested = subtitles.beside({subtitles.PARTS: saved}, requested)
         subtitles.drop_older_choice(prof, requested)
         for k, v in sorted(requested.items()):
-            if prof.get(k) != v or k not in prof:
-                prof[k] = v
+            # Studio retires every accepted part of the operation, including an unchanged whole choice.
+            changed = k not in prof or prof[k] != v
+            if changed or k in (subtitles.KEY, subtitles.PARTS):
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
+            if changed:
+                prof[k] = v
                 remember(changes[-1:], setting_fp(k, v))
         ed["profile"] = dict(sorted(prof.items()))
     note_report, always, unresolved = [], [], []
@@ -1350,7 +1353,14 @@ def propose(
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
     got = (r.get("profile") or {}) if profile is not None else {}
     values = {k: v for k, v in sorted(got.items()) if profile.get(k) != v}
-    return [{**p, "proposed": True} for p in r["decisions"]], values, []
+    # A batch reply has no link from an edit to a particular note. It must be safe for every request.
+    text = "\n".join([for_agent.get("text") or "", *(n["text"] for n in for_agent.get("notes") or [])])
+    warnings: list[str] = []
+    decisions = [
+        {**p, "proposed": True} for p in r["decisions"] if caption_scope.accepts(text, index[p["id"]][0], warnings=warnings)
+    ]
+    safe = {k: v for k, v in values.items() if caption_scope.accepts(text, k, warnings=warnings)}
+    return decisions, safe, warnings
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -1397,8 +1407,9 @@ def apply_to_run(
         doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
-        # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
-        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
+        # A direction keeps the speaker's authorship. Scoped co-pilot decisions belong to the proposer.
+        who = origin.who() if direction is not None else origin.MODEL
+        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else who)
     else:
         by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"

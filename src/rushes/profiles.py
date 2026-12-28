@@ -761,7 +761,7 @@ def _find_in(name: str, dirs: list[Path]) -> Path:
 def validate(prof: Profile) -> list[str]:
     """Clear, actionable errors: file, key, problem, and a did-you-mean for typos."""
     tree = prof.tree()
-    errs = []
+    errs = subtitles.part_errors(prof.values)
     schema = json_schema()
     sections = list(schema["properties"])
     v = jsonschema.Draft202012Validator(schema)
@@ -967,7 +967,8 @@ def _changed_locks(before: Profile, after: Profile) -> list[str]:
     return [
         k
         for k in (subtitles.BURN, subtitles.MODE, subtitles.PARTS, subtitles.KEY)
-        if (k in locks or "captions" in locks) and before.get(k) != after.get(k)
+        if (k in locks or "captions" in locks)
+        and (before.get(k) != after.get(k) or k == subtitles.PARTS and subtitles.parts(before) != subtitles.parts(after))
     ]
 
 
@@ -1026,6 +1027,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     if chosen:  # keep the saved edits intact for the next plain run
         for k in (subtitles.KEY, subtitles.PARTS):
             flat[k], source[k] = prof.values[k], prof.source[k]
+    out.provenance = {k: v for k, v in prof.provenance.items() if source.get(k) == prof.source.get(k)}
     subtitles.settle(out)
     if respect_locks and _changed_locks(prof, out):
         causes = {subtitles.KEY, subtitles.PARTS, subtitles.BURN, subtitles.MODE, "render.width", "render.height"}

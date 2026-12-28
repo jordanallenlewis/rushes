@@ -1407,9 +1407,40 @@ def test_publish_checks_current_output_settings(publish, project, setting):
 
 @pytest.mark.parametrize(("stage", "setting"), [("package", "package.title"), ("thumbnails", "thumbnails.count")])
 def test_incomplete_output_settings_are_replaced(publish, project, stage, setting):
-    project.state(lambda d: d["stages"][stage]["style"].pop(setting))
+    ctx = project.ctx()
+    ctx.profile.values.pop(setting)
+    project.state(lambda d: d["stages"][stage].update(style=pipeline.style_values(ctx, stage)))
     error = publish()
     assert error and error["kind"] == "gate_failed"
     fix = before_publishing(project.ctx(), f"rushes run {typed([str(project.take)])} -p {P}")["publish_outdated"]["fix"]
     assert stage in project.command(fix)
     assert publish() is None
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_credits_added_after_package(project, legacy):
+    from .test_credit_everywhere import _doc
+
+    rel = "work/broll.json"
+    if legacy:
+        project.state(lambda d: d["stages"]["package"]["inputs"].pop(rel, None))
+    else:
+        assert pipeline.load_state(project.ctx())["stages"]["package"]["inputs"][rel] == "empty"
+    (project.run / rel).write_text(json.dumps({**INSERT, "sources": {"clip": _doc("walk.mkv")}}))
+    project.make("render", "qa", "thumbnails", force=True)
+    command = f"rushes run {typed([str(project.take)])} -p {P}"
+    error = before_publishing(project.ctx(), command).get("publish_outdated")
+    assert error and "package" in project.command(error["fix"])
+    assert "publish_outdated" not in before_publishing(project.ctx(), command)
+
+
+def test_stage_style_does_not_keep_old_private_values(project):
+    ctx = project.ctx()
+    ctx.profile.values.update({"package.title": "Private working title", "brand_values.logo": r"C:\private\logo.png"})
+    pipeline.mark(ctx, "package", "done")
+    saved = json.loads((project.run / "state.json").read_text())["stages"]["package"]
+    assert "private" not in json.dumps(saved).lower()
+    project.state(lambda d: d["stages"]["package"].update(style=ctx.profile.subset(["package", "brand_values"])))
+    stage = pipeline.load_state(project.ctx())["stages"]["package"]
+    assert "private" not in json.dumps(stage).lower()
+    assert stage["style"] != pipeline.style_values(project.ctx(), "package")

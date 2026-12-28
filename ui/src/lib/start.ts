@@ -1,6 +1,14 @@
 // The start page as plain functions: what is likely wanted, read from the recording and from the person's own words.
 // Whatever is found here is only ever shown as the choice that is already made; a choice of the person's own wins.
 import type { StyleFacts, Subtitles, TakeFile } from './types';
+import scope from '../../../src/rushes/data/caption_scope.json';
+
+export const mentionsCaptions = new RegExp('\\b(?:' + scope.mentions.join('|') + ')\\b', 'i');
+const split = new RegExp(scope.split, 'i'), independent = new RegExp(scope.independent, 'i');
+function videoRequest(text: string): string {
+  if (!mentionsCaptions.test(text)) return text;
+  return text.split(split).filter((part) => !mentionsCaptions.test(part) && independent.test(part)).join(', ');
+}
 
 export type Shape = 'wide' | 'upright';
 export interface StartChoices { name: string; named: 'person' | 'file' | 'folder'; style: string | null; shape: Shape | null; length: number | null; /** Absent from an older Rushes: then there is no such choice. */ subtitles?: Subtitles | null; about: string; /** Which of these the page worked out, not the person. */ likely?: ('style' | 'shape' | 'length')[] }
@@ -31,6 +39,7 @@ const DAY = /^\s*(?:[ap]\.?m\b|o'clock|in the (?:morning|afternoon|evening))/i;
 
 /** The shape somebody asked for in their own words, or null when they did not, or asked for both. */
 export function shapeInWords(text: string): Shape | null {
+  text = videoRequest(text);
   if (/\b(upright|vertical)\W+(and|or)\W+(an? )?(wide|horizontal)\b|\b(wide|horizontal)\W+(and|or)\W+(an? )?(upright|vertical)\b/i.test(text)) return null;
   let up = meant(text, UPRIGHT), wide = meant(text, WIDE);
   for (const m of text.matchAll(RATIO)) {
@@ -62,6 +71,7 @@ export function lengthInWords(text: string): number | null {
 }
 
 export function lengthRequest(text: string) {
+  text = videoRequest(text);
   let unclear = false;
   const t = text.toLowerCase().replace(new RegExp(`(?:\\b(?:in|and)\\s+)?${RATIO.source}\\s*(?:and\\b)?`, 'g'), ' ');
   const found: { at: number; s: number; asked: boolean }[] = [];

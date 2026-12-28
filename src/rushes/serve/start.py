@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import edit_log, origin, profiles, projects, subtitles
+from .. import caption_scope, edit_log, origin, profiles, projects, subtitles
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..storyboard.edits import BRIEF_MOST
@@ -202,6 +202,7 @@ def read(take: Path) -> dict:
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         return {}
+    _checked("subtitles", doc.get("subtitles"))
     done = doc.get("applied")
     if done is not None and not (isinstance(done, dict) and all(isinstance(done.get(k), dict) for k in ("chosen", "values"))):
         doc.pop("applied")  # damaged by hand: the choices are handed on once more
@@ -306,7 +307,11 @@ def _chosen(doc: dict) -> dict:
 
 def _handed_on(doc: dict) -> bool:
     """Whether the storyboard was made with what the page shows now."""
-    return bool(doc.get("applied")) and doc["applied"].get("chosen") == _chosen(doc)
+    return (
+        bool(doc.get("applied"))
+        and doc["applied"].get("chosen") == _chosen(doc)
+        and caption_scope.accepts(doc.get("about") or "", "brief")
+    )
 
 
 def shape_of(prof: Any) -> str:
@@ -320,14 +325,20 @@ def own_length(values: dict[str, Any]) -> int:
 
 def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     """This video's own settings for the shape and the length that were chosen; nothing for a shape the style has anyway."""
-    shape, length = doc.get("shape"), doc.get("length")
-    if "shape" in (doc.get("likely") or ()) and doc.get("style") not in (None, getattr(prof, "name", None)):
+    likely = doc.get("likely") or ()
+    held = {k for k in ("shape", "length") if k in likely and not caption_scope.inferred(doc.get("about") or "", k)}
+    shape, length = (doc.get(k) if k not in held else None for k in ("shape", "length"))
+    if "shape" in likely and doc.get("style") not in (None, getattr(prof, "name", None)):
         shape = None  # worked out for another style
     out = dict(SHAPE_KEYS[shape]) if shape in SHAPES and shape != shape_of(prof) else {}
     if length == 0 and float(prof.get("cut.selector_target_s", 0) or 0) > 0:
         out |= {"cut.selector": "off", "cut.selector_target_s": 0.0}  # picked by the person: the style's own length is off
     if length:
         out |= {"cut.selector": "earned-value", "cut.selector_target_s": float(length), "cut.target_s": float(length)}
+    # Dropping an inference must not undo a setting handed on earlier.
+    for k, v in (doc.get("applied") or {}).get("values", {}).items():
+        if ("shape" in held and k in SHAPE_KEYS["wide"]) or ("length" in held and k.startswith("cut.")):
+            out[k] = v
     if shown := doc.get("subtitles"):
         out[subtitles.KEY] = shown
     return out
@@ -345,7 +356,7 @@ def apply(take: Path, prof: Any) -> None:
     if f"profile/{subtitles.KEY}" in put:
         gone.append(f"profile/{subtitles.PARTS}")
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
-    if about != told:
+    if about != told and caption_scope.accepts(about, "brief"):
         if about:
             put["brief"] = about
         else:

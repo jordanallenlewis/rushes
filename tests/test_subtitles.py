@@ -676,3 +676,111 @@ def test_a_part_cannot_change_the_rest_of_a_legacy_video(setting):
     prof = load("short-vertical", overrides=[setting])
     result = D.parse("subtitles on from 0 to 1", _pack(), shows=prof)
     assert result.get("refused") and not result["changes"]
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+@pytest.mark.parametrize("setting", ["captions.burn", "captions.mode"])
+def test_locked_parts_stay_active(tmp_path, monkeypatch, platform, setting):
+    from types import SimpleNamespace
+
+    from rushes import profiles
+
+    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    text = 'extends = "talking-head"\nlocks = ["captions.subtitle_parts"]\n[captions]\nsubtitles = "off"\n'
+    value = False if setting == "captions.burn" else "off"
+    with profiles.as_if({tmp_path / "Mine.toml": text + "subtitle_parts = [{from=1,to=3,show=true}]"}):
+        prof = load("mine", [str(tmp_path)])
+        after = with_take_values(prof, {setting: value, "captions.size": 0.06}, "edits.json")
+        assert after.get("captions.size") == 0.06
+        assert subtitles.parts(after) == subtitles.parts(prof) and _now(after) == _now(prof)
+        with pytest.raises(ProfileError, match="blocked_by_lock"):
+            load("mine", [str(tmp_path)], overrides=[f"{setting}={str(value).lower()}"])
+
+
+def test_style_size_keeps_legacy_burn_and_inherited_choice(tmp_path):
+    from rushes import profile_proposal, style_notes
+
+    take, run = _before(tmp_path)
+    parent, child = tmp_path / "parent.toml", tmp_path / "child.toml"
+    parent.write_text('extends = "talking-head"\n')
+
+    def bigger(path):
+        prof = load(str(path), [str(tmp_path)])
+        rows = style_notes.propose(prof, "big captions")["rows"]
+        assert rows[0]["key"] == "captions.size"
+        profile_proposal.write(prof, rows, provenance="{phrase}")
+        return load(str(path), [str(tmp_path)])
+
+    assert Ctx(take, run, bigger(parent)).p(subtitles.BURN)
+    parent.write_text('extends = "talking-head"\n[captions]\nsubtitles = "auto"\n')
+    child.write_text('extends = "parent"\n')
+    assert not Ctx(take, run, bigger(child)).p(subtitles.BURN)
+    assert "subtitles" not in child.read_text()
+
+
+def test_apply_acknowledges_the_whole_operation_on_reload(tmp_path):
+    from rushes import feedback
+
+    take, run, _ = _synthetic_run(tmp_path)
+    prof = load("talking-head")
+    old = {subtitles.KEY: "off", subtitles.PARTS: [PART]}
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": old}))
+    requested = {subtitles.KEY: "off", subtitles.PARTS: [{"from": 10, "to": 11, "show": True}]}
+    feedback.save(take, run, {"profile": requested}, prof)
+    result = feedback.apply_to_run(Ctx(take, run, prof), prof)
+    log = run / feedback.LOG_FILE
+    previous = log.read_bytes()
+    again = feedback.apply_to_run(Ctx(take, run, prof), prof)
+    assert not again["edits_changed"] and again["profile_changes"] == requested
+    assert log.read_bytes() == previous
+    pending = feedback.read_doc(take)["profile"]
+    for key in result["profile_changes"]:
+        pending.pop(key, None)
+    feedback.save(take, run, {"profile": {**pending, "captions.size": 0.06}}, prof)
+    feedback.apply_to_run(Ctx(take, run, prof), prof)
+    assert read_artifact(take / "edits.json", "edits")["profile"] == {**requested, "captions.size": 0.06}
+    assert not pending
+
+
+def test_repeated_source_interval_is_refused():
+    pack = {"cuts": [{"out0": 0, "out1": 2, "src0": 10, "src1": 12}, {"out0": 2, "out1": 22, "src0": 0, "src1": 20}]}
+    for part in ("for the first 2 seconds", "from 12 to 13"):
+        result = D.parse(f"no subtitles {part}", pack)
+        assert result.get("refused") and "repeat" in result["message"] and not result["changes"]
+    assert D.parse("subtitles on from 0 to 14", pack)["understood"]
+
+
+@pytest.mark.parametrize("end", [0, 1, 10**400, float("nan"), float("inf")])
+def test_invalid_parts_never_reach_settle(tmp_path, end):
+    path = tmp_path / "invalid.toml"
+    path.write_text('extends = "talking-head"\n[captions]\nsubtitle_parts = [{from=1,to=' + str(end) + ",show=true}]")
+    with pytest.raises(ProfileError, match="subtitle_parts"):
+        load(str(path))
+
+
+@pytest.mark.parametrize("bad", [1, [{}], [{"from": 2, "to": 1, "show": True}], [{"from": 0, "to": 10**400, "show": True}]])
+def test_bad_feedback_parts_are_usage_errors(bad):
+    from rushes import feedback
+
+    with pytest.raises(RushesError, match="subtitle_parts") as err:
+        feedback.apply(_pack(), {"profile": {subtitles.PARTS: bad}}, {})
+    assert err.value.kind == "usage"
+
+
+def test_damaged_waiting_parts_cannot_be_merged():
+    with pytest.raises(RushesError, match="subtitle_parts") as err:
+        subtitles.beside({subtitles.PARTS: 1}, {subtitles.PARTS: [PART]})
+    assert err.value.kind == "usage"
+
+
+def test_clock_components_and_precision():
+    assert D.parse("no captions from 0:60 to 1:90", _pack()).get("refused")
+    assert "0:00.005" in _said("no captions from 0 to 0.005")["say"]
+
+
+def test_damaged_start_choice_cannot_clear_parts(tmp_path):
+    start.save(tmp_path, {"subtitles": "on"})
+    start._write(tmp_path, start.read(tmp_path) | {"subtitles": "wrong"})
+    with pytest.raises(RushesError, match="subtitles"):
+        start.apply(tmp_path, load("talking-head"))
