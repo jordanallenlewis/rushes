@@ -260,9 +260,9 @@ def test_sixteen_bits_with_a_transparent_grey_are_read():
 def test_a_large_transparent_picture_is_scaled_before_it_is_filled(tmp_path):
     file = tmp_path / "large.png"
     Image.new("RGBA", (4080, 12200), (200, 30, 30, 120)).save(file, compress_level=1)
-    code = (
-        "import resource, sys; from pathlib import Path; from rushes.look import thumbnails as T; T.open_picture(Path(sys.argv[1]));"
-        "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10)"
+    code = (  # VmHWM is the most this program held; ru_maxrss would count what the program that started it held
+        "import sys; from pathlib import Path; from rushes.look import thumbnails as T; T.open_picture(Path(sys.argv[1]));"
+        "print(next(int(x.split()[1]) >> 10 for x in open('/proc/self/status') if x.startswith('VmHWM')))"
     )
     assert (
         int(
