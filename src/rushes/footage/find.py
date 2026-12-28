@@ -14,6 +14,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -173,7 +174,8 @@ def _prune(take: Path) -> None:
                 pass  # another search tidied it away
         for _, p in sorted(dated)[:-KEEP]:
             if folder == "answers":
-                p.unlink(missing_ok=True)
+                with contextlib.suppress(PermissionError):  # Windows, while another search has it open: a later one takes it away
+                    p.unlink(missing_ok=True)
             else:
                 shutil.rmtree(p, ignore_errors=True)
 

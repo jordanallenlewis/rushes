@@ -249,6 +249,46 @@ def test_two_searches_at_once_tidy_up_together(take, run, prof, monkeypatch):  #
         list(pool.map(lambda _: find.find(take, run, prof, "glacier"), range(40)))
 
 
+def test_an_answer_in_use_elsewhere_does_not_stop_the_search(take, run, prof, monkeypatch):  # noqa: F811
+    """Windows does not delete a file that another search has open. It goes with a later one."""
+    from pathlib import Path
+
+    stand_in(monkeypatch)
+    monkeypatch.setattr(find, "KEEP", 1)
+    asked, real = [], Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path.parent.name == "answers" and path.suffix == ".json":
+            asked.append(path)
+            raise PermissionError(13, "Access is denied", str(path))
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", unlink)
+        assert find.find(take, run, prof, "glacier")
+    assert asked and all(p.exists() for p in asked)
+    find.find(take, run, prof, "glacier")
+    assert len(list((find.scratch(take) / "answers").glob("*.json"))) == 1
+
+
+def test_a_disk_that_fails_is_not_taken_for_a_file_in_use(take, run, prof, monkeypatch):  # noqa: F811
+    import errno
+    from pathlib import Path
+
+    stand_in(monkeypatch)
+    find.find(take, run, prof, "glacier")
+    monkeypatch.setattr(find, "KEEP", 1)
+
+    def unlink(path, *args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error", str(path))
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(find.fetch, "tidy", lambda folder: None)
+    (find.scratch(take) / "answers" / "0123456789abcdef.json").write_text("{}")
+    with pytest.raises(OSError, match="Input/output"):
+        find._prune(take)
+
+
 def test_a_search_takes_away_what_a_killed_download_left(take, run, prof, monkeypatch):  # noqa: F811
     stand_in(monkeypatch)
     left = find.scratch(take) / ("ab" * 16)
