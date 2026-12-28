@@ -107,8 +107,8 @@ const RULES: Rule[] = [
   { on: /^transcribe: word times are only estimated from the lines/, say: 'Captions and pictures can be a little early or late, because your script or subtitles only give the time of each line.' },
   { on: /^The edit heard words the storyboard does not have: (.+)$/, say: (m) => `The finished video has words that were not in the storyboard: ${m[1].replace(/"(.*?)" at/g, '“$1” at').replace(/, and (\d+ more)$/, ' and $1')}.` },
   { on: /^Nobody was heard speaking in the recording/, say: 'I heard nobody speaking in the recording, so there are no words to read.' },
-  { on: /^Left out because nobody was heard speaking there: ".*" at (\d+:\d\d(?::\d\d)?)\.$/, say: (m) => `Speech was unclear at ${m[1]}. Check the words left out of the transcript.` },
-  { on: /^Speech was unclear at .+$/, say: (m) => m[0] },
+  { on: /^Left out because nobody was heard speaking there: "(.+)" at (.+)\.$/, say: (m) => `I left “${m[1]}” at ${m[2]} out of the transcript, because I heard nobody speaking there.` },
+  { on: /^Speech was unclear at \d+:[0-5]\d(?::[0-5]\d)?\. Check the words left out of the transcript\.$/, say: (m) => m[0] },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
 
   // cards, graphics and scenes

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import voice_activity
+from rushes import loud_moments, voice_activity
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines import asr
 from rushes.stages import transcribe as T
@@ -24,7 +24,7 @@ from rushes.storyboard import board, propose, read
 from rushes.voice_activity import Ear, in_no_time, over_and_over, speech_spans, spoken
 
 from .storyboard_look import profile, row, shot
-from .test_loud_moments import _noise
+from .test_loud_moments import _noise, _swell
 from .test_plan_package_text import _ctx
 
 RATE = 16000
@@ -159,6 +159,11 @@ def _voices():
         yield name, resample_poly(x, up, down), [{"w": w["w"], "t0": w["t0"] * k, "t1": w["t1"] * k} for w in words]
 
 
+def test_ordinary_speech_in_the_sample_take_is_no_loud_moment():
+    _, y, words = next(_voices())
+    assert loud_moments.find(y, RATE, words[11:17] + [words[49]]) == []
+
+
 def _far(x):
     """The voice from across a hard room: mostly echo, no treble, and very quiet."""
     from scipy.signal import butter, fftconvolve, sosfilt
@@ -269,21 +274,25 @@ def test_a_brief_reply_after_a_pause_stays(tmp_path, monkeypatch, reply):
     assert Ear(wav, [(1, 3), (7, 9)]).spoken(words) == words
 
 
-def test_a_saved_sentence_cut_still_removes_next(take, monkeypatch):
-    said = [("Ready", 1, 3), ("Go!", 5, 5.18), ("Next.", 7, 9), ("Done.", 11, 13)]
-    monkeypatch.setitem(globals(), "SAID", said)
-    monkeypatch.setitem(globals(), "INVENTED", [])
-    spans = [(1, 3), (7, 9), (11, 13)]
-    for name in ("rushes.voice_activity", "rushes.stages.cut", "rushes.transcript_fit"):
-        monkeypatch.setattr(f"{name}.speech_spans", lambda wav: spans)
-    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.192)
-    _sound(take.w("voice.wav"), _noise([(4, 6)], 44, spans))
-    take.profile.values["cut.loud_moments"] = False
-    (take.take / "edits.json").write_text('{"schema":"rushes.edits/2","cut":[1]}', encoding="utf-8")
-    edl = _edit(take)
-    sentences = read_artifact(take.w("sentences.json"), "sentences")
-    assert [s["text"] for s in sentences] == ["Ready Go!", "Next.", "Done."]
+@pytest.mark.parametrize("supplied", [True, False], ids=["sidecar", "older project"])
+def test_a_loud_moment_cannot_restore_a_removed_sentence(tmp_path, monkeypatch, supplied):
+    from .test_edges import _cut_ctx
+
+    spec = [("Ready.", 1, 3), ("Stop.", 12, 12.5), ("Done.", 16, 18)]
+    ctx = _cut_ctx(tmp_path, spec, [], 20, edits={"schema": "rushes.edits/2", "cut": [1]}, aligned=False)
+    _sound(ctx.w("voice.wav"), _swell([(1, 3, 0.02), (4, 10, 0.1), (10, 15, 0.3), (16, 18, 0.02)], 20))
+    if supplied:
+        (ctx.take / "transcript.json").write_text(json.dumps({"words": _rows(spec)}), encoding="utf-8")
+        T.transcribe(ctx.for_stage("transcribe"))
+    record = read_artifact(ctx.w("transcribe.json"), "transcribe")
+    assert (record["engine"] == "sidecar") == supplied and "voice_checked" not in record
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda wav: [(1, 3), (16, 18)])
+    monkeypatch.setattr("rushes.stages.cut.black_picture", lambda *args: [(8, 10)])
+    edl = build_edl(ctx.for_stage("cut"))
     assert edl["kept_sentences"] == [0, 2]
+    assert all(p["src1"] <= 12 or p["src0"] >= 12.5 for p in edl["pieces"])
+    assert not edl.get("stray_words")
+    assert any(p.get("loud") and p["src0"] == 10 and p["src1"] > 11 for p in edl["pieces"])
 
 
 @pytest.fixture
@@ -364,14 +373,6 @@ def test_approved_loud_parts_never_restore_a_word(launch, start, end):
     assert all(p["src1"] <= start or end <= p["src0"] for p in pieces)
     assert any(not p["sids"] for p in pieces)
     assert all(not said[b["id"]]["words"] for b in [*doc["beats"], *doc["left_out"]] if not b["heard"]["text"])
-
-
-def test_supplied_or_audible_words_still_split_a_moment(launch, monkeypatch):
-    ctx, row, _ = launch
-    row["words"] = read.hear_words(row, ctx.for_stage("storyboard"), 1)["words"]
-    assert not read.loud_parts(row | {"timing": "sidecar"}, 8.0)
-    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.192)
-    assert not read.loud_parts(row, 8.0)
 
 
 @pytest.mark.parametrize("late", [False, True])

@@ -259,24 +259,19 @@ exported timelines and the last check go by it. An edit without `split` is heard
 
 ### Loud moments without words
 
-Rushes looks for at least 1 s of sound averaging 8 dB or more above the speech level. It weights each
-line’s median level by speaking time. A line surrounded by equally loud sound counts only once.
-The cut can include up to 0.3 s before the sound rises.
+Rushes measures the median level of each line with at least a second of speech. If none qualifies, it uses
+all lines. It looks for a second of sound averaging at least 8 dB above the median of those levels.
 
-One or two isolated words can stay in the transcript without splitting a loud moment in the automatic cut
-if neither voice check nor alignment confirms them. The storyboard looks for wordless parts between
-transcript words, including uncertain ones.
+The automatic cut can ignore unconfirmed words over noise. Removed words still block a loud moment,
+including in supplied and older transcripts. The storyboard looks for gaps between transcript words.
 
-Rushes excludes detected black stretches of at least 1 s. Short fades can stay. The cut also excludes
-damage it cannot cover with a still. When this splits a moment, Rushes compares the loudest full second
-in each remaining part before shortening it. The earlier part wins a tie. If no full second remains,
-Rushes skips the moment. The cut rounds the chosen interval inward to whole frames.
+Rushes measures black stretches beyond the moment’s edges. It excludes the part inside the moment
+if the stretch lasts at least one second minus one frame. Short fades can stay. The automatic cut also
+skips damage it cannot cover. It chooses the part with the loudest full second, breaking ties in favour
+of the earlier part. If no full second remains, it skips the moment.
 
-For a long moment, Rushes usually keeps the start. A second rise of at least 6 dB can move the cut to
-centre that rise. The sound usually ends at a quiet point near the limit (`cut.loud_max_s`).
-
-The cut skips a moment within 1 s of a sentence dropped by the privacy scan or between two cut sentences.
-Review lets you shorten, extend or remove a part. Privacy and damage restrictions still apply after approval.
+The cut can start up to 0.3 s before the sound rises. For long moments, the usual limit is `cut.loud_max_s`.
+The automatic cut skips moments within 1 s of a sentence dropped for privacy or between two cut sentences.
 
 ### Pauses the edit keeps on purpose
 

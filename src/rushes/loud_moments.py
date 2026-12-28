@@ -1,21 +1,15 @@
-"""Something much louder than the voice in a stretch where nobody speaks: an engine lights, a crowd roars, a wall falls.
-
-An edit by words closes every wait, and used to close these too. ``find`` reads the voice track: a stretch without words
-whose sound stays at least ``OVER_DB`` over the voice's own median level (as the mean of 1 s) for ``LEAST_S`` or longer is
-such a moment. It starts where the sound rises and ends where it has fallen. ``chosen`` limits a very long one, and
-``moments`` is the one rule for what an edit keeps of them: the cut and the storyboard both ask it.
+"""Find loud moments between words for the cut and the storyboard.
 
 Invariants:
 - A cough, a door or a clap (under 1 s) and speech the recogniser missed at the voice's own level are no moments.
   Test: tests/test_loud_moments.py::test_short_or_ordinary_sound_is_no_moment
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
-- A picture that is black for ``BLACK_S`` or longer is never kept, even when nothing else remains. A short fade may stay.
-  Test: tests/test_loud_moments.py::test_black_alone_or_with_only_a_flash_is_never_kept
+- Measure black runs beyond the moment and allow one frame for timing.
+  Test: tests/test_loud_moments.py::test_black_runs_are_measured_before_clipping_to_the_moment
 - Measure visible time before snapping to frames. Test: tests/test_loud_moments.py::test_a_visible_second_between_black_runs_survives
 - Rank usable parts before limiting their length. Test: tests/test_loud_moments.py::test_rank_the_whole_visible_part_before_limiting_it
-- Short quiet replies do not set the speech level. Test: tests/test_loud_moments.py::test_quiet_replies_do_not_make_ordinary_speech_a_loud_moment
-- A few lines heard into the noise do not raise the level of the voice.
-  Test: tests/test_loud_moments.py::test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice
+- Each line counts once. Use lines with at least a second of speech if there are any.
+  Test: tests/test_loud_moments.py::test_short_lines_count_only_when_none_has_a_second_of_speech
 - Doubtful fragments can lie inside a loud moment without changing the transcript.
   Test: tests/test_made_up_words.py::test_words_in_noise_cannot_move_the_loud_moment_into_black
 """
@@ -83,17 +77,15 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
     if not len(level):
         return []
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
-    # Weight lines by spoken time. A line surrounded by equally loud sound may be part of a roar, so count it once.
-    said = []
+    full, short = [], []
     for line in lines(words):
         part = slice(int(line[0]["t0"] / HOP), int(line[-1]["t1"] / HOP) + 1)
         voice = level[part][spoken[part]]
         if len(voice):
-            mid = float(np.median(voice))
-            around = np.concatenate((level[max(0, part.start - win) : part.start], level[part.stop : part.stop + win]))
-            ongoing = len(around) >= win and np.percentile(around, 20) >= mid - RISE_DB
-            said.extend([mid] * (1 if ongoing else len(voice)))
-    over = float(np.median(said or level)) + OVER_DB  # nobody speaks: louder than the rest of it
+            duration = sum(w["t1"] - w["t0"] for w in line)
+            group = full if duration + 1e-6 >= LEAST_S else short
+            group.append(float(np.median(voice)))
+    over = float(np.median(full or short or level)) + OVER_DB
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):
         gaps.append((ends, float(w["t0"])))
@@ -172,8 +164,7 @@ def _surges(y: np.ndarray, rate: int, span: Span) -> list[float]:
 
 
 def _limit(y: np.ndarray, rate: int, span: Span, most: float) -> Span:
-    """What an edit plays of a moment: from its start, for at most ``most`` seconds. A sound that rises once more too late
-    to be seen through moves it on, so that this is in the middle. It ends before the picture goes black."""
+    """Keep the start unless a second rise needs room."""
     a, b = span
     if b - a <= most + LEAD_S:
         return a, b
@@ -217,17 +208,25 @@ def moments(
     most: float,
     black: Callable[[float, float], list[Span]],
     avoid: Sequence[Span] = (),
+    fps: float = 0.0,
 ) -> list[Moment]:
-    """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span with a black picture,
-    however short."""
+    """Measure black runs on both sides of each moment before clipping them to it."""
+
+    def on_frame(t: float) -> float:
+        # Matroska timestamps can be rounded to milliseconds.
+        frame = round(t * fps) / fps if fps else t
+        return frame if abs(frame - t) <= 0.001 else t
+
+    least = BLACK_S - (1 / fps if fps else 0.001)
     out = []
     for span, gap in find(y, rate, words):
         dark: list[Span] = []
-        for a, b in sorted(black(*span)):
+        for a, b in sorted(black(max(0, span[0] - BLACK_S), span[1] + BLACK_S)):
+            a, b = on_frame(a), on_frame(b)
             if dark and a - dark[-1][1] < FLASH_S:
                 a = dark.pop()[0]
             dark.append((a, b))
-        dark = [(a, b) for a, b in dark if b - a + 1e-6 >= BLACK_S]
+        dark = [(max(a, span[0]), min(b, span[1])) for a, b in dark if b - a + 1e-6 >= least and a < span[1] and b > span[0]]
         damaged = [(max(a, span[0]), min(b, span[1])) for a, b in avoid if a < span[1] and b > span[0]]
         kept = chosen(y, rate, span, most, dark, damaged)
         if kept is None:

@@ -68,19 +68,33 @@ def _words(*spans):
 
 
 # ------------------------------------------------------------------------------------------------ what is a moment
-@pytest.mark.parametrize("duration", [1.0, 0.4])
-def test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice(duration):
-    """A real launch: a quiet countdown, the engines from 30 s on, and two long lines a recogniser heard into their noise."""
-    count = [(a, a + duration) for a in (3, 10, 15, 20, 25)]
-    y = _noise([(30.0, 66.0)], 66.0, count)
-    words = _words(*count, (48.0, 50.0), (53.0, 57.0), (57.2, 61.0), (61.2, 65.0))
-    assert [(round(a), round(b)) for (a, b), _ in loud_moments.find(y, RATE, words)][:1] == [(30, 48)]
+@pytest.mark.parametrize("short", [False, True], ids=["long lines in the noise", "short countdown with voice detection"])
+def test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice(tmp_path, monkeypatch, short):
+    count = [(a, a + (0.4 if short else 1.0)) for a in (3, 10, 15, 20, 25)]
+    noise = [(48.0, 50.0), (53.0, 57.0), (57.2, 61.0), (61.2, 65.0)]
+    spec = [(f"Word{i}", a, b) for i, (a, b) in enumerate(count + noise)]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda wav: count if short else None)
+    monkeypatch.setattr("rushes.stages.cut.black_picture", lambda ctx, ing, a, b: [(38, b)] if b > 38 else [])
+    _, edl = _cut(tmp_path, [(30, 66)], duration=66, spec=spec)
+    (launch,) = _silent(edl)
+    assert launch["src0"] == pytest.approx(29.7, abs=0.1)
+    assert launch["src1"] == 38
 
 
-@pytest.mark.parametrize("speech", [[(1, 4), (8, 8.5)], [(1, 4), (8, 8.5), (10, 10.5)], [(1, 1.5), (7, 10)]])
-def test_quiet_replies_do_not_make_ordinary_speech_a_loud_moment(speech):
-    y = _swell([(5, 7, 0.1), *((a, b, 0.01 if b - a < 1 else 0.1) for a, b in speech)], 12)
-    assert loud_moments.find(y, RATE, _words(*speech)) == []
+def test_quiet_replies_do_not_make_ordinary_speech_a_loud_moment():
+    y = _swell([(0, 6, 0.1), (8, 8.5, 0.01)], 12)
+    assert loud_moments.find(y, RATE, _words((1, 4), (8, 8.5))) == []
+
+
+def test_a_long_quiet_line_counts_once():
+    y = _swell([(1, 7, 0.01), (9, 10, 0.1), (12, 13, 0.1), (15, 17, 0.1)], 18)
+    assert loud_moments.find(y, RATE, _words((1, 7), (9, 10), (12, 13))) == []
+
+
+def test_short_lines_count_only_when_none_has_a_second_of_speech():
+    y = _swell([(1, 2, 0.1), (4, 6, 0.1), (8, 11, 0.01)], 12)
+    assert loud_moments.find(y, RATE, _words((1, 2), (8, 8.4), (9, 9.4), (10.5, 11))) == []
+    assert loud_moments.find(y, RATE, _words((1, 1.4), (8, 8.4), (9, 9.4), (10.5, 11)))
 
 
 def test_short_or_ordinary_sound_is_no_moment():
@@ -173,6 +187,13 @@ def test_a_damaged_part_is_left_out_of_it(tmp_path, monkeypatch, cut_lines):
         assert any(p["src0"] == pytest.approx(20.0, abs=0.05) for p in _silent(edl))
     assert not any(r["src0"] < 20 and r["src1"] > 19 for r in _pack(ctx, edl)["removed"])
     assert sum("damaged" in w for w in edl["warnings"]) == 1
+
+
+def test_a_fully_damaged_moment_is_reported_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("rushes.stages.cut.damage_to_avoid", lambda *_: [(2, 9)])
+    _, edl = _cut(tmp_path, [(3, 8)], spec=[("Ready.", 0, 1.5), ("Done.", 10, 12)], duration=13)
+    assert not _silent(edl) and not edl.get("left_out")
+    assert sum("damaged footage" in w for w in edl["warnings"]) == 1
 
 
 def test_a_moment_between_sentences_that_were_cut_goes_with_them_and_is_listed(tmp_path):
@@ -329,25 +350,28 @@ def test_the_strongest_visible_part_of_one_moment_wins():
     assert loud_moments.chosen(y, RATE, (2, 11), 8, [(5, 8)]) == pytest.approx((8, 11))
 
 
-@pytest.mark.parametrize("end", [4.15, 7.15])
-def test_a_black_final_second_is_counted_to_its_last_frame(tmp_path, end):
+@pytest.mark.parametrize("fps,end", [(20, 7.15), (60, 7.0)])
+def test_a_black_final_second_is_counted_to_its_last_frame(tmp_path, fps, end):
     import subprocess
 
     from rushes.media import black_runs
+    from rushes.stages.cut import add_loud_moments
+    from rushes.storyboard.read import loud_parts
 
     clip = tmp_path / "end.mkv"
-    source = f"color=white:s=160x90:r=20:d={end},drawbox=color=black:t=fill:enable='gte(t,{end - 1:.2f})'"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "ffv1", clip], check=True)
-    y = _noise([(3.15, end)], 9, [(1, 3)])
-    found = loud_moments.moments(y, RATE, _words((1, 3)), 8, lambda a, b: black_runs(clip, a, b))
-    if end == 4.15:
-        assert not found
-    else:
-        assert found[0].kept[1] <= end - 1
-        assert found[0].rest == [(end - 1, end, loud_moments.BLACK)]
+    source = f"color=white:s=160x90:r={fps}:d={end},drawbox=color=black:t=fill:enable='gte(n,{round((end - 1) * fps)})'"
+    y = _noise([(3.15, end)], end, [(1, 3)])
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-f", "f32le", "-ar", str(RATE), "-i", "-"]
+    subprocess.run([*cmd, "-c:v", "ffv1", "-c:a", "pcm_s16le", clip], input=y.tobytes(), check=True)
+    words = _words((1, 3))
+    row = {"dir": str(tmp_path), "path": str(clip), "kind": "video", "fps": fps, "words": words}
+    assert loud_parts(row, 8)[0]["kept"][1] == end - 1
+    pieces, rest, _ = add_loud_moments([], (y, RATE), words, lambda w: True, [], [], fps, 8, lambda a, b: black_runs(clip, a, b))
+    assert [(p["src0"], p["src1"]) for p in pieces] == [(pytest.approx(3.15, abs=0.06), end - 1)]
+    assert rest == []  # less than a second of black overlaps the moment
 
 
-@pytest.mark.parametrize("fps", [20, 25, 30, 60])
+@pytest.mark.parametrize("fps", [20, 24, 25, 30, 60])
 def test_a_visible_second_between_black_runs_survives(tmp_path, fps):
     import subprocess
 
@@ -355,13 +379,13 @@ def test_a_visible_second_between_black_runs_survives(tmp_path, fps):
     from rushes.stages.cut import add_loud_moments
 
     clip = tmp_path / "one second.mkv"
-    source = f"color=black:s=160x90:r={fps}:d=9,drawbox=color=white:t=fill:enable='gte(t,5)*lt(t,6)'"
+    source = f"color=black:s=160x90:r={fps}:d=9,drawbox=color=white:t=fill:enable='between(n,{5 * fps + 1},{6 * fps})'"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "ffv1", clip], check=True)
     y = _noise([(3, 8)], 9, [(1, 2)])
     pieces, _, _ = add_loud_moments(
         [], (y, RATE), _words((1, 2)), lambda w: True, [], [], fps, 8, lambda a, b: black_runs(clip, a, b)
     )
-    assert [(p["src0"], p["src1"]) for p in pieces] == [(5, 6)]
+    assert [(p["src0"], p["src1"]) for p in pieces] == [(round(5 + 1 / fps, 4), round(6 + 1 / fps, 4))]
 
 
 def test_only_whole_visible_frames_play():
@@ -375,10 +399,17 @@ def test_only_whole_visible_frames_play():
     assert [(p["src0"], p["src1"]) for p in pieces if p.get("loud")] == [(5.04, 6.08)]
 
 
-def test_a_visible_second_survives_roundoff():
-    y = _noise([(7.1, 8.1)], 10, [(5, 6.95)])
-    (moment,) = loud_moments.moments(y, RATE, _words((5, 6.95)), 8, lambda a, b: [])
-    assert moment.kept == pytest.approx((7.1, 8.1))
+@pytest.mark.parametrize("fps", [20, 60])
+def test_black_runs_are_measured_before_clipping_to_the_moment(fps):
+    from rushes.stages.cut import add_loud_moments
+
+    def black(a, b):
+        return [(max(a, 2.25), 3.25), (6, 7 - 1 / fps), (7.5, min(b, 8.5))]
+
+    y = _noise([(3, 8)], 9, [(1, 2)])
+    pieces, rest, _ = add_loud_moments([], (y, RATE), _words((1, 2)), lambda w: True, [], [], fps, 8, black)
+    assert [(p["src0"], p["src1"]) for p in pieces] == [(3.25, 6)]
+    assert not rest  # neither clipped end is a full second
 
 
 def test_rank_the_whole_visible_part_before_limiting_it():

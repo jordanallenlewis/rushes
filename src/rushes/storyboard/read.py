@@ -194,7 +194,7 @@ def loud_parts(row: dict, most: float) -> list[dict]:
     y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
-    found = loud_moments.moments(y, rate, words, most, black)
+    found = loud_moments.moments(y, rate, words, most, black, fps=row.get("fps", 0))
 
     def inward(a: float, b: float) -> list[float]:
         # The storyboard stores hundredths. Approval rounds back out to whole frames.
