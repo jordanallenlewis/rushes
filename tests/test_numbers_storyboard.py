@@ -319,7 +319,7 @@ def test_a_video_of_two_recordings(tmp_path):
 
     def play(entries, **more):
         why: dict = {}
-        return drawn.scenes_of(doc, said, {**entries, **more}, Style(), FIRST, True, take=take, why=why), why
+        return drawn.scenes_of(doc, said, {**entries, **more}, Style(), FIRST, take=take, why=why), why
 
     mine = {'scenes/{"file":"b.mp4","t":0.2}': row(words, data, file="b.mp4")}
     (scene,), why = play(mine)
@@ -502,3 +502,25 @@ def test_a_preview_leaves_existing_edits_alone(board, client):  # noqa: F811
     before = set(board.take.rglob("*"))
     assert client.post(URL, json={"part": A, "data": DATA}).json()["data"]["scene"]
     assert set(board.take.rglob("*")) == before
+
+
+@pytest.mark.parametrize(("choice", "visible"), [("off", False), ("shorts", False), ("on", True)])
+def test_storyboard_and_chart_placement_follow_this_videos_subtitles(board, client, monkeypatch, choice, visible):  # noqa: F811
+    from rushes.serve import start
+    from rushes.storyboard import drawn
+
+    start._write(board.take, {"schema": start.SCHEMA, "fresh": True, "subtitles": choice})
+    start.apply(board.take, board.prof)
+    band = drawn.band_of
+    reserved = []
+
+    def place(*args):
+        reserved.append(band(*args))
+        return reserved[-1]
+
+    monkeypatch.setattr(drawn, "band_of", place)
+    board.do(CHANGE)
+    board.view()
+    got = show(client)
+    assert bool(got["captions"]) is visible
+    assert got["scenes"] and bool(reserved) is visible

@@ -286,7 +286,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const removedCovers = (pack.moves ?? []).filter((m) => m.id.startsWith('cover:') && gone(m.id));
   const dissolves = out.dissolves.filter(([f]) => !removedCovers.some((m) => Math.round(m.out0 * fps) <= f && f <= Math.round(m.out1 * fps)));
 
-  let captions = out.captions;
+  let captions = changes.some((c) => c.profile?.['captions.mode'] === 'off' || c.profile?.['captions.burn'] === false) ? null : out.captions;
   if (captions) {
     let events = captions.events;
     const shift = (t: number) => {
@@ -331,6 +331,7 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   if (!pack || !plan) return null;
   const gone = (id: string) => votes[id]?.action === 'reject' || changes.some((c) => c.id === id && c.action === 'reject');
   const some = (list: { id: string }[]) => list.some((x) => gone(x.id)) && !list.every((x) => gone(x.id));
+  if (changes.some((c) => c.profile?.['captions.burn'] === true)) return 'You see this change after the update.';
   const sound = pack.sound ?? [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) return 'The new words of the card are drawn with the update.';

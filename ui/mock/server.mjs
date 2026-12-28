@@ -593,7 +593,7 @@ route('POST', '/api/takes', async (req, res) => {
     const called = b.file.replace(/\.[^.]*$/, '').trim(); const plain = called.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._]+$/g, '') || `Video ${new Date().toISOString().slice(0, 10)}`;
     let n = 1; while (takeExists(n === 1 ? plain : `${plain} ${n}`)) n++;
     const take = n === 1 ? plain : `${plain} ${n}`; const name = freeName(called || plain, take);
-    created.set(take, { files: new Map(), start: { name, named: 'file' }, at: Date.now() / 1000 });
+    created.set(take, { files: new Map(), start: { name, named: 'file', fresh: true }, at: Date.now() / 1000 });
     return send(res, 201, env('serve take new', { take, path: path.join(SHOWN, take), created: true, name }));
   }
   const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
@@ -616,7 +616,7 @@ const startView = (take) => ({ take, name: take, named: 'folder', style: null, s
 route('GET', '/api/takes/{take}/start', (req, res, p) => { if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (takeOk(res, p.take)) send(res, 200, env('serve start', startView(p.take))); });
 route('POST', '/api/takes/{take}/start', async (req, res, p) => {
   const b = await body(req); if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (!takeOk(res, p.take)) return;
-  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
+  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely', 'subtitles'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
   const old = startOf(p.take); const picked = (b.likely ?? []).filter((k) => old[k] != null && !(old.likely ?? []).includes(k)); // picked on another page: it stays
   for (const k of picked) delete b[k]; if (b.likely) b.likely = b.likely.filter((k) => !picked.includes(k));
   if (b.name) b.name = freeName(b.name, p.take);
@@ -1345,7 +1345,9 @@ function pastEffect(sections, kept = false) {
   const say = !stages.length ? 'Nothing has to be made again.' : kept ? 'Nothing has to be made again: the earlier result is still here.' : `Makes ${stages.length} steps again. Time: about ${stages.length > 5 ? '4 minutes' : '40 seconds'}.`;
   return { stages, pieces: [], seconds: kept || !stages.length ? 0 : stages.length > 5 ? 240 : 40, kept, say };
 }
-function pastView(take) {
+function pastView(take, profile) {
+  const own = edits.get(take) ?? {};
+  const start = created.get(take)?.start;
   const { rows, video } = pastOf(take);
   const off = pastOff(rows);
   const sets = rows.filter((r) => r.set);
@@ -1356,6 +1358,7 @@ function pastView(take) {
   for (const r of [...rows].reverse()) { if (off.has(r.op)) continue; if (r.set) break; if (r.undo?.some((op) => sets.some((x) => x.op === op))) { redo = r.op; break; } }
   const differs = sets.filter((r) => video.has(r.op) === off.has(r.op));
   return {
+    captions: { mode: own['captions.mode'] ?? (start?.subtitles === 'off' ? 'off' : 'running'), burn: own['captions.burn'] ?? (start?.subtitles !== 'shorts'), upright: start?.shape === 'upright' || profile === 'short-vertical', lock: '' },
     changes: sets.map((r) => ({ op: r.op, say: r.say, by: r.by, at: r.at, state: off.has(r.op) ? 'undone' : 'on', why: [], sections: [r.section] })),
     versions, undo: sets.filter((r) => !off.has(r.op)).at(-1)?.op ?? null, redo, total: rows.length,
     written: ![...runs.values()].some((x) => x.take === take && ['running', 'paused'].includes(x.state)),
@@ -1389,7 +1392,7 @@ function pastStep(take, b) {
   return { changed: true, say: `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` };
 }
 route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
-  if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take)));
+  if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take, prof(url))));
 });
 // The Shorts a person chooses, by the rule of src/rushes/shorts_choice.py. Sentence 4 opens the video as well.
 const shortsOf = new Map();
@@ -1431,7 +1434,7 @@ route('POST', '/api/takes/{take}/edits', async (req, res, { take }, url) => {
   if (!['undo', 'redo', 'back', 'name', 'forget'].includes(b.action)) return fail(res, 400, 'edits step', 'usage', 'There is no such step.', 'Use undo, redo, back, name or forget.');
   if (b.action !== 'name' && b.op !== 'start' && !pastOf(take).rows.some((r) => r.op === b.op)) return fail(res, 400, 'edits step', 'usage', 'This change is not in the history.', 'Reload the page.');
   const done = pastStep(take, b);
-  const seen = pastView(take);
+  const seen = pastView(take, prof(url));
   send(res, 200, env('edits step', { ops: [], ask: [], written: seen.written, effect: seen.waiting ?? pastEffect([]), ...done, edits: seen }));
 });
 

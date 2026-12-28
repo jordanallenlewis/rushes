@@ -1,7 +1,6 @@
 # Change the captions
 
-Every built-in profile burns one line of captions into the video and lights up the word being spoken. This guide shows
-how to change their look and place, correct a word, turn them off, and find the caption files.
+This guide shows how to change the look and position of captions, correct a word, turn captions off and find the files.
 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile).
@@ -111,21 +110,29 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 
 `hide` takes one caption away. Then run again. The sound does not change.
 
-## Turn them off, or keep only the files
+## Turn the subtitles on or off
+
+In Studio, choose **Subtitles** when you start a new project or under **Look** in Review. Press **Apply** in Review.
+**On** adds subtitles to the video and its Shorts. **Off** makes no subtitles or subtitle files.
+Wide and square videos also offer **Only in Shorts**.
+
+At the first storyboard, Studio defaults to **On** for upright videos and **Only in Shorts** otherwise.
+If the style turns subtitles off, they stay off until you choose otherwise. A style can lock subtitles or skip them entirely.
+
+For one CLI run, use one of these commands. Saved video settings override `--set` unless the style locks them.
 
 ```bash
-rushes run my-take --profile talking-head --set captions.burn=false
+rushes run my-take --profile talking-head --set captions.burn=true --set captions.mode=running
+rushes run my-take --profile talking-head --set captions.burn=false --set captions.mode=running
 rushes run my-take --profile talking-head --set captions.mode=off
 ```
 
-- `burn=false`: nothing in the picture, but the caption files are written. Good for platforms with their own captions.
-- `mode=off`: no captions and no files.
-- `mode=emphasis`: no running text, only a card with two or three words now and then.
+Omit `--set captions.mode=running` if the mode is already on. This keeps a style's `emphasis` captions.
 
 ## Find the caption files
 
-`my-take/_rushes/talking-head/out/captions.srt` and `captions.vtt` hold the same words with their times in the finished
-video. `rushes publish` sends the `.srt` file to YouTube with the video.
+With **On** or **Only in Shorts**, the style’s `captions.srt` and `captions.vtt` settings control which files Rushes writes.
+Look in `my-take/_rushes/talking-head/out/`. `rushes publish` can send the SRT file to YouTube with the video.
 
 ## Other languages
 

@@ -23,9 +23,13 @@ def _read(name: str) -> tuple[C.Scene, shots.Shots]:
     return s, shots.read(frames.Video.open(C.make(s)))
 
 
-@pytest.mark.parametrize("name", ["step-small-numpy-a", "step-mid-ffmpeg-b", "step-big-numpy-a"])
+@pytest.mark.parametrize(
+    "name", ["step-small-numpy-a", "step-mid-ffmpeg-b", "step-big-numpy-a", "step-big-ffmpeg-a", "step-big-numpy-b"]
+)
 def test_a_step_closer_is_found_at_any_size(name):
-    """Steps of 1.28 were called "0 per minute, 100 % sure": they change too little for a scene detector."""
+    """Steps of 1.28 were called "0 per minute, 100 % sure": they change too little for a scene detector. Of the steps of
+    1.6 up to half were missed, more or fewer with another processor: half of the points have to match, and there only
+    about half can."""
     s, got = _read(name)
     step = s.steps[1]
     assert len(got.steps) == 6 and all(abs(max(x, 1 / x) / step - 1) < 0.03 for _, x in got.steps)

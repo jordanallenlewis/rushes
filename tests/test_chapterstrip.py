@@ -298,3 +298,21 @@ def test_label_text_is_on_the_card_type_scale_and_recorded(ctx_factory):
         assert o["text_px"] == round(H * TEXT_PX / 1080)
         assert o["text_px"] >= MIN_TEXT_PX * H / 1080
         assert Image.open(o["clip"]).height >= o["text_px"]  # the pill holds the text
+
+
+def test_a_fallback_font_that_lacks_the_title_size_gives_way(monkeypatch, tmp_path):
+    """A font of pictures holds a few sizes only: the title is drawn with the usual font instead of ending the step."""
+    from PIL import ImageFont
+
+    from rushes.stages import chapterstrip
+
+    real, pictures = ImageFont.truetype, tmp_path / "pictures.ttf"
+
+    def truetype(font, size=10, *a, **k):
+        if str(font) == str(pictures) and size != 33:
+            raise OSError("invalid pixel size")
+        return real(str(chapterstrip.FONT) if str(font) == str(pictures) else font, size, *a, **k)
+
+    monkeypatch.setattr(ImageFont, "truetype", truetype)
+    monkeypatch.setattr(chapterstrip, "covering_font", lambda font, text: pictures)
+    assert chapterstrip._font(34, "Well done 🙂").size == 34

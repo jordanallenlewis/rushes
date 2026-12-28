@@ -306,6 +306,49 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(cap
     assert cue["text"] == expected and cue["t0"] == 0.3 and cue["word_t0"] == 0.3
 
 
+@pytest.mark.parametrize("opens_at", [None, 33], ids=["never", "one_size"])
+def test_a_character_without_a_usable_font_never_ends_the_captions(caption_take, monkeypatch, opens_at):
+    """The step ended with "invalid pixel size" on a Mac for an emoji, whose font there opens at a few sizes only."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from PIL import ImageFont
+
+    from rushes import coretext, fonts
+    from rushes.artifacts import write_artifact
+    from rushes.stages.captions import captions
+
+    real, broken, asked = ImageFont.truetype, Path("broken.ttf"), []
+
+    def truetype(font, size=10, *a, **k):
+        if Path(str(font)) != broken:
+            return real(font, size, *a, **k)
+        asked.append(size)
+        if size != opens_at:
+            raise OSError("invalid pixel size")
+        return SimpleNamespace(getmask=lambda c: b"none" if c == "\U0010ffff" else c.encode())
+
+    ctx = caption_take
+    words = [
+        {"i": 0, "w": "Well", "t0": 0.0, "t1": 0.4},
+        {"i": 1, "w": "done", "t0": 0.4, "t1": 0.8},
+        {"i": 2, "w": "🙂.", "t0": 0.8, "t1": 1.2},
+    ]
+    write_artifact(ctx.w("words.json"), "words", words)
+    caches = (fonts.covering_font, fonts.supports, fonts._probe)
+    with monkeypatch.context() as m:
+        m.setattr(ImageFont, "truetype", truetype)
+        m.setattr(fonts, "_candidates", lambda *_a: (broken,))
+        m.setattr(coretext, "width", lambda *_a: None)
+        for cache in caches:
+            cache.cache_clear()
+        captions(ctx)
+    for cache in caches:
+        cache.cache_clear()
+    assert asked
+    assert any("🙂" in e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))))
+
+
 def test_a_caption_file_that_is_no_longer_wanted_goes_away(caption_take):
     """`rushes publish` uploads the one that is there."""
     from rushes.stages.captions import captions

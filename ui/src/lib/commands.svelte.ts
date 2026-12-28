@@ -309,10 +309,12 @@ class Registry {
   dispatch(e: KeyboardEvent): boolean {
     const name = keyName(e);
     if (!name) return false;
+    // Leave Space and arrows to the control. Only modified undo and redo shortcuts pass through.
+    const picks = ['radio', 'checkbox'].includes((e.target as HTMLInputElement | null)?.type ?? '');
     const inField = typing(e);
     for (const c of this.all) {
       if (!c.keys || !c.keys.split(' / ').includes(name)) continue;
-      if (inField && !c.inFields) continue;
+      if (inField && !c.inFields && !(picks && name.startsWith('Mod+') && /(^|\.)(undo|redo)$/.test(c.id))) continue;
       if (this.open && !c.palette) continue; // while the palette is open, only its own keys (Mod+K, Mod+P) act
       if (c.when && !c.when()) continue;
       e.preventDefault();

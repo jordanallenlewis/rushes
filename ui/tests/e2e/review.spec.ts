@@ -600,3 +600,21 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
   });
 });
+
+ownServer('subtitles under Look wait for Apply and can be undone', async ({ page }) => {
+  await page.getByRole('button', { name: 'Look', exact: true }).click();
+  const subs = page.getByRole('group', { name: 'Subtitles' });
+  await expect(subs.locator('svg, img, i')).toHaveCount(0);
+  await expect(subs.getByLabel('On', { exact: true })).toBeChecked();
+  await subs.getByLabel('Off').check();
+  await expect(applyButton(page)).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(subs.getByLabel('On', { exact: true })).toBeChecked();
+  await subs.getByLabel('Only in Shorts').check();
+  await cancelRuns(page);
+  await applyButton(page).click();
+  await expect(applyButton(page)).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Look', exact: true }).click();
+  await expect(subs.getByLabel('Only in Shorts')).toBeChecked();
+});

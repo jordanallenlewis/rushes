@@ -31,6 +31,7 @@ def ctx(tmp_path, monkeypatch):
     c = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
     c.stage = "render"
     monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 64 * 10**9)  # not what this computer has left just now
     return c
 
 
@@ -141,7 +142,8 @@ def run(ctx, ws, tmp_path, read_mb=1.0):
 
 
 def test_as_many_at_once_as_the_step_has_threads(ctx, tmp_path, monkeypatch):
-    fake = Fake(monkeypatch)
+    together = threading.Barrier(4)  # a piece ends when four are at work: on a slow computer too
+    fake = Fake(monkeypatch, lambda _w: together.wait(60))
     todo, parts = run(ctx, windows_of(12), tmp_path)
     assert todo.jobs == fake.most == 4 and fake.by_start[:9] == [2] * 9
     assert parts == [(tmp_path / f"window_{i:04d}.mkv", 30) for i in range(12)]
@@ -154,7 +156,8 @@ def test_as_many_at_once_as_the_step_has_threads(ctx, tmp_path, monkeypatch):
 def test_what_the_windows_take_is_claimed_and_given_back(ctx, tmp_path, monkeypatch):
     claims = []
     ctx.claim_gb = claims.append
-    Fake(monkeypatch)
+    together = threading.Barrier(4)
+    Fake(monkeypatch, lambda _w: together.wait(60))
     run(ctx, windows_of(8), tmp_path)
     one = several.window_mb(windows_of(1)[0], plain(30), 1.0, 2) / 1000
     assert max(claims) == pytest.approx(4 * one, rel=0.05) and claims[-1] == 0

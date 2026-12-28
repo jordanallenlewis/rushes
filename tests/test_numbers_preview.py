@@ -53,7 +53,7 @@ def both(take, monkeypatch):  # noqa: F811
         spoken = {"p0": {"words": [[w.text, w.t0, w.t1] for w in said], "before": None, "after": None}}
         why: dict = {}
         first = {"width": sketch[0], "height": sketch[1], "fps": 30.0}
-        got = drawn.scenes_of(board, spoken, {"scenes/x": row}, ctx.profile, first, True, take=ctx.take, why=why)
+        got = drawn.scenes_of(board, spoken, {"scenes/x": row}, ctx.profile, first, take=ctx.take, why=why)
         return built, (got[0]["score"] if got else None, why.get("scenes/x", ""))
 
     return run
@@ -121,7 +121,7 @@ def test_the_other_drawn_scenes_have_the_text_size_and_the_strip_of_the_profile(
         "qa.min_text_px": 33.0,
     }
     drawn._score.cache_clear()
-    drawn.scenes_of(doc, said, {}, Style({**style, "render.width": 1920, "render.height": 1080}), FIRST, True)
+    drawn.scenes_of(doc, said, {}, Style({**style, "render.width": 1920, "render.height": 1080}), FIRST)
     (floor, text_px), *_ = seen
     assert text_px == 33.0 and 0.7 < floor < 0.79
     drawn._score.cache_clear()
@@ -131,7 +131,6 @@ def test_the_other_drawn_scenes_have_the_text_size_and_the_strip_of_the_profile(
         {},
         Style({**style, "render.width": 1920, "render.height": 1080}),
         {**FIRST, "width": 1080, "height": 1920},
-        True,
     )
     assert seen[-1] == (drawn.TALL_FLOOR, 33.0)  # an upright sketch of a wide film keeps clear of its own captions
     drawn._score.cache_clear()

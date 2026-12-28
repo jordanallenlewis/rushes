@@ -317,7 +317,7 @@ def test_carried_change_layer_calms_frame_to_frame_shimmer():
 @ffmpeg_only
 def test_color_conversion_roundtrip_error_small(tmp_path):
     """yuv -> rgb -> yuv -> rgb with the accurate flags stays within 0.1 level on natural (smooth) content; swscale's
-    default rounding shifts it by more than a level (the predecessor's darkening)."""
+    default rounding shifts it by several times as much (the predecessor's darkening), how far depends on the processor."""
     W, H = 320, 180
     src = tmp_path / "s.mkv"
     graph = f"nullsrc=s={W}x{H}:r=30,geq=lum='40+X/2':cb='100+Y/4':cr='150-X/8'"
@@ -337,11 +337,12 @@ def test_color_conversion_roundtrip_error_small(tmp_path):
     r1 = dec(src, rgb_in_filter("bt709", "tv", "rgb24"))
     enc(r1, rgb_out_filter("bt709", "tv", "yuv420p"), tmp_path / "o.mkv")
     r2 = dec(tmp_path / "o.mkv", rgb_in_filter("bt709", "tv", "rgb24"))
-    assert np.abs(r2 - r1).mean() < 0.1
+    accurate = np.abs(r2 - r1).mean()
+    assert accurate < 0.1
     naive = lambda vf: vf.replace(f"flags={SWS_FLAGS}", "flags=bicubic")  # noqa: E731
     enc(r1, naive(rgb_out_filter("bt709", "tv", "yuv420p")), tmp_path / "n.mkv")
     r3 = dec(tmp_path / "n.mkv", naive(rgb_in_filter("bt709", "tv", "rgb24")))
-    assert np.abs(r3 - r1).mean() > 0.5
+    assert np.abs(r3 - r1).mean() > max(0.25, 3 * accurate)
 
 
 # ------------------------------------------------------------------------------------------------- the stage

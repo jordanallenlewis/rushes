@@ -77,7 +77,9 @@ def rhythm(changes: list[float], runtime: float) -> dict[str, float | None]:
 
 def zoom_scale(a: Any, b: Any) -> float | None:
     """How much bigger ``b`` shows the scene of ``a`` (two grey frames of one size): the scale of the similarity that
-    maps ``a``'s features onto ``b``'s (above 1: a punch-in). None when they do not show one scene."""
+    maps ``a``'s features onto ``b``'s (above 1: a punch-in). None when they do not show one scene. The closer one of them
+    is, the less of the other's picture it shows, so the fewer of the points can match: at 1.6 about half of them do, at
+    1.0 nearly all, and in two different scenes one in ten."""
     import cv2  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
@@ -95,9 +97,10 @@ def zoom_scale(a: Any, b: Any) -> float | None:
     if fit is None or inl is None:
         return None
     n = int(inl.sum())
-    if n < MIN_INLIERS or n / len(matches) < MIN_INLIER_SHARE:
+    scale = float(np.hypot(fit[0, 0], fit[1, 0]))
+    if n < MIN_INLIERS or n / len(matches) * min(2.0, max(scale, 1 / max(scale, 0.01))) < MIN_INLIER_SHARE:
         return None
-    return round(float(np.hypot(fit[0, 0], fit[1, 0])), 4)
+    return round(scale, 4)
 
 
 def is_zoom(scale: float | None) -> bool:

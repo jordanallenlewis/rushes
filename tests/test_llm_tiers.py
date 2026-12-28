@@ -122,6 +122,7 @@ class _Waking:
         host, port = target.removeprefix("http://").removesuffix("/v1").split(":")
         self.up = (host, int(port))
         self.delay, self.t0 = delay, None
+        self.gone = threading.Event()
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}/v1"
         threading.Thread(target=self._run, daemon=True).start()
@@ -136,7 +137,9 @@ class _Waking:
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
 
     def _serve(self, c):
-        time.sleep(max(0.0, self.t0 + self.delay - time.monotonic()))
+        if self.gone.wait(max(0.0, self.t0 + self.delay - time.monotonic())):
+            c.close()  # the test is over: nothing may reach the next one
+            return
         with c, socket.create_connection(self.up) as s:
             back = threading.Thread(target=self._pipe, args=(s, c), daemon=True)
             back.start()
@@ -157,6 +160,7 @@ class _Waking:
 def waking(fake):
     w = _Waking(fake.url, 0.6)
     yield w
+    w.gone.set()
     w.sock.close()
 
 
@@ -177,17 +181,21 @@ def test_requests_made_together_all_wait_for_the_model(detect_on, fake, waking):
     assert got == ["local"] * 3
 
 
-def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking):
+def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking, monkeypatch):
     """A model that loads for longer than the full wait: later requests look again briefly and find it."""
     fake.replies = [json.dumps({"topic": "three good words"})]
-    waking.delay = 1.0
+    waking.delay = 60.0  # it does not get there until the test says so
     cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
-    t0 = time.perf_counter()
+    waits: list[float] = []  # how long each look was willing to wait: the same on a slow computer
+    real = llm._DIRECT.open
+    monkeypatch.setattr(
+        llm._DIRECT, "open", lambda r, *a, timeout, **k: waits.append(timeout) or real(r, *a, timeout=timeout, **k)
+    )
     for _ in range(3):
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.5 < time.perf_counter() - t0 < 1.3, "one long wait, then only brief looks"
-    # A busy computer can start the model later than planned: ask again until it is there, with a clear end.
+    assert waits.count(0.5) == 1 and set(waits) == {0.05, 0.5}, "one long wait, then only brief looks"
+    waking.delay = 0.0
     end = time.perf_counter() + 20
     while (tier := llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier) is None and time.perf_counter() < end:
         time.sleep(0.1)
