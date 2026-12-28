@@ -2209,3 +2209,20 @@ def test_the_source_card_keeps_out_of_the_caption_band():
     box, how = card_box(low)
     assert how == "shrink" and not low.hits(box) and box[3] < CARD_BOX[3]
     assert card_box(None) == (CARD_BOX, None)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no process groups")
+def test_a_name_that_takes_too_long_says_so_where_a_group_that_is_gone_may_not_be_signalled(monkeypatch):
+    """The program that looks it up can end in the moment it is given up; macOS then answers "not permitted"."""
+    from rushes import cards
+
+    real = os.killpg
+
+    def like_macos(pgid, sig):
+        real(pgid, sig)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", like_macos)
+    monkeypatch.setattr(cards, "_remaining_seconds", lambda *_a: 0.0)
+    with pytest.raises(TimeoutError, match="host resolution"):
+        cards._resolve_with_deadline(None, "example.invalid", 443, None, time.monotonic)

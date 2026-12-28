@@ -332,6 +332,38 @@ def _pipes(kwargs: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def ended(proc: subprocess.Popen, soon_s: float = 1.0) -> bool:
+    """Whether ``proc`` has ended, or does within ``soon_s``. It is not collected here where the system can tell without
+    that: until it is, its number and its group's belong to nobody else."""
+    until = time.monotonic() + soon_s
+    while proc.returncode is None:
+        try:
+            if not hasattr(os, "waitid"):  # Windows, and a Mac with a Python before 3.13
+                if proc.poll() is not None:
+                    return True
+            elif os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                return True
+        except ChildProcessError:  # somebody else has collected it
+            return True
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def signal_group(proc: subprocess.Popen, sig: int) -> None:
+    """Send ``sig`` to the process group that ``proc`` leads; nothing when the group is gone. A group whose processes have
+    all ended, but are not collected, answers "not permitted" on macOS and nothing on Linux. While ``proc`` lives that
+    answer is a real refusal, and is raised."""
+    try:
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if not ended(proc):
+            raise
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
     if os.name != "posix":
         job = getattr(proc, "_rushes_job", None)

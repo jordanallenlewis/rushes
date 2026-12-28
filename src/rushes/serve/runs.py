@@ -387,8 +387,10 @@ class Runs:
         could then be reused)."""
         if run.reaped:
             return
+        if whole:
+            return procs.signal_group(run.proc, sig)
         try:
-            (os.killpg if whole else os.kill)(run.proc.pid, sig)
+            os.kill(run.proc.pid, sig)
         except ProcessLookupError:
             pass
 

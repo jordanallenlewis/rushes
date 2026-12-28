@@ -191,6 +191,28 @@ def test_cancel_kills_a_group_that_ignores_sigterm(root, tmp_path):
     assert run.done.wait(10) and run.state == "cancelled" and run.exit_code == (-9 if os.name == "posix" else 137)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Windows ends a run and its programs in one step")
+def test_a_stopped_run_ends_where_a_group_that_is_gone_may_not_be_signalled(root, tmp_path, monkeypatch):
+    """macOS answers so for a group whose processes have all ended. The run then never ended in the studio, and its
+    project stayed locked."""
+    script = tmp_path / "long.py"
+    script.write_text("import time\ntime.sleep(60)\n")
+    runs = make_client(root).app.state.runs
+    runs.prefix = [sys.executable, str(script)]
+    asked = []
+
+    def like_macos(_pgid, sig):
+        asked.append(sig)  # only once the run has ended: the timer is far off
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("os.killpg", like_macos)
+    run = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"])
+    runs.cancel(run, grace_s=300)
+    assert run.done.wait(20) and run.state == "cancelled" and asked
+    with runs.hold("take1"):
+        pass  # the project is free
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_real_run_over_api(sample_run):
     """A real `rushes run --to cut` through the API: events arrive on the pipe and in work/events.ndjson."""
