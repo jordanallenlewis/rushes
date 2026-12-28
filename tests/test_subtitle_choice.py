@@ -34,7 +34,8 @@ def own(take):
 def master_has_subtitles(ctx, monkeypatch):
     """Run render up to the encoder and inspect the subtitle input it actually receives."""
     read = render.read_artifact
-    inputs = {"ingest": {"main": "clip.mp4"}, "picture": {}}
+    inputs = {"ingest": {"main": "clip.mp4"}}
+    monkeypatch.setattr(render, "load_plan", lambda path, profile: {})
     monkeypatch.setattr(render, "read_artifact", lambda p, k: inputs[k] if k in inputs else read(p, k))
     monkeypatch.setattr(render, "probe", lambda _: {"streams": [{"codec_type": "video"}]})
     monkeypatch.setattr(render, "mezzanine_writer", lambda _: object())

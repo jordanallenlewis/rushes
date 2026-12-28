@@ -728,7 +728,8 @@ def test_damaged_lock_error_names_no_folder(root, monkeypatch, windows):
     folder = root / "take1" / "_rushes" / "talking-head"
     folder.mkdir(parents=True)
     try:
-        (folder / ".lock").symlink_to(root / "take1" / "take.mp4")
+        (folder / "other").write_text("x", encoding="utf-8")
+        (folder / ".lock").symlink_to(folder / "other")  # one that leads out of _rushes is taken away
     except OSError:
         pytest.skip("no links here")
     if windows:

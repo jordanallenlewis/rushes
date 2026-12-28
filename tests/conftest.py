@@ -388,11 +388,20 @@ def _blocked(calls: list[str]):
 PHONE_TAGS = {"artist": "Invented Owner", "comment": "Invented Phone at +12.3456-098.7654/"}
 
 
+def _forget_fake_tools() -> None:
+    """A test without ffmpeg, or with a fake one, leaves its version in this process (`tool_fingerprint` asks once), and
+    every step of the sample run would count as out of date."""
+    from rushes.pipeline import tool_fingerprint
+
+    tool_fingerprint.cache_clear()
+
+
 def _build_sample_run(base: Path) -> None:
     from rushes.cli import main
 
     from .access_recorder import recording
 
+    _forget_fake_tools()
     take = base / "take"
     take.mkdir(parents=True)
     atomic_copy(SAMPLE / "transcript.json", take / "transcript.json")
@@ -458,6 +467,7 @@ def _sample_run_base(tmp_path_factory) -> Path:
 def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     """A private copy of the session's finished sample-take run (take folder + run folder, mtimes kept), with the same
     empty model store and user cache settings, so re-running a stage sees the engines the session run saw."""
+    _forget_fake_tools()
     dst = tmp_path / "sample"
     shutil.copytree(_sample_run_base, dst, symlinks=True, ignore=shutil.ignore_patterns("usercache", "models", "*.lock"))
     _chmod_tree(dst, writable=True)

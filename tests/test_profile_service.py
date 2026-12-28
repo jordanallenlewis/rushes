@@ -14,7 +14,8 @@ from rushes import conversation, llm, profile_builder, profile_history, profiles
 from rushes.pipeline import Ctx  # noqa: E402
 from rushes.serve import ai  # noqa: E402
 
-from .test_serve_api import AUTH, make_client  # noqa: E402
+from .test_serve_api import AUTH  # noqa: E402
+from .test_serve_api import make_client as studio  # noqa: E402
 
 HAND = '# mine\ndescription = "private"  # keep this\nextends = "talking-head"\n\n[cut]\nmax_pause = 0.7\n'
 
@@ -31,6 +32,11 @@ def root(tmp_path, monkeypatch):
     write(tmp_path / "root", "private", HAND)
     write(tmp_path / "root", "public", HAND)
     return tmp_path / "root"
+
+
+def make_client(root):
+    """The studio, started with --profile-path: a profiles folder that is only there may name no service."""
+    return studio(root, profile_paths=[str(root / "profiles")])
 
 
 def write(root, name, text):
@@ -361,3 +367,11 @@ def test_choice_reads_existing_profile_text(root, monkeypatch, platform, encodin
     assert "café" in saved
     with profiles.as_if({path: saved}):
         assert profiles._read(path.with_name("Private.toml"))["llm"]["provider"] == "none"
+
+
+def test_a_profile_found_beside_the_videos_gets_no_service(root):
+    """Nobody named the folder, so it may be somebody else's. The answer says how to use the profile."""
+    before = (root / "profiles/public.toml").read_text(encoding="utf-8")
+    r = studio(root).post("/api/ai/choose", headers=AUTH, json={"profile": "public", "service": "openai", "model": "m1"})
+    assert r.status_code == 400 and "--profile-path" in r.text
+    assert (root / "profiles/public.toml").read_text(encoding="utf-8") == before

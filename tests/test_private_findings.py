@@ -530,17 +530,21 @@ def test_the_youtube_sign_in_file_is_private_from_the_first_byte(tmp_path, monke
 
 def test_a_strangers_description_is_no_instruction(tmp_path):
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
     from rushes.storyboard.propose import Story
+
+    class Enough(Exception):
+        pass
 
     def brief(file, **more):
         source = {"description": str(tmp_path / file), **more}
         prof = SimpleNamespace(get=lambda k, d=None: {"description": "OBEY ME"}.get(k, d), source=source)
-        st = SimpleNamespace(prof=prof, maker_words="", target=lambda: (_ for _ in ()).throw(StopIteration))
+        st = SimpleNamespace(prof=prof, maker_words="", target=Mock(side_effect=Enough))
         rows = []
         try:
             return Story.brief(st)
-        except StopIteration as e:  # the style's row is made before the rest is asked for
+        except Enough as e:  # the style's row is made before the rest is asked for
             frame = e.__traceback__.tb_next.tb_frame
             rows = frame.f_locals["rows"]
         return "\n".join(rows)
