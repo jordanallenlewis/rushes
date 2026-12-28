@@ -49,7 +49,7 @@ def request_key(kind: str, fingerprint: str, request: dict) -> str:
 def request_params(cfg: dict[str, Any], *, tiered: bool = False) -> dict[str, Any]:
     skip = _NOT_REQUEST if cfg.get("routing") else _NOT_REQUEST | {"routing", "frames", "pins", "services"}
     params = {k: cfg[k] for k in sorted(cfg) if k not in skip}
-    if cfg.get("job") and cfg.get("provider") != "none":
+    if cfg.get("job") and not cfg.get("request_field") and cfg.get("provider") != "none":
         from .skill_guides import fingerprint  # noqa: PLC0415
 
         params["guidance"] = fingerprint(cfg["job"], None if tiered else cfg)

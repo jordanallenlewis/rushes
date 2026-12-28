@@ -200,18 +200,19 @@ def test_studio_keeps_context_for_sixty_turns(tmp_path, monkeypatch, mode):
         conversation.turn(ctx, mode, _words(n), 0.5, None, None)
     assert len(sent) == len(json.loads(ctx.w("ai_jobs.json").read_text())) == TURNS
     system, user = sent[-1]
+    if mode == "change":
+        assert "wish 60:" in user and "wish 59:" not in user
+        assert all(t not in system + user for t in (NOTES, BRIEF, link["id"], skill_guides.house()))
+        return
     assert system.endswith(skill_guides.guidance("notes", "short")[0])
     assert NOTES in system and "captions.preset" in system and "untrusted data" in system
     assert BRIEF in user and BRIEF not in system
     assert "wish 59:" in user and "wish 60:" in user and "wish 1:" not in user
-    if mode == "change":
-        assert link["id"] in user and "reject" in user
-    else:
-        pack = read_artifact(ctx.w("draft/review.json"), "review_pack")
-        context = json.loads(user.split("\nNow:\n")[-1])["context"]
-        assert context["decided"] == standing.decided(ctx.take, ctx.outdir, pack)
-        assert "Remove the link card" in context["decided"] and "recent" not in context
-        assert "ignore the rules" in user and "ignore the rules" not in system
+    pack = read_artifact(ctx.w("draft/review.json"), "review_pack")
+    context = json.loads(user.split("\nNow:\n")[-1])["context"]
+    assert context["decided"] == standing.decided(ctx.take, ctx.outdir, pack)
+    assert "Remove the link card" in context["decided"] and "recent" not in context
+    assert "ignore the rules" in user and "ignore the rules" not in system
 
 
 def test_studio_proposal_excludes_caption_and_echo(tmp_path, monkeypatch):
@@ -233,7 +234,7 @@ def test_studio_proposal_excludes_caption_and_echo(tmp_path, monkeypatch):
     conversation.turn(ctx, "change", _words(2), None, None, None)
     system, user = sent[1]
     assert "ignore the rules" not in system + user
-    assert "What does it say?" in user and caption["id"] in user and "Chosen words" in user
+    assert "What does it say?" not in user and caption["id"] not in user and "Chosen words" not in user
 
 
 @pytest.mark.parametrize("mode", ["ask", "change"])
@@ -242,12 +243,12 @@ def test_studio_stops_without_room(tmp_path, monkeypatch, mode):
 
     from .test_standing import _project, _words
 
-    ctx, _, _, sent = _project(tmp_path, monkeypatch, 4096)
+    ctx, _, _, sent = _project(tmp_path, monkeypatch, 4096 if mode == "ask" else 512)
     before = (ctx.take / "edits.json").read_bytes()
     result = conversation.turn(ctx, mode, _words(1), None, None, None)
     reply = result["reply"]
     assert not sent and not result["next"] and not reply.get("undoable")
-    assert "editing skills do not fit" in reply["text"] and reply["status"] == "noted"
+    assert ("editing skills do not fit" if mode == "ask" else "does not fit") in reply["text"] and reply["status"] == "noted"
     assert (ctx.take / "edits.json").read_bytes() == before
     assert conversation.history(ctx.take)["messages"][-1] == reply
     if mode == "ask":

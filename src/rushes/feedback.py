@@ -1179,6 +1179,7 @@ def apply(
 # ------------------------------------------------------------------------------------------------ the LLM port
 WHOLE = "I left the edit unchanged because that would remove the whole video."
 SPEECH = "I left the edit unchanged because that would remove all the speech."
+MIXED = "Please review these proposed changes because I couldn't separate the cut and the setting with confidence."
 
 
 class UnsafeCut(RushesError):
@@ -1353,7 +1354,8 @@ def propose(
         if for_agent.get("structure_only") and isinstance(e, NoRoom):
             raise
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
-    return list(decisions.values()), {k: v for k, v in sorted(values.items()) if profile.get(k) != v}, []
+    changed = {k: v for k, v in sorted(values.items()) if profile.get(k) != v}
+    return list(decisions.values()), changed, [MIXED] if reader.review else []
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -1376,6 +1378,7 @@ def apply_to_run(
     direction: dict | None = None,
     record_direction: dict | None = None,
     via: str | None = None,
+    review_mixed: bool = False,
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
 ) -> dict:
@@ -1503,12 +1506,12 @@ def apply_to_run(
         removed = cut_impact(pack, edits, new) if changed else 0.0
         model_cut = any(row.get("by") == origin.MODEL and row["section"] == "cuts" for row in res["applied"])
         automatic = via == "model" or (via is None and not copilot_action and (agent or model_cut))
-        review = automatic and not dry_run and removed > float(pack.get("runtime", 0)) / 2
+        review = automatic and not dry_run and (review_mixed or removed > float(pack.get("runtime", 0)) / 2)
         if review:
             # A proposal has no history row, pending feedback, profile changes or automatic re-run.
             proposals = [{**d, "proposed": True} for d in doc.get("decisions", [])]
             profile_proposal = doc.get("profile", {})
-            pwarn = [f"Proposed removing {removed:g} seconds, more than half of the video."]
+            pwarn = [MIXED] if review_mixed else [f"Proposed removing {removed:g} seconds, more than half of the video."]
             dry_run = True
             changed = False
             new = edits

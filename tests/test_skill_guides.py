@@ -25,6 +25,7 @@ EXPECTED = {
 }
 
 
+EXTRACTION = {"feedback", "directions", "thread", "change"}
 SITES = {
     "plan": "plan",
     "retakes": "retakes",
@@ -148,7 +149,7 @@ def test_wire(site, tmp_path, monkeypatch):
         assert MARKER in str(user)
     for name in EXPECTED[job].split():
         text = skill_guides.full_form(name)[0] if form == "full" else skill_guides.short_form(name)[0]
-        assert text in system
+        assert (text in system) == (site not in EXTRACTION)
 
 
 @pytest.mark.parametrize("site", SITES)
@@ -169,6 +170,9 @@ def test_every_call_is_recorded_with_its_model_and_skills(site, tmp_path, monkey
     assert sent, rows
     for row in sent:
         assert row["model"] or site == "codex"  # Codex chooses its model itself and does not name it
+        if site in EXTRACTION:
+            assert row["request_field"] == "kind" and not row.get("skills")
+            continue
         assert [k["name"] for k in row["skills"]] == EXPECTED[job].split()
         assert {k["form"] for k in row["skills"]} == {"full" if site == "codex" else "short"}
         assert all(len(k["sha256"]) == 64 for k in row["skills"])

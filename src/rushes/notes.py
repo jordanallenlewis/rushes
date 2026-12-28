@@ -96,7 +96,10 @@ def normal(text: str) -> str:
 
 
 _POLITE = re.compile(r"^(?:please|kindly),? |,? (?:please|thanks|thank you)$")
-_PREFIX = re.compile(r"^(can we|could you|can you|let's|i'd like to|i want to|go ahead and)\b,? ")
+_ASK = r"(?:(?:can|could) (?:i|we|you)|would you)"
+_POLITE_ASK = re.compile(rf"^{_ASK},? |,? {_ASK}$")
+_PREFIX = re.compile(r"^(?:let's|i'd like to|i want to|go ahead and)\b,? ")
+_UNNEEDED = re.compile(r"^i (?:don'?t|do not) need (?!to\b|you\b|us\b|it\b|(?:this|that)$)(.+)$")
 _NEGATED = re.compile(r"\b(?:don'?t|do not|didn'?t|did not|never|not|wouldn'?t|shouldn'?t)\b")
 
 
@@ -108,12 +111,19 @@ def request_words(text: str) -> tuple[str, bool]:
     s = s.rstrip(".!? ")
     while (shorter := _POLITE.sub("", s).strip()) != s:
         s = shorter
-    if m := _PREFIX.match(s):
-        question = question and m[1] not in ("can we", "could you", "can you")
-        s = _POLITE.sub("", s[m.end() :]).strip()
+    if _POLITE_ASK.search(s):
+        s = _POLITE.sub("", _POLITE_ASK.sub("", s)).strip()
+        question = False
+    s = _POLITE.sub("", _PREFIX.sub("", s)).strip()
+    # A wish to omit a noun differs from declining an action ("I don't need it removed").
+    if (wish := _UNNEEDED.match(s)) and not re.search(r"\b(?:to|cut|put|made|taken|hidden|shown|set|[a-z]+ed)\b", wish[1]):
+        s = "remove " + wish[1]
     return s, question or bool(
         re.match(
-            r"^(?:what|why|how|when|who|where|which|should|would|could|is|are|did|do you|can |explain|tell me|describe)\b", s
+            r"^(?:what|why|how|when|who|where|which|should|would|could|is|are|did|do you|can(?= )|explain|tell me|describe|"
+            r"find out|know|ask|see|hear|check|mind (?:explaining|telling)|get a list of|"
+            r"(?:show me|tell) (?:what|why|how|when|where|which))\b",
+            s,
         )
     )
 

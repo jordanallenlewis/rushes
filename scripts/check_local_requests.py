@@ -51,6 +51,10 @@ CUTS = [
     ("I want only the second clip.", [0, 2, 3]),
     ("The middle pair of clips can go.", [1, 2]),
     ("Just keep what comes after ten seconds.", [0, 1]),
+    ("Could we begin with the third clip?", [0, 1]),
+    ("Can I lose piece two?", [1]),
+    ("Skip the opening piece, would you?", [0]),
+    ("I don't need the final clip.", [3]),
 ]
 SETTINGS = [
     ("Add captions.", "captions.mode", "running"),
@@ -91,6 +95,13 @@ SETTINGS = [
     ("Give me four thumbnails to choose from.", "thumbnails.count", 4),
     ("Put a bit of blur behind me.", "bokeh.enabled", True),
     ("I'd like one zoom a minute at most.", "moves.max_per_min", 1),
+    ("Leave each graphic up for six seconds.", "graphics.hold", 6),
+    ("I'd like a choice of five thumbnails.", "thumbnails.count", 5),
+    ("Give me a batch of three shorts.", "shorts.count", 3),
+    ("Keep each short under forty seconds.", "shorts.max_s", 40),
+    ("Cap the zooming at three times per minute.", "moves.max_per_min", 3),
+    ("Limit the clicks and whooshes to two per minute.", "sound.sfx_max_per_min", 2),
+    ("Switch off the chapter cards, can we?", "graphics.chapter_cards", False),
 ]
 # Mixed requests and messages that should leave the edit alone.
 OTHER = [
@@ -106,6 +117,10 @@ OTHER = [
     ("Don't turn off the music or cut anything.", {}),
     ("Take out the seventh clip.", {}),
     ("Leave the first two pieces alone.", {}),
+    ("Cut the greeting and use a calmer backing track.", {"cut": [0], "profile": {"sound.music_mood": "calm"}}),
+    ("Make my captions bold, then lose the sign-off.", {"cut": [3], "profile": {"captions.bold": True}}),
+    ("Can I find out how many clips there are?", {}),
+    ("I'm not sure we should lose the ending.", {}),
 ]
 
 

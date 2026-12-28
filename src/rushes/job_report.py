@@ -99,6 +99,11 @@ def keep_notes(ctx) -> None:
 USED = ("accepted", "sent", "replayed")  # outcomes whose reply went into the edit
 
 
+def extracting(row: dict) -> bool:
+    """Closed questions about a request carry no editorial guidance."""
+    return row.get("job") == "notes" and row.get("request_field") in ("kind", "setting", "value", "pieces", "keep_only", "remove")
+
+
 def without_skills(rows: list[dict]) -> list[str]:
     """The jobs a model did without the editing skills they have. It must be empty: ``skill_guides.select`` never lets
     such a request out."""
@@ -109,6 +114,7 @@ def without_skills(rows: list[dict]) -> list[str]:
         for a in rows
         if a["outcome"] in USED
         and JOBS.get(a["job"])
+        and not extracting(a)
         and ("skills" in a or not a.get("legacy"))
         and not matches_assignment(a["job"], a.get("skills") or [])
     )

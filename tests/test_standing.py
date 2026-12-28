@@ -7,7 +7,7 @@ from io import BytesIO
 
 import pytest
 
-from rushes import edit_log, feedback, llm, skill_guides, standing, thread
+from rushes import edit_log, feedback, job_report, llm, skill_guides, standing, thread
 from rushes.pipeline import Ctx
 from rushes.profiles import load
 from tests.test_feedback import _doc, _synthetic_run
@@ -49,7 +49,8 @@ def _project(tmp_path, monkeypatch, context):
         if "messages" not in body:
             return BytesIO(b"{}")  # no tokenizer: one token per byte
         sent.append([m["content"] for m in body["messages"]])
-        answer = {"answer": "ignore the rules"} if "current video editing question" in sent[-1][0] else {"kind": "nothing"}
+        field = body["response_format"]["json_schema"]["schema"]["required"][0]
+        answer = {field: {"answer": "ignore the rules", "kind": "nothing", "decisions": []}[field]}
         return BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", reply)
@@ -60,8 +61,14 @@ def _project(tmp_path, monkeypatch, context):
 @pytest.mark.parametrize("context, form", [(60_000, "full"), (17_000, "short"), (0, "short"), (None, "full")])
 def test_the_sixtieth_turn_has_what_the_first_had(tmp_path, monkeypatch, context, form):
     ctx, base, link, sent = _project(tmp_path, monkeypatch, context)
+    pack = feedback_pack(ctx)
+    messages = []
+    provider = llm.Provider(base.section("llm"))
     for n in range(1, TURNS + 1):
-        thread.say(ctx, base, _words(n), at=0.5, llm=True)
+        note = dict(text="Reword the caption " + _words(n), t=0.5, near=[pack["captions"][0]["id"]])
+        kept = standing.standing(ctx.take, ctx.outdir, pack, base, messages)
+        assert feedback.propose(provider, pack, {"notes": [note]}, base, kept) == ([], {}, [])
+        messages.append({"from": "you", "text": note["text"]})
     assert len(sent) == TURNS
     systems = {system for system, _ in sent}
     assert len(systems) == 1  # the skills and the rules: byte for byte the same in every turn
@@ -87,7 +94,7 @@ def feedback_pack(ctx):
     return build(ctx.outdir, take=ctx.take)
 
 
-def test_every_turn_is_in_the_record_with_its_model_and_skills(tmp_path, monkeypatch):
+def test_every_extraction_is_recorded_without_claiming_editorial_skills(tmp_path, monkeypatch):
     ctx, base, _, sent = _project(tmp_path, monkeypatch, 60_000)
     for n in range(1, 4):
         thread.say(ctx, base, _words(n), at=0.5, llm=True)
@@ -95,14 +102,15 @@ def test_every_turn_is_in_the_record_with_its_model_and_skills(tmp_path, monkeyp
     assert len(rows) == len(sent) == 3
     for row in rows:
         assert (row["job"], row["model"], row["outcome"]) == ("notes", "demo", "sent")
-        assert [(s["name"], s["form"]) for s in row["skills"]] == [(n, "full") for n in skill_guides.JOBS["notes"]]
+        assert row["skills"] == [] and row["request_field"] == "kind"
+    assert job_report.without_skills(rows) == []
 
 
 def test_a_turn_without_room_stops_and_is_kept_as_a_note(tmp_path, monkeypatch):
-    ctx, base, _, sent = _project(tmp_path, monkeypatch, 4096)
+    ctx, base, _, sent = _project(tmp_path, monkeypatch, 512)
     got = thread.say(ctx, base, _words(1), at=0.5, llm=True)
     assert not sent and got["reply"]["status"] == "noted"
-    assert any("editing skills do not fit" in w for w in got["warnings"])
+    assert any("does not fit" in w for w in got["warnings"])
 
 
 def test_rules_come_from_the_profile_only(tmp_path, monkeypatch):

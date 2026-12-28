@@ -424,7 +424,7 @@ def test_numeric_setting_limits_do_not_clamp():
 def test_only_the_chosen_setting_is_bounded_by_its_real_schema(local):
     cfg, _, _, sent = local
     profile = load("talking-head", hardware="cpu")
-    _answers(local, {"kind": "setting"}, {"setting": "seconds a graphic stays"}, {"value": 4})
+    _answers(local, {"kind": "setting"}, {"setting": "seconds to hold graphics"}, {"value": 4})
     _, values, _ = feedback.propose(llm.Provider(cfg), _timeline(), {"text": "Let the graphics linger"}, profile)
     assert values == {"graphics.hold": 4}
     validator = jsonschema.Draft202012Validator(_schema(sent[-1]))
@@ -473,7 +473,7 @@ def test_checker_includes_previous_examples_in_ordinary_cases():
     from scripts import check_local_requests as checker
 
     cases = dict(checker.cases(None))
-    assert len(cases) >= 74 and cases["Please ditch the very first clip."] == {"cut": [0]}
+    assert len(cases) >= 89 and cases["Please ditch the very first clip."] == {"cut": [0]}
     assert cases["The first ten seconds look perfect."] == {}
 
     assert checker.outcome({}, {}) == "RIGHT"
@@ -518,7 +518,7 @@ def test_do_not_apply_only_half_an_explicit_mixed_request(local):
 def test_invalid_numeric_proposal_names_the_limit_in_one_short_repair(local):
     cfg, _, replies, sent = local
     p = _timeline()
-    _answers(local, {"kind": "setting"}, {"setting": "seconds a graphic stays"}, {"value": 0}, {"value": 2})
+    _answers(local, {"kind": "setting"}, {"setting": "seconds to hold graphics"}, {"value": 0}, {"value": 2})
     request = dict(structure_only=True, notes=[dict(t=0, text="Let the graphics linger", near=[])])
     assert feedback.propose(llm.Provider(cfg), p, request, load("talking-head", hardware="cpu")) == ([], {"graphics.hold": 2}, [])
     first, second = [r["messages"][1]["content"] for r in sent[-2:]]
@@ -987,3 +987,307 @@ def test_two_settings_without_a_cut_cannot_become_a_mixed_request(project, local
     _answers(local, {"kind": kind}, _pieces(1), {"setting": "music on or off"}, {"value": "none"})
     got = conversation.turn(ctx, "change", "Lose the music and switch off the subtitles", 1, None, None)
     assert not got["next"] and not got.get("proposal") and not (ctx.take / "edits.json").exists()
+
+
+def test_small_questions_on_wire_are_short_and_share_the_same_system(project, local):
+    from rushes import job_report, standing
+
+    ctx, pack = project
+    ctx.profile.values["style.notes"] = "House style " * 500
+    history = standing.Standing(standing.rules(ctx.profile), "Earlier decision " * 100, ["reviewer: old request " * 100])
+    _answers(
+        local, {"kind": "both"}, _pieces(1), {"setting": "music mood"}, {"value": "calm"}, {"keep_only": pack["cuts"][2]["id"]}
+    )
+    provider = llm.Provider(local[0])
+    for text in ("Lose the greeting and use calmer music", "Keep only the ice age comparison."):
+        request = dict(direction=True, notes=[dict(t=0, text=text)])
+        assert feedback.propose(provider, pack, request, ctx.profile, history)[0]
+    assert [_schema(b)["required"][0] for b in local[3]] == ["kind", "1", "setting", "value", "keep_only"]
+    systems = set()
+    for body in local[3]:
+        system, user = (m["content"] for m in body["messages"])
+        systems.add(system.encode())
+        # Estimate four UTF-8 bytes per token, including the closed schema but no chat template or reply.
+        wire = "\n\n".join((system, user, json.dumps(_schema(body), ensure_ascii=False)))
+        assert len(wire.encode()) < 600 * 4
+        assert not any(t in wire for t in ("House style", "Earlier decision", "old request", skill_guides.house()))
+        assert "untrusted" in system
+    assert len(systems) == 1
+    assert job_report.without_skills([{"job": "notes", "outcome": "sent", "skills": []}]) == ["notes"]
+
+
+def test_caption_writing_keeps_guidance_and_decisions_before_changing_text(local):
+    from rushes.standing import Standing
+
+    cap = "caption:0123456789"
+    pack = {"captions": [dict(id=cap, text="Welcome", t0=0, t1=2)]}
+    _answers(local, {"decisions": []}, {"decisions": []})
+    for word in ("Shorten", "Reword"):
+        request = dict(notes=[dict(text=f"{word} the caption", t=0, near=[cap])])
+        context = Standing("Keep this rule", "Keep this decision", [f"reviewer: {word} it"])
+        assert feedback.propose(llm.Provider(local[0]), pack, request, standing=context) == ([], {}, [])
+    prefixes = []
+    for body, word in zip(local[3], ("Shorten", "Reword"), strict=True):
+        system, user = (m["content"] for m in body["messages"])
+        assert "Keep this rule" in system and skill_guides.house() in system
+        assert "Keep this decision" in user and word in user
+        assert user.index("Keep this decision") < user.index(word)
+        prefixes.append((system + user.split(word)[0]).encode())
+    assert prefixes[0] == prefixes[1]
+
+
+@pytest.mark.parametrize(
+    "text,parts,setting",
+    [
+        ("Lose the greeting and use calmer music", ["greeting"], "calmer music"),
+        ("Use calmer music, then ditch the outro", ["outro"], "calmer music"),
+        ("Cut the intro and drop the ending plus use calmer music", ["intro", "ending"], "calmer music"),
+        ("Trim the first and last clips and use calmer music", ["first and last clips"], "calmer music"),
+    ],
+)
+def test_mixed_model_questions_have_only_their_own_clauses(project, local, text, parts, setting):
+    ctx, _ = project
+    _answers(local, {"kind": "both"}, _pieces(1), {"setting": "music mood"}, {"value": "calm"})
+    result = conversation.turn(ctx, "change", text, 1, None, None)
+    assert result["next"] and result["reply"]["undoable"]
+    kind, pieces, choice, value = [b["messages"][1]["content"].lower() for b in local[3]]
+    assert text.lower() in kind and "music" not in pieces and all(part in pieces for part in parts)
+    assert all(setting in prompt and not any(part in prompt for part in parts) for prompt in (choice, value))
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"sound.music_mood": "calm"}
+
+
+def test_fixed_switch_does_not_reach_piece_question(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "both"}, _pieces(4))
+    got = conversation.turn(ctx, "change", "Disable chapters and lose the outro", 0, None, None)
+    assert got["next"] and len(local[3]) == 2
+    assert "chapters" not in local[3][-1]["messages"][1]["content"].lower()
+
+
+@pytest.mark.parametrize("via", ["thread", "chat"])
+def test_uncertain_mixed_boundary_only_proposes_even_one_piece(project, local, via):
+    from rushes import thread
+
+    ctx, _ = project
+    _answers(local, {"kind": "both"}, _pieces(1), {"setting": "music mood"}, {"value": "calm"})
+    text = "Lose the opening clip with calmer music"
+    got = conversation.turn(ctx, "change", text, 1, None, None) if via == "chat" else thread.say(ctx, ctx.profile, text, llm=True)
+    assert len(got["proposal"]["changes"]) == 2 and not got["next"]
+    assert "half" not in got["reply"]["text"] and "propos" in got["reply"]["text"].lower()
+    assert not (ctx.take / "edits.json").exists() and not (ctx.take / "feedback.json").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Could we omit the final piece?",
+        "Can I drop the final piece?",
+        "Lose the last clip, would you?",
+        "Omit the last clip, could we please?",
+        "Would you skip the final clip?",
+        "Drop the last piece can we?",
+        "I don’t need the last piece.",
+        "I do not need the last piece.",
+    ],
+)
+def test_polite_or_unneeded_piece(text):
+    parsed = directions.parse(text, _timeline())
+    assert [c["decision"]["id"] for c in parsed["changes"]] == ["cut:0000000003"]
+
+
+@pytest.mark.parametrize("text", ["Could we go for punchier subtitles?", "I don't need all that zooming."])
+def test_ambiguous_wish_reaches_kind_which_can_still_say_nothing(project, local, text):
+    ctx, _ = project
+    _answers(local, {"kind": "nothing"})
+    got = conversation.turn(ctx, "change", text, 1, None, None)
+    assert len(local[3]) == 1 and "nothing" in _schema(local[3][0])["properties"]["kind"]["enum"]
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Could we find out how long the intro is?",
+        "Can I see which clips got cut?",
+        "Would you tell me why the music stops?",
+        "I don't need you to drop the last clip.",
+        "I don't need to disable subtitles.",
+        "I don't need the captions changed.",
+        "Could we maybe skip the first clip?",
+        "Not sure we need the music.",
+        "Those subtitles look fantastic!",
+    ],
+)
+def test_information_praise_and_doubts_still_stop(project, local, text):
+    ctx, _ = project
+    _answers(local, {"kind": "parts"}, _pieces(1))
+    got = conversation.turn(ctx, "change", text, 1, None, None)
+    assert not local[3] and got["reply"]["text"] == directions.UNCHANGED
+    assert not (ctx.take / "feedback.json").exists() and not (ctx.take / "edits.json").exists()
+
+
+@pytest.mark.parametrize(
+    "text,key,value",
+    [
+        ("Keep each graphic visible for seven seconds", "graphics.hold", 7),
+        ("Let me pick among six thumbnails", "thumbnails.count", 6),
+        ("I'd like three shorts from that", "shorts.count", 3),
+        ("I'd like a single short", "shorts.count", 1),
+        ("Cap the length of each short at 45 seconds", "shorts.max_s", 45),
+        ("Aim for two lines per subtitle", "captions.lines", 2),
+        ("Cap zooming at three per minute", "moves.max_per_min", 3),
+        ("At most two whooshes a minute", "sound.sfx_max_per_min", 2),
+        ("No more than 2 clicks per minute", "sound.sfx_max_per_min", 2),
+        ("Set the loudness to -18 LUFS", "audio.target_lufs", -18),
+        ("Give me 0.8 seconds of lead-in", "cut.lead_in", 0.8),
+    ],
+)
+def test_numbered_request_offers_numeric_choices_in_its_family(project, local, text, key, value):
+    from rushes import request_model, style_notes
+
+    ctx, pack = project
+    names = {request_model.NAMES.get(k, style_notes.label(k).lower()): k for k in feedback.model_keys(ctx.profile)}
+    if ctx.profile.get(key) == value:
+        ctx.profile.values[key] = 2
+    name = next(n for n, k in names.items() if k == key)
+    _answers(local, {"kind": "setting"}, {"setting": name}, {"value": value})
+    _, values, warns = feedback.propose(llm.Provider(local[0]), pack, {"direction": True, "text": text}, ctx.profile)
+    assert values == {key: value} and not warns
+    menu = _schema(local[3][1])["properties"]["setting"]["enum"]
+    assert name in menu and request_model.NONE in menu
+    if key.endswith(".count"):
+        assert menu == [name, request_model.NONE]
+    if key == "shorts.max_s":
+        assert "number of shorts" not in menu
+    for choice in menu:
+        if choice != request_model.NONE:
+            k = names[choice]
+            assert k.split(".")[0] == key.split(".")[0] or k == "sound.music_under_db"
+            assert any(t in str(request_model._value_schema(k)["type"]) for t in ("integer", "number"))
+
+
+@pytest.mark.parametrize(
+    "text,word",
+    [
+        ("Make the thumbnails more striking", "thumbnail"),
+        ("Lose those whooshes", "sound effects"),
+        ("Make the zooming gentler", "zoom"),
+        ("Change the first clip around", "clip"),
+    ],
+)
+def test_unread_request_gets_one_related_working_example(project, local, text, word):
+    ctx, pack = project
+    _answers(local, {"kind": "nothing"})
+    got = conversation.turn(ctx, "change", text, 1, None, None)
+    msg = got["reply"]["text"]
+    assert "understand" in msg and msg.count("“") == 1
+    example = msg.split("“")[1].split("”")[0]
+    assert word in example and directions.parse(example, pack)["understood"]
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+
+
+def test_number_in_the_request_cannot_be_replaced_by_a_different_legal_value(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "setting"}, {"setting": "number of thumbnails"}, {"value": 3}, {"value": 3})
+    got = conversation.turn(ctx, "change", "Let me choose between five thumbnails", 0, None, None)
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+    assert "understand" in got["reply"]["text"] and "thumbnail" in got["reply"]["text"]
+
+
+def test_unrecognised_setting_says_so_and_gives_a_working_example(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "setting"}, {"setting": "none of these"})
+    got = conversation.turn(ctx, "change", "Can we have warmer subtitles?", 0, None, None)
+    assert len(local[3]) == 2 and "understand" in got["reply"]["text"] and "subtitle" in got["reply"]["text"]
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+
+
+def test_even_the_full_setting_menu_for_a_short_request_is_small(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "setting"}, {"setting": "none of these"})
+    got = conversation.turn(ctx, "change", "Make it pop.", 0, None, None)
+    assert not got["next"]
+    body = local[3][-1]
+    system, user = (m["content"] for m in body["messages"])
+    assert len("\n\n".join((system, user, json.dumps(_schema(body)))).encode()) < 600 * 4
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Lose the greeting and music",
+        "Lose the greeting and the background music",
+        "Lose the greeting with the music off",
+        "Lose the greeting without any music",
+        "Lose the greeting music off",
+        "Lose the greeting make the music calmer",
+        "Lose the greeting — use calmer music",
+        "Lose the greeting while softening the music",
+    ],
+)
+def test_missing_or_uncertain_clause_boundary_never_applies_half_or_all(project, local, text):
+    ctx, _ = project
+    _answers(local, {"kind": "both"}, _pieces(1), {"setting": "music mood"}, {"value": "calm"})
+    got = conversation.turn(ctx, "change", text, 0, None, None)
+    assert got.get("proposal") and not got["next"]
+    assert not (ctx.take / "edits.json").exists()
+    assert "music" not in local[3][1]["messages"][1]["content"].lower()
+    assert all("greeting" not in body["messages"][1]["content"].lower() for body in local[3][2:])
+
+
+def test_misclassified_mixed_request_without_a_join_cannot_apply_the_setting_alone(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "setting"}, {"setting": "music mood"}, {"value": "calm"})
+    got = conversation.turn(ctx, "change", "Lose the greeting make the music calmer", 0, None, None)
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+
+
+def test_numbered_cut_does_not_get_counted_as_a_setting_value(project, local):
+    ctx, _ = project
+    _answers(local, {"kind": "both"}, _pieces(2), {"setting": "number of thumbnails"}, {"value": 5})
+    got = conversation.turn(ctx, "change", "Ditch clip 2 and let me pick from five thumbnails", 0, None, None)
+    assert got["next"] and read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"thumbnails.count": 5}
+    assert "thumbnails" not in local[3][1]["messages"][1]["content"].lower()
+    assert all("clip 2" not in str(b["messages"]) for b in local[3][2:])
+
+
+@pytest.mark.parametrize("text", ["I don't need chapters", "I do not need the chapters"])
+def test_declined_setting_is_a_switch_not_a_cut(project, local, text):
+    ctx, _ = project
+    assert conversation.turn(ctx, "change", text, 0, None, None)["next"]
+    assert not local[3] and read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"plan.chapters": False}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I don't need the intro shortened.",
+        "Could we tell how long the cut is?",
+        "Would you mind explaining the last cut?",
+        "Can I get a list of the clips?",
+    ],
+)
+def test_information_and_declining_an_action_do_not_ask_the_model(project, local, text):
+    ctx, _ = project
+    _answers(local, {"kind": "parts"}, _pieces(1))
+    got = conversation.turn(ctx, "change", text, 0, None, None)
+    assert got["reply"]["text"] == directions.UNCHANGED and not local[3]
+
+
+def test_a_locked_count_cannot_become_a_duration(project, local):
+    ctx, _ = project
+    ctx.profile.values["locks"] = ["shorts.count"]
+    _answers(local, {"kind": "setting"}, {"setting": "min seconds per short"}, {"value": 5})
+    got = conversation.turn(ctx, "change", "I'd like a selection of five shorts", 0, None, None)
+    assert not got["next"] and not (ctx.take / "edits.json").exists()
+
+
+def test_small_setting_questions_still_respect_the_available_window(project, local):
+    ctx, _ = project
+    local[1]["/v1/models"]["data"][1]["meta"]["n_ctx"] = 1100
+    _answers(local, {"kind": "setting"}, {"setting": "music mood"}, {"value": "calm"})
+    got = conversation.turn(ctx, "change", "Use a calmer backing track.", 0, None, None)
+    assert got["next"] and len(local[3]) == 3
+    for body in local[3]:
+        system, user = (m["content"] for m in body["messages"])
+        assert len(skill_guides._request(system, "", user, _schema(body)).encode()) + body["max_tokens"] + 128 <= 1100

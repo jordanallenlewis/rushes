@@ -257,9 +257,7 @@ def turn(
                 )
             except NoRoom:
                 parsed = {"understood": False, "changes": []}
-                reply.update(
-                    status="noted", text=f"The editing skills do not fit, so I saved a note — {directions.suggestion(text)}."
-                )
+                reply.update(status="noted", text=f"The request does not fit, so I saved a note — {directions.suggestion(text)}.")
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
                 parsed = {"understood": True, "changes": []}
@@ -283,7 +281,7 @@ def turn(
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
                 if status == "noted":
-                    answer = directions.noted(text)
+                    answer = "I can't change that yet. I saved a note." if words else directions.noted(text)
                 elif (
                     not result["edits_changed"]
                     and (not parsed.get("refused") or parsed.get("message") == directions.UNCHANGED)

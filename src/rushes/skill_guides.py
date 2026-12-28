@@ -272,8 +272,8 @@ def _request(system: str, block: str, user: str, schema: dict | None) -> str:
 
 def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool = True) -> tuple[str, list[dict], str, int]:
     """The job's skills, fitted user message and reply limit, all sized against the same window.
-    Choose the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
-    does: a job never runs without its skills. ``anew``: look again at a server that was not there."""
+    Choose the longest form that fits beside the request. Extracting a field from a request
+    has no editorial assignment. ``anew``: look again at a server that was not there."""
     from .llm import NoRoom, forget_down  # noqa: PLC0415
 
     if anew:
@@ -282,6 +282,13 @@ def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool
     job, limit = cfg["job"], int(cfg.get("max_tokens", 1500))
     overhead = 128 + 1024 * len(cfg.get("images") or [])  # framing and image patches
     available = (size or 0) - overhead
+    if job_report.extracting(cfg):
+        # Budget the schema and reply as usual. A short question fits even at
+        # one token per byte, so it doesn't need a call to the server's tokenizer.
+        text = _request(system, "", user, schema)
+        if size and len(text.encode()) + limit > available and _tokens(cfg, text) + limit > available:
+            raise NoRoom("the request does not fit in the model's context")
+        return "", [], user, limit
     for form in ("short",) if size == 0 else ("full", "short"):
         block, rows = guidance(job, form)
         if size:
@@ -308,6 +315,7 @@ def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None
     """``user`` after the newest lines of ``cfg["talk"]`` (oldest first) that still fit beside it. Only the talk is ever
     shortened: the skills keep the form they have without any talk, and the system message is not touched."""
     talk = [str(line) for line in cfg["talk"]]
+    prefix = cfg.get("decided", "")
     most = TALK_CHARS if size != 0 else TALK_CHARS_UNKNOWN
 
     def text(n: int) -> str:
@@ -315,7 +323,8 @@ def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None
             return user
         left = len(talk) - n
         note = f"; {left} older {'line is' if left == 1 else 'lines are'} left out" if left else ""
-        return f"Earlier in this conversation (oldest first{note}):\n" + "\n".join(talk[-n:]) + f"\n\nNow:\n{user}"
+        earlier = f"Earlier in this conversation (oldest first{note}):\n" + "\n".join(talk[-n:])
+        return f"{prefix}{earlier}\n\nNow:\n{user.removeprefix(prefix)}"
 
     def fits(n: int) -> bool:
         if len(text(n)) - len(user) > most:

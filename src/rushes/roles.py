@@ -145,6 +145,7 @@ def record(
         ctx._shared.setdefault("ai_jobs", []).append(
             {
                 "job": key,
+                **({"request_field": cfg["request_field"]} if "request_field" in cfg else {}),
                 "service": service,
                 "outcome": outcome,
                 "sent": sent_types if sent else [],

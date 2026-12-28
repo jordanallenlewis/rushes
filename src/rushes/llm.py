@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from . import job_report
 from .agent.detect import TEXT_PROGRAMS
 from .util import extract_json, is_loopback, log
 
@@ -156,10 +157,11 @@ class Provider:
             from .skill_guides import matches_assignment, select  # noqa: PLC0415
 
             block, skills, user, self.reply_limit = select(self.cfg, system, user, schema)
-            if not block or not matches_assignment(self.cfg["job"], skills):
+            if not job_report.extracting(self.cfg) and (not block or not matches_assignment(self.cfg["job"], skills)):
                 raise NoRoom("incomplete editing skills", skills)
             self.skills = skills
-            system = f"{system}\n\n{block}"
+            if block:
+                system = f"{system}\n\n{block}"
             self.system, self.user = system, user
         if not take_free and (
             p in TEXT_PROGRAMS
@@ -184,7 +186,7 @@ class Provider:
             finally:
                 self.constraint, self.answered = local.constraint, local.answered
                 self.system, self.user, self.skills = local.system, local.user, local.skills
-        if self.skills and not self.cfg.get("routing"):
+        if (self.skills or job_report.extracting(self.cfg)) and not self.cfg.get("routing"):
             from .disclosure import FRAMES_KEY  # noqa: PLC0415
             from .roles import record  # noqa: PLC0415
 
@@ -283,7 +285,7 @@ class Provider:
                     doc = json.loads(r.read())
             except urllib.error.HTTPError as e:
                 detail = e.read(4096).decode("utf-8", "replace").strip()
-                if self.skills and "context_length_exceeded" in detail.lower():
+                if (self.skills or job_report.extracting(self.cfg)) and "context_length_exceeded" in detail.lower():
                     self._overflow("the server rejected a request longer than its context")
                 if not constrained or e.code not in (400, 404, 415, 422, 501):
                     raise
@@ -327,7 +329,11 @@ class Provider:
         """A server of unknown context can cut a long request without a word. When it read far fewer tokens than any text
         of this length has, the skills cannot be counted on and the reply is not used."""
         read = usage.get("prompt_tokens") if isinstance(usage, dict) else None
-        if self.skills and type(read) is int and 0 < read * LETTERS_PER_TOKEN < len(system) + len(user):
+        if (
+            (self.skills or job_report.extracting(self.cfg))
+            and type(read) is int
+            and 0 < read * LETTERS_PER_TOKEN < len(system) + len(user)
+        ):
             why = f"the server read only {read} tokens of the request"
             self._overflow(f"{why}, too few to hold the editing skills")
 

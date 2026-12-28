@@ -77,6 +77,7 @@ def _apply(ctx: Any, profile: Any, parsed: dict, note: dict | None, *, take_choi
                 take_choice=take_choice,
                 record_direction=_merge(fb.read_doc(ctx.take), parsed, note) if record else None,
                 via=parsed.get("via") or "rules",
+                review_mixed=fb.MIXED in parsed.get("warnings", []),
             )
         except fb.UnsafeCut as error:
             parsed.update(refused=True, message=error.message, changes=[])
@@ -99,7 +100,8 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     said = [c["say"] for c in parsed.get("changes") or []]
     if res.get("review"):
         items = [line.split(" (proposed by")[0] for line in said]
-        return "unchanged", "Proposed changes would remove more than half the video. " + ". ".join(items) + ".", items
+        reason = fb.MIXED if fb.MIXED in res["warnings"] else "Proposed changes would remove more than half the video."
+        return "unchanged", reason + " " + ". ".join(items) + ".", items
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
         what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
@@ -113,7 +115,7 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
     if note and (mine or {}).get("status") == "not_understood":
-        msg = f"Your request was {directions.NOT_APPLIED} and is saved as a note — {directions.suggestion(note['text'])}."
+        msg = f"{directions.NOT_APPLIED} — {directions.noted(note['text'])}"
     elif why and why not in msg:
         msg += f" (the note: {why})"
     return "noted", msg, []

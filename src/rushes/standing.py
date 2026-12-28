@@ -1,6 +1,7 @@
-"""What every turn of a conversation about an edit carries, however long the conversation is.
+"""Context for editorial questions and changes to marked items, however long the conversation is.
 
-A turn is one request: the job's editing skills and the person's rules in the system message, then what is already
+Extracting fields from a typed direction uses only the current request. Editorial turns carry
+the job's editing skills and the person's rules in the system message, then what is already
 decided in this project, then the earlier talk, then what the person says now. Only the talk is ever shortened
 (``skill_guides.with_talk``), from its oldest line on; when the rest has no room the turn stops with a plain message
 (``llm.NoRoom``). Nothing is carried from one request to the next, so there is nothing a model could forget.

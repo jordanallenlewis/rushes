@@ -32,6 +32,8 @@ MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
 UNCHANGED = "I left the video unchanged."
+ZOOMS = r"zoom(?:s|ing)?|camera moves?|camera movement|punch[- ]ins?"
+EFFECTS = r"sfx|sound effects?|whoosh(?:es)?|clicks?|swoosh(?:es)?"
 INVALID_POSITION = "That selection does not identify a part of this cut I can change"
 # where the captions' last line usually sits (captions.position, a share of the height from the top) for a named place;
 # on a real edit `caption_faces.settle` takes the nearest line there that stays clear of faces
@@ -139,23 +141,26 @@ def suggestion(text: str) -> str:
     examples = {
         r"captions?|subtitles?": "add subtitles",
         r"music|track|song": "turn off the music",
-        r"sound effects?|sfx": "turn off sound effects",
-        r"zooms?|camera": "disable zooms",
+        EFFECTS: "turn off sound effects",
+        ZOOMS + r"|camera": "disable zooms",
         r"thumbnails?": "make three thumbnails",
         r"shorts?": "make two shorts",
         r"chapters?": "turn on chapters",
         r"graphics?": "switch off graphics",
+        r"pauses?": "keep pauses under half a second",
+        r"ambience|room tone": "mute the ambience",
+        r"skin|smoothing": "skip the skin smoothing",
         r"blur|background": "blur the background",
         r"clips?|pieces?|seconds?|cut|skip|trim|intro": "skip the first clip",
     }
     for pattern, example in examples.items():
         if re.search(rf"\b(?:{pattern})\b", text, re.I):
             return f"try “{example}”"
-    return "try naming one change and where you want it"
+    return "try one change like “skip the first clip”"
 
 
 def noted(text: str) -> str:
-    return f"I can't change that yet, so I saved a note — {suggestion(text)}."
+    return f"I didn't understand the request, so I saved a note — {suggestion(text)}."
 
 
 def _seconds(amt: str) -> float:
@@ -935,8 +940,8 @@ def parse_to_run(
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
-    through ``feedback.propose``, each proposal checked like a feedback entry; it gets the person's rules, what is
-    decided and the ``messages`` of the thread so far (``rushes.standing``). Refuses a text over ``MAX_TEXT``
+    through ``feedback.propose``, each proposal checked like a feedback entry. Typed directions only need the
+    current request, its targets and the available settings. Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
     from . import disclosure, job_report, review_pack  # noqa: PLC0415
@@ -945,7 +950,6 @@ def parse_to_run(
     from .llm import Provider  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
-    from .standing import standing  # noqa: PLC0415
 
     if len(text) > MAX_TEXT:
         raise RushesError("usage", f"the direction is over {MAX_TEXT} characters", fix="say it in a sentence or two")
@@ -988,18 +992,17 @@ def parse_to_run(
     if at is not None:
         note["t"] = float(at)
     for_agent = {"direction": True, "notes": [note], "text": None, "unmapped": []}
-    context = standing(take, run, pack, base_profile, messages, structure_only=structure_only)
     if structure_only:
         # The automatic route omits file text when the request could leave this computer.
         for_agent["structure_only"] = True
     try:
         with disclosure.bound(ctx):
-            props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, context)
+            props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
     finally:
         job_report.keep_notes(ctx)
     reason = fb.reject_problem(pack, {p["id"] for p in props if p["action"] == "reject"})
     if not props and not prof and (not warns or warns[0] in (fb.WHOLE, fb.SPEECH)):
-        reason = warns[0] if warns else UNCHANGED
+        reason = warns[0] if warns else f"I didn't understand the request — {suggestion(text)}."
     if reason:
         return {"understood": False, "changes": [], "refused": True, "via": "model", "text": text, "message": reason}
     changes: list[dict] = []
@@ -1022,7 +1025,7 @@ def parse_to_run(
             }
         )
     if not changes:
-        msg = f"{NOT_APPLIED} because I couldn't work out the change — {suggestion(text)}."
+        msg = f"{NOT_APPLIED} because I didn't understand the request — {suggestion(text)}."
         return {"understood": False, "changes": [], "message": msg, "via": None, "text": text, "warnings": warns}
     return {
         "understood": True,

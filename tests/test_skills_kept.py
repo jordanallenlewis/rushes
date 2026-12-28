@@ -164,8 +164,9 @@ def test_notes_in_parts(tmp_path, monkeypatch):
     from tests.test_feedback import _synthetic_run
 
     _, _, pack = _synthetic_run(tmp_path)
-    notes = [{"t": float(i), "text": f"look {i} " + "word " * 300, "near": []} for i in range(8)]
-    server = Server(monkeypatch, 9000, lambda user: {"kind": "nothing"})
+    caption = pack["captions"][0]["id"]
+    notes = [{"t": float(i), "text": f"caption look {i} " + "word " * 300, "near": [caption]} for i in range(8)]
+    server = Server(monkeypatch, 9000, lambda user: {"decisions": []})
     provider = llm.Provider({**LOCAL, "job": "notes"})
     assert feedback.propose(provider, pack, {"notes": notes})[2] == []
     _guided(server, "notes")
