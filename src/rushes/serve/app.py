@@ -1877,7 +1877,6 @@ def build_app(cfg: Config) -> Starlette:
 
     def drawn_from(paths: dict[str, Path]) -> dict[str, dict]:
         """The few settings a style's card is drawn from, the same as on the page of shared styles."""
-        from ..feedback import subtitle_lock  # noqa: PLC0415
         from ..hub import DRAWN, _facts  # noqa: PLC0415
 
         out = {}
@@ -1886,7 +1885,8 @@ def build_app(cfg: Config) -> Starlette:
                 changed = path.stat().st_mtime_ns
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
                     values = _load_profile(name).values
-                    extra = {"length": start_mod.own_length(values), "captionLock": subtitle_lock(values.get("locks"))}
+                    mode, lock = start_mod.subtitles(values)
+                    extra = {"length": start_mod.own_length(values), "captionLock": lock, "captions.mode": mode}
                     kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | extra)
                 out[name] = dict(kept[1])
         return out

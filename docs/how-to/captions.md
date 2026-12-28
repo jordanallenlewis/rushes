@@ -112,16 +112,14 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 
 ## Turn the subtitles on or off
 
-In Studio, choose **Subtitles** in Start or under **Look** in Review. Press **Apply** in Review.
+In Studio, choose **Subtitles** when you start a new project or under **Look** in Review. Press **Apply** in Review.
+**On** adds subtitles to the video and its Shorts. **Off** makes no subtitles or subtitle files.
+Wide and square videos also offer **Only in Shorts**.
 
-- **On** shows subtitles in the video and its Shorts.
-- **Only in Shorts** leaves the main video clear. You can choose it for wide and square videos.
-- **Off** hides subtitles in both and skips the subtitle files.
+At the first storyboard, Studio defaults to **On** for upright videos and **Only in Shorts** otherwise.
+If the style turns subtitles off, they stay off until you choose otherwise. A style can lock subtitles or skip them entirely.
 
-Studio Start suggests **Only in Shorts** for new wide and square videos and **On** for new upright videos.
-If the style turns subtitles off, they stay off until you change them. A locked style keeps its own settings.
-
-The CLI uses the profile. For one run, use the matching command below. Saved video settings override `--set`.
+For one CLI run, use one of these commands. Saved video settings override `--set` unless the style locks them.
 
 ```bash
 rushes run my-take --profile talking-head --set captions.burn=true --set captions.mode=running

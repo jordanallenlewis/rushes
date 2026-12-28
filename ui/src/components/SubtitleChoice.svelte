@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { SubtitleChoice } from '../lib/types';
-  let { value, upright, lock = '', heading = false, onpick }: {
-    value: SubtitleChoice | null; upright: boolean; lock?: string; heading?: boolean; onpick: (choice: SubtitleChoice) => void;
+  let { value, upright, lock = '', disabled = false, heading = false, onpick }: {
+    value: SubtitleChoice | null; upright: boolean; lock?: string; disabled?: boolean; heading?: boolean; onpick: (choice: SubtitleChoice) => void;
   } = $props();
   const uid = $props.id();
   const choices = $derived<SubtitleChoice[]>(upright ? ['on', 'off'] : ['on', 'shorts', 'off']);
   const labels = { on: 'On', shorts: 'Only in Shorts', off: 'Off' };
 </script>
 
-<fieldset class:heading disabled={!!lock} aria-describedby={lock ? uid : undefined}>
+<fieldset class:heading disabled={disabled || !!lock} aria-describedby={lock ? uid : undefined}>
   <legend>Subtitles</legend>
   <div class="seg">
     {#each choices as choice (choice)}
@@ -18,7 +18,8 @@
       </label>
     {/each}
   </div>
-  {#if lock}<p id={uid}>{lock}</p>{:else if upright && value === 'shorts'}<p>Only Shorts have subtitles.</p>{/if}
+  {#if lock}<p id={uid}>{lock}</p>{/if}
+  {#if upright && value === 'shorts'}<p>Only Shorts have subtitles.</p>{/if}
 </fieldset>
 
 <style>

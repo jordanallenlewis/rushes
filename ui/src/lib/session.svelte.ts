@@ -110,7 +110,7 @@ export class Session {
   ) {
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
-    this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
+    this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => this.pickedUp(w));
     this.edits.onstep = () => void this.board?.refresh();
   }
 
@@ -440,8 +440,7 @@ export class Session {
     // changed again since it was sent: that one is not in the edit yet
     const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
-      if (newer(c)) { left.push(c); continue; }
-      if (done.has(c.id)) continue;
+      if (done.has(c.id) && !newer(c)) continue;
       if (!c.profile) {
         left.push(c);
         continue;
@@ -452,6 +451,7 @@ export class Session {
       else if (remaining.length && c.id !== 'profile:captions.burn') left.push({ ...c, profile: Object.fromEntries(remaining) });
     }
     if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
+    this.live.keep(this.changes.filter((c) => !left.some((x) => x.id === c.id)));
     this.changes = left;
     this.undoStack = [];
     this.redoStack = [];
@@ -464,16 +464,14 @@ export class Session {
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
   async written(r: FeedbackApplied): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
-    const before = this.changes;
     await this.dropApplied(ids, r.changes ?? []);
-    this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
   }
   /** A run took a change that was made while it worked, or could not. */
   private async pickedUp(w: Waiting): Promise<void> {
     if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
-    void this.edits.refresh();
+    await this.edits.refresh();
     if (w.kind === 'chat') await this.loadFeedback();
   }
 

@@ -1,1 +1,1 @@
-Choose where subtitles appear for one video in Studio Start or Review. Locked styles keep their settings.
+Choose subtitles for a new project in Studio Start or change them under Look in Review. Styles can lock or skip subtitles.

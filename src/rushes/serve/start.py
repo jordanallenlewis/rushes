@@ -37,7 +37,7 @@ from . import home
 FILE = "start.json"
 SCHEMA = "rushes.start/1"
 FIELDS = ("name", "style", "shape", "length", "about", "subtitles")
-PICKED = ("style", "shape", "length", "subtitles")  # what the page works out until the person picks it
+PICKED = ("style", "shape", "length")  # what the page works out until the person picks it
 SUBTITLES = ("on", "shorts", "off")
 SHAPES = ("wide", "upright")
 TRANSCRIPTS = ("transcript.srt", "transcript.vtt")  # what the transcribe step reads instead of listening
@@ -319,6 +319,13 @@ def shape_of(prof: Any) -> str:
     return "upright" if int(prof.get("render.height") or 0) > int(prof.get("render.width") or 0) else "wide"
 
 
+def subtitles(prof: Any) -> tuple[str, str]:
+    """Mode and reason the buttons are disabled, for both Start and Review."""
+    if "captions" in (prof.get("stages.skip") or ()):
+        return "off", "This style makes no subtitles."
+    return prof.get("captions.mode"), feedback.subtitle_lock(prof.get("locks"))
+
+
 def own_length(values: dict[str, Any]) -> int:
     """The length a style asks for itself, in seconds; 0: none."""
     return round(float(values.get("cut.selector_target_s") or 0)) if values.get("cut.selector", "off") != "off" else 0
@@ -346,18 +353,15 @@ def apply(take: Path, prof: Any) -> None:
     values, before = settings_of(doc, prof), doc.get("applied") or {"chosen": {}, "values": {}}
     put = {f"profile/{k}": v for k, v in values.items() if before["values"].get(k) != v}
     # Only the first handoff from Start. Later runs must never undo a choice made in Review.
+    mode, lock = subtitles(prof)
     choice = doc.get("subtitles")
-    if choice and _fresh(take, doc) and not feedback.subtitle_lock(prof.get("locks")):
-        mode = prof.get("captions.mode")
+    if not lock and (choice or mode != "off") and _fresh(take, doc):
         upright = shape_of(values if "render.width" in values else prof) == "upright"
-        if "subtitles" in (doc.get("likely") or ()):
-            choice = None if mode == "off" else "on" if upright else "shorts"
-        if choice:
-            patch = {"captions.mode": "off"} if choice == "off" else {"captions.burn": upright or choice == "on"}
-            if mode == "off" and choice != "off":
-                patch["captions.mode"] = "running"
-            profiles.with_take_values(prof, patch, "Start")
-            put.update({f"profile/{k}": v for k, v in patch.items()})
+        patch = {"captions.mode": "off"} if choice == "off" else {"captions.burn": upright or choice == "on"}
+        if mode == "off" and choice != "off":
+            patch["captions.mode"] = "running"
+        profiles.with_take_values(prof, patch, "Start")
+        put.update({f"profile/{k}": v for k, v in patch.items()})
     gone = [f"profile/{k}" for k in before["values"] if k not in values]
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
     if about != told:

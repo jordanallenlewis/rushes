@@ -25,6 +25,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from .. import caption_band
 from ..bigtype import place as P
 from ..bigtype import words as W
 from ..cache import atomic_write
@@ -54,8 +55,7 @@ def state_of(doc: dict, said: dict, entries: dict, files: dict) -> tuple[str, li
     parts = [p for p in edits.resolve(doc, said, entries)["parts"] if p["keep"]]
     seen = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     rows = [[p["id"], p["spans"], edits_of(entries, p["id"]), seen[p["id"]].get("seen")] for p in parts]
-    drawings = sorted([k, v] for k, v in entries.items() if k.startswith("scenes/"))
-    if drawings:
+    if drawings := sorted([k, v] for k, v in entries.items() if k.startswith(("scenes/", "profile/captions."))):
         rows.append(drawings)
     return rev_of([rows, doc.get("spelling"), {n: [f["key"], f.get("light")] for n, f in files.items()}]), parts
 
@@ -93,7 +93,7 @@ def placed(take: Path, run: Path, profile: Any, doc: dict, rev: str, entries: di
 
 
 def look_of(profile: Any) -> str:
-    keys = ("graphics.type", "render.width", "render.height", "picture.fit", "stages.skip")
+    keys = ("graphics.type", "render.width", "render.height", "picture.fit", "locks", *caption_band.KEYS)
     drawings = [profile.section("scenes"), profile.get("brand_values.accent_color")] if profile.get("scenes.enabled") else None
     return rev_of([RULES, T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
 

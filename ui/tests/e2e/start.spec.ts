@@ -92,6 +92,7 @@ test('one page holds the recording, the words, shape, length and style, with one
     expect(await page.getByRole('group', { name }).getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0);
   }
   await expect(page.getByRole('group', { name: 'Subtitles' }).getByRole('radio')).toHaveCount(3);
+  await expect(page.getByRole('group', { name: 'Subtitles' }).locator('svg, img, i')).toHaveCount(0);
   expect(await white(page)).toBe(1);
   await expect(page.locator('main')).not.toContainText(/--profile|\/_rushes|Step \d/);
   expect(await faint(page.locator('main'))).toEqual([]);
@@ -116,7 +117,7 @@ test('the likely choice follows the recording and the words, and a choice of the
   // and that is what the storyboard is made from
   const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
   await make(page).click();
-  expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length', 'subtitles'], style: 'talking-head', length: 20, subtitles: 'on' });
+  expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length'], style: 'talking-head', length: 20 });
   await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
   expect(await page.locator('.screen').evaluate((e) => e.clientHeight > e.clientWidth)).toBe(true);
 });
@@ -235,7 +236,8 @@ test('a name that another project has leads to that one', async ({ page }) => {
   for (const again of [false, true]) {
     if (again) await page.goto('#/new');
     await page.getByRole('button', { name: 'Start without a file' }).click();
-    await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
+    await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
+  await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
     await expect(page.getByTestId('saved')).toHaveText('Saved');
     const first = page.url();
     if (!again) { await expect(page.getByText('You already have a project called Shoot.')).toHaveCount(0); continue; }
@@ -299,6 +301,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await page.getByRole('button', { name: 'Start without a file' }).click();
   await expect(page.getByText('Add a recording first.')).toBeVisible();
   await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
   await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
   await page.getByLabel('What should this video be?').fill('A day at sea');
   await expect(page.getByTestId('saved')).toHaveText('Saved');
@@ -320,6 +323,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await page.getByRole('button', { name: 'Undo' }).click();
   await card.getByRole('heading').click();
   await expect(page.getByLabel('What should this video be?')).toHaveValue('A day at sea');
+  await expect(page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off')).toBeChecked();
 });
 
 test.describe('without the speech model', () => {
@@ -476,7 +480,8 @@ test.describe('a recording that takes long', () => {
     await page.getByLabel('What should this video be?').fill('a 30 second upright video');
     const saved = page.waitForRequest((q) => q.url().endsWith('/start') && q.method() === 'POST' && !!q.postDataJSON().likely?.includes('length') && q.postDataJSON().length === 30, { timeout: 20_000 });
     const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
-    expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30, subtitles: 'off' });
+    expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
+    expect((await saved).postDataJSON()).not.toHaveProperty('subtitles');
     expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
     await expect(page).toHaveURL(/\/vlog\/storyboard$/);
   });
@@ -670,7 +675,8 @@ test('an explicit subtitle choice survives a change of style and shape', async (
   await expect(subs.getByLabel('Off')).toBeChecked();
   await expect(subs.getByLabel('Only in Shorts')).toHaveCount(0);
   await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
-  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && r.postDataJSON().subtitles);
+  await expect(page.getByTestId('saved')).toHaveText('Saved');
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && r.postDataJSON().likely);
   await make(page).click();
-  expect((await sent).postDataJSON().subtitles).toBe('off');
+  expect((await sent).postDataJSON()).not.toHaveProperty('subtitles');
 });

@@ -70,12 +70,60 @@ it.each([false, true])('clears the whole choice when burn was already saved (rel
   expect(s.changes).toEqual([]);
 });
 
-it('keeps the whole choice made while Apply was running', async () => {
-  const s = await look(false, 'off', true);
-  await fireEvent.click(radio('On'));
-  s.sent = s.changes;
-  await fireEvent.click(radio('Only in Shorts'));
-  await s.written({ applied: [], conflicts: [], warnings: [], edits_changed: true, next: null,
-    changes: [{ path: 'profile.captions.mode', op: 'set', value: 'running', source: 'profile' }] });
-  expect(s.feedbackFile().profile).toEqual({ 'captions.mode': 'running', 'captions.burn': false });
+it('disables the group through Apply and enables it with the new state', async () => {
+  const s = await look(false);
+  await fireEvent.click(radio('Off'));
+  const group = screen.getByRole('group', { name: 'Subtitles' });
+  s.review = { list: [], seek: vi.fn(), saving: true, src: '', off: 0 };
+  await tick();
+  expect(group).toHaveAttribute('disabled');
+  s.live.waiting = [{ id: 'one', kind: 'review', say: '', state: 'waiting', why: null, result: null }];
+  s.review = null;
+  await tick();
+  expect(group).toHaveAttribute('disabled');
+  s.live.waiting = [];
+  s.edits.view = { ...s.edits.view!, captions: { ...s.edits.view!.captions!, mode: 'off' } };
+  s.changes = [];
+  await tick();
+  expect(group).toBeEnabled();
+  expect(radio('Off')).toBeChecked();
+});
+
+it('describes a locked upright choice that has no button', async () => {
+  await look(true, 'running', false, 'Choose another style to change subtitles.');
+  expect(screen.getByText('Only Shorts have subtitles.')).toBeVisible();
+  for (const input of screen.getAllByRole('radio')) expect(input).not.toBeChecked();
+});
+
+it('waits for the new edit after a run picks up Apply', async () => {
+  const s = await look(false);
+  const waiting = { id: 'one', kind: 'review' as const, say: '', state: 'waiting' as const, why: null, result: null };
+  vi.spyOn(app.client, 'planned').mockResolvedValueOnce({ state: 'none', waiting: [waiting] })
+    .mockResolvedValueOnce({ state: 'none', waiting: [{ ...waiting, state: 'applied', result: {} }] });
+  await s.live.refresh();
+  let finish!: () => void;
+  const refreshed = new Promise<void>((resolve) => { finish = resolve; });
+  vi.spyOn(s.edits, 'refresh').mockImplementation(async () => {
+    await refreshed;
+    s.edits.view = { ...s.edits.view!, captions: { ...s.edits.view!.captions!, mode: 'off' } };
+  });
+  const picked = s.live.refresh();
+  await vi.waitFor(() => expect(s.edits.refresh).toHaveBeenCalled());
+  expect(radio('On')).toBeDisabled();
+  finish();
+  await picked;
+  await tick();
+  expect(radio('Off')).toBeChecked();
+  expect(radio('Off')).toBeEnabled();
+});
+
+it('keeps Off on the picture while Apply clears saved feedback', async () => {
+  const s = await look(false);
+  await fireEvent.click(radio('Off'));
+  const keep = vi.spyOn(s.live, 'keep');
+  vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+  const writing = s.written({ applied: [], conflicts: [], warnings: [], edits_changed: true, next: null,
+    changes: [{ path: 'profile.captions.mode', op: 'set', value: 'off', source: 'profile' }] });
+  expect(keep).toHaveBeenCalledWith([expect.objectContaining({ profile: { 'captions.mode': 'off' } })]);
+  await writing;
 });

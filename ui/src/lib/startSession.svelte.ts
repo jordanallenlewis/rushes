@@ -10,7 +10,7 @@ const AGAIN_MS = [2000, 5000, 10_000];
 const local = { // what is typed survives a closed tab, also before it was sent
   key: (take: string) => `rushes.start.${take}`,
   read(take: string): Some { try { return JSON.parse(localStorage.getItem(this.key(take)) ?? '{}') as Some; } catch { return {}; } },
-  write(take: string, some: Some) { try { if (Object.keys(some).length) localStorage.setItem(this.key(take), JSON.stringify(some)); else localStorage.removeItem(this.key(take)); } catch { /* private window: the server has it in a moment */ } },
+  write(take: string, { subtitles: _, ...some }: Some) { try { if (Object.keys(some).length) localStorage.setItem(this.key(take), JSON.stringify(some)); else localStorage.removeItem(this.key(take)); } catch { /* private window: the server has it in a moment */ } },
 };
 
 export class StartSession {
@@ -39,15 +39,13 @@ export class StartSession {
   private readonly styleShape = $derived(shapeOf(this.styleRow?.facts));
   fresh = $state(false);
   subtitles = $state<SubtitleChoice | null>(null);
-  private readonly subtitlePick = $derived.by((): SubtitleChoice | null => {
-    if (!this.fresh || this.styleRow?.captionLock) return null;
-    const upright = this.shapeNow === 'upright';
-    if (this.subtitles) return upright && this.subtitles === 'shorts' ? 'on' : this.subtitles;
-    if (this.styleRow?.facts?.['captions.mode'] === 'off') return null;
-    return upright ? 'on' : 'shorts';
+  readonly subtitlesNow = $derived.by((): SubtitleChoice | null => {
+    if (!this.fresh) return null;
+    const off = this.styleRow?.facts?.['captions.mode'] === 'off';
+    if (this.styleRow?.captionLock) return off ? 'off' : this.styleRow.facts?.['captions.burn'] === false ? 'shorts' : 'on';
+    const pick = this.subtitles ?? (off ? 'off' : 'shorts');
+    return pick === 'shorts' && this.shapeNow === 'upright' ? 'on' : pick;
   });
-  readonly subtitlesNow = $derived(!this.fresh ? null : this.subtitlePick ?? (this.styleRow?.facts?.['captions.mode'] === 'off' ? 'off'
-    : this.styleRow?.facts?.['captions.burn'] === false ? 'shorts' : 'on'));
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   private readonly request = $derived(lengthRequest(this.about));
@@ -79,7 +77,7 @@ export class StartSession {
         await new Promise((go) => setTimeout(go, AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]));
       }
     }
-    const typed = local.read(this.take); // from before a closed tab, or chosen while the answer was on its way
+    const { subtitles: _, ...typed } = local.read(this.take); // Only this page can send its subtitle pick.
     if (Object.keys(typed).length) { this.show(typed); this.put(typed, 0); }
     this.loaded = true;
   }
@@ -145,14 +143,10 @@ export class StartSession {
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
     const mine = { ...this.unsent };
-    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid, subtitles: this.subtitlePick }; // a style's own length comes with the style
-    const likely: NonNullable<StartChoices['likely']> = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
-    if (this.subtitlePick && !this.subtitles) likely.push('subtitles');
-    const choices: Some = { ...mine, ...Object.fromEntries(likely.map((k) => [k, now[k]])) };
-    if (this.subtitlePick) choices.subtitles = this.subtitlePick;
-    else delete choices.subtitles;
+    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid }; // a style's own length comes with the style
+    const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
     try {
-      const there = await app.client.saveStart(this.take, { ...choices, likely });
+      const there = await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
       this.sent(mine, there);
       if (there?.likely) this.show(Object.fromEntries(likely.filter((k) => !there.likely!.includes(k) && there[k] !== null).map((k) => [k, there[k]]))); // picked on another page meanwhile: that holds
     } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }

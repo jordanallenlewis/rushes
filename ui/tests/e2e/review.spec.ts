@@ -604,6 +604,7 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
 ownServer('subtitles under Look wait for Apply and can be undone', async ({ page }) => {
   await page.getByRole('button', { name: 'Look', exact: true }).click();
   const subs = page.getByRole('group', { name: 'Subtitles' });
+  await expect(subs.locator('svg, img, i')).toHaveCount(0);
   await expect(subs.getByLabel('On', { exact: true })).toBeChecked();
   await subs.getByLabel('Off').check();
   await expect(applyButton(page)).toBeVisible();

@@ -147,7 +147,7 @@
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       {#if captions}
-        <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} onpick={chooseSubtitles} />
+        <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} disabled={s.review?.saving || s.live.waits || !!s.edits.failed} onpick={chooseSubtitles} />
       {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>

@@ -74,6 +74,7 @@ from typing import Any, Callable
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
+from .profiles import SUBTITLE_KEYS, take_locks
 from .review_pack import KINDS, canon, digest, ms
 
 SETS = (
@@ -924,11 +925,8 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
     return done
 
 
-SUBTITLE_KEYS = {"captions.mode", "captions.burn"}
-
-
 def subtitle_lock(locks: Any) -> str:
-    return "Choose another style to change subtitles." if (SUBTITLE_KEYS | {"captions"}).intersection(locks or ()) else ""
+    return "Choose another style to change subtitles." if SUBTITLE_KEYS.intersection(take_locks(locks)) else ""
 
 
 def apply(

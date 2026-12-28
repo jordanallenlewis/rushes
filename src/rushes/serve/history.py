@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import edit_effects, edit_history, edit_log, feedback, origin, shorts_view
+from .. import edit_effects, edit_history, edit_log, origin, shorts_view
 from ..contract import RushesError
 from ..pipeline import Ctx
 from ..profiles import Profile, ProfileError, load, with_take_values
@@ -57,12 +57,9 @@ def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
         current = with_take_values(base, edit_log.document(now).get("profile", {}), "edits.json")
     except (ProfileError, RushesError):
         return seen
-    seen["captions"] = {
-        "mode": current.get("captions.mode"),
-        "burn": current.get("captions.burn"),
-        "upright": start.shape_of(current) == "upright",
-        "lock": feedback.subtitle_lock(current.get("locks")),
-    }
+    mode, lock = start.subtitles(current)
+    upright = start.shape_of(current) == "upright"
+    seen["captions"] = {"mode": mode, "burn": current.get("captions.burn"), "upright": upright, "lock": lock}
     if known and (run / "state.json").is_file():
         seen["waiting"] = edit_effects.waiting(Ctx(take, run, base), now)
     return seen

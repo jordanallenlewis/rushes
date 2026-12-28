@@ -4,13 +4,14 @@ import json
 
 import pytest
 
-from rushes import feedback, profiles
+from rushes import edit_log, feedback, profiles
 from rushes.contract import RushesError
 from rushes.pipeline import Ctx
 from rushes.serve import history, start
 from rushes.stages import render
 from rushes.stages.captions import caption_cfg, captions
 from rushes.stages.shorts import short_caption_subs, vertical_captions
+from rushes.storyboard.drawn import visible_captions
 
 from .test_publish import short_cut
 
@@ -123,14 +124,14 @@ def test_opening_an_existing_video_and_running_again_preserves_review(take):
 
 @pytest.mark.parametrize(("shape", "burn"), [("wide", False), ("upright", True)])
 def test_first_start_uses_the_final_shape_for_untouched_subtitles(take, shape, burn):
-    start.save(take, {"shape": shape, "subtitles": "shorts", "likely": ["subtitles"]})
+    start.save(take, {"shape": shape})
     start.apply(take, profiles.load("talking-head"))
     assert own(take)["captions.burn"] is burn
     assert "captions.mode" not in own(take)
 
 
 def test_a_style_that_switched_off_after_loading_does_not_get_the_default(take):
-    start.save(take, {"shape": "wide", "subtitles": "shorts", "likely": ["subtitles"]})
+    start.save(take, {"shape": "wide"})
     style = profiles.load("talking-head")
     style.values["captions.mode"] = "off"
     start.apply(take, style)
@@ -142,9 +143,43 @@ def test_existing_run_without_edits_gets_no_default(take):
     run.mkdir()
     (run / "state.json").touch()
     assert not start.view(take)["fresh"]
-    start.save(take, {"shape": "wide", "subtitles": "shorts", "likely": ["subtitles"]})
+    start.save(take, {"shape": "wide"})
     start.apply(take, profiles.load("talking-head"))
     assert not (take / "edits.json").exists()
+
+
+def test_subtitles_are_never_a_guess_in_start(take):
+    with pytest.raises(RushesError):
+        start.save(take, {"subtitles": "shorts", "likely": ["subtitles"]})
+    start.save(take, {"subtitles": "off"})
+    start.save(take, {"style": "vlog", "likely": ["style"]})
+    assert start.view(take)["subtitles"] == "off"
+
+
+@pytest.mark.parametrize("lock", ["captions", "captions.mode", "captions.burn"])
+@pytest.mark.parametrize("choice", ["off", "shorts"])
+def test_change_to_a_locked_style_after_saving(take, lock, choice):
+    start.save(take, {"subtitles": choice})
+    start.apply(take, profiles.load("talking-head"))
+    (take / "fixed.toml").write_text(f'extends = "talking-head"\nlocks = ["{lock}"]\n')
+    style = profiles.load("fixed", [str(take)])
+    ctx = context(take, style)
+    assert not ctx.own
+    assert ctx.p("captions.mode") == "running" and ctx.p("captions.burn")
+    assert visible_captions(style, edit_log.snapshot(take)) is not None
+    seen = history.show(take, ctx.outdir, style.name, [str(take)])["captions"]
+    assert seen["mode"] == "running" and seen["burn"] and seen["lock"]
+    assert own(take)  # switching back can still use the pick
+
+
+def test_skip_wins_over_the_style_and_the_pick(take):
+    (take / "quiet.toml").write_text('extends = "talking-head"\n[stages]\nskip = ["captions"]\n')
+    style = profiles.load("quiet", [str(take)])
+    start.save(take, {"subtitles": "on"})
+    start.apply(take, style)
+    seen = history.show(take, context(take, style).outdir, style.name, [str(take)])["captions"]
+    assert (seen["mode"], seen["lock"]) == ("off", "This style makes no subtitles.")
+    assert not own(take)
 
 
 def test_square_readback_and_lock_reason(take):
