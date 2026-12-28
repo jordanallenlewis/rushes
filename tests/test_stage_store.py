@@ -155,7 +155,6 @@ def test_a_symlink_in_the_store_is_refused(ctx_factory, tmp_path):
 def test_a_manifest_of_another_stage_is_refused(ctx_factory):
     ctx = ctx_factory()
     _plant(ctx, "k1", {"work/a.bin": b"x"}, stage="transcribe")
-    import shutil
 
     shutil.move(stage_store.entry(ctx, "transcribe", "k1"), stage_store.entry(ctx, "analyze", "k1"))
     assert stage_store.restore(ctx, "analyze", "k1") is None
@@ -236,7 +235,6 @@ def test_a_store_directory_swapped_for_a_link_is_never_read_through(ctx_factory,
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "a.bin").write_bytes(b"secret")  # same bytes, same hash: only the path check can refuse it
-    import shutil
 
     shutil.rmtree(d / "files" / "work")
     (d / "files" / "work").symlink_to(outside)
@@ -283,7 +281,6 @@ def test_a_restored_path_never_collides_with_the_rollback_backups(ctx_factory):
 def test_a_store_folder_swapped_for_a_link_after_the_check_is_never_followed(ctx_factory, tmp_path, monkeypatch, swap):
     """Re-review: the store's own folders (files/, the key, the stage) are walked without following links too, from
     the take folder down, so a swap after any check cannot point the restore at another tree."""
-    import shutil
 
     ctx = ctx_factory()
     d = _plant(ctx, "k1", {"work/a.bin": b"x"})
@@ -321,7 +318,6 @@ def test_an_ingest_pointing_elsewhere_makes_room_for_a_fresh_save(ctx_factory, t
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows holds the stage lock file open during the rename")
 def test_rejecting_ingest_never_removes_an_entry_through_a_swapped_parent(ctx_factory, tmp_path, monkeypatch):
-    import shutil
 
     ctx = ctx_factory()
     d = _plant(ctx, "k1", {"work/ingest.json": b"{}"}, stage="ingest")
