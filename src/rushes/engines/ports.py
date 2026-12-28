@@ -115,6 +115,28 @@ class EngineError(RushesError):
         return {**super().as_dict(), "kind": self.envelope_kind}
 
 
+def refuse_lists(*media: Path | None, picture: Path | None = None) -> None:
+    """For files another computer sent: EngineError unless each is a recording, and ``picture`` a picture. ffmpeg goes by
+    content, and would follow a list to the files it names, which are on this computer."""
+    import subprocess  # noqa: PLC0415
+
+    from ..media import probe_media  # noqa: PLC0415
+
+    for f in media:
+        try:
+            if f is not None:
+                probe_media(f)
+        except (RushesError, subprocess.SubprocessError, ValueError):
+            raise EngineError("bad_input", f"{f.name}: not a recording") from None
+    if picture is not None:
+        from PIL import Image  # noqa: PLC0415
+
+        try:
+            Image.open(picture, formats=("PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF")).close()
+        except (OSError, ValueError):
+            raise EngineError("bad_input", f"{picture.name}: not a picture") from None
+
+
 class ProviderCreationError(EngineError):
     """A requested model provider disappeared while its runtime was creating a session."""
 

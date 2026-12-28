@@ -29,6 +29,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import shutil
 import threading
 import time
@@ -41,7 +42,7 @@ from typing import TYPE_CHECKING, Any
 from ..cache import atomic_write
 from ..util import fhash, link_into_place, log, put_in_place, user_cache_dir
 from . import lanes
-from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label
+from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label, refuse_lists
 
 if TYPE_CHECKING:
     from ..pipeline import Ctx
@@ -135,7 +136,10 @@ def _torch_kind(device: Any) -> str:
 
 
 def _wire_fmt(fmt: dict) -> dict:
-    out = {**fmt, "size": tuple(fmt["size"])}  # JSON made the size a list
+    out = {**fmt, "size": tuple(int(n) for n in fmt["size"])}  # JSON made the size a list
+    names = [*out.values(), *(v for t in out.values() if isinstance(t, dict) for v in t.values())]
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]*", v) for v in names if isinstance(v, str)):  # they go into ffmpeg filters
+        raise EngineError("bad_input", "not a picture format")
     for key, cls in _fmt_types().items():
         if isinstance(out.get(key), dict):
             out[key] = cls(**out[key])
@@ -166,6 +170,7 @@ class _WorkerCtx:
 def skin_piece(req: SkinReq, ctx: EngineCtx) -> PieceRes:
     from ..stages import skin as stage  # noqa: PLC0415
 
+    refuse_lists(req.rush, req.matte)
     fmt, dst, frames = _wire_fmt(req.fmt), ctx.scratch / "piece.mkv", req.f1 - req.f0
     new_landmarker, segmenter, _ = stage.open_models(None)
     models = (new_landmarker, segmenter)
@@ -206,6 +211,7 @@ def bokeh_piece(req: BokehReq, ctx: EngineCtx) -> PieceRes:
         device = bokeh_torch.torch_device("auto")
         if device is None:
             raise EngineError("unavailable", "bokeh/torch: PyTorch sees no GPU")
+    refuse_lists(req.base, req.alpha)
     dst, frames = ctx.scratch / "piece.mkv", req.f1 - req.f0
     info = {"static": req.static, "track": None, "damaged": req.damaged, "s0": req.f0, "t0": 0.0, "threads": ctx.threads}
     info |= {"tail_clone": req.tail_clone, "device": device, "hold": req.hold}

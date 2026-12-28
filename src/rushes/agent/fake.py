@@ -65,7 +65,11 @@ class FakeAgent:
             if on_event:
                 on_event(ev)
 
-        cmd = self.server_command or session.mcp_command or [sys.executable, "-m", "rushes", "mcp", "--root", str(session.cwd)]
+        cmd = (
+            self.server_command
+            or session.mcp_command
+            or [sys.executable, "-P", "-m", "rushes", "mcp", "--root", str(session.cwd)]
+        )
         try:
             error = anyio.run(self._play_within, session.timeout_s, cmd, Path(session.cwd), emit)
         except TimeoutError:

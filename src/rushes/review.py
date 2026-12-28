@@ -208,6 +208,8 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
     intro_frames = int(mj.get("intro_frames") or 0)
     dur = float(probe(master)["format"]["duration"])
     dest = outdir / "out" / "review"
+    if dest.is_symlink():
+        raise RushesError("usage", f"{dest} is a link to another folder", fix=f"remove the link {dest} and run this again")
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)

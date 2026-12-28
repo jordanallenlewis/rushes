@@ -56,6 +56,12 @@ First match wins: `--profile-path DIR`, `$RUSHES_PROFILE_PATH` (path-separated l
 `~/.config/rushes/profiles`, then the built-ins. A private profile may extend a built-in of the same name
 (`talking-head.toml` with `extends = "talking-head"`): Rushes skips the file's own folder when resolving it.
 
+A `./profiles` folder that is just there may have come with somebody else's videos, so its profiles say only how a video
+looks. One that sets services, keys, programs or paired workers (`[llm]`, `[generate]`, `[cards]`, `plugins`,
+`hardware.remote`, any `..._env` setting) is refused until you choose it, unless it only turns them off (`enabled =
+false`, `provider = "none"`) or asks for an AI on this computer (`provider = "auto"`): move it to `~/.config/rushes/profiles`, name
+its folder with `--profile-path`, or name the file (`--profile ./profiles/my-show.toml`).
+
 ## The iteration loop
 
 ```bash

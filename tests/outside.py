@@ -234,6 +234,8 @@ class Watch:
         words = [os.fsdecode(w) for w in words if isinstance(w, (str, bytes, os.PathLike))]
         if len(words) > 3 and words[:2] == ["nice", "-n"]:
             words = words[3:]
+        if words[1:3] == ["-P", "-m"]:  # as Rushes starts itself
+            words = [words[0], *words[2:]]
         rushes = words[1:2] == ["-m"] and "".join(words[2:3]).split(".")[0] == "rushes"
         rushes = rushes or words[1:3] == ["-I", "-S"] and words[3:4] == [os.path.join(self.root, "src", "rushes", "paused.py")]
         if (

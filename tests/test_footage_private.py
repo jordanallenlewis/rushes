@@ -92,7 +92,8 @@ def test_a_project_file_nobody_can_read_is_a_private_one(take, web, tmp_path):  
     f.unlink(missing_ok=True)
     f.symlink_to(tmp_path / "nowhere")
     assert ask(take) == 2
-    f.unlink()
+    f.unlink(missing_ok=True)  # the command took the link away, and marked the take instead
+    (take / "_rushes" / projects.PRIVATE_FILE).unlink(missing_ok=True)
     f.mkdir()
     assert ask(take) == 2
     f.rmdir()

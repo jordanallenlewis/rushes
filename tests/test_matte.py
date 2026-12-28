@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -2089,7 +2090,7 @@ def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, sc
             return io.BytesIO(alpha.read_bytes())
         return io.BytesIO(b"{}")  # input already present, ping or cleanup
 
-    monkeypatch.setattr(urllib.request, "urlopen", worker)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *h: SimpleNamespace(open=worker))  # `Client` opens no redirect
 
     def select(*args, **kwargs):
         if kwargs.get("remote") == "off":

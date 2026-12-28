@@ -131,12 +131,13 @@ class Model:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         key = llm.api_key(self.cfg)
-        headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
+        headers = {"content-type": "application/json"}
         while True:
             try:
-                return self._open(
-                    urllib.request.Request(f"{self.base}/chat/completions", data=json.dumps(body).encode(), headers=headers), end
-                )
+                request = urllib.request.Request(f"{self.base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
+                if key:
+                    request.add_unredirected_header("authorization", f"Bearer {key}")  # a key never goes to another address
+                return self._open(request, end)
             except urllib.error.HTTPError as e:
                 if e.code != 503:
                     raise

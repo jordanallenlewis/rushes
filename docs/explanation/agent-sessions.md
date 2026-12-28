@@ -104,8 +104,8 @@ stopped there, the refusal says so and how to go on.
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
 the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
-command in a terminal to see them. `scan.words` entries are blanked in every result, also in the message about an entry
-that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a project whose folder name holds one is left
+command in a terminal to see them. `scan.words` entries are blanked in the results, also in the message about an entry
+that is written wrong; the path of the folder you start the agent in is the exception (see below). The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a project whose folder name holds one is left
 out of the list of projects.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
@@ -123,6 +123,8 @@ withheld, as in the table above.
 - `scan.words` belong to a style. An agent that works on recordings you never used with that style does not know them. Neither does one after the project with that style is gone from the trash.
 - The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
   folder names, and your profile settings (except `scan.words`).
+- The path of the folder you start the agent in is not blanked: some results, such as `rushes_status`, give it in full. Do
+  not put a word you want to hide in the name of that folder or of a folder above it.
 
 ## What an agent may pass
 

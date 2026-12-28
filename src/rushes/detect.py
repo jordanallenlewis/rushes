@@ -6,6 +6,7 @@ A leaf: the scan stage and the disclosure check (``rushes.privacy``) both use it
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 
@@ -48,10 +49,12 @@ def gitleaks_scan(text: str) -> tuple[list[dict], str]:
         return [], "absent"
     try:
         r = subprocess.run(
+            # in the home folder: gitleaks takes rules and exceptions from the folder it starts in
             # --ignore-gitleaks-allow: the text is what a viewer reads, so an allow comment on screen excuses nothing
             ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"]
             + ["--ignore-gitleaks-allow"],
             input=text,
+            cwd=os.path.expanduser("~"),
             capture_output=True,
             text=True,
             encoding="utf-8",  # gitleaks reads and writes UTF-8, whatever the system's locale

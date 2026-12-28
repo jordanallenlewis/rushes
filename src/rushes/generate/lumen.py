@@ -224,7 +224,7 @@ def _version(d: Path) -> str:
 def _run(job: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     """Run one render job in a child process with a deadline; its JSON result, or `LumenError`."""
     try:
-        with closed.closed_command([sys.executable, "-m", "rushes.generate.lumen", json.dumps(job)]) as shut:
+        with closed.closed_command([sys.executable, "-P", "-m", "rushes.generate.lumen", json.dumps(job)]) as shut:
             said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
             r = subprocess.run(shut.command, env=closed.page_env(), timeout=timeout_s, **said)
             network = closed.record(shut.network, shut.why)

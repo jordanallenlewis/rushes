@@ -37,6 +37,21 @@ test('a run without a title yet shows the take name, marked untitled', async ({ 
   await expect(page.locator('.crumb')).toContainText('Untitled');
 });
 
+test('a project that is left alone says why and what to do, as a card and as a row', async ({ page }) => {
+  const note = 'Its _rushes folder is a link to another folder. Your work there is untouched.';
+  await page.route('**/api/takes', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const t of body.data) if (t.take === 'sample-take') t.note = note;
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto('');
+  await expect(page.getByTestId('project-note')).toHaveText(note); // on this one only
+  await expect(page.locator('[data-take="sample-take"]').getByTestId('project-note')).toBeVisible();
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.locator('[data-layout="list"] [data-take="sample-take"]').getByTestId('project-note')).toBeVisible();
+});
+
 test('delete one project from its menu, with the space it frees, and undo', async ({ page }) => {
   await page.goto('');
   const card = page.locator('[data-take="sample-take"]');

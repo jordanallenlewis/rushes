@@ -108,7 +108,7 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     worker = subprocess.Popen(  # noqa: S603 - fixed interpreter and package-owned worker module
-        [sys.executable, "-m", "rushes.cards_browser", *sys.argv[1:]],
+        [sys.executable, "-P", "-m", "rushes.cards_browser", *sys.argv[1:]],
         stdin=None,
         stdout=None,
         stderr=None,

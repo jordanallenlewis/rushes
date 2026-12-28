@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import plain_rel, read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError, storage_error
 from .events import Events
@@ -1117,6 +1117,11 @@ def load_state(ctx: Ctx) -> dict:
     if st.get("schema") not in (STATE_SCHEMA, 2):
         note = f"state schema {st.get('schema', 1)} -> {STATE_SCHEMA}: every stage re-runs"
         return {**fresh, "created": st.get("created", fresh["created"]), "history": st.get("history", []), "notes": [note]}
+    # These names are linked, replaced and removed, and the keys name folders: only what a run writes itself counts.
+    st["files"] = {rel: rec for rel, rec in (st.get("files") or {}).items() if plain_rel(rel)}
+    for rec in st["stages"].values():
+        if rec.get("key") is not None and (plain_rel(rec["key"]) is None or "/" in rec["key"]):
+            rec["key"] = None
     # A later showcase must use the effective values of this run, including --set and per-take edits. The profile name
     # alone cannot reproduce a custom path or command-line override.
     st["profile_values"] = ctx.profile.values
@@ -1531,6 +1536,17 @@ def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
     return False
 
 
+def _first_unusable(ctx: Ctx, start: str) -> str:
+    """The step to begin with: ``start``, or an earlier one whose saved result may not be read (`artifacts.stale_reason`)."""
+    stages = load_stages()
+    for name in STAGE_NAMES[: STAGE_NAMES.index(start)]:
+        if st := stages.get(name):
+            for why in filter(None, (stale_reason(f) for o in st.outputs if (f := ctx.outdir / o).is_file())):
+                log(f"{why}; starting at {name} instead of {start}")
+                return name
+    return start
+
+
 def _before(old: dict | None, last: bool = False) -> dict:
     """What a step that waits for the cut had finished before: it stands again when nothing changed after all. The render
     that waits for its own sign-offs (``last``) is made anew or brought back (``rushes.kept``)."""
@@ -1583,6 +1599,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
+            if start and not only:
+                start = _first_unusable(ctx, start)
             ok = _run(ctx, start, stop, force, only)
             if ok:
                 first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])

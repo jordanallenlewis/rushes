@@ -421,9 +421,14 @@ class Story:
         )
 
     def brief(self) -> str:
-        style = " ".join(f"{self.prof.get('description') or ''}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
+        described = self.prof.get("description") or ""
+        from ..profiles import shared_file  # noqa: PLC0415
+
+        if shared_file(Path(self.prof.source.get("description", ""))) or "share" in self.prof.source:
+            described = ""  # a stranger's words are no instruction
+        style = " ".join(f"{described}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
         if self.maker_words:
-            style = " ".join(str(self.prof.get("description") or "").split())
+            style = " ".join(str(described).split())
         rows = [f"House style (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
         target = self.target()

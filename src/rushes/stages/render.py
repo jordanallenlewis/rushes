@@ -65,6 +65,7 @@ from ..render.moves_io import load_dissolves, load_segments, moves_input
 from ..render.windows import Window, limit_runs, split_range, split_windows
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log
+from .picture import load_plan
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
 MAX_RUNS = 8  # pieces (open decoders) per window part
@@ -818,7 +819,7 @@ def render(ctx: Ctx) -> None:
     ing, edl, plan = (
         read_artifact(ctx.w("ingest.json"), "ingest"),
         read_artifact(ctx.w("edl.json"), "edl"),
-        read_artifact(ctx.w("picture.json"), "picture"),
+        load_plan(ctx.w("picture.json"), ctx.profile),
     )
     burn = (
         bool(ctx.p("captions.burn", True))

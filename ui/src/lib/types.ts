@@ -333,6 +333,8 @@ export interface Take {
   updated?: number | null;
   /** The profile whose storyboard is being made now. */
   making?: string;
+  /** Why Rushes leaves this project alone, in one text (its work folder is a link to another place). */
+  note?: string;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';

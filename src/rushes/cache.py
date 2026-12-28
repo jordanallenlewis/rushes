@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import hashlib
+import importlib
 import importlib.util
 import json
 import locale
@@ -16,11 +17,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, TypeVar
 
 from .contract import RushesError
-from .util import short_hash
+from .util import log, short_hash
 
 try:
     import fcntl
@@ -480,6 +481,7 @@ class RunLock:
 
     def reserve(self) -> RunLock:
         """Take the lock for transfer. The supervisor publishes its number before starting the edit."""
+        remove_links_out(self.path.parent)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         plain = not os.path.islink(self.path)
         if plain:
@@ -499,6 +501,7 @@ class RunLock:
         self._fd = fd
 
     def __enter__(self) -> RunLock:
+        remove_links_out(self.path.parent)
         fd = _inherited_lock(self.path) if fcntl is not None else None
         self._adopted = fd is not None
         if fd is not None:
@@ -520,6 +523,82 @@ class RunLock:
         if self._fd is not None and not self._adopted:
             _unlock(self._fd)
         self.disown()  # an adopted descriptor shares the supervisor's lock
+
+
+def _is_link(e: os.DirEntry[str]) -> bool:
+    if e.is_symlink():
+        return True
+    if os.name != "nt" or not e.is_dir(follow_symlinks=False):
+        return False
+    return e.stat(follow_symlinks=False).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT  # a junction
+
+
+# The whole answer in one text: the command line shows only the message, the studio a note beside the project.
+LINKED = (
+    "is a link to another folder, and Rushes does not write through links. Your work there is untouched. "
+    "If you made this link, delete it and move the folder it leads to into its place. If you did not, only delete the link."
+)
+
+
+def leads_out(own: Path) -> bool:
+    """Whether the ``_rushes`` folder ``own`` is a link to another place, or to one that is not there now (a drive that is
+    not plugged in): Rushes leaves such a take alone."""
+    if os.path.lexists(own) and not os.path.exists(own):
+        return True
+    return not _below(os.path.realpath(own), os.path.realpath(own.parent))
+
+
+def skipped_take(take: Path) -> str:
+    """What is said of a take that is left alone (`leads_out`): its name, never the path of the folder."""
+    return f"skipped {take.name}: its _rushes folder {LINKED}"
+
+
+def remove_links_out(folder: Path) -> None:
+    """Take away the links in ``<take>/_rushes`` that lead out of it (the link, never its target). Rushes makes none; a
+    folder from somebody else may hold them, and every step would write, or clear, through them. ``folder``: that folder
+    or one below it; any other folder (``--out``, the models) is the person's own and stays as it is."""
+    at = Path(os.path.abspath(folder))
+    own = next((p for p in (at, *at.parents) if p.name == "_rushes"), None)
+    if own is None:
+        return
+    if leads_out(own):
+        raise RushesError(
+            "usage",
+            f"{own} {LINKED}",
+        )
+    if not own.is_dir():
+        return
+    home, left, gone = os.path.realpath(own), [str(own)], []
+    while left:
+        try:
+            with os.scandir(left.pop()) as there:
+                rows = list(there)
+        except OSError:  # gone meanwhile, or not ours to read
+            continue
+        for e in rows:
+            with contextlib.suppress(FileNotFoundError):
+                if not _is_link(e):
+                    if e.is_dir(follow_symlinks=False):
+                        left.append(e.path)
+                elif not _below(os.path.realpath(e.path), home):
+                    gone.append(e.path)
+    if gone:
+        projects = importlib.import_module("rushes.projects")  # kept out of the static stage-code graph
+        private = projects.private_mark(own.parent)
+        for path in gone:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        if private and not projects.private_mark(own.parent):  # a link was what said so: the take stays private
+            projects.set_private(own.parent, None, True)
+        gone = [os.path.relpath(path, own) for path in gone]
+        more = f" and {len(gone) - 5} more" if len(gone) > 5 else ""
+        log(f"removed links in {own} that led out of it (their targets are untouched): {', '.join(sorted(gone)[:5])}{more}")
+
+
+def _below(path: str, folder: str) -> bool:
+    """Whether ``path`` lies in ``folder``, which may be a whole drive (``/``, ``E:\\``)."""
+    a, b = PurePath(path), PurePath(folder)
+    return a != b and a.is_relative_to(b)
 
 
 def _try_lock(fd: int) -> bool:

@@ -42,6 +42,7 @@ from typing import Any
 
 import numpy as np
 
+from . import procs
 from .contract import RushesError
 from .engines import EngineCtx, EngineError, port
 from .engines.budgets import BUDGETS  # the DESIGN 13 budgets (bench.BUDGETS)
@@ -254,7 +255,8 @@ def _isolated(
     proc = multiprocessing.get_context("spawn").Process(
         target=_job, args=(ref, req, backend, params, scratch, dst, result, utilization), name="rushes-bench"
     )
-    proc.start()
+    with procs.installed_modules_only():
+        proc.start()
     proc.join()
     if result.exists():
         doc = json.loads(result.read_text(encoding="utf-8"))

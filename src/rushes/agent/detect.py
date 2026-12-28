@@ -68,6 +68,7 @@ def minimal_env() -> dict[str, str]:
         "LOCALAPPDATA",
         "SYSTEMROOT",
         "TEMP",
+        "NODEFAULTCURRENTDIRECTORYINEXEPATH",  # Windows: a .cmd starts its program from PATH, not from the current folder
     }
     return {key: os.environ[key] for key in keys if key in os.environ}
 
@@ -117,6 +118,7 @@ def _login(path: str, args: tuple[str, ...], timeout: float, cwd: str | None) ->
 
 def inspect_program(cli: AgentCLI, timeout: float, *, cwd: str | None = None, path: str | None = None) -> dict[str, Any]:
     path = path or shutil.which(cli.exe)
+    cwd = cwd or os.path.expanduser("~")  # not the folder of the videos: these programs read settings from where they start
     version, problem = _version(path, timeout, cwd) if path else (None, None)
     args = cli.login_args
     if cli.id == "claude-code":

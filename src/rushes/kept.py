@@ -116,7 +116,7 @@ def _entries(ctx: Ctx, name: str | None = None) -> list[tuple[Path, dict]]:
     for f in folder(ctx).glob(f"{name or '*'}/*/{stage_store.MANIFEST}"):
         with contextlib.suppress(OSError, ValueError):
             man = json.loads(f.read_text(encoding="utf-8"))
-            if isinstance(man, dict) and man.get("schema") == stage_store.SCHEMA:
+            if isinstance(man, dict) and man.get("schema") == stage_store.SCHEMA and man.get("key") == f.parent.name:
                 out.append((f, man))
     return out
 

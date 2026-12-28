@@ -183,6 +183,18 @@ export function cssVars(mode: Mode, contrast: Contrast = 'normal'): Record<strin
 const block = (selector: string, vars: Record<string, string>, extra = '') => `${selector} { ${extra}${Object.entries(vars).map(([k, v]) => `${k}: ${v};`).join(' ')} }`;
 const only = (vars: Record<string, string>, base: Record<string, string>) => Object.fromEntries(Object.entries(vars).filter(([k, v]) => base[k] !== v));
 
+// Only the dark palette uses these inks. Explicit light and higher contrast keep their original values.
+function wideAccents(gamut: string, here: string, you: string): string {
+  const vars = { '--c-here': here, '--c-you': you, '--c-you-text': 'var(--c-you)' };
+  const normal = ":not([data-contrast='more'])";
+  return `@supports (color: ${here}) {
+    @media (color-gamut: ${gamut}) and (dynamic-range: high) and (prefers-contrast: no-preference) and (forced-colors: none) {
+      ${block(":root[data-theme='dark']" + normal, vars)}
+      @media (prefers-color-scheme: dark) { ${block(':root:not([data-theme])' + normal, vars)} }
+    }
+  }`;
+}
+
 /**
  * The token stylesheet. With no attribute on <html> the theme follows the system; `data-theme` picks one,
  * `data-contrast="more"` and `data-density="comfortable"` are the two other appearance settings.
@@ -201,6 +213,8 @@ export function tokensCss(): string {
     block(":root[data-theme='light'][data-contrast='more']", lm),
     `@media (prefers-color-scheme: light) { ${block(":root[data-contrast='more']:not([data-theme])", lm)} }`,
     block(":root[data-density='comfortable']", comfy),
+    wideAccents('p3', 'color(display-p3 1 .775 0)', 'color(display-p3 .42 .785 1)'),
+    wideAccents('rec2020', 'color(rec2020 1 .81 0)', 'color(rec2020 .515 .8 1)'),
   ].join('\n');
 }
 

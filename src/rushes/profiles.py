@@ -227,6 +227,74 @@ def _agent_guard(layers: list[Path]) -> None:
             )
 
 
+FOUND_ENV = "RUSHES_FOUND_PROFILES"  # `rushes serve`: <root>/profiles, which nobody named
+
+
+def _within(p: Path, folders: list[Path]) -> bool:
+    return any(p.is_relative_to(d) for d in folders)
+
+
+def _whose(extra: list[str] | None, by_path: Path | None = None) -> tuple[list[Path], list[Path]]:
+    """(folders that are only there, folders the person chose). ``by_path``: the folder of a profile named by its path."""
+    chosen = [Path(p).expanduser().resolve() for p in (extra or [])]
+    chosen += [Path(p).expanduser().resolve() for p in os.environ.get("RUSHES_PROFILE_PATH", "").split(os.pathsep) if p]
+    chosen += [(Path.home() / ".config" / "rushes" / "profiles").resolve(), BUILTIN.resolve(), hub_dir().resolve()]
+    studio = os.environ.get(FOUND_ENV)  # it is on the search path of every run of the studio, so ``extra`` says nothing
+    chosen = [d for d in chosen if not studio or d != Path(studio).resolve()]
+    if by_path is not None:
+        chosen.append(by_path.resolve())
+    there = [Path(studio)] if studio else []
+    found = [d for p in (*there, Path.cwd() / "profiles") if (d := p.resolve()) not in chosen]
+    return found, chosen
+
+
+# What a found profile may say of the guarded settings: these keep something off, or on this computer.
+HARMLESS = {
+    "hardware.remote": ("off",),
+    "llm.provider": ("none", "auto"),  # auto: only an AI that answers on this computer
+    "generate.enabled": (False,),
+    "cards.enabled": (False,),
+    "plugins.allow": ([],),
+}
+
+
+def _not_theirs(flat: dict[str, Any]) -> list[str]:
+    """The settings somebody else's file does not decide: services, keys, programs, paired workers."""
+    local_keys = importlib.import_module("rushes.profile_history")._local_keys  # noqa: SLF001 - not in the stage-code graph
+    bad = {*_agent_refused(flat), *local_keys(flat), *(k for k in flat if k.startswith("plugins."))}
+    return sorted(k for k in bad if not any(type(flat[k]) is type(ok) and flat[k] == ok for ok in HARMLESS.get(k, ())))
+
+
+def recorded(values: dict[str, Any]) -> dict[str, Any]:
+    """The values a run folder says it was made with, for work on it. The folder may come from somebody else: services,
+    keys and programs are those of the built-in profile."""
+    bad = _not_theirs(values)
+    if not bad:
+        return values
+    base = load("builtin:base", validate_it=False).values
+    return {k: v for k, v in values.items() if k not in bad} | {k: base[k] for k in bad if k in base}
+
+
+def _found_guard(layers: list[Path], extra: list[str] | None, by_path: Path | None = None) -> None:
+    """A ``profiles`` folder that is only there, beside the videos, may be somebody else's: nobody chose it. It may say
+    how a video looks, never which program starts, where text is sent or which key goes along. What such a profile
+    builds on counts as found too, wherever it lies, unless it is in a folder the person chose."""
+    found, chosen = _whose(extra, by_path)
+    theirs = False
+    for f in layers:
+        real = f.resolve()
+        theirs = _within(real, found) or (theirs and not _within(real, chosen))
+        if not theirs:
+            continue
+        flat: dict[str, Any] = {}
+        _layer(flat, {}, _read(f), str(f))
+        if bad := _not_theirs(flat):
+            raise ProfileError(
+                f"{f} came with the folder you are in and sets {', '.join(bad)}. If it is yours, move it to "
+                f"{Path.home() / '.config' / 'rushes' / 'profiles'}, or name its folder with --profile-path"
+            )
+
+
 def _share() -> Any:
     return importlib.import_module("rushes.share")  # kept out of the static stage-code graph
 
@@ -278,6 +346,19 @@ def _find_hub(name: str, sub: str) -> Path:
     return f.resolve()
 
 
+def _same_kind(p: Path, extra: list[str] | None = None, by_path: bool = False) -> Path:
+    """``p`` resolved; a link with the name of a shared style must lead to one, or its rules would not be asked for. A link
+    in a folder that is only there (`_found_guard`) may lead into a folder the person chose, nowhere else."""
+    real = p.resolve()
+    if p.is_symlink() and not by_path:
+        found, chosen = _whose(extra)
+        if _within(p.parent.resolve(), found) and not _within(real, [*found, *chosen]):
+            raise ProfileError(f"{p} came with the folder you are in and is a link to a file elsewhere")
+    if shared_file(p) and not shared_file(real):
+        raise ProfileError(f"{p.name} is a link to a file that is not a shared style")
+    return real
+
+
 def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     if name.startswith(HUB):
         return _find_hub(name, sub)
@@ -291,11 +372,11 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
         raise ProfileError(f"no built-in {sub.rstrip('/') or 'profile'} named '{builtin_name}'")
     p = Path(name).expanduser()
     if p.suffix == ".toml" and _exists(p):
-        return p.resolve()
+        return _same_kind(p, extra, by_path=True)
     for d in search_path(extra):
         c = (d / sub / f"{name}.toml") if sub else (d / f"{name}.toml")
         if _exists(c):
-            return c.resolve()
+            return _same_kind(c, extra)
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
     raise ProfileNotFound(
@@ -542,7 +623,7 @@ def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
             home, stem = _home(p)
             if ext == stem:
-                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != home.resolve()])
+                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != home.resolve()], extra)
             else:
                 p = _find_extends(ext, p, extra)
         elif p.resolve() != (BUILTIN / "base.toml").resolve():
@@ -588,6 +669,7 @@ def load(
     path = find(name, extra)
     chain = list(links(path, extra))
     _agent_guard(chain)
+    _found_guard(chain, extra, path.parent if not is_bare(name) and not name.startswith((HUB, "builtin:")) else None)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
     entries: dict[str, dict[str, str]] = {}
@@ -638,6 +720,7 @@ def load(
     if hardware:
         hp = find(hardware, extra, sub="hardware")
         _agent_guard([hp])
+        _found_guard([hp], extra)
         _layer(flat, source, {k: v for k, v in _read(hp).items() if k not in ("name", "description")}, str(hp))
     cli_values = {}
     for o in overrides or []:
@@ -760,10 +843,10 @@ def _from_platform(prof: Profile, extra: list[str] | None) -> None:
         prof.source[key] = f"default ({field_} not given by any listed platform)"
 
 
-def _find_in(name: str, dirs: list[Path]) -> Path:
+def _find_in(name: str, dirs: list[Path], extra: list[str] | None = None) -> Path:
     for d in dirs:
         if _exists(d / f"{name}.toml"):
-            return (d / f"{name}.toml").resolve()
+            return _same_kind(d / f"{name}.toml", extra)
     raise ProfileError(f"extends '{name}': no other profile with that name on the search path")
 
 

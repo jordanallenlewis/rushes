@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import exposure_match, holds, overlays
-from ..artifacts import read_artifact
+from ..artifacts import read_artifact, stale_reason
 from ..bigtype.saved import is_on
 from ..compute import affinity_cpus
 from ..contract import RushesError
@@ -44,6 +44,7 @@ from ..pipeline import Ctx, load_state, mezzanine_writer
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
 from ..source_tags import DROP
+from ..stages.picture import load_plan
 from ..storyboard import read
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log
@@ -444,8 +445,8 @@ class Plans:
         stand_ins: list[dict] = []
 
         # -- the picture plan: the frame, the fit and the colour
-        looks["colour"] = step("picture", "work/picture.json")
-        plan = read_artifact(work / "picture.json", "picture") if looks["colour"] else {}
+        looks["colour"] = step("picture", "work/picture.json") and not stale_reason(work / "picture.json")
+        plan = load_plan(work / "picture.json", ctx.profile) if looks["colour"] else {}
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
         pre = _chain(list(plan.get("pre") or []))
         colour = grade(pre)

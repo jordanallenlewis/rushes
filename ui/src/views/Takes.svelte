@@ -192,6 +192,7 @@
 {/snippet}
 {#snippet meta(r: Row)}
   <p class="meta">{#if !r.named.untitled && r.named.source !== 'file' && r.run && r.named.name !== r.t.take}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
+  {#if r.t.note}<p class="left-alone" data-testid="project-note">{r.t.note}</p>{/if}
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
@@ -339,6 +340,7 @@
   .card .body { container-type: inline-size; }
   @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
+  .left-alone { margin: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }
   /* the state: a dot and a word, not a pill */

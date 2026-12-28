@@ -29,6 +29,7 @@ import numpy as np
 
 from . import sdr
 from .artifacts import read_artifact
+from .cache import remove_links_out
 from .ffpipe import Pipe
 from .media import ON_FILE_CLOCK, VIDEO_EXT, audio_streams, format_duration, probe, video_stream
 from .util import log, norm_words, run
@@ -321,6 +322,7 @@ def build(folder: Path, prof) -> dict:  # noqa: ANN001
     """Log every clip of ``folder`` into ``<folder>/_rushes/log/`` (log.md and log.json) and return the document."""
     clips = clips_in(folder)
     root = folder / LOG_DIR
+    remove_links_out(root.parent)
     entries = []
     for k, clip in enumerate(clips, 1):
         log(f"log: {k}/{len(clips)} {clip.name}")

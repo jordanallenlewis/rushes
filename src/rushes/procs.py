@@ -111,6 +111,30 @@ class Group(Children):
         return self.cancelled or (self.of is not None and self.of.stopped())
 
 
+_alone_lock = threading.Lock()
+_alone = 0
+
+
+@contextlib.contextmanager
+def installed_modules_only() -> Iterator[None]:
+    """For starting a ``multiprocessing`` child: like ``-P``, it takes no module from the folder it starts in, which may be
+    the folder of somebody's videos."""
+    global _alone
+    with _alone_lock:
+        _alone += 1
+        if _alone == 1:
+            installed_modules_only.before = os.environ.get("PYTHONSAFEPATH")  # type: ignore[attr-defined]
+            os.environ["PYTHONSAFEPATH"] = "1"
+    try:
+        yield
+    finally:
+        with _alone_lock:
+            _alone -= 1
+            if _alone == 0:
+                before = installed_modules_only.before  # type: ignore[attr-defined]
+                os.environ.pop("PYTHONSAFEPATH") if before is None else os.environ.update(PYTHONSAFEPATH=before)
+
+
 def current() -> Children | None:
     """The registry the calling thread is bound to: what a stage hands on to the threads it starts."""
     return getattr(_local, "children", None)

@@ -86,8 +86,9 @@ def _service() -> Any:
             raise PublishError("set RUSHES_YOUTUBE_CLIENT_SECRETS to your OAuth client JSON (see docs/stages/publish.md)")
         creds = InstalledAppFlow.from_client_secrets_file(secrets, SCOPES).run_local_server(port=0, open_browser=False)
         tok.parent.mkdir(parents=True, exist_ok=True)
-        tok.write_text(creds.to_json(), encoding="utf-8")
-        os.chmod(tok, 0o600)
+        from ..lan import _write_private  # noqa: PLC0415
+
+        _write_private(tok, creds.to_json().encode())  # 0600 from the first byte
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 

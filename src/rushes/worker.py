@@ -64,7 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, copies, discovery, firewall, lan, mesh
+from . import __version__, copies, discovery, firewall, lan, mesh, procs
 from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
@@ -783,7 +783,9 @@ class Worker:
         self.keep_awake = keep_awake
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
         self.mp = multiprocessing.get_context("spawn")
-        self.gpu = SharedLock(self.mp.Lock())  # shared by spawned jobs: model calls serialize across child processes
+        with procs.installed_modules_only():  # the first lock starts a helper process
+            lock = self.mp.Lock()
+        self.gpu = SharedLock(lock)  # shared by spawned jobs: model calls serialize across child processes
         # Each child holds its own full model session, so two at once could exceed the card: one GPU child at a time
         # unless the operator raises it (a card with room for two sessions).
         self.children = threading.BoundedSemaphore(max(1, int(os.environ.get("RUSHES_WORKER_GPU_CHILDREN", "1") or 1)))
@@ -1175,7 +1177,8 @@ class Worker:
             args=(child_conn, cancel, self.gpu, self.engine_ids, eid, backend, params, stderr_path, self.gpu_runtime),
             name=f"rushes-{eid.replace('/', '-')}",
         )
-        process.start()
+        with procs.installed_modules_only():
+            process.start()
         child_conn.close()
         return WarmChild(process, parent, cancel, key, backend, stderr_path, time.monotonic(), busy=True)
 

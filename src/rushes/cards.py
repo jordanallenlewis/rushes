@@ -474,7 +474,7 @@ def _resolve_with_deadline(resolver, host: str, port: int, deadline: float | Non
     with tempfile.TemporaryDirectory(prefix="rushes-card-dns-") as folder:
         result_path = Path(folder) / "result.json"
         worker = subprocess.Popen(  # noqa: S603 - fixed interpreter and package-owned resolver module
-            [sys.executable, "-m", "rushes.cards_resolver", host, str(port), str(result_path)],
+            [sys.executable, "-P", "-m", "rushes.cards_resolver", host, str(port), str(result_path)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1516,7 +1516,7 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None,
         request_path.write_text(json.dumps(request), encoding="utf-8")
         module = "rushes.cards_supervisor" if sys.platform.startswith("linux") else "rushes.cards_browser"
         process = subprocess.Popen(  # noqa: S603 - fixed interpreter and package-owned worker module
-            [sys.executable, "-m", module, str(request_path), str(result_path)],
+            [sys.executable, "-P", "-m", module, str(request_path), str(result_path)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

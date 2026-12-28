@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 
 from .. import sdr
-from ..cache import atomic_write, read_text_shared
+from ..cache import atomic_write, read_text_shared, remove_links_out
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
@@ -610,6 +610,7 @@ class Reader:
         if not found:
             raise RushesError("bad_input", f"no recordings in {self.take}", fix="put your video, sound or picture files there")
         memo = self.take / "_rushes" / "hashes.json"
+        remove_links_out(memo.parent)
         memo.parent.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(min(4, self.threads)) as pool:
             rows = list(pool.map(lambda p: look_at_file(p, self.take, memo, self.root), found))

@@ -112,6 +112,7 @@ def _agent_row(row: dict, path: str | None = None) -> dict:
             [path, *args, "--help"],
             timeout=detect.TIMEOUT_S,
             env=detect.minimal_env(),
+            cwd=os.path.expanduser("~"),
             encoding="utf-8",
             errors="replace",
         )

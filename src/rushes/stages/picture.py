@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
-from ..artifacts import read_artifact, write_artifact
+from ..artifacts import EQ, read_artifact, write_artifact
 from ..damage import take_spans
 from ..exposure import filter_for, measure
 from ..exposure_match import outdated, plan_match, report_static
@@ -35,6 +36,20 @@ def _filter_value(value: object) -> str:
     escaped for both (ffmpeg-filters, "Notes on filtergraph escaping"). Quoting alone loses a ``'``, ``:`` or ``\\``."""
     option = re.sub(r"([\\':])", r"\\\1", str(value))
     return re.sub(r"([\\'\[\],;])", r"\\\1", option)
+
+
+def _lut3d(lut: str) -> str:
+    return f"lut3d=file={_filter_value(Path(lut).expanduser())}"
+
+
+def load_plan(path: Path, profile: Any) -> dict:
+    """``work/picture.json`` for a step that hands its filters to ffmpeg. The forms are checked by ``read_artifact``; which
+    LUT file is opened comes from the profile, never from the saved plan."""
+    plan = read_artifact(path, "picture")
+    lut = profile.get("picture.lut") or ""
+    own = [_lut3d(lut)] if lut else []
+    pre = [g for f in plan.get("pre") or [] for g in (own if f.startswith("lut3d=") else [f])]
+    return {**plan, "pre": pre, "cam_pre": [f for f in plan.get("cam_pre") or [] if not f.startswith("lut3d=")]}
 
 
 def fit_chain(fit: str, w: int, h: int, fill: dict | None = None) -> str:
@@ -117,8 +132,10 @@ def picture(ctx: Ctx) -> None:
         lut = Path(P["lut"]).expanduser()
         if not lut.exists():
             raise StageFailed(f"LUT not found: {lut}", detail="Choose a colour filter file that is still available.")
-        pre.append(f"lut3d=file={_filter_value(lut)}")
+        pre.append(_lut3d(P["lut"]))
     if P["eq"]:
+        if not re.fullmatch(EQ, P["eq"]):
+            raise StageFailed("picture.eq takes only name=number pairs joined by ':'", detail="Correct the colour setting.")
         pre.append(f"eq={P['eq']}")
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))

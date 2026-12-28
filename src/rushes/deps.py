@@ -13,6 +13,7 @@ import copy
 import json
 import re
 import subprocess
+import tempfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -103,7 +104,9 @@ def _get(url: str, timeout: int = 20) -> Any:
 
 
 def _git(args: list[str]) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace").stdout
+    said: dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace"}
+    with tempfile.TemporaryDirectory(prefix="rushes-git-") as empty:  # git reads settings from the folder it starts in
+        return subprocess.run(["git", *args], cwd=empty, timeout=60, **said).stdout
 
 
 def _remote_size(url: str, timeout: int = 20) -> str:

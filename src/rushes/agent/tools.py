@@ -334,7 +334,7 @@ def _inside(value: str, root: Path, what: str) -> str:
         raise _refuse(f"{what} {short(value)!r} is not a path", fix="use the name of a file or folder") from None
     if not p.is_relative_to(root):
         raise _refuse(
-            f"{what} {short(value)!r} is outside the session folder {root}",
+            f"{what} {short(value)!r} is outside the session folder",
             fix="use a path inside the folder the agent session runs in",
         )
     return str(p)
@@ -520,7 +520,7 @@ def call_tool(
         _check_line(argv)
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(short(tool), False, {}, e)
-    env = gate.hide_words(sendable(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a))))
+    env = gate.count_links(tool, gate.hide_words(sendable(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a)))))
     if tool in gate.NO_TAKE or (env.get("error") or {}).get("kind") == "profile_invalid":
         env = gate.hide_in_style(env, a)
     if tool in gate.NAMES:
@@ -532,7 +532,7 @@ def call_tool(
         said = f"{err.get('stage') or 'this step'} needs the results of steps that have not run"
         env["error"] = {**err, "kind": "usage", "message": said, "fix": "run the video with rushes_run: it makes them in order"}
     why = gate.refusal(tool, a, env)
-    return env if why is None else gate.withheld(env, why)
+    return gate.without_folders(env if why is None else gate.withheld(env, why), root)
 
 
 def _without_hidden_names(env: dict, root: Path) -> dict:
@@ -579,7 +579,7 @@ def _run_child(
     stdin: str | None = None,
 ) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
-    child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
+    child = [sys.executable, "-P", "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
     p = procs.popen(
         child,
         cwd=root,

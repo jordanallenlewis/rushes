@@ -1221,7 +1221,7 @@ def apply(
 
 
 # ------------------------------------------------------------------------------------------------ the LLM port
-def proposal_schema() -> dict:
+def proposal_schema(shown: dict[str, str] | None = None) -> dict:
     """The reply the LLM port must give: ``{"decisions": [...], "profile": {...}}``, each decision item the feedback
     file's own decision schema plus an optional ``why`` (a proposal is checked like a feedback entry), and an optional
     ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object. Without
@@ -1231,11 +1231,32 @@ def proposal_schema() -> dict:
     item = copy.deepcopy(_schema("feedback")["properties"]["decisions"]["items"])
     del item["properties"]["words"]
     item["properties"]["why"] = {"type": "string"}
+    decisions = {"type": "array", "maxItems": 50, "items": item}
+    if shown is not None:
+        # Give the decoder complete alternatives. Only the references in this part of the request are available.
+        props = item["properties"]
+        props["params"]["minProperties"] = 1
+
+        def form(ids: list[str], actions: list[str], fields: tuple[str, ...] = ()) -> dict:
+            values = {"id": {"enum": ids}, "action": {"enum": actions}, "why": props["why"]}
+            for name in fields:
+                values[name] = {k: v for k, v in props[name].items() if k != "description"}
+            required = ["id", "action", *fields[:1]]
+            return {"type": "object", "properties": values, "required": required, "additionalProperties": False}
+
+        forms = [form(list(shown), ["approve", "reject"])] if shown else []
+        for sec in dict.fromkeys(shown.values()):
+            ids = [key for key, kind in shown.items() if kind == sec]
+            # Sentence ids and word refs are not listed. A multi-field edit must supply at least its first field.
+            fields = tuple(f for f in CHANGE_FIELDS[sec] if f not in ("sid", "words"))
+            forms.extend(form(ids, ["change"], fields[i:]) for i in range(len(fields)))
+        decisions = {**decisions, "items": {"anyOf": forms}} if forms else {"type": "array", "maxItems": 0}
     return {
         "type": "object",
         "required": ["decisions"],
+        "additionalProperties": False,
         "properties": {
-            "decisions": {"type": "array", "maxItems": 50, "items": item},
+            "decisions": decisions,
             "profile": {"type": "object", "maxProperties": 20},
         },
     }
@@ -1295,8 +1316,8 @@ def propose(
     structure_only = for_agent.get("structure_only", False)
     if structure_only and any(not re.fullmatch(r"[a-z0-9_-]+(?::[a-z0-9_-]+)?:[0-9a-f]{7,}(?:-\d+)?", key) for key in index):
         return [], {}, ["A decision reference was not recognised."]
-    lines: list[tuple[float, str]] = []
-    for sec in KINDS:
+    lines: list[tuple[float, str, str]] = []
+    for sec in CHANGE_FIELDS:  # trims have no feedback action
         for e in pack.get(sec) or []:
             what = e.get("text") or e.get("title") or e.get("params") or e.get("owner") or ""
             t = e.get("t0", e.get("out0", e.get("t", e.get("src0"))))
@@ -1305,9 +1326,7 @@ def propose(
                 if not isinstance(t, (int, float)):
                     t = None
             line = f"{e['id']} [{sec}] at {t}: {what}"
-            if sec == "cuts" and not structure_only and e.get("words"):
-                line += " | words: " + " ".join(f"{w['text']}={w['ref']}{' (out)' if w.get('out') else ''}" for w in e["words"])
-            lines.append((float(t or 0.0), line))
+            lines.append((float(t or 0.0), e["id"], line))
 
     lines.sort(key=lambda row: row[0])
 
@@ -1329,8 +1348,7 @@ def propose(
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
         "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
-        "take seconds, cut: ids) or words {out, back} (single words to take out or put back, cut: ids, by the word: refs "
-        "listed). Removed sentences, camera moves and source cards take only approve or reject. "
+        "take seconds, cut: ids). Removed sentences and source cards take only approve or reject. "
     )
     settings = ""
     if profile is not None:
@@ -1341,12 +1359,11 @@ def propose(
         settings = "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
             k if structure_only else f"{k}={_short(profile.get(k))}" for k in model_keys(profile)
         )
-    system += 'Reply with JSON only: {"decisions": [{"id": "...", "action": "...", "why": "..."}], "profile": {}}'
+    system += 'Include the new value for every change. If nothing fits, reply {"decisions": []}. Use compact JSON only.'
     decided = ""
     if standing is not None:  # whole in every request, also when the notes are read in parts
         system += f"\n\n{standing.rules}" if standing.rules else ""
         decided = f"{standing.decided}\n\n" if standing.decided else ""
-    schema = proposal_schema()
 
     def profile_check(values: dict) -> list[str]:
         if profile is None or not values:
@@ -1375,13 +1392,16 @@ def propose(
         provider = copy.copy(provider)
         provider.cfg = {**provider.cfg, "talk": standing.talk}
 
-    def ask(asks: list[tuple[float | None, str]], lines: list[tuple[float, str]]) -> dict:
+    def ask(asks: list[tuple[float | None, str]], lines: list[tuple[float, str, str]]) -> dict:
         """One request; where the skills do not fit beside it: one note at a time, then only the decisions near it."""
         smaller = [(part, lines) for part in halves(asks)]
         if not smaller and len(lines) > NEAR_LEAST and (t := asks[0][0]) is not None:
-            near = sorted(range(len(lines)), key=lambda k: abs(lines[k][0] - t))[: max(NEAR_LEAST, len(lines) // 2)]
+            focused = {key for note in for_agent.get("notes", []) for key in note["near"]}
+            order = sorted(range(len(lines)), key=lambda k: (lines[k][1] not in focused, abs(lines[k][0] - t)))
+            near = order[: max(NEAR_LEAST, len(lines) // 2)]
             smaller = [(asks, [lines[k] for k in sorted(near)])]
-        user = decided + "Decisions:\n" + "\n".join(x for _, x in lines) + settings
+        schema = proposal_schema({key: index[key][0] for _, key, _ in lines})
+        user = decided + "Decisions:\n" + "\n".join(x for _, _, x in lines) + settings
         user += "\n\nReviewer:\n" + "\n".join(x for _, x in asks)
         try:
             return ask_json(provider, system, user, schema, check, **({"splits": True} if smaller else {}))

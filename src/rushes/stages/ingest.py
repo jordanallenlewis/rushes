@@ -44,7 +44,7 @@ from ..media import (
     output_colour,
     picture_end,
     play_rate,
-    probe,
+    probe_media,
     real_duration,
     video_stream,
     voice_filter,
@@ -274,7 +274,7 @@ GENERATED_DIR = "generate/broll"
 def fit_rate(clip: Path, video_fps: float) -> tuple[Path, dict | None]:
     """A generated clip that plays evenly in a video at ``video_fps``: its pictures at ``media.play_rate``, copied, not
     encoded again. Returns the file and what was done, or the clip and None when its rate fits (#1082)."""
-    made = fps_of(video_stream(probe(clip)) or {})
+    made = fps_of(video_stream(probe_media(clip)) or {})
     rate = play_rate(made, video_fps)
     if made <= 0 or rate == made:
         return clip, None

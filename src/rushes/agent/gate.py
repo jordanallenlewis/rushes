@@ -282,6 +282,60 @@ def hide_names(env: dict, root: Path) -> dict:
     return {**env, "data": {**data, "takes": kept}, "warnings": [*(env.get("warnings") or []), note]}
 
 
+def count_links(tool: str, env: dict) -> dict:
+    """An answer that names no project whose ``_rushes`` folder is a link: nothing in it was read, so nobody knows which
+    words are hidden in its name. The warnings become a number, and an error says it without the path."""
+    from ..cache import LINKED  # noqa: PLC0415
+
+    told = list(env.get("warnings") or [])
+    kept = [w for w in told if not (isinstance(w, str) and LINKED in w)]
+    if n := len(told) - len(kept):
+        note = f"{n} project(s) are left alone because their _rushes folder is a link. Ask the person."
+        env = {**env, "warnings": [*kept, note]}
+    err = env.get("error")
+    if not isinstance(err, dict):
+        return env
+    if LINKED in str(err.get("message")):
+        said = f"The _rushes folder of this project {LINKED}"
+        return {
+            **env,
+            "error": {**err, "message": said, "fix": "Tell the person: only they can say what the link is for.", "file": None},
+        }
+    if tool in NAMES:  # its error may name any project of the folder
+        fix = "Tell the person. `rushes project list` in that folder says more."
+        return {**env, "error": {**err, "message": "The list of projects cannot be read.", "fix": fix, "file": None}}
+    return env
+
+
+_SAYS = frozenset({"error", "message", "fix", "why", "reason", "next", "note", "warning", "warnings", "detail", "hint"})
+
+
+def without_folders(value: Any, root: Path, says: bool = False) -> Any:
+    """``value`` with no path of the session folder, or of the person's home, in what it says of an error or a warning:
+    what lies in the session folder is named from there. The other entries (where a result lies) stay."""
+    if isinstance(value, dict):
+        return {k: without_folders(v, root, says or k in _SAYS) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [without_folders(v, root, says) for v in value]
+    if not says or not isinstance(value, str):
+        return value
+    return short_path(value, root)
+
+
+def short_path(text: str, root: Path) -> str:
+    """``text`` with the session folder and the home folder left out of every path in it."""
+    for folder, inside, itself in ((root, "", "the session folder"), (Path.home(), "~/", "~")):
+        parts = [re.escape(p) for p in re.split(r"[\\/]+", str(folder)) if p]
+        if not parts:
+            continue
+        lead = r"(?:[\\/]+\?[\\/]+)?" if os.name == "nt" else "/"  # an error may write a path with doubled backslashes
+        path = lead + r"[\\/]+".join(parts)
+        flags = re.I if os.name == "nt" else re.NOFLAG
+        text = re.sub(rf"(?<![\w.~-]){path}[\\/]+(?=[^\s'\"`])", lambda m, w=inside: w, text, flags=flags)
+        text = re.sub(rf"(?<![\w.~-]){path}(?![\w-])[\\/]*", lambda m, w=itself: w, text, flags=flags)
+    return text
+
+
 def refusal(tool: str, args: dict, env: dict) -> str | None:
     """Why the agent may not see ``env``, the result of ``tool`` (None: it may). ``args`` are the confined arguments.
     Never raises: a check that fails refuses, and says only what kind of error it was."""

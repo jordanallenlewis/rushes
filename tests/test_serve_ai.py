@@ -70,6 +70,7 @@ def setup(tmp_path, monkeypatch, server):
     bin_dir.mkdir()
     program(bin_dir, "demo-agent", 'if [ "$1" = login ]; then echo someone@example.com; exit 1; fi; echo 3.1.4')
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("RUSHES_PROFILE_PATH", str(root / "profiles"))  # chosen: a folder only found there may not name a service
     known = (AgentCLI("demo", "demo-agent", login_args=("login", "status")), AgentCLI("absent", "absent-agent"))
     monkeypatch.setattr(detect.agents, "__defaults__", (known, 5.0))
     monkeypatch.delenv(llm.DETECT_ENV, raising=False)

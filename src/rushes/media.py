@@ -29,7 +29,19 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus"}
 MEDIA_INPUT = ("-format_whitelist", "mov,matroska,avi,mpegts,mxf,mpeg,dv,asf,flv,wav,flac,mp3,aac,ogg")
 
 
+# `probe` for any file: those, pictures and a few more. Nobody edits a list of other files, however it is named.
+_NO_LISTS = (
+    "-format_whitelist",
+    MEDIA_INPUT[1]
+    + ",aiff,caf,w64,au,ac3,eac3,dts,dtshd,truehd,mlp,amr,ape,wv,tta,tak,dsf,mpc,mpc8,nut,ivf,obu,h264,hevc,m4v,mjpeg"
+    + ",mpegvideo,vc1,rm,wtv,yuv4mpegpipe,dnxhd,dirac,gif,apng,image2,png_pipe,jpeg_pipe,jpegls_pipe,jpegxl_pipe,j2k_pipe"
+    + ",webp_pipe,bmp_pipe,tiff_pipe,dpx_pipe,exr_pipe,hdr_pipe,psd_pipe,dds_pipe,sgi_pipe,qoi_pipe,pbm_pipe,pgm_pipe,ppm_pipe,pam_pipe",
+)
+
+
 def probe(p: str | Path, *options: str) -> dict:
+    if "-format_whitelist" not in options:
+        options = (*_NO_LISTS, *options)
     return json.loads(out(["ffprobe", "-v", "error", *options, "-show_streams", "-show_format", "-of", "json", p]))
 
 
@@ -69,12 +81,12 @@ TAIL_LOOK_S = 2.0  # the last packets are looked for from this long before the e
 
 
 def open_recording(p: str | Path) -> dict:
-    """`probe`, or a ``bad_input`` error that says in plain words why the file does not open."""
+    """`probe_media`, or a ``bad_input`` error that says in plain words why the file does not open."""
     p = Path(p)
     if not p.stat().st_size:
         raise RushesError("bad_input", f"{p.name} is empty (0 bytes)", file=str(p), fix="copy it again from the camera")
     try:
-        return probe(p)
+        return probe_media(p)
     except subprocess.CalledProcessError as e:
         if "moov atom not found" in (e.stderr or "") and _is_mp4(p):
             why = f"{p.name} is not complete: the recording or the copy stopped before the end was written"
@@ -626,6 +638,10 @@ class Colour:
     primaries: str = "bt709"
     trc: str = "bt709"
     src_range: str = "tv"  # range of the source picture (pc sources are converted to tv)
+
+    def __post_init__(self) -> None:  # these go into ffmpeg filters, and another device may have sent them
+        if not all(re.fullmatch(r"[A-Za-z0-9_-]+", str(v)) for v in (self.space, self.primaries, self.trc, self.src_range)):
+            raise RushesError("bad_input", "not a colour name")
 
     @property
     def matrix(self) -> str:

@@ -936,7 +936,7 @@ class Makers:
 
     def __init__(self, cwd: Path):
         self.cwd = cwd
-        self.prefix = [sys.executable, "-m", "rushes"]  # tests put a stand-in here
+        self.prefix = [sys.executable, "-P", "-m", "rushes"]  # tests put a stand-in here
         self._all: dict[tuple[str, str], Making] = {}
         self._lock = threading.Lock()
 

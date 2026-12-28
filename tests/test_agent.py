@@ -730,7 +730,7 @@ def test_claude_argv_flags(tmp_path):
     assert argv[argv.index("--max-turns") + 1] == "3" and argv[argv.index("--model") + 1] == "sonnet"
     cfg = json.loads(argv[argv.index("--mcp-config") + 1])
     srv = cfg["mcpServers"]["rushes"]
-    assert srv["command"] == sys.executable and srv["args"] == ["-m", "rushes", "mcp", "--root", str(tmp_path)]
+    assert srv["command"] == sys.executable and srv["args"] == ["-P", "-m", "rushes", "mcp", "--root", str(tmp_path)]
     assert "env" not in srv  # nothing is injected into the server's environment
 
 
@@ -839,7 +839,7 @@ def test_codex_argv_flags(tmp_path):
         "web_search": "disabled",
         "project_doc_max_bytes": 0,
         "mcp_servers.rushes.command": sys.executable,
-        "mcp_servers.rushes.args": ["-m", "rushes", "mcp", "--root", str(tmp_path)],
+        "mcp_servers.rushes.args": ["-P", "-m", "rushes", "mcp", "--root", str(tmp_path)],
         "mcp_servers.rushes.default_tools_approval_mode": "approve",
     }  # nothing is injected into the server's environment
     assert "--model" not in build_argv(AgentSession(prompt="x", cwd=tmp_path))

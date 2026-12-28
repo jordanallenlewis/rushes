@@ -249,6 +249,7 @@ def render_draft(dctx: Ctx) -> dict:
     from .render import fastpath, watermark  # noqa: PLC0415
     from .render.compose import edge_fades, join_audio  # noqa: PLC0415
     from .render.moves_io import load_dissolves  # noqa: PLC0415
+    from .stages.picture import load_plan  # noqa: PLC0415
     from .stages.render import (
         RENDER_DIR,
         _bumpers,
@@ -263,7 +264,7 @@ def render_draft(dctx: Ctx) -> dict:
 
     ing = read_artifact(dctx.w("ingest.json"), "ingest")
     edl = read_artifact(dctx.w("edl.json"), "edl")
-    plan = read_artifact(dctx.w("picture.json"), "picture")
+    plan = load_plan(dctx.w("picture.json"), dctx.profile)
     ass = dctx.w("captions.ass")
     burn = bool(dctx.p("captions.burn", True)) and ass.exists() and bool(read_artifact(dctx.w("words_out.json"), "words_out"))
     colour = output_colour(video_stream(probe(ing["main"])))

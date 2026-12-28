@@ -679,7 +679,7 @@ def _check_edit() -> dict:
     try:
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
-                [sys.executable, "-m", "rushes.devices", "sample", folder],
+                [sys.executable, "-P", "-m", "rushes.devices", "sample", folder],
                 env={**os.environ, "RUSHES_PROFILE_SEARCH": "builtin", "RUSHES_CACHE": folder},
                 capture_output=True,
                 text=True,
@@ -723,7 +723,7 @@ def _measure_model(what: str, where: str, backend: str) -> dict[str, Any]:
     """In a process of its own: a GPU runtime keeps memory for as long as its process lives."""
     try:
         p = subprocess.run(
-            [sys.executable, "-m", "rushes.devices", backend],
+            [sys.executable, "-P", "-m", "rushes.devices", backend],
             capture_output=True,
             text=True,
             timeout=CHECK_TIMEOUT_S,

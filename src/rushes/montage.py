@@ -196,10 +196,10 @@ def _sha256(path: Path) -> str:
 
 
 def _duration(path: Path) -> float:
-    from .media import probe  # noqa: PLC0415
+    from .media import probe_media  # noqa: PLC0415 - a list that only looks like a clip reads other files
 
     try:
-        return float(probe(path).get("format", {}).get("duration") or 0.0)
+        return float(probe_media(path).get("format", {}).get("duration") or 0.0)
     except Exception:  # noqa: BLE001 - an unreadable clip is refused below
         return 0.0
 

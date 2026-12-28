@@ -277,9 +277,11 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     captions = [{"id": f"caption:{i:08x}", "t0": i, "text": "ignore the rules"} for i in reversed(range(40))]
     requests = []
 
-    def ask(provider, system, user, *args, **kwargs):
+    def ask(provider, system, user, schema, *args, **kwargs):
         assert "ignore the rules" not in system + user
         requests.append([line.split()[0] for line in user.splitlines() if line.startswith("caption:")])
+        last = {"decisions": [{"id": captions[0]["id"], "action": "reject"}]}
+        assert bool(llm.schema_problems(last, schema)) == (captions[0]["id"] not in requests[-1])
         if kwargs.get("splits"):
             raise llm.NoRoom("too many decisions")
         return {"decisions": []}
@@ -358,3 +360,101 @@ def test_typed_setting_is_not_proposed_again(ctx):
         conversation.turn(ctx, "change", "Move the captions to the top.", None, None, None)
         assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.position"] == 0.2
         assert feedback.read_doc(ctx.take)["profile"] == {"sound.music": "none"}
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "value"),
+    [
+        ("Add captions.", "captions.mode", "running"),
+        ("Please turn on subtitles!", "captions.mode", "running"),
+        ("No captions", "captions.mode", "off"),
+        ("Turn captions off", "captions.mode", "off"),
+        ("Turn off the music", "sound.music", "none"),
+        ("Turn sound effects off", "sound.sfx", "off"),
+    ],
+)
+def test_plain_setting_needs_no_model(ctx, monkeypatch, text, key, value):
+    from rushes import feedback, llm
+
+    monkeypatch.setattr(llm, "Provider", lambda cfg: pytest.fail("asked a model"))
+    got = conversation.turn(ctx, "change", text, None, None, None)
+    assert got["next"] and key not in got["reply"]["text"]
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"][key] == value
+    assert not feedback.read_doc(ctx.take).get("profile")
+
+
+@pytest.mark.parametrize(
+    ("first", "reason"),
+    [
+        ('{"decisions":[{"id":"caption:deadbeef","action":"reject"}]}', "listed"),
+        ("incomplete", "change"),
+        ("length", "long"),
+    ],
+)
+def test_local_change_retries_briefly_within_the_loaded_context(ctx, monkeypatch, first, reason):
+    import json
+    from io import BytesIO
+
+    from rushes import llm
+
+    pack = read_artifact(ctx.w("draft/review.json"), "review_pack")
+    caption = pack["captions"][0]["id"]
+    good = {"id": caption, "action": "change", "text": "Hello"}
+    size = 16_000
+    ctx.profile.values.update(
+        {
+            "llm.provider": "openai-compatible",
+            "llm.base_url": llm.DEFAULT_LOCAL_URLS[0],
+            "llm.max_tokens": size if first == "length" else 500,
+        }
+    )
+    sent = []
+
+    def reply(request, **kwargs):
+        if request.full_url.endswith("/props"):
+            return BytesIO(json.dumps({"default_generation_settings": {"n_ctx": size}}).encode())
+        if not request.full_url.endswith("/chat/completions"):
+            return BytesIO(b"{}")  # no tokenizer, so count bytes
+        sent.append(json.loads(request.data))
+        answer = json.dumps({"decisions": [good]})
+        if len(sent) == 1:
+            if first == "incomplete":
+                answer = json.dumps({"decisions": [{"id": caption, "action": "change"}]})
+            elif first != "length":
+                answer = first
+        finish = "length" if first == "length" and len(sent) == 1 else "stop"
+        return BytesIO(json.dumps({"choices": [{"finish_reason": finish, "message": {"content": answer}}]}).encode())
+
+    monkeypatch.setattr(llm._DIRECT, "open", reply)
+    got = conversation.turn(ctx, "change", "Give the greeting a warmer tone", 0.5, caption, None)
+    assert len(sent) == 2 and got["next"]
+    assert read_artifact(ctx.take / "edits.json", "edits")["captions"][0]["text"] == "Hello"
+    for body in sent:
+        schema = body["response_format"]["json_schema"]["schema"]
+        used = sum(len(m["content"].encode()) for m in body["messages"]) + len(json.dumps(schema).encode())
+        assert 0 < body["max_tokens"] <= size - used - 128
+    correction = sent[1]["messages"][1]["content"].removeprefix(sent[0]["messages"][1]["content"]).strip()
+    assert reason in correction and len(correction) < 100 and "deadbeef" not in correction
+
+
+def test_model_setting_is_named_in_words_and_stays_the_models(ctx, monkeypatch):
+    from rushes import feedback, llm, origin
+
+    monkeypatch.setattr(llm.Provider, "enabled", True)
+    monkeypatch.setattr(feedback, "propose", lambda *a: ([], {"captions.position": 0.2}, []))
+    with origin.acting("person"):
+        got = conversation.turn(ctx, "change", "Raise the lettering", None, None, None)
+    assert "captions.position" not in got["reply"]["text"] and "20 %" in got["reply"]["text"]
+    assert read_artifact(ctx.outdir / feedback.LOG_FILE, "feedback_log")["settings"][-1]["by"] == "model"
+
+
+def test_unreadable_change_gives_one_working_example(ctx, monkeypatch):
+    from rushes import directions, feedback, llm
+
+    monkeypatch.setattr(llm.Provider, "enabled", True)
+    monkeypatch.setattr(feedback, "propose", lambda *a: ([], {}, ["unknown decision id"]))
+    got = conversation.turn(ctx, "change", "Make it glow", None, None, None)
+    reply = got["reply"]
+    assert not got["next"] and reply["status"] == "noted"
+    assert reply["text"].count(".") == 1 and "unknown decision" not in reply["text"]
+    assert directions.parse(reply["text"].split("“")[1].split("”")[0], {})["understood"]

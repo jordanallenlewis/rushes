@@ -548,7 +548,7 @@ def main() -> int:
         detached_file = os.environ.get("_RUSHES_TEST_CARDS_DETACHED_CHILD")
         if detached_file:
             child = subprocess.Popen(  # noqa: S603 - fixed interpreter used only by the containment regression hook
-                [sys.executable, "-c", "import time; time.sleep(60)"],
+                [sys.executable, "-P", "-c", "import time; time.sleep(60)"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

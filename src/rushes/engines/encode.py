@@ -19,11 +19,12 @@ Invariants:
 from __future__ import annotations
 
 import importlib
+import re
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .ports import BoundEngine, EngineCtx, EngineError, Port, device_label
+from .ports import BoundEngine, EngineCtx, EngineError, Port, device_label, refuse_lists
 
 if TYPE_CHECKING:
     from ..hardware import EncoderChoice
@@ -38,7 +39,7 @@ class EncodeReq:
     """``parts``/``counts``: the lossless parts in order and their frames (the concat list's durations); ``colour``,
     ``mark`` travel as plain fields (``mark_image`` is the watermark's file, ``mark_size`` the picture's (w, h))."""
 
-    parts: list
+    parts: list[Path]
     counts: list
     audio: Path
     fps: float
@@ -95,6 +96,10 @@ def encoder_choice(backend: str, codec: str, quality: int) -> EncoderChoice | No
     return EncoderChoice.delivery(backend, enc, quality)
 
 
+# exactly what `rushes.render.compose.edge_fades` writes: another device sends these, and ffmpeg filters can open files
+_FADE = re.compile(r"fade=t=(?:in|out):st=-?\d+\.\d+:d=\d+\.\d+(?::enable='(?:gte|lt)\(t,-?\d+\.\d+\)')?")
+
+
 @ENCODE.engine(
     "encode/ffmpeg",
     licence="Apache-2.0",
@@ -109,12 +114,16 @@ def delivery(req: EncodeReq, ctx: EngineCtx) -> EncodeRes:
     from ..render import watermark  # noqa: PLC0415
     from ..render.compose import concat_windows, encode_delivery  # noqa: PLC0415
 
+    if not all(isinstance(f, str) and _FADE.fullmatch(f) for f in req.fades):
+        raise EngineError("bad_input", "encode/ffmpeg: a fade is not one Rushes makes")
+    refuse_lists(*req.parts, req.audio)
     choice = encoder_choice(ctx.backend, req.codec, int(req.quality))
     if choice is None:
         raise EngineError("unavailable", f"encode/ffmpeg: no working {req.codec} encoder for {ctx.backend} here")
     listing, dst = ctx.scratch / "joined.ffconcat", ctx.scratch / "master.mp4"
     mark = None
     if req.mark_image is not None:
+        refuse_lists(picture=req.mark_image)
         w, h = (int(v) for v in req.mark_size)
         mark = watermark.chain(watermark.Mark(Path(req.mark_image), **req.mark), w, h, [tuple(s) for s in req.mark_skip])
     try:

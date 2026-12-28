@@ -155,7 +155,7 @@ def build_server(root: Path | None = None) -> Any:
     def path_of(args: dict) -> str:
         """The project of a call as the messages write it."""
         try:
-            return str((root / args["take"]).resolve())
+            return gate.short_path(str((root / args["take"]).resolve()), root)  # as `call_tool` writes it
         except (KeyError, TypeError, ValueError, OSError):
             return ""
 

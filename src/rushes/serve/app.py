@@ -39,6 +39,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .. import firstaid, projects, speech_model
 from .. import hidden as hidden_mod
 from ..bigtype import draw as type_draw
+from ..cache import LINKED, leads_out, remove_links_out
 from ..contract import RushesError, envelope
 from ..footage import find as footage_find
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
@@ -186,6 +187,7 @@ class Config:
     share_host: str | None = None  # sharing listens here (None: this device's LAN address)
     share_port: int = 8792  # rushes.lan.SHARE_PORT
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
+    once: list[str] = field(default_factory=list)  # a code that opens the studio one time (`rushes serve --open`)
     account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
 
@@ -260,6 +262,10 @@ class Guard:
         if not check_origin(origin, self.cfg.hosts):  # same origin only: no CORS for anyone
             return await self._refuse(scope, receive, send, 403, f"Origin {origin} is not allowed")
         given_q = (query.get("t") or [None])[0]
+        code = (query.get("once") or [None])[0]
+        if self.cfg.once and token_ok(code, self.cfg.once[0]):  # good for one page load
+            self.cfg.once.clear()
+            given_q = self.token_reader.current()
         auth = headers.get("authorization", "")
         given_h = auth[7:].strip() if auth.lower().startswith("bearer ") else None
         name = cookie_name(self.cfg.port)
@@ -291,7 +297,7 @@ class Guard:
                 [
                     (k, v)
                     for k, v in parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
-                    if k != "t"
+                    if k not in ("t", "once")
                 ]
             )
             loc = scope.get("root_path", "") + scope["path"] + (f"?{rest}" if rest else "")
@@ -328,6 +334,11 @@ def build_app(cfg: Config) -> Starlette:
     root = Path(os.path.realpath(cfg.root))
     runs = cfg.runs or Runs(root)
     cfg.runs = runs
+    named = [*cfg.profile_paths, *os.environ.get("RUSHES_PROFILE_PATH", "").split(os.pathsep)]
+    if os.path.realpath(root / "profiles") in {os.path.realpath(os.path.expanduser(p)) for p in named if p}:
+        os.environ.pop("RUSHES_FOUND_PROFILES", None)
+    else:  # found there, not named by the person: rushes.profiles looks twice
+        os.environ["RUSHES_FOUND_PROFILES"] = str(root / "profiles")
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     pictures_at_once = anyio.Semaphore(4)  # small pictures of search results at a time: what the libraries ask for
@@ -343,6 +354,8 @@ def build_app(cfg: Config) -> Starlette:
     runs.on_done = on_done
     going = Going()
 
+    looked: set[Path] = set()
+
     def take_dir(take: str) -> Path:
         if not safe_name(take, spaces=True):
             raise _NotFound(f"take {take!r}")
@@ -352,6 +365,9 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(f"take {take!r}") from None
         if not p.is_dir():
             raise _NotFound(f"take {take!r}")
+        if p not in looked:  # the studio works in the folder before a run does
+            remove_links_out(p / "_rushes")
+            looked.add(p)
         return p
 
     def profile_of(value: str | None) -> str:
@@ -378,11 +394,11 @@ def build_app(cfg: Config) -> Starlette:
     def rerun_cmd(take: str, prof: str) -> str:
         return f"rushes run {take} --profile {prof}"
 
-    async def cli(argv: list[str]) -> Response:
+    async def cli(argv: list[str], warnings: list[str] | None = None) -> Response:
         from ..cli import call  # noqa: PLC0415
 
         env, _rc = await anyio.to_thread.run_sync(call, argv)
-        return _json(env)
+        return _json({**env, "warnings": list(dict.fromkeys([*(warnings or []), *(env.get("warnings") or [])]))})
 
     def handle(command: str):  # noqa: ANN202
         """Turn guard / usage exceptions of a handler into envelopes. What a request changes, a person changed: the
@@ -645,7 +661,8 @@ def build_app(cfg: Config) -> Starlette:
         from ..style_learn import find_takes  # noqa: PLC0415
 
         prof = profile_of(request.path_params["profile"])
-        takes = await anyio.to_thread.run_sync(find_takes, root, prof)  # the takes under this server's root only
+        skipped: list[str] = []
+        takes = await anyio.to_thread.run_sync(find_takes, root, prof, skipped)  # the takes under this server's root only
         argv = ["profile", "learn", prof, "--json", "--takes", *[str(t) for t in takes or [root]], *profile_flags()]
         if request.method == "POST":  # accept rows (written into your own profile) or reject them (not offered again)
             body = await _small_body(request)
@@ -662,7 +679,7 @@ def build_app(cfg: Config) -> Starlette:
             argv += ["--write", f"--accept={','.join(keys['accept'])}"] if keys["accept"] else []
             argv += [f"--ask-again={','.join(keys['ask_again'])}"] if keys["ask_again"] else []
             argv += [f"--as={_text(body['name'], 'name')}"] if keys["accept"] and body.get("name") is not None else []
-        return await cli(argv)
+        return await cli(argv, skipped)
 
     @handle("profile notes")
     async def profile_notes_ep(request: Request) -> Response:
@@ -3278,7 +3295,7 @@ def empty_trash(root: Path) -> int:
     for t in takes:
         try:
             freed += projects.purge(t)["bytes"]
-        except OSError as e:
+        except (OSError, RushesError) as e:
             print(f"rushes serve: could not empty the trash of {t.name}: {e}", file=sys.stderr)
     return freed
 
@@ -3568,12 +3585,13 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
             if q is not None and q.is_file():  # a linked file outside the take is not probed or listed
                 media.append(p)
         videos = [p.name for p in media if p.suffix.lower() in VIDEO_EXT]
-        rr = _inside(d, "_rushes")
+        linked = leads_out(d / "_rushes")
+        rr = None if linked else _inside(d, "_rushes")
         names = sorted(p.name for p in rr.iterdir() if name_problem(p.name) is None) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
         begun = start_mod.name_of(d) if rr is not None else None
-        if not videos and not profiles and not begun:
+        if not videos and not profiles and not begun and not linked:
             continue
         rows = []
         for prof, od in runs_dirs.items():
@@ -3604,6 +3622,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
                 **({"name": begun["name"], "name_source": begun["source"], "updated": begun["updated"]} if begun else {}),
+                **({"note": f"Its _rushes folder {LINKED}"} if linked else {}),
             }
         )
     return out

@@ -13,6 +13,7 @@ import difflib
 import functools
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +73,18 @@ def schema_id(name: str) -> str:
     return _schema(name)["properties"]["schema"]["const"]
 
 
-def _check(name: str, doc: dict, where: str) -> None:
+def _numeric(e: jsonschema.ValidationError) -> bool:
+    if e.validator in ("anyOf", "oneOf"):
+        return any(map(_numeric, e.context or ()))
+    kinds = [e.validator_value] if isinstance(e.validator_value, str) else e.validator_value
+    return e.validator == "type" and bool({"number", "integer"} & set(kinds))
+
+
+def _check(name: str, doc: dict, where: str, *, older: bool = False) -> None:
+    """``older``: a file without a schema line is taken as it is, but no text where a number goes into an ffmpeg graph."""
     errs = sorted(_validator(name).iter_errors(doc), key=lambda e: list(e.absolute_path))
+    if older:
+        errs = [e for e in errs if isinstance(e.instance, str) and _numeric(e)]
     if errs:
         e = errs[0]
         loc = "/".join(str(x) for x in e.absolute_path) or "(top level)"
@@ -119,6 +130,83 @@ def chosen_shorts(take: Path) -> list[dict]:
         return list(doc.get("shorts") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         return []
+
+
+def plain_rel(rel: object) -> str | None:
+    """``rel`` when it is a strictly relative POSIX path with no empty, ``.`` or ``..`` part and no drive (else None)."""
+    if not isinstance(rel, str) or not rel or "\\" in rel or "\0" in rel or rel.startswith("/") or re.match("[A-Za-z]:", rel):
+        return None
+    return None if any(p in ("", ".", "..") for p in rel.split("/")) else rel
+
+
+# What the picture step writes for ffmpeg, and nothing else (tests/test_saved_work.py holds it to `stages.picture`).
+EQ = r"[a-z_]+=[-0-9.]+(?::[a-z_]+=[-0-9.]+)*"
+_X = r"\(\(val-minval\)/\(maxval-minval\)\)"
+PICTURE_FILTERS = re.compile(
+    r"hqdn3d=1\.5:1\.5:6:6|hqdn3d=3:3:8:8"
+    rf"|eq={EQ}"
+    r"|lut3d=file=(?:[^\\'\[\],;:\n]|\\\\:|\\\\\\'|\\\\\\\\|\\[\[\],;])+"
+    r"|lutyuv=y='if\(lte\(val,minval\),val,if\(gte\(val,maxval\),val,min\(maxval-1,minval\+\(maxval-minval\)\*"
+    rf"\([0-9]+\.[0-9]{{6}}\*{_X}\)/\(1\+\([0-9]+\.[0-9]{{6}}-1\)\*{_X}\)\)\)\)'"
+)
+# A media file is a path. ffmpeg would also open an address (http:, concat:, subfile:).
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.,-]+:")
+_OPENED = frozenset({"clip", "file"})
+_MEDIA = frozenset({"overlays", "broll", "camoverlay", "type", "scenes", "layout"})
+
+
+def _unsafe(name: str, doc: dict) -> str | None:
+    """Why a saved file may not be used, or None. A run folder can come from somebody else, and a schema only knows types:
+    what goes into an ffmpeg graph, is opened or is written has to be of the form Rushes itself writes."""
+    if name == "picture":
+        for key in ("pre", "cam_pre"):
+            rows = doc.get(key) or []
+            if not isinstance(rows, list) or not all(isinstance(f, str) and PICTURE_FILTERS.fullmatch(f) for f in rows):
+                return f"{key} holds a filter the picture step does not write"
+    elif name == "mezz":
+        rows = doc.get("pieces") or {}
+        if any((f := row.get("file")) and (plain_rel(f) is None or "/" in f) for row in rows.values()):
+            return "pieces holds a file outside work/mezz"
+    elif name == "history":
+        if any((v := t.get("version")) and not re.fullmatch(r"versions/[0-9]+", v) for t in doc.get("turns") or []):
+            return "turns holds a version outside versions/"
+    elif name == "redact":
+        for box in doc.get("boxes") or []:
+            f = str((box.get("patch") or {}).get("file") or "patches/" + "0" * 16 + ".png").replace("\\", "/")
+            if _address(f) or not re.search(r"(^|/)patches/[0-9a-f]{16}\.png$", f):
+                return "boxes holds a picture the scan step does not write"
+    elif name == "sfx":
+        if any((f := e.get("file")) and (plain_rel(f) is None or "/" in f) for e in doc.get("events") or []):
+            return "events holds a sound outside work/sfx"
+    # ingest also keeps bare names (a recorder writes ``rec-10:30:00.mp4``), which are never opened: only the paths count.
+    broll = doc.get("broll") if name == "ingest" else None
+    opened = [doc.get(k) for k in ("main", "cam", "audio_file")] if name == "ingest" else []
+    opened += [row.get("file") for row in broll.values() if isinstance(row, dict)] if isinstance(broll, dict) else []
+    if any(map(_address, opened)) or name in _MEDIA and _names_address(doc):
+        return "it names an address where a file has to be"
+    return None
+
+
+def _address(value: object) -> bool:
+    return isinstance(value, str) and _ADDRESS.match(value) is not None
+
+
+def _names_address(doc: object) -> bool:
+    if isinstance(doc, list):
+        return any(map(_names_address, doc))
+    if not isinstance(doc, dict):
+        return False
+    return any(k in _OPENED and _address(v) or _names_address(v) for k, v in doc.items())
+
+
+def _made_here(path: Path, name: str, doc: dict) -> None:
+    if why := _unsafe(name, doc):
+        raise RushesError(
+            "internal",
+            f"{path.name}: {why}, so the file is not used",
+            fix=f"delete work/{path.name} of this project and run it again: Rushes makes it anew",
+            file=path.name,
+        )
 
 
 def write_artifact(path: Path, name: str, data: Any) -> None:
@@ -183,6 +271,11 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
             doc = _migrate_edits_v1(doc)  # v0.1 file: cut, keep, chapters only; accepted forever
     elif not (isinstance(doc, dict) and "schema" in doc):
         log(f"note: {path.name} has no schema (written by an older rushes); read as is, a re-run rewrites it")
+        if not user:
+            whole = {WRAP[name]: doc} if name in WRAP else doc
+            if isinstance(whole, dict):
+                _check(name, whole, path.name, older=True)
+                _made_here(path, name, whole)
         return doc
     want = schema_id(name)
     got = str(doc.get("schema"))
@@ -206,6 +299,8 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
     if name == "edits":
         _edits_unknown_fields(doc, path.name)
     _check(name, doc, path.name)
+    if not user:
+        _made_here(path, name, doc)
     if name == "edits":
         _edits_ranges(doc, path.name)
     return doc[WRAP[name]] if unwrap and name in WRAP else doc

@@ -97,7 +97,7 @@ from .captions import (
     row_width,
 )
 from .cut import out_time
-from .picture import fit_chain
+from .picture import fit_chain, load_plan
 from .render import burn_fontsdir
 
 CONN = re.compile(r"^(and|so|but|this|that|it|which|also|then|or|because)\b", re.I)
@@ -777,7 +777,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     """The v0.1 single pass from the source: ``shorts.fit`` blur (letterbox on a blurred fill), crop or pad."""
     S = ctx.profile.section("shorts")
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    plan = read_artifact(ctx.w("picture.json"), "picture")
+    plan = load_plan(ctx.w("picture.json"), ctx.profile)
     W, H = int(S["width"]), int(S["height"])
     colour = output_colour(video_stream(probe(ing["main"])))
     boxes = redact_mod.load(ctx)
@@ -865,7 +865,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
 
     S = ctx.profile.section("shorts")
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    plan = read_artifact(ctx.w("picture.json"), "picture")
+    plan = load_plan(ctx.w("picture.json"), ctx.profile)
     W, H = int(S["width"]), int(S["height"])
     fps = output_fps(edl, ing)
     r = fps_rational(fps)

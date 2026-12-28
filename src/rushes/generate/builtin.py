@@ -50,6 +50,7 @@ def _image_ok(path: Path) -> tuple[int, int]:
 # Without the first of these no program can open a connection or draw a random number on Windows; the rest say there
 # what HOME, TMPDIR and the X bits say elsewhere. Only a program started on Windows gets them.
 WINDOWS_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA")
+WINDOWS_ENV += ("NODEFAULTCURRENTDIRECTORYINEXEPATH",)
 
 
 def _minimal_env(extra: list[str]) -> dict[str, str]:
@@ -267,14 +268,14 @@ class OpenAICompatibleProvider(Provider):
         if "prompt" not in body:
             body["prompt"] = prompt
         headers = {"content-type": "application/json"}
-        if key := self._env(request.settings, "api_key_env"):
-            headers["authorization"] = f"Bearer {key}"
         if not is_loopback(base):
             from ..disclosure import refusal  # noqa: PLC0415
 
             if why := refusal("image API off loopback", text=json.dumps(body, ensure_ascii=False)):
                 raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
+        if key := self._env(request.settings, "api_key_env"):
+            req.add_unredirected_header("authorization", f"Bearer {key}")
         try:
             opener = (
                 urllib.request.build_opener(urllib.request.ProxyHandler({}))

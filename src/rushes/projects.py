@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from .cache import RunLock
+from .cache import RunLock, leads_out, remove_links_out
 from .contract import RushesError
 from .folders import SHORT_WAIT_S, FolderInUse, move_folder
 from .profiles import checked_name, name_problem
@@ -169,7 +169,8 @@ def _project_files(take: Path) -> Iterator[Path]:
             yield from [Path(e.path) / PROJECT_FILE for e in it if e.is_dir() or e.is_symlink()]
 
 
-def _take_closed(take: Path) -> str:
+def private_mark(take: Path) -> str:
+    """Why this take is private, by its own files alone; "" when it is not."""
     try:
         if not os.path.lexists(take / "_rushes"):
             return ""
@@ -218,7 +219,7 @@ def private_why(outdir: Path, take: Path | None = None) -> str:
         return "unreadable"
     if why := _closed(Path(outdir) / PROJECT_FILE):
         return why
-    return next(filter(None, map(_take_closed, {f for p in places for f in (p, *p.parents)})), "")
+    return next(filter(None, map(private_mark, {f for p in places for f in (p, *p.parents)})), "")
 
 
 def is_private(outdir: Path, take: Path | None = None) -> bool:
@@ -517,6 +518,8 @@ def restore(take: Path, trash_id: str) -> dict:
 
 def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> dict:
     """Delete the trash entries of ``take`` older than ``days`` (0: all of them)."""
+    if (Path(take) / "_rushes" / TRASH_DIR).is_dir():
+        remove_links_out(Path(take) / "_rushes")
     t = time.time() if now is None else now
     gone = []
     for e in trash_list(take, now=t):
@@ -534,10 +537,12 @@ def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> 
 
 
 def takes_under(folder: Path) -> list[Path]:
-    """``folder`` itself when it is a take (has ``_rushes``), else its sub-folders that are takes."""
+    """``folder`` itself when it is a take (has ``_rushes``), else its sub-folders that are takes. One whose ``_rushes`` is
+    a link to another place is none: nothing is listed, or deleted, through it."""
     folder = Path(folder)
     if (folder / "_rushes").is_dir():
         return [folder]
     if not folder.is_dir():
         return []
-    return [d for d in sorted(folder.iterdir()) if not d.is_symlink() and (d / "_rushes").is_dir()]
+    kids = [d for d in sorted(folder.iterdir()) if not d.is_symlink() and os.path.isdir(d / "_rushes")]
+    return [d for d in kids if not leads_out(d / "_rushes")]

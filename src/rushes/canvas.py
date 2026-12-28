@@ -49,10 +49,10 @@ def _display_size(path: Path) -> tuple[int, int]:
     st = path.stat()
     key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
     if key not in _SIZES:
-        from .media import probe, video_stream  # noqa: PLC0415
+        from .media import probe_media, video_stream  # noqa: PLC0415
         from .stages.ingest import _shown_size  # noqa: PLC0415 - turned the right way up, with square pixels
 
-        _SIZES[key] = _shown_size(video_stream(probe(path)) or {})
+        _SIZES[key] = _shown_size(video_stream(probe_media(path)) or {})
     return _SIZES[key]
 
 

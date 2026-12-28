@@ -19,9 +19,9 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--host ADDR` | `127.0.0.1` | the bind address: loopback, or a private LAN address (see [LAN](#on-a-lan)) |
 | `--port N` | `0` | `0` picks a free port |
 | `--new-token` | off | replace this root's saved server token (existing browser sessions must reopen the printed URL) |
-| `--open` | off | open the default browser on the URL with the token |
+| `--open` | off | open the default browser, on an address that works once and does not hold the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
-| `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
+| `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched, but its profiles may set services, keys and programs only when you name that folder here ([why](../profiles.md#where-profiles-live)) |
 | `--runner COMMAND` | - | what an edit starts instead of `rushes`, with the same arguments (`run <take> --profile ... --json --events fd:N`), for example to queue it on another computer. It writes the events to that descriptor and the answer to standard output, as `rushes run` does. An argument list, never a shell; only this command line sets it, no request can |
 | `--no-account` | off | nobody signs in to shared styles, rates or publishes in this studio (see [Behind a proxy](#behind-a-proxy)) |
 | `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |

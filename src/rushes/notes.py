@@ -50,8 +50,8 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("looser", r"\blooser\b|\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
     (
         "cut_this",
-        r"^(cut|remove|drop|lose|delete)\b|\b(cut|remove|drop|lose|delete) (this|that|it|the (sentence|line|bit|part))\b"
-        r"|\b(don'?t|do not) need (this|that|it)\b|\bunnecessary\b",
+        r"^(?:please,? )?(?:cut|remove|drop|lose|delete) "
+        r"(?:(?:this|that)(?: (?:sentence|line|bit|part))?|it|the (?:sentence|line|bit|part))(?:,? please)?[.!]*$",
     ),
 )
 _COMPILED = tuple((i, re.compile(p)) for i, p in PHRASES)
@@ -115,6 +115,8 @@ def intent(text: str) -> str | None:
     if style := cleanup(text):
         return style
     t = normal(text)
+    if sentence_ref.points_here(t) or re.fullmatch(r"(?:(?:we|i|you) )?(?:don'?t|do not) need (?:this|that|it)[.!]*", t):
+        return "cut_this"
     if re.search(r"\b(?:not|don'?t|never)\b", t):
         if re.search(
             r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
@@ -122,11 +124,9 @@ def intent(text: str) -> str | None:
             t,
         ):
             return "keep_this"
-        if re.search(r"\b(?:don'?t|do not) need (?:this|that|it)[.!?]*$", t):
-            return "cut_this"
         if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
             return "no_zoom"
-        return "negated" if any(p.search(t) for _, p in _COMPILED) else None
+        return "negated" if re.search(r"\bunnecessary\b", t) or any(p.search(t) for _, p in _COMPILED) else None
     return next((i for i, p in _COMPILED if p.search(t)), None)
 
 

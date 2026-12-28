@@ -1264,7 +1264,7 @@ def _retouch_piece_proc(models, device, **args) -> dict:  # noqa: ANN001, ANN003
     progress ticks come back to the open piece. A failure there fails the stage here, with its traceback logged."""
     import multiprocessing  # noqa: PLC0415
 
-    from .. import util  # noqa: PLC0415
+    from .. import procs, util  # noqa: PLC0415
 
     mp = multiprocessing.get_context("spawn")
     recv, send = mp.Pipe(duplex=False)
@@ -1272,7 +1272,8 @@ def _retouch_piece_proc(models, device, **args) -> dict:  # noqa: ANN001, ANN003
     args |= {"new_landmarker": models[0], "seg": seg.inner.path if seg is not None else None, "device": str(device)}
     args["gpu_cap_gb"] = shared_gpu_cap_gb(args["fmt"]["size"])
     proc = mp.Process(target=_piece_main, args=(send, args, util.QUIET), name="rushes-skin-piece", daemon=True)
-    proc.start()
+    with procs.installed_modules_only():
+        proc.start()
     send.close()
     try:
         while True:

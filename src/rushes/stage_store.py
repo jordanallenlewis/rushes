@@ -28,7 +28,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .artifacts import plain_rel
 from .cache import file_lock
+from .contract import RushesError
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
 
@@ -47,6 +49,8 @@ def root(ctx: Ctx) -> Path:
 
 
 def entry(ctx: Ctx, name: str, key: str, home: Path | None = None) -> Path:
+    if plain_rel(key) is None or "/" in key:  # it names a folder, and a run folder's records hold keys
+        raise RushesError("internal", f"not a stage key: {key!r}", fix="run the project again")
     return (Path(home) / ".stages" if home else root(ctx)) / name / key
 
 
@@ -74,12 +78,7 @@ def _copy(src: Path, dst: Path) -> tuple[int, str]:
 
 def _safe_rel(rel: object) -> str | None:
     """``rel`` when it is a strictly relative POSIX path with no empty, ``.`` or ``..`` part (else None)."""
-    if not isinstance(rel, str) or not rel or "\\" in rel or "\0" in rel or rel.startswith("/"):
-        return None
-    parts = rel.split("/")
-    if any(p in ("", ".", "..") for p in parts):
-        return None
-    return rel
+    return plain_rel(rel)
 
 
 def _inside(base: Path, p: Path) -> bool:

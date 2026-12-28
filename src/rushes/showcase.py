@@ -334,7 +334,9 @@ def _check_qa(run: Path) -> None:
 def _profile(run: Path) -> dict[str, Any]:
     state = _json(run / "state.json")
     if isinstance(state.get("profile_values"), dict):
-        return state["profile_values"]
+        from .profiles import recorded  # noqa: PLC0415
+
+        return recorded(state["profile_values"])
     name = state.get("profile")
     if not isinstance(name, str) or not name:
         raise RushesError("usage", "state.json does not name the run profile", fix="pass a finished Rushes run folder")
@@ -419,6 +421,7 @@ def render_layer(run_dir: Path, layer: Layer, window: Window, out: Path) -> Path
     from .pipeline import Ctx, mezzanine_writer  # noqa: PLC0415
     from .profiles import Profile  # noqa: PLC0415
     from .render.compose import trim_audio  # noqa: PLC0415
+    from .stages.picture import load_plan  # noqa: PLC0415
     from .stages.render import window_path  # noqa: PLC0415
 
     run, out = Path(run_dir), Path(out)
@@ -436,7 +439,7 @@ def render_layer(run_dir: Path, layer: Layer, window: Window, out: Path) -> Path
         ctx = Ctx(take=take, outdir=copy, profile=profile, apply_take_profile=False)
         ing = read_artifact(ctx.w("ingest.json"), "ingest")
         edl = read_artifact(ctx.w("edl.json"), "edl")
-        plan = read_artifact(ctx.w("picture.json"), "picture")
+        plan = load_plan(ctx.w("picture.json"), ctx.profile)
         fps = output_fps(edl, ing)
         content_range = (round(window.start * fps), round(window.end * fps))
         frame_range: tuple[int, int] | None = (

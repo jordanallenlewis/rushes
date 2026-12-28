@@ -305,8 +305,9 @@ def test_stage_fingerprints_leave_out_the_cli():
     # leaf that names the ASR model so hardware.stage_plan and the run agree (engines.asr itself reaches transcribe: kept out);
     # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out)
     # 42 with sdr, the leaf that holds the conversion of HDR and 10-bit recordings (what ingest writes depends on its table)
+    # 43 with rushes.which, which finds programs for Windows on Python 3.11
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
-    assert "rushes.sdr" in names and len(names) <= 42
+    assert "rushes.sdr" in names and len(names) <= 43
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
     assert not {"rushes.roles", "rushes.draft_review", "rushes.relocate"} & set(fingerprint_modules("rushes.stages.ingest"))
     for stage in ("ingest", "audio"):

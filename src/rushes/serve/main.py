@@ -208,7 +208,9 @@ def serve(args) -> int:  # noqa: ANN001
     if args.open:
         import webbrowser  # noqa: PLC0415
 
-        webbrowser.open(url)
+        # other people on this computer can read a program's arguments, so the browser gets a code that works once
+        cfg.once.append(secrets.token_urlsafe(TOKEN_BYTES))
+        webbrowser.open(f"http://{hp}/?once={cfg.once[0]}")
     grace = SUPERVISED_GRACE_S if supervised else None  # an open event socket must not hold up an app that is closing
     server = uvicorn.Server(
         uvicorn.Config(

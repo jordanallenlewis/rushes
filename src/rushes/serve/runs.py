@@ -182,7 +182,7 @@ class Runs:
         self._lock = threading.Lock()
         self._held: dict[str, int] = {}  # takes a server-side writer (feedback apply) holds: no run of them starts
         self._held_dirs: dict[str, int] = {}  # run folders a delete holds (``_key``): no run of them starts
-        self.prefix = [sys.executable, "-m", "rushes"]  # the CLI (tests put a stand-in here)
+        self.prefix = [sys.executable, "-P", "-m", "rushes"]  # the CLI (tests put a stand-in here)
         self.on_done: Any = None  # called with the run and the step it finished
 
     def list(self) -> list[Run]:

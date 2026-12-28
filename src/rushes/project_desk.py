@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import projects
+from .cache import leads_out
 from .contract import RushesError
 from .media import AUDIO_EXT, VIDEO_EXT
 
@@ -239,23 +240,33 @@ def overview(root: Path) -> dict:
 
     root, away, out = Path(root), hidden_set(), []
     for d in sorted(root.iterdir()):
-        if d.name.startswith((".", "_")) or d.is_symlink() or not d.is_dir() or str(d.resolve()) in away:
+        try:
+            row = _overview_of(d, away)
+        except OSError:  # not ours to read (``lost+found``): the others are listed all the same
             continue
-        rows = []
-        for r in projects.list_projects(d, sizes=False):
-            run = Path(r["outdir"])
-            try:
-                live = projects._live(run)  # noqa: SLF001
-            except OSError:  # a folder nobody may write to: no run can be there
-                live = False
-            rows.append({
-                "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
-                "running": live, "stopped": not live and stopped(_state(run)) is not None,
-            })  # fmt: skip
-        n = len(sources(d))
-        if n or rows:
-            out.append({"take": d.name, "recordings": n, "projects": rows})
+        if row is not None:
+            out.append(row)
     return {"folder": root.name, "takes": out}
+
+
+def _overview_of(d: Path, away: set[str]) -> dict | None:
+    if d.name.startswith((".", "_")) or d.is_symlink() or not d.is_dir() or str(d.resolve()) in away:
+        return None
+    if leads_out(d / "_rushes"):  # nothing is read, or asked for a lock, through a link; the command says it
+        return None
+    rows = []
+    for r in projects.list_projects(d, sizes=False):
+        run = Path(r["outdir"])
+        try:
+            live = projects._live(run)  # noqa: SLF001
+        except OSError:  # a folder nobody may write to: no run can be there
+            live = False
+        rows.append({
+            "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
+            "running": live, "stopped": not live and stopped(_state(run)) is not None,
+        })  # fmt: skip
+    n = len(sources(d))
+    return {"take": d.name, "recordings": n, "projects": rows} if n or rows else None
 
 
 def _board(run: Path) -> str:

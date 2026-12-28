@@ -30,7 +30,7 @@ PREFIX = f"mcp__{SERVER}__"  # tool_use "name" of a Rushes tool, the same for ev
 
 
 def mcp_command(session: AgentSession) -> list[str]:
-    return session.mcp_command or [sys.executable, "-m", "rushes", "mcp", "--root", str(session.cwd)]
+    return session.mcp_command or [sys.executable, "-P", "-m", "rushes", "mcp", "--root", str(session.cwd)]
 
 
 def json_lines(lines: Iterable[str]) -> Iterator[dict[str, Any] | AgentEvent]:

@@ -71,6 +71,7 @@ def _events_on_stdout(raw: list[str]) -> bool:
 
 def _out(args: argparse.Namespace, data: object, text: str, warnings: list[str] | None = None) -> None:
     if getattr(args, "json", False):
+        warnings = [*getattr(args, "skipped", []), *(warnings or [])]
         compact = getattr(args, "events", None) == "-"
         emit(envelope(_command(args), True, data, warnings=warnings), compact=compact)  # type: ignore[arg-type]
     else:
@@ -1116,7 +1117,11 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
 
     if args.accept and not args.write:
         raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
-    takes = [Path(t).resolve() for t in args.takes] if args.takes else style_learn.find_takes(Path.cwd(), prof.name)
+    takes = (
+        [Path(t).resolve() for t in args.takes]
+        if args.takes
+        else style_learn.find_takes(Path.cwd(), prof.name, getattr(args, "skipped", None))
+    )
     if missing := [str(t) for t in takes if not t.is_dir()]:
         raise RushesError("usage", f"take folder not found: {', '.join(missing)}", fix="pass take folders to --takes")
     d = style_learn.propose(prof, takes, min_takes=args.min_takes, min_share=args.min_share)
@@ -2221,6 +2226,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
         text = str((meta.get("snippet") or {}).get("description") or "")
         fix = f"put them back, or: rushes run {args.take} --profile {prof.name} --from package"
         owed.check(text, owed.of_video(outdir, prof.get), fix)
+    for key in ("video", "thumbnail", "captions"):  # nothing but this project's own results goes out
+        if meta.get(key):  # by its name in out/, wherever the project lay when the file was written
+            meta = {**meta, key: str(outdir / "out" / Path(meta[key]).name)}
     choice = generated_media.chosen(meta, generated_media.told(prof))
     meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
     generated = meta["generated"]
@@ -4188,6 +4196,42 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _start(args: argparse.Namespace) -> int:
+    """Run the command. Every folder it was given is cleared of links that lead out of its ``_rushes`` first, here for all
+    commands: a new one cannot forget it. ``--root`` is left to the server, which does it for each take it opens."""
+    from .cache import leads_out, remove_links_out, skipped_take  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    skipped: list[str] = []  # `_out` hands them on
+    for key, value in vars(args).items():
+        for given in value if isinstance(value, list) else [value]:
+            if key == "root" or not isinstance(given, str | Path) or not str(given):
+                continue
+            folder = Path(os.path.abspath(given))
+            if os.path.isdir(folder):  # False for a text that is no path at all
+                remove_links_out(folder / "_rushes")
+                try:
+                    names = sorted(os.listdir(folder))
+                except OSError:  # not to be read: the command says it
+                    names = []
+                for name in names:  # a folder of takes: one that is refused, or not ours to read, does not stop the others
+                    if not os.path.lexists(os.path.join(folder, name, "_rushes")):
+                        continue
+                    take = folder / name
+                    try:
+                        if leads_out(take / "_rushes"):
+                            skipped.append(skipped_take(take))
+                            log(skipped[-1])
+                        else:
+                            remove_links_out(take / "_rushes")
+                    except OSError as e:
+                        log(f"{take.name}: its _rushes folder cannot be checked ({type(e).__name__})")
+            for d in (folder, folder.parent):  # a run folder, or a file to write in one
+                remove_links_out(d)
+    args.skipped = skipped
+    return int(args.fn(args) or 0)
+
+
 def main(argv: list[str] | None = None) -> int:
     from . import engine_use  # noqa: PLC0415
     from .util import utf8_output  # noqa: PLC0415
@@ -4199,7 +4243,7 @@ def main(argv: list[str] | None = None) -> int:
     args = None
     try:
         args = build_parser().parse_args(raw)
-        return int(args.fn(args) or 0)
+        return _start(args)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
         err = _as_error(e, args)
     if _Parser.json_mode:
@@ -4264,7 +4308,7 @@ def call(argv: list[str]) -> tuple[dict, int]:
     try:
         try:
             args = build_parser().parse_args(raw)
-            rc = int(args.fn(args) or 0)
+            rc = _start(args)
         except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
             rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e, args)))
         if not sink:

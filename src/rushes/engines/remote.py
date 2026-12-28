@@ -553,6 +553,8 @@ def _refuse_wire_paths(cls: type, name: str, values: dict[str, Any]) -> None:
         x = values[f.name]
         if _has_path(hints[f.name]) and not _path_fits(hints[f.name], x):
             raise EngineError("bad_input", redact_url(f"{name}: {f.name} must be a file sent with the request"))
+        if hints[f.name] in (int, float) and not isinstance(x, (int, float)):  # it would go into a filter as it is
+            raise EngineError("bad_input", redact_url(f"{name}: {f.name} must be a number"))
         if f.metadata.get("wire_name") and x is not None and not _WIRE_NAME.fullmatch(str(x)):
             # unavailable: the client falls back to its own machine, where a model folder does exist
             raise EngineError("unavailable", redact_url(f"{name}: {f.name} must be a name, not a path, on a remote worker"))
@@ -696,7 +698,7 @@ class Client:
         try:
             if self.cfg.pin:  # a paired worker: only the certificate pinned at pairing (rushes.lan)
                 return lan.opener(self.cfg.pin).open(req, timeout=timeout)
-            return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - scheme checked in config_from_env
+            return urllib.request.build_opener(lan.NoRedirect()).open(req, timeout=timeout)  # noqa: S310 - as above
         except urllib.error.HTTPError as e:
             raise self._http_error(e, method, path) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:

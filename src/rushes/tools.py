@@ -574,8 +574,9 @@ def _packages(*requirements: str) -> None:
     import sys  # noqa: PLC0415
 
     uv = os.environ.get("RUSHES_UV") or shutil.which("uv")
-    cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-m", "pip", "install"]
-    _run([*cmd, *requirements], Path.cwd(), closed.install_env("python"))
+    cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-P", "-m", "pip", "install"]
+    with tempfile.TemporaryDirectory(prefix="rushes-install-") as empty:  # uv and pip read settings from where they start
+        _run([*cmd, *requirements], Path(empty), closed.install_env("python"))
 
 
 def _install_best_item(key: str) -> None:
@@ -630,11 +631,12 @@ def _install_best_item(key: str) -> None:
         _run(
             [
                 sys.executable,
+                "-P",
                 "-c",
                 "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1])",
                 MODEL,
             ],
-            Path.cwd(),
+            Path.home(),
             closed.install_env("huggingface"),
         )
     else:

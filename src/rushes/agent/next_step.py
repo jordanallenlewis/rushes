@@ -24,6 +24,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import re
 import time
 from collections import Counter
@@ -33,6 +34,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ..cache import leads_out
 from ..setkeys import SAFE_SET_KEYS
 from ..signoff import BESIDE
 from . import gate
@@ -359,7 +361,7 @@ class Guide:
 
     def _sayable(self, names: list[str], args: dict) -> bool:
         """Whether names read from the disk may go to the agent: the check the list of projects passes, and the words
-        the person hid in the style of the call or of a project of the same recordings. What cannot be checked may not."""
+        the person hid in the style of the call or of any project in the session folder. What cannot be checked may not."""
         from .. import profiles  # noqa: PLC0415
         from ..detect import scan_text  # noqa: PLC0415
 
@@ -369,10 +371,14 @@ class Guide:
         if gate._names_refusal({"data": {"names": text}}) is not None:  # noqa: SLF001
             return False
         styles = {args.get("profile", "talking-head")}
-        for take in {args.get("take"), *names}:
-            home = self._folder({"take": take})
-            if home is not None and (home / "_rushes").is_dir():
-                styles |= {p.name for p in (home / "_rushes").iterdir() if p.is_dir() and not p.name.startswith((".", "_"))}
+        homes = {self._folder({"take": args.get("take")}), self.root, *(p for p in self.root.iterdir() if not p.is_symlink())}
+        for home in homes - {None}:
+            if os.path.isdir(home / "_rushes") and not leads_out(home / "_rushes"):
+                try:
+                    kids = [p for p in (home / "_rushes").iterdir() if p.is_dir()]
+                except OSError:
+                    return False
+                styles |= {p.name for p in kids if not p.name.startswith((".", "_"))}
         with gate._agent_env():  # noqa: SLF001
             for style in sorted(styles):
                 if refused_args("rushes_run", {"profile": style}, self.root):
@@ -1021,6 +1027,7 @@ class Guide:
 
     def _no_take(self, tool: str, args: dict) -> list[dict]:
         there = sorted(p.name for p in self.root.iterdir() if p.is_dir() and not p.is_symlink() and p.name[0] not in "._-")
+        there = [n for n in there if not leads_out(self.root / n / "_rushes")]  # nobody knows which words its styles hide
         near = difflib.get_close_matches(short(args["take"]).strip("./").rpartition("/")[2], there, n=1, cutoff=0.6)
         near = near if near and self._sayable(near, {k: v for k, v in args.items() if k != "take"}) else []
         args = {k: v for k, v in args.items() if k not in refused_args(tool, args, self.root)}

@@ -294,6 +294,12 @@ def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool
         need = _tokens(cfg, _request(system, block, user, schema))
         if free > 0 and need <= free:
             return block, rows
+    if cfg.get("direction"):
+        # The configured answer length is a ceiling. Keep the short guidance whole and allow a brief correction.
+        available = free + int(cfg.get("max_tokens", 1500)) - need - 64
+        if available >= 128:
+            cfg["max_tokens"] = available
+            return block, rows
     why = f"the editing skills do not fit into the local model's context ({size} tokens)"
     missing = [dict(row, form="none", reason="insufficient context for short guidance") for row in rows]
     raise NoRoom(why, missing, size - free + need)

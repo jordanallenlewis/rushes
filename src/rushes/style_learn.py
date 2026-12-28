@@ -30,11 +30,13 @@ Invariants:
 from __future__ import annotations
 
 import json
+import os
 import statistics
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .cache import leads_out, skipped_take
 from .contract import RushesError
 from .decision_id import digest
 
@@ -91,11 +93,25 @@ def answers_of(take: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
-def find_takes(root: Path, profile: str) -> list[Path]:
-    """Take folders under ``root`` (it and its children) that hold a run of ``profile``."""
+def find_takes(root: Path, profile: str, skipped: list[str] | None = None) -> list[Path]:
+    """Take folders under ``root`` (it and its children) that hold a run of ``profile``. One whose ``_rushes`` is a link to
+    another place is left out, which the log and ``skipped`` say."""
+    from .util import log  # noqa: PLC0415
+
     root = Path(root)
     cands = [root, *sorted(p for p in root.iterdir() if p.is_dir())] if root.is_dir() else []
-    return [p for p in cands if (p / "_rushes" / profile).is_dir()]
+    found = [p for p in cands if os.path.isdir(p / "_rushes" / profile)]  # False for one that is not ours to read
+    for p in cands:
+        own = p / "_rushes"
+        if not leads_out(own) or (os.path.exists(own) and p not in found):  # a link to nothing may have led to such a run
+            continue
+        if p in found:
+            found.remove(p)
+        line = skipped_take(p)
+        log(line)
+        if skipped is not None:
+            skipped.append(line)
+    return found
 
 
 def _ids_for(rec: dict, pred) -> list[str]:  # noqa: ANN001 - callable(change) -> bool

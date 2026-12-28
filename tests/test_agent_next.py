@@ -603,8 +603,11 @@ def test_a_name_the_person_hid_is_never_said(ways, tmp_path, monkeypatch):
     assert "heron" not in json.dumps(ways().after("rushes_project", show, ok))  # a project of the same recordings hides it
     (tmp_path / "nightingale").mkdir()
     no = envelope("status", False, {}, RushesError("usage", "no"))
-    assert "Did you mean" in json.dumps(ways().after("rushes_status", {"take": "nightingal"}, no))
-    assert "Did you mean" not in json.dumps(ways().after("rushes_status", {"take": "nightingal", "profile": "mine"}, no))
+    lost = {"take": "nightingal"}
+    assert "Did you mean" not in json.dumps(ways().after("rushes_status", lost, no))  # another project here hides it
+    (tmp_path / "harbour" / "_rushes" / "mine").rmdir()
+    assert "Did you mean" in json.dumps(ways().after("rushes_status", lost, no))
+    assert "Did you mean" not in json.dumps(ways().after("rushes_status", {**lost, "profile": "mine"}, no))
 
 
 def _kept_back(stage: str | None = "transcribe", why: str = gate.HALF_READ) -> dict:
