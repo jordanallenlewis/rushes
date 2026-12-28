@@ -903,18 +903,21 @@ def build_app(cfg: Config) -> Starlette:
     async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
         """A change asked for in the conversation while a run works: the run picks it up."""
         from ..conversation import turn  # noqa: PLC0415
-        from ..directions import MAX_TEXT, parse_to_run  # noqa: PLC0415
+        from ..directions import MAX_TEXT, named_in, parse_to_run  # noqa: PLC0415
 
         if len(body["text"]) > MAX_TEXT:
             raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
         said = [body.get(k) for k in ("text", "at", "id", "undo", "words")]
         text, at, about, undo, words = said
+        meant: list[int] = []
 
         def look() -> set:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             stages = []
             if body["mode"] == "change":
-                stages = [c.get("stage") for c in parse_to_run(ctx, base, text, at=at, selected=about).get("changes") or []]
+                parsed = parse_to_run(ctx, base, text, at=at, selected=about)
+                meant.extend(named_in(parsed))  # "the last sentence" is the one it is now, not after this run
+                stages = [c.get("stage") for c in parsed.get("changes") or []]
                 if not stages:  # not understood without help: it is read, and answered, when this run ends
                     return set()
             graph = pickup_mod.graph_of(ctx.profile)
@@ -922,7 +925,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, meant=meant)
 
         touches = await anyio.to_thread.run_sync(look)
         item = pickup.add(live, "chat", str(words or text), touches, write)

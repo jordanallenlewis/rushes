@@ -1,0 +1,292 @@
+"""Which sentence of the finished video a request names: "remove the last sentence", "cut sentence 3", "drop the next line",
+"remove the sentence “that is the whole idea”".
+
+Sentences follow playback order. The playhead matters for "this", "here", "previous" and "next".
+If the request is unclear, ask which sentence to cut.
+
+Invariants:
+
+- Pure: nothing is read or written.
+- One sentence or a question; never a guess. Test: tests/test_sentence_ref.py::test_unclear_is_a_question_and_names_nothing
+- The playhead never stands in for a named sentence. Test: tests/test_sentence_ref.py::test_a_named_sentence_is_the_same_wherever_the_playhead_is
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .trims import norm
+
+MAX_TEXT = 2000
+SHOWN = 4  # sentences a question lists at most
+SHOWN_CHARS = 60  # characters of each
+
+_NTH = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+_COUNT = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_VERB = r"(?:remove|delete|erase|omit|skip|kill|scrap|strip|drop|cut(?: out)?|lose|get rid of|(?:take|leave|throw) out)"
+_APART = r"(?:cut|take|leave|throw|get)"  # "take the last sentence out"
+_NOUN = r"(?:sentence|line|phrase)"  # one thing somebody says
+_VAGUE = r"(?:part|bit)"
+_ORD = rf"(?:\d+(?:st|nd|rd|th)|{'|'.join(_NTH)})"
+_LAST = r"(?:very )?(?:last|final)"
+_VIDEO = r"(?: (?:of|in|from) (?:the|this|my) (?:(?:whole|finished|final|entire) )?(?:video|film|movie|edit))?"
+_WHICH = (
+    ("back", rf"(?:the )?(?P<n>{_ORD})[ -](?:(?:to|from)(?: the)?[ -])?last {_NOUN}{_VIDEO}"),
+    ("back", rf"(?:the )?(?P<n>next)[ -]to(?: the)?[ -]last {_NOUN}{_VIDEO}|(?:the )?penultimate {_NOUN}{_VIDEO}"),
+    ("back", rf"the {_NOUN} before (?:the )?last(?: one| {_NOUN})?{_VIDEO}"),
+    ("last", rf"(?:the )?{_LAST} {_NOUN}{_VIDEO}"),
+    ("nth", rf"(?:the )?(?:very )?(?P<n>{_ORD}) {_NOUN}{_VIDEO}"),
+    ("nth", rf"(?:the )?{_NOUN} (?:number |no\.? ?|#)?(?P<n>\d+|{'|'.join(_COUNT)}){_VIDEO}"),
+    ("previous", rf"(?:the )?(?:previous|prior|preceding) {_NOUN}|the {_NOUN} before(?: (?:this|that|it)(?: one)?)?"),
+    ("next", rf"(?:the )?(?:next|following) {_NOUN}|the {_NOUN} after(?: (?:this|that|it)(?: one)?)?"),
+    ("words", rf"(?:the )?{_NOUN}(?: (?:that (?:says|goes|reads)|which says|saying|with))?:? [\"“](?P<said>[^\"“”]+)[\"”]"),
+    ("whole", r"[\"“](?P<said>[^\"“”]*\s[^\"“”]*)[\"”]"),  # words alone: only when they are the whole sentence
+)
+_ASK = (
+    r"(?:(?:ok|okay|now|also|then|and|so|alright|please|kindly),? )*"
+    r"(?:(?:can|could|would|will) you (?:please )?|(?:i(?:'d like| want| would like)(?: you)? to|let's|we should|i would|i'd) )?(?:just )?"
+)
+_NEED = r"(?:don't|do not) (?:really )?need"
+_WAYS = (
+    rf"{_ASK}{_VERB} (?:{{0}})",
+    rf"{_ASK}{_APART} (?:{{0}}) out",
+    rf"(?:(?:we|i|you) )?{_NEED} (?:{{0}})(?: any ?more)?",
+)
+_NAMED = [(kind, re.compile(way.format(which))) for kind, which in _WHICH for way in _WAYS]
+
+# Only a whole request can point at the playhead. Extra words can change the target or cancel the request.
+_ORDINAL = rf"(?:{_ORD}|{_LAST}|previous|prior|preceding|next|following|other|opening|closing|middle|penultimate)"
+_THERE = r"(?:in|on|at|of|from|for|during|under|over|before|after|between|around|with|to)"
+_SHOWN = r"(?:sentence|line|part|bit)"
+_THIS = (
+    rf"this(?: {_SHOWN})?|here|the (?:current )?{_SHOWN}"
+    rf"|the {_SHOWN} (?:on (?:the )?screen|(?:i'm|we're|i am|we are) (?:on|at)|playing)"
+)
+_HERE = re.compile("|".join(way.format(_THIS) for way in _WAYS) + "|this is unnecessary")
+_POINT = re.compile(rf"\b(?:{_VERB}|{_APART}(?= .*\bout\b)|{_NEED}) (?:all (?:of )?)?(?:this|that|these|those|it|here|\d+)\b")
+_CLAUSE = re.compile(r"\s*\(|\s*[,;:.!?\u2026\u2013\u2014]+\s+|\s+(?:because|since|as|so|-)\s+")
+
+# A part of a request that is about cutting a sentence it says something about. "Cut the music in the second part" and
+# "remove the pause before the last sentence" are about something else.
+_ONE = rf"(?:{_NOUN}s?|{_VAGUE}s?|{_ORDINAL} (?:one|two|three|\d+))"
+_OBJECT = re.compile(
+    rf"{_ASK}(?:(?:{_VERB}|{_APART}|trim)|(?:(?:we|i|you) )?{_NEED})"
+    rf" (?:(?:(?!{_THERE}\b)[\w'\"“”-]+ ){{0,6}}?{_ONE}\b|(?:everything|anything|all|the rest)\b.*\b{_ONE}\b|[\"“][^\"“”]*\s)"
+    rf"|{_ASK}{_VERB} (?:the )?(?:first|{_LAST}|previous|next)$"
+    rf"|(?:(?!{_THERE}\b)[\w'-]+ ){{0,4}}?{_ONE} (?:.*\b)?(?:(?:should|can|could|must|has to|needs? to)"
+    r" (?:go|be (?:removed|deleted|cut|dropped|left out|taken out))|unnecessary|not needed)\b"
+)
+_CAPTION = re.compile(rf"\b{_SHOWN}s? of (?:the|this|that) (?:captions?|subtitles?)\b|\b(?:captions?|subtitles?) {_SHOWN}s?\b")
+_AND = re.compile(r",? (?:and then|and|then|but) ")
+_NOT = re.compile(rf"\b(?:don't|do not|never|not)\b(?! (?:really )?need).*\b(?:{_VERB}|{_APART})\b")
+_THING = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s?\b")
+_PLACE = re.compile(rf"\b{_ORDINAL}\b|\b(?:{_NOUN}|{_VAGUE}) (?:about|where|that|with|\d)")
+_QUOTE = re.compile(r"[\"“]([^\"“”]*\s[^\"“”]*)[\"”]")
+_MANY = re.compile(rf"\b(?:{_NOUN}|{_VAGUE})s\b|\b(?:everything|anything|all|rest|both|two|three)\b| and ")
+_LITTLE = frozenset(
+    "a an the this that it of in on at to and or is are was i you we my me please about where when which who with says said saying"
+    " sentence sentences line lines phrase part parts bit bits one video remove delete drop cut lose get rid take leave throw out"
+    " first second third last final next previous before after not no can could would will your from for so just all whole entire thing".split()
+)
+
+
+@dataclass(frozen=True)
+class Said:
+    """One sentence as the finished video plays it. ``n``: its number, from 1."""
+
+    n: int
+    sid: int
+    text: str
+    out0: float
+    out1: float
+    piece: dict
+
+
+@dataclass(frozen=True)
+class Found:
+    """The one sentence a request names (``row``), or the question it leads to (``ask``, with the ``options`` it lists)."""
+
+    row: Said | None = None
+    ask: str = ""
+    options: tuple[Said, ...] = ()
+
+
+def normal(text: str) -> str:
+    """Lower case, one space, plain apostrophes and quotation marks, without end punctuation outside of them."""
+    if len(text) > MAX_TEXT:
+        return ""
+    s = " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
+    s = re.sub(r"(?<![\w])'([^']+\s[^']+)'(?![\w])", r'"\1"', s)  # 'the whole idea' in single marks
+    while (t := re.sub(r"(?:[^\w\"“”]+|[\s,]+(?:please|thanks|thank you|now))$", "", s)) != s:
+        s = t
+    return s
+
+
+def played(pack: dict, sentences: list[dict] | None = None) -> list[Said]:
+    """The sentences of the finished video, in the order it plays them, each once: the copy of a line that opens the
+    video (the cold open) does not count, a sentence in two pieces does once."""
+    texts = {int(s["id"]): " ".join(str(s.get("text", "")).split()) for s in sentences or []}
+    rows: dict[int, dict[str, Any]] = {}
+    for p in sorted(pack.get("cuts") or [], key=lambda c: float(c["out0"])):
+        if p.get("cold_open"):
+            continue
+        spans = {int(s["sid"]): (float(s["src0"]), float(s["src1"])) for s in p.get("sentences") or []}
+        spans |= {int(s["id"]): (float(s["t0"]), float(s["t1"])) for s in sentences or []}
+        at = lambda src, p=p: min(max(src, float(p["src0"])), float(p["src1"])) - float(p["src0"]) + float(p["out0"])  # noqa: E731
+        sids = [int(s) for s in p.get("sids") or []]
+        for sid in sorted(sids, key=lambda s: spans.get(s, (0.0, 0.0))[0]):
+            a, b = (at(x) for x in spans[sid]) if sid in spans else (float(p["out0"]), float(p["out1"]))
+            if sid in rows:
+                rows[sid]["out1"] = max(rows[sid]["out1"], b)
+                continue
+            text = texts.get(sid) or (str(p.get("text", "")) if len(sids) == 1 else "")
+            rows[sid] = {"sid": sid, "text": text, "out0": a, "out1": b, "piece": p}
+    return [Said(n=n, **row) for n, row in enumerate(rows.values(), 1)]
+
+
+def asks_to_cut(text: str) -> bool:
+    """An unresolved cut takes precedence over any other phrase in a note."""
+    s = normal(text)
+    if points_here(text):
+        return False
+    if _POINT.search(s):
+        return True
+    if _CAPTION.search(s):
+        return False
+    return any(_OBJECT.match(part) for clause in [s, *_CLAUSE.split(s)] for part in [clause, *_AND.split(clause)])
+
+
+def points_here(text: str) -> bool:
+    """Only an unqualified direction can cut the sentence on screen."""
+    return "?" not in text and bool(_HERE.fullmatch(normal(text)))
+
+
+def says_not_to_cut(text: str) -> bool:
+    """ "Don't remove the last sentence"."""
+    s = normal(text)
+    return bool(_NOT.search(s) and _THING.search(s))
+
+
+def names_one(text: str) -> bool:
+    """Whether a request to put something back says which sentence it means: not the one at the playhead."""
+    s = normal(text)
+    return bool(_QUOTE.search(s) or (_THING.search(s) and _PLACE.search(s)))
+
+
+def find(text: str, pack: dict, sentences: list[dict] | None = None, *, at: float | None = None) -> Found | None:
+    """The sentence of the finished video that a request to cut names, read as a whole: every word has to be accounted
+    for. None when it does not say so; `unclear` is the question for one that names a sentence in another way."""
+    s = normal(text)
+    if "?" in text and re.match(rf"(?:(?:we|i|you) )?{_NEED}\b", s):
+        return Found(ask="Did you want to cut a sentence? Say which one to remove.")
+    for kind, pat in _NAMED:
+        if m := pat.fullmatch(s):
+            ahead = {int(x) for p in pack.get("cuts") or [] if p.get("cold_open") for x in p.get("sids") or []}
+            return _named(kind, m.groupdict(), played(pack, sentences), at, ahead)
+    return None
+
+
+def unclear(text: str, pack: dict, sentences: list[dict] | None = None) -> Found:
+    """The question for a request that names a sentence, but not in words that say exactly one."""
+    rows, s = played(pack, sentences), normal(text)
+    if says_not_to_cut(s):
+        return Found(ask="Nothing is cut. To cut a sentence, say for example “remove the last sentence”.")
+    if rows and _MANY.search(_QUOTE.sub("", s)):
+        hints = _hints(s, rows) if " and " in s and not re.search(r"s\b", " ".join(_THING.findall(s))) else []
+        q = _question(rows, hints)
+        return Found(ask=f"One sentence at a time, please. {q.ask}", options=q.options)
+    return _question(rows, _hints(s, rows))
+
+
+def ask_among(rows: list[Said]) -> str:
+    """The question for a piece that is selected and says more than one sentence."""
+    return _question(rows, rows).ask
+
+
+def _named(kind: str, m: dict, rows: list[Said], at: float | None, ahead: set[int]) -> Found:
+    """``ahead``: the sentences the video plays a copy of before everything else (the cold open)."""
+    total = f"The video has {len(rows)} sentence{'' if len(rows) == 1 else 's'}"
+    if not rows:
+        return Found(ask="There is no sentence in the video.")
+    if kind in ("words", "whole"):
+        said = _plain(m["said"])
+        same = [r for r in rows if _plain(r.text) == said]
+        near = [r for r in rows if said and f" {said} " in f" {_plain(r.text)} "]
+        hits = same or near
+        if len(hits) == 1 and (same or kind == "words"):
+            return Found(hits[0])
+        if hits:
+            return _question(rows, hits)
+        return Found(ask=f"No sentence in the video says “{m['said'].strip()}”.")
+    if kind in ("previous", "next"):
+        return _beside(kind, rows, at, ahead)
+    if kind == "last":
+        return Found(rows[-1])
+    word = m.get("n") or "next"
+    n = 2 if word == "next" else _number(word)
+    if not 1 <= n <= len(rows):
+        return Found(ask=f"{total}, so there is no such one.")
+    if kind == "nth" and n == 1 and ahead:  # the first words heard are a copy of a later sentence
+        q = _question(rows, [r for r in rows if r.sid in ahead or r.n == 1])
+        return Found(ask=f"The video opens with a preview of a later sentence. {q.ask}", options=q.options)
+    return Found(rows[n - 1] if kind == "nth" else rows[-n])
+
+
+def _beside(kind: str, rows: list[Said], at: float | None, ahead: set[int]) -> Found:
+    """The sentence before or after the one at the playhead; between two, the one that was just said or comes now."""
+    if at is None:
+        return Found(ask=f"Which one is {kind}? Move the playhead to a sentence first, then say it again.")
+    if ahead and at < rows[0].piece["out0"]:
+        return _question(rows, [])
+    now = next((i for i, r in enumerate(rows) if r.out0 <= at < r.out1), None)
+    if kind == "previous":
+        before = rows[:now] if now is not None else [r for r in rows if r.out1 <= at]
+        return Found(before[-1]) if before else Found(ask="There is no sentence before this one.")
+    after = rows[now + 1 :] if now is not None else [r for r in rows if r.out0 > at]
+    return Found(after[0]) if after else Found(ask="There is no sentence after this one.")
+
+
+def _number(word: str) -> int:
+    if word in _NTH:
+        return _NTH.index(word) + 1
+    if word in _COUNT:
+        return _COUNT.index(word) + 1
+    digits = re.sub(r"\D", "", word).lstrip("0")
+    return int(digits) if 0 < len(digits) <= 9 else 0
+
+
+def _plain(text: str) -> str:
+    return " ".join(w for w in (norm(x) for x in str(text).split()) if w)
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+def _hints(s: str, rows: list[Said]) -> list[Said]:
+    """The sentences an unclear request may be about: the ones at the places it names, else the ones that say its words."""
+    last = len(rows)
+    at = [i for i, w in enumerate(_NTH, 1) if re.search(rf"\b{w}\b", s) and i <= last]
+    at += [int(x) for x in re.findall(r"(?<![\d.])(\d{1,6})(?:st|nd|rd|th)?\b(?!\.\d)", s) if 1 <= int(x) <= last]
+    if re.search(rf"\b{_LAST}\b", s) and last:
+        at.append(last)
+    if at:
+        return [rows[i - 1] for i in dict.fromkeys(at)]
+    words = set(_plain(s).split()) - _LITTLE
+    return [r for r in rows if words & set(_plain(r.text).split())]
+
+
+def _question(rows: list[Said], hints: list[Said]) -> Found:
+    if not rows:
+        return Found(ask="There is no sentence in the video.")
+    few = tuple(hints if 0 < len(hints) <= SHOWN else rows if not hints and len(rows) <= SHOWN else ())
+    name = lambda r: f"sentence {r.n}" + (f", “{_short(r.text)}”" if r.text else "")  # noqa: E731
+    if len(few) == 1:
+        return Found(ask=f"Do you mean {name(few[0])}? Then say “remove sentence {few[0].n}”.", options=few)
+    if few:
+        listed = "; ".join(name(r) for r in few)
+        return Found(ask=f"Which one do you mean: {listed}? Say for example “remove sentence {few[0].n}”.", options=few)
+    ways = f"“remove sentence 3” (the video has {len(rows)}), “remove the last sentence”, or “remove the sentence” with its words in quotation marks"
+    return Found(ask=f"Which sentence do you mean? Say it like this: {ways}.")

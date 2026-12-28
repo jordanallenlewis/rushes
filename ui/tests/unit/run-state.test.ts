@@ -106,12 +106,47 @@ describe('run summaries', () => {
     ]);
     const summary = summarize({ ...baseInput(r), active: true });
     expect(summary.kind).toBe('failed');
-    expect(summary.pill.label).toBe('Failed a check');
+    expect(summary.pill.label).toBe('1 check failed');
     expect(summary.finishing).toBe(true);
     expect(summary.failure?.title).toBe('The final check failed');
     expect(summary.failure?.why).toContain('blur edge width');
     expect(summary.failure?.technical.message).toBe(message);
     expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
+  });
+
+  // #988: the headline, the panel beside the video (it shows `failure.said`) and the status bar take one sentence.
+  it.each([
+    { what: 'all checks passed', failed: 0, video: true, headline: 'Finished in 9.0s · 2 of 2 checks passed', bar: 'Done · checks passed' },
+    { what: 'one check failed, with a video', failed: 1, video: true, headline: 'The video is made, but 1 check failed', bar: '1 check failed' },
+    { what: 'checks failed, with a video', failed: 6, video: true, headline: 'The video is made, but 6 checks failed', bar: '6 checks failed' },
+    { what: 'checks failed, without a video', failed: 6, video: false, headline: '6 checks failed', bar: '6 checks failed' },
+  ])('$what: one sentence for the result', ({ failed, video, headline, bar }) => {
+    seq = 0;
+    const checks = Array.from({ length: failed }, (_, i) => ({ id: `check_${i}`, sentence: `Check ${i}.`, time: null, value: null, limit: null, fixable: true, profile_key: null, command: null }));
+    const r = fold([
+      start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'a', ok: true, warn_only: false }), event('gate', 'qa', { gate: 'b', ok: !failed, warn_only: false }),
+      ...(failed ? [event('error', 'qa', { kind: 'gate_failed', message: 'gates failed', fix: '', failed_checks: checks }), end(false, 'qa')] : [done('qa'), end(true, null, { secs: 9 })]),
+    ]);
+    const summary = summarize({ ...baseInput(r), video });
+    expect(summary.headline).toBe(headline);
+    expect(summary.pill.label).toBe(bar);
+    if (failed) expect(summary.failure!.said).toBe(headline);
+    else expect(summary.failure).toBeNull();
+  });
+
+  it('a step that failed a check of its own keeps its own words, and nothing speaks of the final check', () => {
+    seq = 0;
+    const r = fold([start(['render', 'qa']), begin('render'), event('gate', 'render', { gate: 'g', ok: false, warn_only: false }), event('error', 'render', { kind: 'gate_failed', message: 'x', fix: '' }), end(false, 'render')]);
+    const summary = summarize({ ...baseInput(r), video: true });
+    expect(summary.pill.label).toBe('Failed');
+    expect(summary.headline).toBe(summary.failure!.title);
+  });
+
+  it('a stopped run says that it stopped, and nothing of a check or a video', () => {
+    seq = 0;
+    const r = fold([start(['cut', 'qa']), begin('cut')]);
+    const summary = summarize({ ...baseInput(r), stopped: { stage: 'cut', done: 0 }, video: true });
+    expect([summary.headline, summary.pill.label, summary.failure]).toEqual([expect.stringMatching(/^Stopped · /), 'Stopped', null]);
   });
 
   it('uses only structured explanations and gives older events a short fallback', () => {

@@ -175,6 +175,11 @@ on the picture, comparing and zoom; its label says so while one of them is on. T
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
 are at least 44 px.
 
+This browser can restore unsaved choices, notes and drafts after a reload, a closed tab or a crash.
+It keeps them for up to 30 days at the same address if browser storage is available. Save before quitting Rushes.
+A restart can change the address. **Save feedback** saves your review choices and added notes. Send or copy
+unfinished messages separately.
+
 Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
@@ -348,6 +353,9 @@ Remove the chip to clear the reference. Rushes understands directions such as th
 - "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
   of the cut ends later or earlier (whole sentences, as when you drag its edge).
 - "remove this", "put this back": leave it out, or bring back the sentence the cut left out there.
+- "remove the last sentence", "cut the second sentence", "remove the next sentence", "remove sentence 3": that sentence of
+  the finished video, wherever the playhead is ("previous" and "next" start from it). If it is not clear which one you
+  mean, Rushes asks and changes nothing.
 - "move the camera to the top left", "put the captions at the top".
 - "make the map 5 seconds long", "remove the lower third": a decision named by its name instead of "this".
 

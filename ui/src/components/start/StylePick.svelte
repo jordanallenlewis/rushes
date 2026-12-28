@@ -14,7 +14,7 @@
   const SAYS: Record<string, string> = {
     'talking-head': 'One person talking to the camera: clean cuts and captions.', 'screen-tutorial': 'A recorded screen with a voice, and a camera if there is one.',
     'short-vertical': 'Short and quick, with every spoken word marked.', 'voiceover-essay': 'A told story over pictures.', 'news-explainer': 'A clear, brisk explanation.',
-    vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'A long talk, shown in the wide picture.',
+    vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'Two people talking, in the wide picture all the way.',
   };
   const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A style of your own.');
   const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');

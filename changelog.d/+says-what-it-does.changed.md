@@ -1,0 +1,1 @@
+The podcast and gameplay styles say what they do: the wide camera for the whole video, and silent stretches taken out of a recorded game. Nothing calls itself a stub or a spike any more, and formats and buttons that do nothing yet are no longer shown.

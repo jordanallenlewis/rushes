@@ -71,6 +71,7 @@
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
   $effect(() => keepWaiting(take, profile, { queue, undecided }));
+  $effect(() => { if (s) s.unsent = queue.filter(q => !q.held).length + Number(!!undecided); });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
   export function writeAnswer(id: string) {

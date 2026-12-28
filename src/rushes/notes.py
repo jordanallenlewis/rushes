@@ -2,9 +2,10 @@
 patch, so the common ones need no model and no review-pack id.
 
 A note is ``{t, text, scope}``: ``t`` in output seconds, ``scope`` ``video`` (this video, the default) or ``always``.
-The first phrase that matches names the note's **intent**:
+Check the whole note for a sentence cut first. Otherwise the first matching phrase gives the intent.
 
-- **local** intents act on what is at ``t``: cut the sentence there, keep the removed sentence at the cut there, hide
+- **local** intents act on what is at ``t``: cut the sentence there (one that the note names, "remove the last sentence",
+  is that one wherever ``t`` is: `rushes.sentence_ref`), keep the removed sentence at the cut there, hide
   the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
   ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
 - **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
@@ -22,6 +23,8 @@ import re
 from collections.abc import Callable
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
+
+from . import sentence_ref
 
 SCOPES = ("video", "always")
 
@@ -88,6 +91,7 @@ HOLD_MIN_S = 0.5  # s: the shortest length a note sets
 _NUMBER = {"a": 1.0, "an": 1.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "five": 5.0, "half a": 0.5}
 _NUMBER |= {"six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0}
 _SECONDS = re.compile(r"\b(\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten) ?(?:s|secs?|seconds?)\b")
+ONE_MOMENT = "a note about one moment applies to this video only"
 EDGE_S = 1.5  # s: how far from a cut a "keep this" note may be
 
 
@@ -209,7 +213,29 @@ def resolve(
     decision id to reject), ``cut``/``keep`` (sentence ids) or ``key``/``value`` (a style key)."""
     t, scope = float(note["t"]), str(note.get("scope") or "video")
     out: dict = {"t": t, "text": note["text"], "scope": scope}
+    if len(note["text"]) > sentence_ref.MAX_TEXT:
+        return out | {"status": "not_understood", "why": "Please write a shorter note."}
     i = intent(note["text"])
+    named = sentence_ref.find(note["text"], pack, sentences, at=t)
+    if named is None:
+        if sentence_ref.points_here(note["text"]):
+            i = "cut_this"
+        elif sentence_ref.asks_to_cut(note["text"]) and not re.fullmatch(
+            r"(?:don't|do not|never) (?:cut|remove|drop|delete) (?:this|that|it)(?: (?:sentence|line|part|bit))?"
+            r"|(?:remove|drop|lose|kill) this (?:graphic|caption|card|zoom|b-?roll|title card|lower third)",
+            sentence_ref.normal(note["text"]),
+        ):
+            named = sentence_ref.unclear(note["text"], pack, sentences)
+        elif i == "keep_this" and sentence_ref.names_one(note["text"]):
+            named = sentence_ref.Found(ask="Say “put it back” at the cut where the sentence was, or select it under Removed.")
+    if named is not None:  # the words say which sentence: never the one at ``t`` instead
+        out["intent"] = i = "keep_this" if i == "keep_this" else "cut_this"
+        if scope == "always":
+            out["warning"] = ONE_MOMENT
+        if named.row:
+            return out | {"status": "applied", "cut": [named.row.sid]}
+        options = [{"cut": [r.sid], "text": r.text} for r in named.options]
+        return out | {"status": "needs_pick", "why": named.ask, "options": options}
     if i is None:
         return out | {"status": "not_understood", "why": "no phrase in the phrasebook matches it"}
     if i == "negated":
@@ -221,8 +247,11 @@ def resolve(
             return out | {"status": "no_target", "why": f"Load a profile to change {key}."}
         return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}
     if scope == "always":
-        out["warning"] = "a note about one moment applies to this video only"
+        out["warning"] = ONE_MOMENT
     if i == "cut_this":
+        if not sentence_ref.points_here(note["text"]):  # "remove the intro", "cut to the chase"
+            del out["intent"]
+            return out | {"status": "not_understood", "why": "it does not say which sentence: “cut this” cuts the one on screen"}
         cands, _p = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
             return out | {"status": "applied", "cut": [int(cands[0]["id"])]}

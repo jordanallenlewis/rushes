@@ -45,8 +45,8 @@ All formats default to one line of captions with the spoken word in colour. Card
 | `screen-tutorial` | a screen recording with narration and an optional camera overlay |
 | `vlog` | handheld footage with looser pacing |
 | `short-vertical` | vertical short-form video with highlighted captions |
-| `podcast-2cam` | a two-camera conversation |
-| `gameplay` | commentary over game capture |
+| `podcast-2cam` | two people talking, shown by the wide camera for the whole video, with the sound of a separate recorder |
+| `gameplay` | a recorded game with your voice: silent stretches taken out, captions, your camera in a corner |
 | `news-explainer` | a narrated news or analysis explainer led by designed visuals |
 | `voiceover-essay` | a narrated essay led by illustrative footage and chapters |
 

@@ -284,12 +284,17 @@
     packOf = of;
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
-      (value) => { if (current) pack = value; },
+      (value) => { if (!current) return; pack = value; void back(value); },
       (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
   });
 
+  /** Unsaved choices from an earlier visit are checked against the video as it is, once both are here. */
+  async function back(p: ReviewPack) {
+    await s.feedbackLoaded;
+    s.checkBack(new Set(Object.values(p).flatMap((rows) => (Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === 'string' ? [x.id] : [])) : []))));
+  }
   function load() {
     const c = app.client;
     if (app.caps.draft) {
@@ -487,7 +492,7 @@
     s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
   }
   async function save() {
-    if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
+    if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'This server cannot save feedback. Your choices stay here in the browser.');
     saving = true;
     if (await s.saveFeedback()) app.toast('ok', 'Feedback saved');
     saving = false;
@@ -917,8 +922,6 @@
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
     <button class="btn" class:primary={!asks || !!pending || shell.phone} disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
-  {:else}
-    <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}
 {/snippet}
 
@@ -943,7 +946,7 @@
   {/if}
   <div class="seg" role="tablist" aria-label="Picture">
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
-    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
+    {#if app.caps.draft}<button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={draftOk ? 'The draft render' : 'No draft yet'} onclick={() => show('draft', true)}>Draft</button>{/if}
     <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
     <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
@@ -1131,7 +1134,6 @@
   .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
-  .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
@@ -1197,7 +1199,6 @@
   /* the transport's own controls (the bar itself is the Transport component) */
   .zoom { display: flex; align-items: center; gap: var(--s-1); }
   .zlabel { min-width: 52px; }
-  .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
   @media (max-width: 1399px) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }

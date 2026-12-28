@@ -796,6 +796,24 @@ def test_edited_headline(ctx_factory, tmp_path, style):
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("face", [True, False])
+@pytest.mark.parametrize("count", [1, 3])
+def test_a_fixed_headline_needs_no_title_and_no_words_on_screen(ctx_factory, tmp_path, count, face):
+    """#1209: the face style looked for a stand-in line in an empty list and stopped, with the headline given."""
+    from rushes.stages import thumbnails
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.count": count, "thumbnails.style": "face"})
+    ctx.o("meta.json").unlink(missing_ok=True)
+    write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"text": "BRIGHT SKIES"}})
+    assert thumbnails._title(ctx) == ""  # noqa: SLF001
+    thumbnails.thumbnails(ctx)
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    # with the same words on each, one that would look like another is left out
+    assert 1 <= len(cards) <= count and {card["text"] for card in cards} == {"BRIGHT SKIES"}
+    assert all(Path(card["file"]).stat().st_size for card in cards)
+
+
+@ffmpeg_only
 def test_edited_headline_overrides_scene_concepts(ctx_factory, tmp_path, monkeypatch):
     cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, text="BRIGHT SKIES")
     assert {card["text"] for card in cards} == {"BRIGHT SKIES"}

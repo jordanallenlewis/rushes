@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -12,8 +12,8 @@
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
-  // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. Missing capabilities show as
-  // "coming soon", never as a dead button.
+  // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. What the server
+  // cannot do is not shown.
   let {
     s,
     at = 0,
@@ -38,9 +38,11 @@
     onunfold?: () => void;
   } = $props();
 
-  let text = $state('');
-  let editing = $state(false);
-  let noteAt = $state(0);
+  // a note that was not added yet is still here after a reload
+  let text = $state(untrack(() => s.note?.text ?? ''));
+  let editing = $state(untrack(() => !!s.note));
+  let noteAt = $state(untrack(() => s.note?.at ?? 0));
+  $effect(() => { s.note = editing && text ? { at: noteAt, text } : null; });
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
@@ -90,7 +92,6 @@
     closeNote();
   }
   async function previewLook() {
-    if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');
     previewing = true;
     try {
       // A draft run streams no events (R1): poll the run, then reload the draft proxy.
@@ -141,7 +142,7 @@
         <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
       {/if}
     {/if}
-    <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
+    {#if app.caps.draft}<button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>{/if}
   </form>
 
   {#if lookOpen && !folded}
@@ -157,9 +158,7 @@
         <span>Skin evening <b class="num">{skin.toFixed(2)}</b></span>
         <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
       </label>
-      <button class="btn sm" disabled={previewing} onclick={previewLook} title={app.caps.draft ? 'Render a draft with these values' : 'Coming soon: needs draft renders (R1)'}>
-        Preview draft{#if !app.caps.draft}<span class="soon">soon</span>{/if}
-      </button>
+      <button class="btn sm" disabled={previewing} onclick={previewLook} title="Render a draft with these values">Preview draft</button>
     </div>
   {/if}
 
@@ -203,7 +202,6 @@
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }
-  .soon { margin-left: var(--s-3); font-size: var(--fs-sm); color: var(--c-warning); }
   .pending { display: flex; flex-direction: column; gap: var(--s-3); max-height: 84px; overflow: auto; padding: var(--s-2) var(--s-5) var(--s-4); }
   .proposed { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-3) var(--s-4); }
   .proposed ul { display: contents; list-style: none; }

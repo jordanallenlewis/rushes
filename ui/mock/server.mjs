@@ -582,9 +582,9 @@ route('GET', '/api/profiles', (req, res) => {
   const descriptions = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
-    'podcast-2cam': 'Switches between two camera angles (v0.1 stub).',
+    'podcast-2cam': 'Two people talking: the wide camera for the whole video, the sound of a separate recorder if there is one, the pauses of a real conversation',
     vlog: 'Tightens a personal, camera-led story.',
-    gameplay: 'Edits gameplay around the action (on the roadmap).',
+    gameplay: 'A recorded game with your voice: silent stretches taken out, captions, and your camera in a corner if you filmed it',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
   const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});

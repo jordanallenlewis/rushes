@@ -214,7 +214,10 @@ def turn(
     words: str | None = None,
     *,
     seen: dict | None = None,
+    meant: list[int] | None = None,
 ) -> dict:
+    """``meant``: the sentences a change named when it was said (`directions.named_in`), for one that waited for a run:
+    the video may have another last sentence, and other numbers, by now."""
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -260,7 +263,7 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
+            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
@@ -286,8 +289,9 @@ def turn(
             # what a language model read into the message is the model's choice, not the person's
             author = origin.MODEL if parsed.get("via") == "model" else origin.who()
             if not pick and not unavailable and not refused:
+                stays = directions.lasting(parsed)
                 with origin.acting(author):
-                    feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                    feedback.save(take, ctx.outdir, thread._merge(before["feedback"], stays, note), profile)
             if "status" not in reply:
                 with origin.acting(author):
                     result = feedback.apply_to_run(

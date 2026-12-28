@@ -212,7 +212,7 @@
 
   // ---- Quick Export: a menu of what can be saved from this row
   let exporting = $state(false); let exportButton = $state<HTMLButtonElement | null>(null); let exportMenu = $state<HTMLElement | null>(null);
-  const choices = $derived(current ? exportChoices(current, out?.files ?? []).filter((c) => c.soon || !c.files.length || c.files.every(canServe)) : []);
+  const choices = $derived(current ? exportChoices(current, out?.files ?? []).filter((c) => !c.files.length || c.files.every(canServe)) : []);
   async function openExport() {
     if (!choices.length) return;
     exporting = true;
@@ -379,8 +379,8 @@
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
               <div class="menu-list emenu popover" role="menu" aria-label="Quick export" tabindex="-1" bind:this={exportMenu} onkeydown={exportKey} in:popIn out:popOut>
                 {#each choices as c (c.id)}
-                  <button role="menuitem" aria-disabled={c.soon || !c.files.length ? 'true' : undefined} onclick={() => { if (!c.soon && c.files.length) save(c); }}>
-                    <span class="what">{c.label}</span><span class="detail">{c.detail}</span>{#if c.soon}<small>soon</small>{/if}
+                  <button role="menuitem" aria-disabled={!c.files.length ? 'true' : undefined} onclick={() => { if (c.files.length) save(c); }}>
+                    <span class="what">{c.label}</span><span class="detail">{c.detail}</span>
                   </button>
                 {/each}
               </div>
@@ -537,7 +537,6 @@
   .what { flex: none; }
   .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
-  .emenu small { flex: none; color: var(--c-warning); font-size: var(--fs-micro); }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
   .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   /* place-items also centres the children of a block box: back to normal for the panes that scroll */

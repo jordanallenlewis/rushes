@@ -108,6 +108,7 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "remove the last sentence", "cut the second sentence", "drop the next line", "remove sentence 3", "remove the sentence “…”" | `sid`, that sentence of the piece it is in |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -123,6 +124,10 @@ nothing. A name ("the map", "the lower third", "piece 2") must be a decision of 
 intro" when there is none) is not understood, and the selected decision is never changed instead. When several share a
 name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
 "and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
+
+Rushes counts sentences in playback order. “Previous” and “next” start at the playhead.
+If a cut is unclear, as in “cut this faster” or “my intro is boring, cut it”, Rushes asks what to cut
+and changes nothing. A direction returns `refused` and `ask`. A note returns `needs_pick`.
 
 A place for the captions is checked against the whole video first: Rushes takes the nearest line in that part of the
 picture that stays clear of faces and of the camera picture, one line for all captions. When there is none, nothing
@@ -174,11 +179,11 @@ cause and run the same command again (every note is then already applied, and th
 ## Notes in plain words
 
 A note is `{"t": <output seconds>, "text": "...", "scope": "video" | "always"}` (`video` is the default). A small
-phrasebook (`rushes.notes`) applies the common ones without a model:
+phrasebook (`rushes.notes`) reads notes of up to 2,000 characters without a model.
 
 | Note | What it does |
 |---|---|
-| "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
+| "cut this", "cut this sentence" | cuts the sentence at `t` or asks which one if several match |
 | "remove filler words", "remove the filler words", "remove fillers", "remove the fillers", "remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums" | sets `cut.fillers` to `"remove"` for this video only |
 | "cut the dead air", "remove the dead air", "remove pauses", "remove the pauses", "remove silences" | sets `cut.max_pause` to 80% of the profile limit, with a minimum of 0.1 seconds |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |

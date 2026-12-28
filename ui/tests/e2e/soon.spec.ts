@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { openMode } from './util';
 
-// A server without the R1/R3 capabilities: the controls say "coming soon" instead of failing.
-test('feedback and drafts show as coming soon', async ({ page }) => {
+// A server that cannot save feedback or make drafts: what it cannot do is not on the page, and nothing promises it.
+test('what the server cannot do is not shown', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
-  await expect(page.getByText('Feedback: coming soon')).toBeVisible();
-  await expect(page.getByRole('tab', { name: /Draft/ })).toContainText('soon');
-  await page.getByRole('button', { name: 'Look', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Preview draft/ })).toContainText('soon');
+  await expect(page.getByRole('tab', { name: 'Master' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Add note/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Draft/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Look', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Save feedback|Apply)/ })).toHaveCount(0);
+  await expect(page.getByText(/coming soon|\bsoon\b|\bR[0-9]\b/i)).toHaveCount(0);
 });
 
 // GUI2 graceful absence: a server without SCHED fields or frame history shows the Device card and no lanes; the live

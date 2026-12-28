@@ -1,0 +1,1 @@
+A graphics engine that is a program of its own (`rushes-engine-<name>` on `PATH`) no longer stops the run after its clip is drawn, and a face or depth engine of that kind works too. Its answer is checked: a missing field, an unknown one, or a file outside its job folder is told as such.

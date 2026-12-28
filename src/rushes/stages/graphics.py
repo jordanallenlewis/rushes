@@ -1706,6 +1706,8 @@ def _cards(ctx: Ctx) -> dict:
             use = builtin
             res, _backend, scratch = use.attempt(req, ctx)
         network, why = getattr(res, "network", ""), getattr(res, "network_why", "")
+        if network not in (closed.NAMESPACE, closed.SETTINGS):  # a program may say anything here: only what is known is kept
+            network = why = ""
         if (msg := closed.warning("graphics", why)) and msg not in told:
             told.add(msg)
             log(f"WARNING: {msg}")

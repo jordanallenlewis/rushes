@@ -131,7 +131,7 @@
           "sid": {
             "type": "integer",
             "minimum": 0,
-            "description": "change: the sentence (id) the video opens on (a cold_open: decision)"
+            "description": "change: sentence id that a cut: leaves out, a cold_open: opens on"
           }
         },
         "additionalProperties": false
