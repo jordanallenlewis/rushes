@@ -31,7 +31,7 @@ export interface ServiceRow {
 
 const NAMES: Record<string, string> = {
   local: 'This computer', 'openai-compatible': 'Your model server', openai: 'OpenAI API', anthropic: 'Anthropic API',
-  'cli:claude': 'Claude Code', 'cli:codex': 'Codex',
+  'cli:claude-code': 'Claude Code', 'cli:codex': 'Codex',
 };
 /** The name people know a service by; an unknown one keeps its id. */
 export const serviceName = (id: string) => NAMES[id] ?? id;
