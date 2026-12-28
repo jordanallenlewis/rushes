@@ -101,7 +101,7 @@ USED = ("accepted", "sent", "replayed")  # outcomes whose reply went into the ed
 
 def extracting(row: dict) -> bool:
     """Closed questions about a request carry no editorial guidance."""
-    return row.get("job") == "notes" and row.get("request_field") in ("kind", "setting", "value", "pieces", "keep_only", "remove")
+    return row.get("job") == "notes" and row.get("request_field") in ("kind", "setting", "value", "pieces")
 
 
 def without_skills(rows: list[dict]) -> list[str]:

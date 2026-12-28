@@ -32,13 +32,10 @@ the panel saves answers as feedback and says “Saved as a note. The video has n
 
 Press **Enter** to send or **Shift+Enter** for a new line. Suggestions fill the box and disappear after
 your first message. An open question leaves the box free for ordinary conversation. A request like
-“Could you cut the intro?” prompts you to choose whether to make the change or explain it.
+“Should we cut the intro?” prompts you to choose whether to make the change or explain it.
 
-Each model request includes the editing skills, your profile rules and your earlier choices. Only older
-messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
-the model gets only your side of the conversation and decision references, actions and values you chose.
-If the essentials cannot fit, the question stays in the thread or the change request is saved as a note.
-The video stays as it was.
+Rushes makes changes it understands from its rules right away. If only a local or unknown model understands,
+read the proposed changes and the quoted words from each piece, then choose **Make change** or **Leave it**.
 
 In Review, selecting an item takes priority over an open question. Check **About** above the box
 for the item and time. Remove the reference to stop pointing at that item.

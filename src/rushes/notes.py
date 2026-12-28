@@ -131,7 +131,8 @@ def request_words(text: str) -> tuple[str, bool]:
 def leave_alone(text: str) -> bool:
     s, question = request_words(text)
     return question or bool(
-        _NEGATED.search(s)
+        re.match(r"^(?:might|later)\b", s)
+        or _NEGATED.search(s)
         or re.search(r"\b(?:maybe|perhaps|possibly|unsure|uncertain|wondering|doubt|what if|if|whether)\b", s)
         or re.search(
             r"\b(?:as[- ](?:it is|they are|is|they were)|(?:the way|how) (?:it is|they are)|unchanged|untouched|alone)\b", s

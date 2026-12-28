@@ -14,16 +14,21 @@ Invariants:
 - The thread is a record: deleting ``thread.json`` changes no edit. ``edits.json`` holds the result, as always.
 - ``say`` never signs off and never starts a run: who signs off (``review.signoff``, ``--no-signoff``) is the run's
   choice, made by the person (the studio's autonomy dial), never by a message.
+- A proposal writes no feedback or edits. Acceptance uses the saved entries and checks them against the current edit.
 - Messages are appended under ``<take>/.thread.lock``; ids are ``m1``, ``m2``, ... in writing order.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
-from . import directions
+from . import directions, settings
 from . import feedback as fb
+from .artifacts import read_artifact, write_artifact
+from .util import jsave, now
 
 FILE = "thread.json"
 LOCK = ".thread.lock"
@@ -36,12 +41,28 @@ def path(take: Path) -> Path:
 
 def load(take: Path) -> dict:
     """``<take>/thread.json``, or an empty thread when there is none yet."""
-    from .artifacts import read_artifact  # noqa: PLC0415
-
     p = path(take)
     if not p.exists():
         return {"schema": "rushes.thread/1", "messages": []}
     return read_artifact(p, "thread")
+
+
+def receipt(take: Path, reply: dict) -> Path:
+    key = json.dumps([str(take.resolve()), reply["id"], reply["at"], reply["text"]])
+    folder = "thread-undo" if reply.get("status") == "applied" else "thread-proposals"
+    return settings.path().parent / folder / (hashlib.sha256(key.encode()).hexdigest() + ".json")
+
+
+def record(ctx: Any, messages: list, mine: dict, reply: dict, proposal: dict | None) -> None:
+    """Keep the exact entries beside undo records. A browser or a supplied take can only name a reply."""
+    if proposal:
+        reply["profile"] = ctx.profile.name
+        pending = receipt(ctx.take, reply)
+        pending.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        jsave(pending, {"run": str(ctx.outdir.resolve()), "profile": ctx.profile.name, "changes": proposal["changes"]})
+    write_artifact(path(ctx.take), "thread", {"messages": [*messages, mine, reply][-MAX_MESSAGES:]})
+    if proposal:
+        reply["proposed"] = True
 
 
 def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
@@ -77,20 +98,11 @@ def _apply(ctx: Any, profile: Any, parsed: dict, note: dict | None, *, take_choi
                 take_choice=take_choice,
                 record_direction=_merge(fb.read_doc(ctx.take), parsed, note) if record else None,
                 via=parsed.get("via") or "rules",
-                review_mixed=fb.MIXED in parsed.get("warnings", []),
+                providers=tuple(parsed.get("providers", [])),
             )
         except fb.UnsafeCut as error:
             parsed.update(refused=True, message=error.message, changes=[])
-    return {
-        "applied": [],
-        "changes": [],
-        "notes": [],
-        "conflicts": [],
-        "edits_changed": False,
-        "warnings": [],
-        "rerun_from": None,
-        "next": None,
-    }
+    return fb.apply({}, {}, {}) | {"edits_changed": False, "rerun_from": None, "next": None}
 
 
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
@@ -99,9 +111,8 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
     if res.get("review"):
-        items = [line.split(" (proposed by")[0] for line in said]
-        reason = fb.MIXED if fb.MIXED in res["warnings"] else "Proposed changes would remove more than half the video."
-        return "unchanged", reason + " " + ". ".join(items) + ".", items
+        message = parsed["message"]
+        return "unchanged", f"I propose to {message[:1].lower()}{message[1:]}.", said
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
         what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
@@ -132,19 +143,16 @@ def say(
 ) -> dict:
     """Append ``text`` (about the playhead ``at``, output seconds, or the ``selected`` decision id) and Rushes's
     answer to the thread, after applying it as feedback. Returns ``{message, reply, apply, rerun_from, next}``."""
-    from .artifacts import write_artifact  # noqa: PLC0415
     from .cache import file_lock  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
-    from .util import now  # noqa: PLC0415
 
     clean = (text or "").strip()
     if not clean:
         raise RushesError("usage", "the message is empty", fix='rushes thread say <take> --text "cut the long pause"')
     take = Path(ctx.take)
     with file_lock(take / LOCK):
-        thread = load(take)
-        said_before = thread["messages"]
-        parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
+        msgs = load(take)["messages"]
+        parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm)
         note = (
             None
             if parsed.get("understood") or parsed.get("refused")
@@ -152,7 +160,6 @@ def say(
         )
         res = _apply(ctx, base_profile, parsed, note)
         status, answer, said = _reply(parsed, res, note)
-        msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0
         stamp = now()
         mine = {"id": f"m{n + 1}", "from": "you", "text": clean, "at": stamp, "profile": base_profile.name}
@@ -160,8 +167,7 @@ def say(
         decided = sorted({c["source"] for c in res["changes"] if str(c.get("source", "")).count(":")})
         reply = {"id": f"m{n + 2}", "from": "rushes", "text": answer, "at": stamp, "reply_to": mine["id"]}
         reply |= {"status": status, "changes": said, "decisions": decided, "rerun_from": res["rerun_from"]}
-        msgs = [*msgs, mine, reply][-MAX_MESSAGES:]
-        write_artifact(path(take), "thread", {"messages": msgs})
+        record(ctx, msgs, mine, reply, parsed if res.get("review") else None)
     return {
         "message": mine,
         "reply": reply,

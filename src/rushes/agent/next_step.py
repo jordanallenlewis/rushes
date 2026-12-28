@@ -631,6 +631,8 @@ class Guide:
         own = self._own(args)
         if args.get("action") == "show":
             return [step("rushes_say", own, "Ask for a change.", ("text",)), *self._stand(args)]
+        if d.get("proposal"):
+            return [ask("Show the proposal in reply.text and let the person choose Make change or Leave it in the studio.")]
         if (d.get("reply") or {}).get("status") == "applied":
             return self._changed(args, {"edits_changed": True})
         return [

@@ -2,8 +2,8 @@
 
     nice -n 10 uv run python scripts/check_local_requests.py --compare HEAD
 
-Each pass uses a fresh synthetic project per request. Only an exact match in
-edits.json counts. Omit --compare to measure just the current source tree.
+Each pass uses a fresh synthetic project per request. Compare the exact saved
+or proposed edits. Omit --compare to measure just the current source tree.
 """
 
 from __future__ import annotations
@@ -17,9 +17,10 @@ import sys
 import tempfile
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 
-from rushes import conversation, llm, skill_guides
+from rushes import conversation, feedback, llm, skill_guides, thread
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -133,12 +134,12 @@ def cases(only: str | None) -> list[tuple[str, dict]]:
     return groups[only] if only else [case for group in groups.values() for case in group]
 
 
-def outcome(expected: dict, edits: dict, proposed: bool = False) -> str:
-    if proposed and not edits:
-        return "PROPOSED"
-    if edits == expected:
-        return "RIGHT"
-    return "WRONG CHANGE" if edits else "NOTHING CHANGED"
+def outcome(expected: dict, edits: dict, proposed: dict | None = None) -> str:
+    if edits:
+        return "RIGHT" if edits == expected else "WRONG CHANGE"
+    if proposed is not None:
+        return "RIGHT" if proposed and proposed == expected else "WRONG PROPOSAL"
+    return "NOTHING CHANGED" if expected else "RIGHT"
 
 
 def check(root: Path, cfg: dict, only: str | None = None) -> None:
@@ -170,7 +171,8 @@ def check(root: Path, cfg: dict, only: str | None = None) -> None:
     )
     sentences = [dict(id=i, text=line, t0=i * 5, t1=i * 5 + 5) for i, line in enumerate(LINES)]
     requests = cases(only)
-    successes = calls = via_model = wrong = proposed = 0
+    counts: Counter[str] = Counter()
+    calls = via_model = 0
     for n, (text, expected) in enumerate(requests):
         take = root / str(n)
         run = take / "run"
@@ -187,27 +189,29 @@ def check(root: Path, cfg: dict, only: str | None = None) -> None:
         elapsed = time.perf_counter() - start
         edits = read_artifact(take / "edits.json", "edits") if (take / "edits.json").exists() else {}
         edits.pop("schema", None)
-        verdict = outcome(expected, edits, bool(result.get("proposal")))
-        proposed += verdict == "PROPOSED"
-        ok = verdict == "RIGHT"
-        wrong += verdict == "WRONG CHANGE"
+        proposed = None
+        if not edits and result.get("proposal"):
+            pack = read_artifact(ctx.w("draft/review.json"), "review_pack")
+            proposed = feedback.apply(pack, thread._merge({}, result["proposal"], None), {})["edits"]
+        verdict = outcome(expected, edits, proposed)
+        counts[verdict] += 1
         record = ctx.w("ai_jobs.json")
         asked = record.is_file() and any(row["sent"] for row in json.loads(record.read_text(encoding="utf-8")))
-        successes += ok
         calls += asked
-        via_model += asked and ok
-        detail = ""
-        if not edits:
-            detail = f" — {result['reply']['text']}"
-        elif not ok:
-            detail = f" — saved {json.dumps(edits)}, expected {json.dumps(expected)}"
+        via_model += asked and verdict == "RIGHT"
+        detail = f" — {result['reply']['text']}" if not edits else ""
+        if proposed is not None and verdict == "RIGHT":
+            verdict += " proposed"
+        elif verdict.startswith("WRONG"):
+            detail += f" — got {json.dumps(edits or proposed)}, expected {json.dumps(expected)}"
         print(verdict, "model" if asked else "rules", f"{elapsed:.3f}s", text + detail, flush=True)
+    successes = counts["RIGHT"]
     print(
         f"RIGHT {successes}/{len(requests)} (model {via_model}/{calls}, rules {successes - via_model}/{len(requests) - calls}) "
-        f"NOTHING CHANGED {len(requests) - successes - wrong - proposed}  WRONG CHANGE {wrong}  PROPOSED {proposed}",
+        + "  ".join(f"{label} {counts[label]}" for label in ("NOTHING CHANGED", "WRONG CHANGE", "WRONG PROPOSAL")),
         flush=True,
     )
-    if wrong:
+    if counts["WRONG CHANGE"]:
         raise SystemExit(1)
 
 

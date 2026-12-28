@@ -114,23 +114,29 @@ it('says each decision in one message and asks about the unsure one inside its o
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Remove zoom at 0:21', id: 'move:7a2f10c3d4', mode: 'change' })));
 });
 
-it('keeps a proposed cut for review without applying it', async () => {
+it.each([['Make change', 'accept'], ['Leave it', 'dismiss']])('offers one press for %s without changing pending feedback', async (label, mode) => {
   const { s } = open();
   const text = 'Could you lose the slow bits?';
   const decision = { id: 'cut:0123456789', action: 'reject' as const };
   vi.mocked(app.client.say).mockResolvedValueOnce({
     message: { id: 'm1', from: 'you', text, at },
-    reply: { id: 'm2', from: 'rushes', text: 'Proposed removing piece 1.', at, status: 'unchanged' },
+    reply: { id: 'm2', from: 'rushes', text: 'I propose to remove the piece “Thanks for watching”.', at, status: 'unchanged' },
     proposal: { understood: true, message: 'Remove piece 1', via: 'model',
       changes: [{ decision, say: 'Remove piece 1', stage: 'cut', t: 0 }] },
     next: null, rerun_from: null, run: null,
   });
   await send(text);
-  await waitFor(() => expect(s.changes).toMatchObject([decision]));
-  expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text, mode: 'change' }));
+  const button = await screen.findByRole('button', { name: label });
+  expect(screen.getAllByTestId('thread-message').at(-1)).toHaveTextContent('Thanks for watching');
+  expect(app.client.say).toHaveBeenCalledTimes(1);
   expect(s.loadFeedback).not.toHaveBeenCalled();
-  s.undo();
   expect(s.changes).toHaveLength(0);
+  s.lastSecs = { render: 100 };
+  await fireEvent.click(button);
+  await waitFor(() => expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode, id: 'm2' })));
+  expect(screen.queryByRole('button', { name: 'Make change' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Leave it' })).toBeNull();
+  expect(s.loadFeedback).toHaveBeenCalledTimes(mode === 'accept' ? 1 : 0);
 });
 
 it('asks once whether to do or explain a request phrased as a question', async () => {

@@ -6,14 +6,13 @@ supply replacement values. Check the affected values under the normal locks befo
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
+from . import directions, disclosure, edit_history, edit_log, feedback, job_report, notes, origin, standing, thread
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -22,16 +21,13 @@ from .profiles import with_take_values
 from .util import jsave, now
 
 
-def _receipt(take: Path, reply: dict) -> Path:
-    key = json.dumps([str(take.resolve()), reply["id"], reply["at"], reply["text"]])
-    return settings.path().parent / "thread-undo" / (hashlib.sha256(key.encode()).hexdigest() + ".json")
-
-
 def history(take: Path) -> dict:
     doc = thread.load(take)
     for m in doc["messages"]:
-        if m.get("status") == "applied" and _receipt(take, m).is_file():
+        if m.get("status") == "applied" and thread.receipt(take, m).is_file():
             m["undoable"] = True
+        elif m.get("status") == "unchanged" and m.get("profile") and thread.receipt(take, m).is_file():
+            m["proposed"] = True
     return doc
 
 
@@ -178,7 +174,7 @@ def _restore(doc: dict, delta: dict) -> None:
 
 
 def _undo(ctx: Any, reply: dict) -> None:
-    receipt = _receipt(ctx.take, reply)
+    receipt = thread.receipt(ctx.take, reply)
     if not receipt.is_file():
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
     changes = json.loads(receipt.read_text(encoding="utf-8"))
@@ -208,7 +204,7 @@ def turn(
     ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
 ) -> dict:
     text = text.strip()
-    if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
+    if mode not in ("ask", "change", "undo", "accept", "dismiss") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
     if words is not None and (
         mode != "change" or not isinstance(words, str) or not 0 < len(words.strip()) <= directions.MAX_TEXT
@@ -231,7 +227,17 @@ def turn(
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
         proposal = None
-        if mode == "ask":
+        pending = None
+        if mode in ("accept", "dismiss"):
+            target = next((m for m in msgs if m["id"] == selected and m.get("status") == "unchanged"), None)
+            if not target or not (pending := thread.receipt(take, target)).is_file():
+                raise RushesError("usage", "This proposal is no longer available.", fix="Reload the conversation.")
+            saved = json.loads(pending.read_text(encoding="utf-8"))
+            if saved["profile"] != profile.name or saved["run"] != str(ctx.outdir.resolve()):
+                raise RushesError("usage", "This proposal belongs to another edit.", fix="Open the original edit.")
+        if mode == "dismiss":
+            reply.update(status="unchanged", text=directions.UNCHANGED)
+        elif mode == "ask":
             try:
                 reply["text"] = _answer(ctx, text, msgs, at, selected)
             except NoRoom:
@@ -244,17 +250,22 @@ def turn(
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
             _undo(ctx, target)
             reply["text"] = "Undone. Run again to update the video."
+        elif words and (notes.leave_alone(words) or words.rstrip().endswith(("?", "？"))):
+            reply.update(status="unchanged", text="I can't change that yet. The video has not changed.")
         elif selected and selected.startswith("board:"):
             reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
+            pick = not pending and re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             parsed: dict
             try:
-                parsed = directions.parse_to_run(
-                    ctx, profile, text, at=at, selected=selected, llm=not pick, structure_only=True, messages=msgs
-                )
+                if pending:
+                    parsed = {"understood": True, "via": "accepted", "changes": saved["changes"]}
+                else:
+                    parsed = directions.parse_to_run(
+                        ctx, profile, text, at=at, selected=selected, llm=not pick, structure_only=True
+                    )
             except NoRoom:
                 parsed = {"understood": False, "changes": []}
                 reply.update(status="noted", text=f"The request does not fit, so I saved a note — {directions.suggestion(text)}.")
@@ -299,10 +310,12 @@ def turn(
                 next_run = result["next"]
                 if result["edits_changed"]:
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
-                    receipt = _receipt(take, reply)
+                    receipt = thread.receipt(take, reply)
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
-        write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
+        thread.record(ctx, msgs, mine, reply, proposal)
+        if pending:
+            pending.unlink()
         if next_run:
             reply["undoable"] = True
         return {

@@ -34,7 +34,7 @@ CALLS = {
     "rushes_storyboard_approve": [{"seen": "0123abcd"}, {"action": "withdraw"}],
     "rushes_signoff": [{"action": "status"}, {"action": "cut", "note": "--no-signoff"}],
     "rushes_edits": [{"action": "list"}, {"action": "undo", "together": True}, {"action": "compare", "what": ["start", "one"]}],
-    "rushes_say": [{"text": "--shorter", "at": 2.5}, {"action": "show"}, {"text": "out", "id": "cut:0123456789"}],
+    "rushes_say": [{"text": "--shorter", "at": 2.5, "propose": True}, {"action": "show"}, {"text": "out", "id": "cut:01234567"}],
     "rushes_feedback": [{"decisions": [{"id": "cut:0123456789", "action": "reject"}]}, {"action": "show"}],
     "rushes_look": [{}, {"of": "draft", "at": [1, 2.5]}, {"of": "storyboard", "part": "2"}, {"file": "a.mp4"}, {"version": 1}],
     "rushes_style_match": [{}, {"look": True}],
@@ -221,7 +221,7 @@ def test_every_choice_of_an_action_is_one_of_the_tools():
     run = body("/api/takes/{take}/run")
     assert set(run["tier"]["enum"]) == set(schemas["rushes_run"]["tier"]["enum"])
     assert run["storyboard"]["enum"] == ["ask", "auto"]  # hands_on is ask; an agent never asks for auto
-    assert set(body("/api/takes/{take}/thread")["mode"]["enum"]) == {"ask", "change", "undo"}  # FIELDS says who does which
+    assert set(body("/api/takes/{take}/thread")["mode"]["enum"]) == {"ask", "change", "undo", "accept", "dismiss"}
     assert set(body("/api/takes/{take}/feedback/apply")["action"]["enum"]) == {"apply", "undo"}
     verdicts = json.loads((SCHEMA_DIR / "feedback.json").read_text(encoding="utf-8"))
     one = verdicts["properties"]["decisions"]["items"]["properties"]["action"]["enum"]

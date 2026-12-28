@@ -1179,7 +1179,6 @@ def apply(
 # ------------------------------------------------------------------------------------------------ the LLM port
 WHOLE = "I left the edit unchanged because that would remove the whole video."
 SPEECH = "I left the edit unchanged because that would remove all the speech."
-MIXED = "Please review these proposed changes because I couldn't separate the cut and the setting with confidence."
 
 
 class UnsafeCut(RushesError):
@@ -1355,7 +1354,7 @@ def propose(
             raise
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
     changed = {k: v for k, v in sorted(values.items()) if profile.get(k) != v}
-    return list(decisions.values()), changed, [MIXED] if reader.review else []
+    return list(decisions.values()), changed, []
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -1378,7 +1377,7 @@ def apply_to_run(
     direction: dict | None = None,
     record_direction: dict | None = None,
     via: str | None = None,
-    review_mixed: bool = False,
+    providers: tuple[str, ...] = (),
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
 ) -> dict:
@@ -1390,6 +1389,7 @@ def apply_to_run(
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
+    from .llm import HOSTED  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
     from .signoff import where  # noqa: PLC0415
@@ -1469,12 +1469,17 @@ def apply_to_run(
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
+        model = via in ("model", "accepted")
+        if model and doc.get("decisions"):
+            available = {i for i, (_, item) in _index(pack).items() if not item.get("stale")}
+            if any(d["id"] not in available for d in doc["decisions"]):
+                raise UnsafeCut("I left the edit unchanged because a proposed piece is no longer available.")
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip
-        if via == "model" and (res["conflicts"] or res["for_agent"]["unmapped"] or locks.intersection(doc.get("profile", {}))):
+        if model and (res["conflicts"] or res["for_agent"]["unmapped"] or locks.intersection(doc.get("profile", {}))):
             raise UnsafeCut("I left the edit unchanged because the requested changes are no longer available together.")
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.
@@ -1506,12 +1511,16 @@ def apply_to_run(
         removed = cut_impact(pack, edits, new) if changed else 0.0
         model_cut = any(row.get("by") == origin.MODEL and row["section"] == "cuts" for row in res["applied"])
         automatic = via == "model" or (via is None and not copilot_action and (agent or model_cut))
-        review = automatic and not dry_run and (review_mixed or removed > float(pack.get("runtime", 0)) / 2)
+        # Only a request read entirely by known cloud providers can go straight through.
+        needs_review = via == "model" and (not providers or not HOSTED.issuperset(providers))
+        large = removed > float(pack.get("runtime", 0)) / 2
+        review = not dry_run and (needs_review or automatic and large)
         if review:
             # A proposal has no history row, pending feedback, profile changes or automatic re-run.
             proposals = [{**d, "proposed": True} for d in doc.get("decisions", [])]
             profile_proposal = doc.get("profile", {})
-            pwarn = [MIXED] if review_mixed else [f"Proposed removing {removed:g} seconds, more than half of the video."]
+            if large:
+                pwarn = [f"Proposed removing {removed:g} seconds, more than half of the video."]
             dry_run = True
             changed = False
             new = edits

@@ -17,14 +17,14 @@ code checks every proposal like a feedback entry).
 
 from __future__ import annotations
 
-import copy
 import math
 import re
+import textwrap
 from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
-from . import notes
+from . import notes, style_notes
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -136,27 +136,35 @@ VOCAB = frozenset(
 ) | {"please", "kindly", "thanks", "thank", "you", "and", "then"}
 
 
+# Both a suggested example and the small setting menu follow the subject of the request.
+_SUBJECTS = {
+    r"captions?|subtitles?": ("add subtitles", "captions."),
+    r"music|track|song": ("turn off the music", "sound.music"),
+    EFFECTS: ("turn off sound effects", "sound.sfx"),
+    ZOOMS + r"|camera": ("disable zooms", "moves."),
+    r"thumbnails?": ("make three thumbnails", "thumbnails."),
+    r"shorts?": ("make two shorts", "shorts."),
+    r"chapters?": ("turn on chapters", "plan.", "chapters.", "graphics.chapter_cards"),
+    r"graphics?|cards?": ("switch off graphics", "graphics."),
+    r"pauses?|lead[- ]in|tail": ("keep pauses under half a second", "cut."),
+    r"ambience|room tone": ("mute the ambience", "sound.ambience"),
+    r"skin|smoothing": ("skip the skin smoothing", "skin."),
+    r"blur|background|bokeh": ("blur the background", "bokeh."),
+    r"clips?|pieces?|seconds?|cut|skip|trim|intro": ("skip the first clip",),
+}
+
+
+def subjects(text: str) -> list[tuple[str, ...]]:
+    return [row for pattern, row in _SUBJECTS.items() if re.search(rf"\b(?:{pattern})\b", text, re.I)]
+
+
 def suggestion(text: str) -> str:
-    """Suggest a supported example about the subject the reviewer named."""
-    examples = {
-        r"captions?|subtitles?": "add subtitles",
-        r"music|track|song": "turn off the music",
-        EFFECTS: "turn off sound effects",
-        ZOOMS + r"|camera": "disable zooms",
-        r"thumbnails?": "make three thumbnails",
-        r"shorts?": "make two shorts",
-        r"chapters?": "turn on chapters",
-        r"graphics?": "switch off graphics",
-        r"pauses?": "keep pauses under half a second",
-        r"ambience|room tone": "mute the ambience",
-        r"skin|smoothing": "skip the skin smoothing",
-        r"blur|background": "blur the background",
-        r"clips?|pieces?|seconds?|cut|skip|trim|intro": "skip the first clip",
-    }
-    for pattern, example in examples.items():
-        if re.search(rf"\b(?:{pattern})\b", text, re.I):
-            return f"try “{example}”"
-    return "try one change like “skip the first clip”"
+    found = subjects(text)
+    return f"try “{found[0][0]}”" if found else "try one change like “skip the first clip”"
+
+
+def piece_words(piece: dict) -> str:
+    return " ".join(w["text"] for w in piece.get("words", []) if not w.get("out")) or piece.get("text", "")
 
 
 def noted(text: str) -> str:
@@ -580,27 +588,6 @@ def _setting(s: str, selected: str | None) -> list[dict] | str | None:
     return [{"profile": {key: value}, "say": say, "stage": stage, "t": None}]
 
 
-def mixed_settings(text: str) -> dict:
-    """If a cut still needs interpretation, constrain any separate, fully read setting clauses."""
-    s, question = notes.request_words(text)
-    parts = _JOIN.split(s)
-    if question or len(parts) < 2:
-        return {}
-    values = {}
-    has_cut = False
-    for part in parts:
-        got = _setting(part, None)
-        if isinstance(got, list):
-            if values.keys() & got[0]["profile"].keys():
-                return {}
-            values.update(got[0]["profile"])
-        elif got is None and re.match(rf"(?:{_REMOVE}|{_KEEP}|start (?:with|on)|(?:stop|end) after) ", part):
-            has_cut = True
-        else:
-            return {}
-    return values if has_cut else {}
-
-
 def _compound(s: str, pack: dict, selected: str | None) -> list[dict] | str | None:
     return _setting(s, selected) or _position(s, pack)
 
@@ -935,7 +922,6 @@ def parse_to_run(
     at: float | None = None,
     selected: str | None = None,
     llm: bool = False,
-    messages: list[dict] | None = None,
     structure_only: bool = False,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
@@ -991,19 +977,18 @@ def parse_to_run(
     note: dict = {"text": text, "near": [selected] if selected else []}
     if at is not None:
         note["t"] = float(at)
-    for_agent = {"direction": True, "notes": [note], "text": None, "unmapped": []}
-    if structure_only:
-        # The automatic route omits file text when the request could leave this computer.
-        for_agent["structure_only"] = True
+    sources: set[str] = set()
+    for_agent = {"direction": True, "notes": [note], "sources": sources, "structure_only": structure_only}
     try:
         with disclosure.bound(ctx):
             props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
     finally:
         job_report.keep_notes(ctx)
-    reason = fb.reject_problem(pack, {p["id"] for p in props if p["action"] == "reject"})
-    if not props and not prof and (not warns or warns[0] in (fb.WHOLE, fb.SPEECH)):
+    if not props and not prof:
+        if warns and warns[0] not in (fb.WHOLE, fb.SPEECH):
+            msg = f"{NOT_APPLIED} because I didn't understand the request — {suggestion(text)}."
+            return {"understood": False, "changes": [], "message": msg, "via": None, "text": text, "warnings": warns}
         reason = warns[0] if warns else f"I didn't understand the request — {suggestion(text)}."
-    if reason:
         return {"understood": False, "changes": [], "refused": True, "via": "model", "text": text, "message": reason}
     changes: list[dict] = []
     index = _index(pack)
@@ -1011,27 +996,28 @@ def parse_to_run(
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}
         sec = fb._section(str(entry["id"])) or ""
         e = index.get(entry["id"], ("", {}))[1]
-        what = _say("remove", name(sec, e)) if sec == "cuts" and p["action"] == "reject" else describe(entry, pack)
-        say = what + f" (proposed by the language model{': ' + p['why'] if p.get('why') else ''})"
         span = _span(sec, e)
+        if sec == "cuts" and p["action"] == "reject":
+            words = textwrap.shorten(piece_words(e), 80, placeholder=" …").rstrip(".!?")
+            say = f"Remove the piece “{words}”" if words else f"Remove {name(sec, e)}"
+        else:
+            say = describe(entry, pack)
         changes.append(_change(entry, sec, say, span[0] if span else None, e))
     for k, v in prof.items():
-        changes.append(
-            {
-                "profile": {k: v},
-                "say": f"Set {k} to {v} (proposed by the language model)",
-                "stage": fb.rerun_from([{"path": f"profile.{k}"}], ctx),
-                "t": None,
-            }
-        )
-    if not changes:
-        msg = f"{NOT_APPLIED} because I didn't understand the request — {suggestion(text)}."
-        return {"understood": False, "changes": [], "message": msg, "via": None, "text": text, "warnings": warns}
+        label = style_notes.label(k).lower()
+        if isinstance(v, bool) or v in ("none", "off", "auto"):
+            say = f"Turn {label} {'on' if v is True or v == 'auto' else 'off'}"
+        elif k == "captions.mode":
+            say = "Caption every sentence" if v == "running" else "Caption key lines only"
+        else:
+            say = f"Set {label} to {v}"
+        changes.append({"profile": {k: v}, "say": say, "stage": fb.rerun_from([{"path": f"profile.{k}"}], ctx), "t": None})
     return {
         "understood": True,
-        "changes": copy.deepcopy(changes),
-        "message": "; ".join(c["say"] for c in changes),
+        "changes": changes,
+        "message": _say(" and ".join(c["say"][:1].lower() + c["say"][1:] for c in changes)),
         "via": "model",
+        "providers": sorted(sources),
         "text": text,
         "warnings": warns,
     }

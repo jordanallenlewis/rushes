@@ -278,12 +278,13 @@
         void s?.live.refresh();
         return;
       }
+      if (said.proposal) said.reply.proposed = true;
       messages = appendPair(messages, said.message, said.reply);
+      if (turn.mode === 'accept' || turn.mode === 'dismiss') messages = messages.map(m => m.id === turn.point?.id ? { ...m, proposed: false } : m);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
-      if (said.proposal) s?.reviewProposal(said.proposal);
-      else if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
+      if (!said.proposal && turn.mode !== 'ask' && turn.mode !== 'dismiss') await s?.loadFeedback(turn.mode === 'accept' ? undefined : turn.point?.id);
     } catch {
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');
@@ -324,6 +325,11 @@
             {#if m.status === 'noted'}<small>Not applied · kept as a note</small>{/if}
             {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
+                {#if m.proposed && !readOnly && (!m.profile || m.profile === profile)}
+                  {@const busy = queue.some(q => q.point?.id === m.id)}
+                  <button class="btn sm" disabled={busy} onclick={() => queue.push({ mode: 'accept', text: 'Make change', point: { id: m.id, at: 0 } })}>Make change</button>
+                  <button class="btn sm ghost" disabled={busy} onclick={() => queue.push({ mode: 'dismiss', text: 'Leave it', point: { id: m.id, at: 0 } })}>Leave it</button>
+                {/if}
                 {#if m.undoable && !readOnly}
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}

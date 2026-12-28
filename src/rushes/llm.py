@@ -70,6 +70,7 @@ class NoRoom(LLMError):
         self.notice = message
 
 
+HOSTED = frozenset({"openai", "anthropic", *TEXT_PROGRAMS})
 STRUCTURED_MODES = ("auto", "json_schema", "grammar", "tool", "none")
 # which constraint each provider can carry; "auto" takes the first
 _MODES_BY_PROVIDER = {
@@ -824,7 +825,7 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
             out.append(Tier("local", Provider(local_cfg(cfg, url, model)), why, url))
         else:
             note = why
-        if p in TEXT_PROGRAMS or p in ("openai", "anthropic"):
+        if p in HOSTED:
             out.append(Tier("hosted", Provider(cfg), f"llm.provider = {p}"))
     return out, note
 

@@ -15,7 +15,7 @@ async function session() {
 describe('Save feedback is unsaved only while something differs from the file', () => {
   afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
 
-  it('keeps a proposed cut from a message sent during the run for review', async () => {
+  it('keeps a chat proposal during the run out of pending feedback', async () => {
     const { app, s } = await session();
     vi.spyOn(s.edits, 'refresh').mockResolvedValue();
     const decision = { id: 'cut:0123456789', action: 'reject' };
@@ -28,8 +28,8 @@ describe('Save feedback is unsaved only while something differs from the file', 
       ] });
     await s.live.refresh();
     await s.live.refresh();
-    expect(s.changes).toMatchObject([decision]);
-    expect(s.fb.dirty).toBe(true);
+    expect(s.changes).toEqual([]);
+    expect(s.fb.dirty).toBe(false);
     expect(save).not.toHaveBeenCalled();
   });
 

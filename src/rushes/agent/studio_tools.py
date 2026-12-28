@@ -327,10 +327,11 @@ _ALL = [
         {
             "action": _pick("What to do.", "say", "show", default="say"),
             "text": _text("say: the request.", LONG),
+            "propose": _flag("Ask the configured model about requests the rules miss. Show any proposal to the person."),
             "at": {"type": "number", "minimum": 0, "description": "say: the second of the video it is about."},
             "id": _text("say: the decision it is about, from rushes_review_pack.", pattern="^[^-]"),
         },
-        lambda a: [a.get("action", "say"), a["take"], *_options(a, "text", "at", "id")],
+        lambda a: [a.get("action", "say"), a["take"], *_options(a, "text", "at", "id", "propose")],
     ),
     StudioTool(
         "rushes_feedback",
@@ -736,8 +737,9 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/thread": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",
-        "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
-        "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
+        "words": "rushes_feedback:decisions", "mode": "the agent answers questions itself and leaves proposals to the person",
+        "propose": "rushes_say:propose", "signoff": "rushes_run:hands_on",
+        "no_signoff": "nothing an agent does goes round a sign-off",
         "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
     },
     "POST /api/takes/{take}/edits": {

@@ -177,7 +177,7 @@ def test_cli_parse_hands_what_it_does_not_understand_to_the_model(tmp_path, caps
     assert seen["notes"][0]["text"] == "say hello there" and seen["notes"][0]["t"] == 0.5
     (c,) = d["changes"]
     assert c["decision"] == {"id": cap["id"], "action": "change", "text": "Hello there"}
-    assert "language model" in c["say"] and c["stage"] == "captions"
+    assert "Hello there" in c["say"] and "language model" not in c["say"] and c["stage"] == "captions"
 
 
 def test_contract_lists_feedback_parse():
