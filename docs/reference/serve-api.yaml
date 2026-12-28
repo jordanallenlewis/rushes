@@ -600,7 +600,7 @@ paths:
   /api/workers:
     get:
       tags: [serve]
-      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
+      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, checking (it answers, and its graphics card is not known yet), devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
       parameters:
         - {name: only, in: query, schema: {type: string, enum: [paired]}, description: "paired: ask the paired devices only, not the worker of RUSHES_REMOTE_URL"}
       responses:

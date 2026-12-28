@@ -60,6 +60,7 @@ const AWAY: [RegExp, (name: string) => string][] = [
   [/^(.+?) is busy \(/, (n) => `${n} was busy`],
   [/^(.+?) does not answer \(/, (n) => `${n} didn’t answer`],
   [/^(.+?) runs another (?:Rushes version|version of )/, (n) => `${n} has another version of Rushes`],
+  [/^(.+?) does not know yet what its graphics card can do/, (n) => `${n} was still checking its graphics card`],
   [/^The graphics card of (.+?) is switched off/, (n) => `The graphics card of ${n} is switched off`],
   [/^(.+?) cannot (?:smooth skin|blur the background) yet: it needs the graphics filters/, (n) => `${n} doesn’t have the graphics filters yet`],
   [/^(.+?) cannot run .+ on a graphics card/, (n) => `${n} can’t do this on its graphics card`],

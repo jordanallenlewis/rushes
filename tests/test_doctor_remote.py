@@ -30,7 +30,7 @@ class Running:
         self.health_calls = 0
         real = worker.health
 
-        def counted() -> dict:
+        def counted(wait_s=None) -> dict:  # noqa: ANN001, ARG001 - always the whole answer
             self.health_calls += 1
             return real()
 

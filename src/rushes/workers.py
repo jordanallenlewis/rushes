@@ -413,7 +413,7 @@ def identity(st: Any, address: str, stored: dict | None = None) -> dict:
     """Display names never replace the machine label used by schedules and benchmarks."""
     from .engines import remote  # noqa: PLC0415
 
-    known = (st.client.known() if st.client else None) or {}
+    known = (st.client.known() if st.client and not st.checking else None) or {}
     machine = st.machine or remote.printable(remote.redact_url(known.get("machine", "")), 80)
     gpu = next((part["name"] for part in _components(known) if part["kind"] != "CPU"), "")
     reported = remote.printable(known.get("computer", "") or (stored or {}).get("peer", ""), 60)
@@ -430,7 +430,7 @@ def quiet(cfg: Any) -> bool:
 
 
 def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
-    """What the studio shows of one worker, asked once with a short timeout (``patient``: a run's, for one that was just
+    """What the studio shows of one worker, asked with a short timeout (``patient``: a run's, for one that was just
     switched on and still looks at its devices): its address, name, version, state, why,
     which side to update, and each device with its memory and its switch. Never the token. ``ask`` False: a device that said
     it is not shared, listed with that reason and what was known of it."""
@@ -438,10 +438,10 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     from .engines import remote  # noqa: PLC0415
 
     if ask:
-        st = remote.doctor_probe_config(cfg, wake=patient)
+        st = remote.doctor_probe_config(cfg, wake=patient, once=not patient)
     else:
         st = remote.RemoteStatus("off", mesh.NOT_SHARED, worker=remote.display_url(cfg.url), client=remote.Client(cfg))
-    known = (st.client.known() if st.client else None) or {}
+    known = (st.client.known() if st.client and not st.checking else None) or {}
     devices = []
     engines = st.engines or known.get("engines", {})
     backends = sorted(
@@ -486,6 +486,7 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
         "source": "paired" if cfg.worker_id else "environment",
         "version": st.version,
         "state": state,
+        "checking": st.checking,  # it answers, and what its graphics card can do is not known yet
         "why": why,
         "update": side,
         "devices": devices,

@@ -1806,7 +1806,9 @@ def _remote_lines(remote) -> list[str]:  # noqa: ANN001
     paired = [workers.row(c) for c in configs_from_env({}) if c.worker_id]
     lines = [] if paired and remote.state == "none" else [_remote_line(remote)]
     for w in paired:
-        gpus = ", ".join(f"{d['backend']}{'' if d['on'] else ' (switched off)'}" for d in w["devices"]) or "no GPU reported"
+        gpus = ", ".join(f"{d['backend']}{'' if d['on'] else ' (switched off)'}" for d in w["devices"]) or (
+            "GPU not known yet" if w["checking"] else "no GPU reported"
+        )
         what = f"ok ({gpus})" if w["state"] == "ok" else f"{w['state']} ({w['why']})"
         lines.append(f"paired worker: {w['name'] or w['address']}: {what}; runs share work with it (not in the plan below)")
     return lines
@@ -1818,13 +1820,13 @@ def _remote_line(remote) -> str:  # noqa: ANN001
         return "remote worker: none configured (RUSHES_REMOTE_URL; see docs/remote-workers.md)"
     if remote.state == "ok":
         mem = [f"{v:g} GB" for v in remote.device_memory_gb.values() if isinstance(v, (int, float))]
-        gpu = ", ".join([remote.machine or "GPU name not reported", *mem[:1]])
+        gpu = ", ".join([remote.machine or ("GPU not known yet" if remote.checking else "GPU name not reported"), *mem[:1]])
         offers = "; ".join(
             f"{eid} on {'/'.join(b for b in (i.get('backends') or []) if b != 'cpu') or 'cpu only'}"
             for eid, i in sorted(remote.engines.items())
         )
         mismatch = f"; {'; '.join(remote.mismatches)}" if remote.mismatches else ""
-        return f"remote worker: {remote.worker}: ok ({gpu}); offers {offers or 'no engines'}{mismatch}"
+        return f"remote worker: {remote.worker}: ok ({gpu}); offers {offers or ('not known yet' if remote.checking else 'no engines')}{mismatch}"
     return f"remote worker: {remote.worker}: {remote.state} ({remote.reason}); model stages run on this machine (plan below)"
 
 

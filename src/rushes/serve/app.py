@@ -2644,7 +2644,8 @@ def build_app(cfg: Config) -> Starlette:
             ms = (time.monotonic() - t0) * 1000
             mem = max((d["memory_gb"] or 0 for d in r["devices"]), default=0) or None
             msg = {
-                "ok": f"Answered in {ms:.0f} ms. No footage was sent.",
+                "ok": f"Answered in {ms:.0f} ms. No footage was sent."
+                + (" Its graphics card is not known yet." if r["checking"] else ""),
                 "busy": "It answers, but its GPU is busy now.",
                 "update": r["why"],
             }.get(r["state"], f"It does not answer ({r['why']}).")

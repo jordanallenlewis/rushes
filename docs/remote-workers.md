@@ -158,7 +158,7 @@ machine without any GPU:
   busy mark next to the kept health answer (`remote-health/<id>.busy`) until its `retry_after` (300 s without one,
   at most 1 h) has passed; a job the worker runs clears it.
 - Logged worker URLs never carry `user:password@`.
-- `rushes doctor` probes the worker once with a short timeout (5 s per network step, no wake command unless
+- `rushes doctor` checks the worker with a short timeout (5 s per network step, no wake command unless
   `--wake-remote`, which can wait up to 600 s for the wake command plus `RUSHES_REMOTE_WAKE_TIMEOUT`) and
   shows each family it would run as `remote:<backend>` with the worker's GPU name and a speed estimate, or why the
   worker is not used (unreachable, refused token, busy) and the local plan. See [hardware.md](hardware.md#another-machines-gpu).
@@ -221,7 +221,7 @@ A few details:
 The policy is never part of a stage key. It changes when and where a result is made, not the result (the backend class
 is in the key already). Changing it never re-runs a finished stage. A busy worker never changes a key either:
 
-- Computing a key asks the worker's health once and never waits or fails.
+- Computing a key can wait for a health check. It skips the wait for a busy GPU.
 - When the worker answers busy, its last health answer stands in for it. That answer is kept in the user cache
   folder, under `remote-health/`, one small file per worker URL, holding the engines, versions, machine label and GPU
   memory, never the token.
@@ -257,13 +257,24 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 `RUSHES_WORKER_CHILD_IDLE_S` sets how long an idle isolated GPU child remains warm (default 180 seconds). `0` ends it
 after every job and disables reuse.
 
-The Hardware screen requests `GET /v1/health?live=1` for a fresh sample. The optional `meters` object maps
+The Hardware screen requests `GET /v1/health?partial=1&live=1` for a fresh sample. The optional `meters` object maps
 each backend to `used_mib`, `total_mib`, `util` (percent) and `temp_c`. Missing readings stay blank. Ordinary
 health requests skip sampling, and live samples never enter the worker health cache.
 
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
+
+With `partial=1`, the worker waits up to about half a second for the engines. Its reply lists missing details in
+`checking` (`engines` for capabilities and memory, `devices` for names). Older clients get the usual full reply.
+
+A run asks again while the worker checks its engines, up to the probe timeout. After a wake command it uses
+the remaining wake time instead. If the engines are still unknown, Rushes can use an answer from the same
+version up to five minutes old. Without one, the studio shows “Not known yet” and the run skips that worker.
+
+The programs that name graphics cards (`vulkaninfo`, `nvidia-smi`, `rocminfo`) get ten seconds each. On timeout
+Rushes asks the system to stop the process group and pauses those checks for that program for a minute.
+If a name check fails, Rushes can use its last successful result for up to five minutes. Unknown memory stays blank.
 
 A worker's processor is a device of its own beside its GPU, with its own switch on the Hardware page. It takes pieces of
 work that need no model: the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
@@ -340,11 +351,9 @@ list. The stage record says how many pieces each computer finished (`finished`).
 - **Typed errors cross the wire.** `bad_input` and `failed` from the worker fail the stage as they would locally.
   Network errors, a refused token, a busy worker or `unavailable`/`oom` on the worker's GPU cancel concurrent matte
   peers and restart every piece on one local backend; the fallback is recorded and late remote results are discarded.
-- **One health answer per process.** A process asks each worker configuration (URL, token, timeouts) for its health
-  once and keeps the answer for the rest of the process, including "did not answer" after the wake command: a run
-  probes and wakes a worker at most once, not once per cache key. The command line starts a new process per run, so
-  this never goes stale there. A long-lived program that uses Rushes as a library (a service, a notebook) and wants a
-  fresh answer after the worker came back or changed calls `rushes.engines.remote.reset_clients()`.
+- **One health answer per process.** A run keeps the result of the health check for each worker configuration
+  (URL, token, timeouts), even if the worker never answers. It wakes a worker at most once. Each command-line run
+  starts a new process. Long-lived programs can call `rushes.engines.remote.reset_clients()` for a fresh check.
 - **Only work that is needed.** A disabled stage's cache key never contacts the worker. The thumbnail cut-out is an
   independent portrait-matte consumer and may use a configured worker even when the full-video matte stage is off.
 - **One model configuration at a time.** Jobs with different engine, backend or parameter configurations are queued;

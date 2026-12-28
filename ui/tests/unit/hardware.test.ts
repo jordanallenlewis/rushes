@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import HardwareView from '../../src/views/Hardware.svelte';
 import * as platform from '../../src/lib/platform';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
-import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
+import { clock, computerGroups, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
 import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker, SharingFirewall } from '../../src/lib/types';
 
@@ -46,6 +46,18 @@ describe('paired workers as rows', () => {
     expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'GPU · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
     expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: 'CUDA GPU', on: false, state: { text: 'Off', tone: 'muted' } });
     expect(row(rows, 'paired-def456-rocm').size).toBe('');
+  });
+
+  it('says that a graphics card is not known yet, never that the computer is offline', () => {
+    const cpu = { backend: 'cpu', kind: 'CPU', name: 'Example processor', memory_gb: null, on: true };
+    const rows = deviceRows(hw({ worker: { address: 'http://gpu-box.example:8477', name: 'Studio', memory_gb: null, state: 'ok', why: '', chosen: true, checking: true } }), null, on, null, [
+      paired({ checking: true, devices: [] }), paired({ id: 'def456', checking: true, devices: [cpu] }),
+    ]);
+    for (const id of ['worker', 'paired-abc123', 'paired-def456']) expect(row(rows, id)).toMatchObject({ toggles: id === 'worker' ? 'worker' : null, state: { text: 'Not known yet', tone: 'muted' } });
+    expect(row(rows, 'paired-def456-cpu').state.text).toBe('Ready');
+    const groups = computerGroups(hw(), rows, [paired({ checking: true, devices: [] })], null);
+    expect(groups.find((g) => g.id === 'abc123')?.state.text).toBe('Not known yet');
+    expect(rows.some((r) => r.state.text === 'Offline')).toBe(false);
   });
 
   it('says when a paired worker does not answer or runs another version, whatever its switch, and leaves out the environment one', () => {

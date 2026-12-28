@@ -9,8 +9,9 @@ is gaming) or fails on its GPU, the run moves on to the local backends, CPU last
 The wire protocol mirrors the subprocess protocol (JSON lines, files for bulk data), over HTTP:
 
     GET    /v1/ping                         -> {"ok": true}                          (no token: a liveness check)
-    GET    /v1/health                       -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
-                                                "engines": {id: {version, backends}}, "device_memory_gb": {backend: GB}}
+    GET    /v1/health[?partial=1]           -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
+                                                "engines": {id: {version, backends}}, "device_memory_gb": {backend: GB},
+                                                "checking" (partial only): [what it still looks up: "engines", "devices"]}
     HEAD   /v1/blobs/<sha256>               -> 200 if the worker has the file (it then keeps it for the next request),
                                                 404 if not
     PUT    /v1/blobs/<sha256>?offset=N[&final=1]  body = the next chunk; final checks the sha256
@@ -814,6 +815,16 @@ class Client:
             try:
                 answer = self.health(max_age=0.0)
                 waited = max(0.0, self.now() - started)
+                if still_looking(answer):  # it is on, and does not know its graphics card yet
+                    if waited < window:
+                        raise EngineError("unavailable", NOT_KNOWN)
+                    self.cold_start = {
+                        "attempts": attempts,
+                        "waited_s": round(waited, 3),
+                        "decision": "local",
+                        "reason": NOT_KNOWN,
+                    }
+                    return answer
                 self.cold_start = {"attempts": attempts, "waited_s": round(waited, 3), "decision": "remote"}
                 return answer
             except EngineError as e:
@@ -951,7 +962,7 @@ class Client:
         deadline = time.monotonic() + self.cfg.wake_timeout
         while True:
             try:
-                return self._health_once(max_age)
+                return self._health_once(max_age, deadline=deadline)
             except EngineError as e:
                 if e.kind != "unavailable" or isinstance(e, WorkerBusy) or time.monotonic() >= deadline:
                     raise
@@ -961,11 +972,40 @@ class Client:
         """Ask once for optional meters. Never wake a worker or cache its readings."""
         return self._health_once(0, live=True)
 
-    def _health_once(self, max_age: float, wait_s: int = 0, *, live: bool = False) -> dict:
+    def _health_once(self, max_age: float, wait_s: int = 0, *, live: bool = False, deadline: float | None = None) -> dict:
         now = time.monotonic()
         if self._health and now - self._health[0] < max_age:
             return self._health[1]
-        path = "/v1/health?live=1" if live else "/v1/health"
+        h = self._ask_health(wait_s, live=live)
+        end = now + self.cfg.probe_timeout if deadline is None else deadline
+        while not live and still_looking(h) and (left := end - time.monotonic()) > 0:
+            time.sleep(min(LOOK_AGAIN_S, left))
+            if time.monotonic() >= end:
+                break
+            try:
+                h = self._ask_health(wait_s)
+            except WorkerDisconnected:
+                if deadline is None:
+                    break  # keep the last reply unless a wake is still in progress
+        fresh = not still_looking(h)
+        h = self._with_known(h)
+        if live:
+            return h
+        self._health = (now, h)
+        if fresh:
+            self._remember(h)
+        return h
+
+    def _with_known(self, h: dict) -> dict:
+        """Use recent engines while the worker checks them. Never borrow names for a new set of devices."""
+        k = self.known() if still_looking(h) else None
+        if k and k["engines"] and k.get("version") == h.get("version") and 0 <= _wall() - k["saved_at"] <= 5 * 60:
+            h.update({n: k.get(n) for n in ("engines", "device_memory_gb", "machine", "components", "saved_at")})
+            h["checking"] = [c for c in checking(h) if c != "engines"]
+        return h
+
+    def _ask_health(self, wait_s: int = 0, *, live: bool = False) -> dict:
+        path = "/v1/health?partial=1" + ("&live=1" if live else "")
         timeout = min(1.5, self.cfg.probe_timeout) if live else self.cfg.probe_timeout
         with self._req("GET", path, timeout=timeout, wait_s=wait_s) as r:
             try:
@@ -988,10 +1028,6 @@ class Client:
                     "update the worker (pip install -U rushes on the worker machine)"
                 ),
             )
-        if live:
-            return h
-        self._health = (now, h)
-        self._remember(h)
         return h
 
     def has_blob(self, sha: str) -> bool:
@@ -1250,6 +1286,22 @@ def _write_private(f: Path, doc: dict, what: str) -> None:
     except OSError as e:
         tmp.unlink(missing_ok=True)
         log(redact_url(f"remote: cannot keep {what} ({e})"))
+
+
+def checking(health: Mapping[str, Any]) -> list[str]:
+    """What the worker said it still looks up: ``engines`` (with their memory), ``devices`` (the names)."""
+    said = health.get("checking")
+    return [c for c in said if c in ("engines", "devices")] if isinstance(said, list) else []
+
+
+def still_looking(health: Mapping[str, Any]) -> bool:
+    """The worker is on, but does not know yet what its graphics card can do."""
+    return "engines" in checking(health)
+
+
+def has_gpu_name(health: Mapping[str, Any]) -> bool:
+    parts = health.get("components")
+    return isinstance(parts, list) and any(isinstance(p, dict) and p.get("kind") != "CPU" for p in parts)
 
 
 def _known_ok(doc: Any) -> bool:
@@ -2547,7 +2599,7 @@ def _needs_filters(engine_id: str, client: Client, health: Mapping[str, Any]) ->
 
 def left_out(engine: Engine, client: Client, error: EngineError | None = None) -> dict[str, Any]:
     """Why ``client`` makes no piece of ``engine``, for people and for the studio: ``code`` (``model_missing``,
-    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``filters_missing``, ``not_offered``,
+    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``filters_missing``, ``not_known``, ``not_offered``,
     ``other_pictures``), ``why`` and
     ``fix`` as sentences, and ``models`` when some are missing."""
     name, eid = computer_name(client), engine.manifest.id
@@ -2569,6 +2621,9 @@ def left_out(engine: Engine, client: Client, error: EngineError | None = None) -
     if info and not engine_matches(engine.manifest, info):
         why = _version_mismatch(engine.manifest, info, client.cfg)
         return {"code": "version_mismatch", "why": f"{name} runs another version of {eid}", "fix": why}
+    if still_looking(health):
+        why = f"{name} does not know yet what its graphics card can do"
+        return {"code": "not_known", "why": why, "fix": "Start the run again in a minute"}
     gpus = [b for b in info.get("backends") or () if b != "cpu"]
     if gpus and all(b in client.cfg.off for b in gpus):
         return {"code": "switched_off", "why": f"The graphics card of {name} is switched off", "fix": "Switch it on in Hardware"}
@@ -2592,6 +2647,8 @@ def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
     if (why := _rushes_mismatch(client, h)) is not None:
         return "version_mismatch", why
     info = (h.get("engines") or {}).get(m.id) or {}
+    if still_looking(h):
+        return "not_offered", NOT_KNOWN
     if not info:
         return "not_offered", f"the worker does not offer {m.id}"
     if not engine_matches(m, info):
@@ -2694,6 +2751,8 @@ def _order(rb: tuple[str, ...], backends: tuple[str, ...], acc: str) -> tuple[st
 # `rushes doctor`'s socket timeout for the worker's health without --wake-remote: each network step (connect, each
 # read) gets this long, so a slow trickling answer can take longer in total.
 DOCTOR_PROBE_S = 5.0
+LOOK_AGAIN_S = 0.25  # a worker that answers and still looks at its graphics card is asked again after this
+NOT_KNOWN = "it answers, and its graphics card is not known yet"
 NOT_HTTP = "(not an http(s) URL)"
 # control characters, Unicode bidi overrides/isolates and line/paragraph separators
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+")
@@ -2747,6 +2806,7 @@ class RemoteStatus:
     engines: dict = dataclasses.field(default_factory=dict)
     device_memory_gb: dict = dataclasses.field(default_factory=dict)
     mismatches: list[str] = dataclasses.field(default_factory=list)
+    checking: bool = False  # it answers, and its graphics card is not known yet
     client: Client | None = None
 
     def as_dict(self) -> dict:
@@ -2759,11 +2819,12 @@ class RemoteStatus:
             "engines": self.engines,
             "device_memory_gb": self.device_memory_gb,
             "mismatches": self.mismatches,
+            "checking": self.checking,
         }
 
 
 def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", wake: bool = False) -> RemoteStatus:
-    """Ask the configured worker's health once for `rushes doctor`: with at most `DOCTOR_PROBE_S` seconds and no wake
+    """Check the configured worker's health for `rushes doctor`: with at most `DOCTOR_PROBE_S` seconds and no wake
     hook, unless ``wake`` (``--wake-remote``) asks for the configured probe timeout and ``RUSHES_REMOTE_WAKE``. Never
     raises; reasons never carry the token or URL credentials."""
     url = (env.get("RUSHES_REMOTE_URL") or "").strip()
@@ -2783,8 +2844,9 @@ def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", w
     return doctor_probe_config(cfg, wake=wake)
 
 
-def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatus:
-    """`doctor_probe` for one worker's configuration (an environment or a paired one)."""
+def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False, once: bool = False) -> RemoteStatus:
+    """`doctor_probe` for one worker's configuration (an environment or a paired one). ``once``: take the first answer,
+    also when it is not complete yet, so that a page with several computers is never slow."""
     shown = display_url(cfg.url)
     if why := worker_refusal(cfg):
         return RemoteStatus("public", printable(redact_url(why)), worker=shown)
@@ -2796,7 +2858,7 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatu
         return printable(redact_url(msg))
 
     try:
-        h = client.health()
+        h = client._health_once(0, deadline=0.0) if once else client.health()
     except WorkerBusy as e:
         return RemoteStatus("busy", clean(e.reason or "busy"), worker=shown, client=client)
     except EngineError as e:
@@ -2835,8 +2897,11 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatu
         engines=engines,
         device_memory_gb={b: v for b, v in mem.items() if b in ENGINE_BACKENDS},
         mismatches=mismatches,
+        checking=still_looking(h) or ("devices" in checking(h) and not has_gpu_name(h) and not mem),
         client=client,
     )
+    if st.checking:
+        st.reason = NOT_KNOWN
     busy = h.get("busy") or client.busy_mark()
     if busy:
         st.state, st.reason = "busy", clean(busy if isinstance(busy, str) else "busy")
