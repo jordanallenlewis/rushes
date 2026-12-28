@@ -413,3 +413,96 @@ def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
         assert not (run / "feedback_log.json").exists()
     else:
         assert rc == 0 and (take / "edits.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("text", "setting"),
+    [
+        ("remove filler words", {"cut.fillers": "remove"}),
+        ("remove the filler words", {"cut.fillers": "remove"}),
+        ("remove fillers", {"cut.fillers": "remove"}),
+        ("remove the fillers", {"cut.fillers": "remove"}),
+        ("remove the ums", {"cut.fillers": "remove"}),
+        ("remove the uhs", {"cut.fillers": "remove"}),
+        ("cut the ums", {"cut.fillers": "remove"}),
+        ("take out the uhs and ums", {"cut.fillers": "remove"}),
+        ("cut the dead air", {"cut.max_pause": 0.48}),
+        ("remove the dead air", {"cut.max_pause": 0.48}),
+        ("remove pauses", {"cut.max_pause": 0.48}),
+        ("remove the pauses", {"cut.max_pause": 0.48}),
+        ("remove silences", {"cut.max_pause": 0.48}),
+    ],
+)
+def test_cleanup_changes_only_the_setting_even_over_a_sentence(text, setting):
+    pack = {"cuts": [{"id": "cut:a", "out0": 0, "out1": 2, "sids": [4]}]}
+    assert _apply(pack, {}, _n("cut this"))["edits"] == {"cut": [4]}
+    got = _apply(pack, {}, _n(text))
+    assert got["edits"] == {"profile": setting}
+    assert got["notes"][0]["why"] == (
+        "Rushes will trim filler words where timing allows."
+        if "cut.fillers" in setting
+        else "Rushes will use a 0.48-second pause limit."
+    )
+
+
+def test_cleanup_matches_only_whole_requests():
+    assert notes.intent("Please, remove the ums!") == "remove_fillers"
+    assert notes.intent("Cut the dead air, please.") == "tighter"
+    assert notes.intent("Please remove the uh") is None
+    assert notes.intent("Please remove filler words here") is None
+
+
+def test_a_filler_note_applied_before_stays_applied():
+    """An older Rushes cut the sentence for this note. A later change must not add the setting on top of it."""
+    old, new = _n("Remove filler words"), _n("no music", 3.0)
+    log = {"applied": [{"entry": fb.note_fp(old)}]}
+    got = fb.apply({}, _doc(notes=[old, new]), {"cut": [4]}, base=profiles.load("vlog").get, log=log)
+    assert got["edits"] == {"cut": [4], "profile": {"sound.music": "none"}}
+    assert [n["status"] for n in got["notes"]] == ["already", "applied"]
+
+
+def test_filler_lock_beats_an_old_override():
+    note = _n("Remove filler words")
+    edits = {"profile": {"cut.fillers": "remove"}}
+    got = fb.apply({}, _doc(notes=[note]), edits, base=profiles.load("vlog").get, locks={"cut.fillers"})
+    assert got["notes"][0]["status"] == "blocked" and got["notes"][0]["lock"] == "cut.fillers"
+    assert not got["changes"] and got["edits"] == edits
+
+
+def test_filler_note_uses_the_effective_setting():
+    doc = _doc(notes=[_n("Remove filler words")])
+    edits = {"profile": {"cut.fillers": "remove"}}
+    got = fb.apply({}, doc, edits, base=profiles.load("vlog").get)
+    assert not got["changes"] and got["notes"][0]["status"] == "already"
+    assert got["notes"][0]["why"] == "Filler removal is already on."
+    keep = {"profile": {"cut.fillers": "keep"}}
+    assert fb.apply({}, doc, keep, base=profiles.load("talking-head").get)["edits"] == edits
+
+
+def test_filler_note_is_for_this_video_only():
+    got = _apply({}, {}, _n("Remove filler words", scope="always"))
+    assert not got["always"] and not got["edits"] and "cut.fillers" in got["notes"][0]["why"]
+    log = {}
+    for video in ("a", "b", "c"):
+        log, report = notes.record(log, video, [_n("remove fillers")], "now")
+    assert not report["proposals"]
+
+
+def test_filler_setting_is_not_a_shared_override():
+    from rushes.agent import tools
+    from rushes.contract import RushesError
+    from rushes.setkeys import is_safe_set_key
+
+    assert not is_safe_set_key("cut.fillers")
+    assert fb.profile_errors({"cut.fillers": "remove"})
+    assert "cut.fillers" not in fb.model_keys(profiles.load("vlog"))
+    with pytest.raises(RushesError):
+        tools._check_set(['cut.fillers="remove"'])
+
+
+def test_pause_note_reports_the_clamped_limit_or_names_the_missing_setting():
+    doc = _doc(notes=[_n("Remove pauses")])
+    row = fb.apply({}, doc, {}, base={"cut.max_pause": 0.1}.get, bounds=fb._bounds)["notes"][0]
+    assert row["why"] == "Rushes will use a 0.1-second pause limit."
+    missing = fb.apply({}, doc, {})["notes"][0]
+    assert missing["status"] == "no_target" and "cut.max_pause" in missing["why"]

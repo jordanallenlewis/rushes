@@ -53,7 +53,9 @@ def cell(path: Path) -> float:
 
 @lru_cache(maxsize=128)
 def _probe(path: Path) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(path), 32)
+    """OSError for a font that is no use for text of any size: Apple Color Emoji holds pictures of 32, 40 and some other
+    sizes, and opens at no other one."""
+    return ImageFont.truetype(str(path), 33)
 
 
 @lru_cache(maxsize=4096)

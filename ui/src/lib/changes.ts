@@ -60,7 +60,13 @@ const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
  * is its owner, which its id does not name. */
 const SECTION_STAGE: Record<string, string> = { caption: 'captions', chapter: 'plan', graphic: 'graphics', move: 'moves', cut: 'cut', broll: 'broll' };
 /** The stage a profile key belongs to (what re-runs when it changes). */
-export const stageOfKey = (k: string) => k.split('.', 1)[0];
+export const stageOfKey = (k: string) => ['captions.mode', 'captions.burn'].includes(k) ? 'broll' : k.split('.', 1)[0];
+
+export function subtitleChange(profile: Record<string, unknown>): Change {
+  const label = profile['captions.mode'] === 'off' ? 'Turn subtitles off'
+    : profile['captions.burn'] ? 'Turn subtitles on' : 'Show subtitles only in Shorts';
+  return { id: 'profile:captions.burn', profile, stage: stageOfKey('captions.burn'), label };
+}
 
 /** True when the change can be a `change` decision the apply step understands. */
 export function isDecisionChange(c: Change): boolean {
@@ -123,7 +129,12 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
-  for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
+  const subtitles: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(f.profile ?? {})) {
+    if (k === 'captions.burn' || (k === 'captions.mode' && (v === 'off' || f.profile?.['captions.burn'] !== undefined))) subtitles[k] = v;
+    else out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
+  }
+  if (Object.keys(subtitles).length) out.push(subtitleChange(subtitles));
   (f.notes ?? []).forEach((n, i) => {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });
   });

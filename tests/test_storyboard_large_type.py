@@ -195,6 +195,18 @@ def test_a_scene_drawn_by_hand_places_the_words_anew():
     assert large_type.state_of(DOC, said, {}, {})[0] != large_type.state_of(DOC, said, by_hand, {})[0]
 
 
+@pytest.mark.parametrize(("key", "value"), [("captions.mode", "off"), ("captions.burn", False)])
+def test_caption_visibility_changes_placement_cache(key, value):
+    from rushes import profiles  # noqa: PLC0415
+
+    said = edits.words_of(DOC, {"cam.mp4": WORDS})
+    assert large_type.state_of(DOC, said, {}, {})[0] != large_type.state_of(DOC, said, {f"profile/{key}": value}, {})[0]
+    style = profiles.load("talking-head")
+    before = large_type.look_of(style)
+    style.values[key] = value
+    assert large_type.look_of(style) != before
+
+
 def test_a_copy_that_was_stopped_is_no_damaged_recording(run, monkeypatch, tmp_path):  # noqa: F811
     """ffmpeg closes a short but valid file when it is told to end; one kept from before that says so is made again."""
     from subprocess import CompletedProcess

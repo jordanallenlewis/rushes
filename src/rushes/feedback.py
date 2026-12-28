@@ -74,6 +74,7 @@ from typing import Any, Callable
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
+from .profiles import SUBTITLE_KEYS, take_locks
 from .review_pack import KINDS, canon, digest, ms
 
 SETS = (
@@ -924,6 +925,10 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
     return done
 
 
+def subtitle_lock(locks: Any) -> str:
+    return "Choose another style to change subtitles." if SUBTITLE_KEYS.intersection(take_locks(locks)) else ""
+
+
 def apply(
     pack: dict,
     feedback: dict,
@@ -1054,9 +1059,15 @@ def apply(
         applied.append({**rec, "changes": ch})
         changes += ch
         remember(ch, fp)
-    for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
+    requested = dict(feedback.get("profile") or {})
+    if SUBTITLE_KEYS.intersection(requested) and (why := subtitle_lock(locks)):
+        warnings.append(why)
+        unmapped.append({"id": "subtitles", "reason": why})
+        for k in SUBTITLE_KEYS:
+            requested.pop(k, None)
+    for k in sorted(requested.keys() & locks):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
-    requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+        del requested[k]
     if requested:
         bad = profile_errors(requested)
         if bad:
@@ -1071,6 +1082,7 @@ def apply(
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
+        cleanup = notes.cleanup(n["text"])
         if fp in done:
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
@@ -1087,13 +1099,21 @@ def apply(
                 r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
             elif "key" in r and base is None:
                 r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+            elif cleanup == "remove_fillers" and r["scope"] == "always":
+                r |= {"status": "blocked", "why": 'For all videos, set cut.fillers to "remove" in your profile.'}
             elif "key" in r and r["scope"] == "always":
                 always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
+            elif cleanup == "remove_fillers" and ed.get("profile", {}).get("cut.fillers", base("cut.fillers")) == "remove":
+                r |= {"status": "already", "why": "Filler removal is already on."}
             elif "key" in r:
-                bad = profile_errors({r["key"]: r["value"]})
+                bad = [] if cleanup == "remove_fillers" else profile_errors({r["key"]: r["value"]})
                 if bad:
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
+                    if cleanup == "remove_fillers":
+                        r["why"] = "Rushes will trim filler words where timing allows."
+                    elif cleanup == "tighter":
+                        r["why"] = f"Rushes will use a {r['value']:g}-second pause limit."
                     prof = ed.setdefault("profile", {})
                     prof[r["key"]] = r["value"]
                     ed["profile"] = dict(sorted(prof.items()))

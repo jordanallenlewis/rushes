@@ -77,3 +77,108 @@ it('shows the free name returned by the server', async () => {
   await vi.advanceTimersByTimeAsync(50);
   expect(s.name).toBe('Sunset 2');
 });
+
+async function project(fresh = true, mode = 'running', captionLock = '') {
+  vi.spyOn(app.client, 'start').mockResolvedValue({ ...none, fresh });
+  const save = vi.spyOn(app.client, 'saveStart').mockResolvedValue(none);
+  const s = new StartSession('a');
+  s.styles = [{ name: 'talking-head', description: '', facts: { 'captions.mode': mode }, captionLock }];
+  await s.load();
+  return { s, save };
+}
+
+it('sends neither default while the recording uploads and the style changes', async () => {
+  const { s, save } = await project();
+  expect(s.subtitlesNow).toBe('shorts');
+  expect(save).not.toHaveBeenCalled();
+  await s.settle();
+  s.styles = [{ ...s.styles![0], facts: { 'captions.mode': 'off' } }];
+  expect(s.subtitlesNow).toBe('off');
+  await s.settle();
+  for (const [, body] of save.mock.calls) {
+    expect(body).not.toHaveProperty('subtitles');
+    expect(body.likely).not.toContain('subtitles');
+  }
+});
+
+it('never resends a saved pick from this page or an older tab', async () => {
+  const { s, save } = await project();
+  s.choose({ subtitles: 'on' });
+  await s.settle();
+  expect(save.mock.calls[0][1].subtitles).toBe('on');
+  vi.mocked(app.client.start).mockResolvedValue({ ...none, fresh: true, subtitles: 'on' });
+  const tab = new StartSession('a');
+  await tab.load();
+  s.choose({ subtitles: 'off' });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(save.mock.calls.at(-1)![1].subtitles).toBe('off');
+  await tab.settle();
+  await s.settle();
+  for (const [, body] of save.mock.calls.slice(-2)) expect(body).not.toHaveProperty('subtitles');
+});
+
+it('follows shape, preserves an explicit On or Off, and sends only the actual pick', async () => {
+  const { s, save } = await project();
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('on');
+  s.choose({ subtitles: 'on' });
+  s.choose({ shape: 'wide' });
+  expect(s.subtitlesNow).toBe('on');
+  s.choose({ subtitles: 'off' });
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('off');
+  s.choose({ shape: 'wide' });
+  s.choose({ subtitles: 'shorts' });
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('on');
+  await s.settle();
+  expect(save).toHaveBeenLastCalledWith('a', expect.objectContaining({ subtitles: 'shorts' }));
+});
+
+it.each([
+  ['off', true, '', 'off'],
+  ['running', true, 'Locked', 'on'],
+  ['running', false, 'Locked', 'shorts'],
+  ['off', true, 'Locked', 'off'],
+] as const)('shows the style without sending a default (%s %s %s)', async (mode, burn, captionLock, shown) => {
+  const { s, save } = await project(true, mode, captionLock);
+  s.styles = [{ ...s.styles![0], facts: { 'captions.mode': mode, 'captions.burn': burn } }];
+  expect(s.subtitlesNow).toBe(shown);
+  await s.settle();
+  expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+});
+
+it('can opt in on an off style and switch to a locked style after saving', async () => {
+  const { s, save } = await project(true, 'off');
+  s.choose({ subtitles: 'on' });
+  expect(s.subtitlesNow).toBe('on');
+  await vi.advanceTimersByTimeAsync(50);
+  s.styles = [...s.styles!, { name: 'locked', description: '', captionLock: 'Locked', facts: { 'captions.mode': 'off' } }];
+  s.choose({ style: 'locked' });
+  await s.settle();
+  expect(s.subtitlesNow).toBe('off');
+  expect(save.mock.calls.at(-1)![1]).not.toHaveProperty('subtitles');
+});
+
+it('leaves subtitles alone on existing projects', async () => {
+  const { s, save } = await project(false);
+  expect(s.subtitlesNow).toBeNull();
+  await s.settle();
+  expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+});
+
+it('does not send a subtitle button pressed in another tab while a save is pending', async () => {
+  const { s, save } = await project();
+  s.choose({ subtitles: 'off' });
+  const other = new StartSession('a');
+  await other.settle();
+  expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+});
+
+it('restores draft words without replaying an old subtitle pick', async () => {
+  localStorage.setItem('rushes.start.a', JSON.stringify({ about: 'High tide', subtitles: 'off' }));
+  const { s, save } = await project();
+  await s.settle();
+  expect(save.mock.calls[0][1].about).toBe('High tide');
+  expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+});
