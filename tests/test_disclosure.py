@@ -214,6 +214,7 @@ def sent_prompts(monkeypatch):
     sent = []
 
     def send(self, provider, system, user, schema):
+        self.sent = True
         sent.append(user)
         return '{"decisions": []}'
 
@@ -221,41 +222,120 @@ def sent_prompts(monkeypatch):
     return sent
 
 
-@pytest.mark.parametrize("service", ["openai", *llm.TEXT_PROGRAMS])
-def test_only_the_current_packs_decisions_are_excluded_from_the_scan(ctx_factory, sent_prompts, service):
+@pytest.mark.parametrize("service", ["openai", "anthropic", "openai-compatible", *llm.TEXT_PROGRAMS])
+@pytest.mark.parametrize("own, text", [("cut:1b0243a202", "call cut:1b0243a202 555-0100"), ("cut:8282771666", "cut:8282771666")])
+def test_reviewer_text_repeating_a_decision_is_scanned(ctx_factory, sent_prompts, service, own, text):
+    from rushes import feedback
+    from rushes.decision_id import decision_key
+
+    provider = llm.Provider({"provider": service, "job": "notes", "base_url": "https://example.invalid"})
+
+    def propose(ref, words):
+        note = {"t": 0, "near": [ref], "text": words}
+        return feedback.propose(provider, {"cuts": [{"id": ref}]}, {"structure_only": True, "notes": [note]})
+
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        current = decision_key("cut", ["main", 0, 2800])
+        assert propose(current, "shorten this") == ([], {}, [])
+        assert sent_prompts[0].count(current) == 2
+        assert propose(own, text)[2]
+    assert len(sent_prompts) == 1
+
+
+@pytest.mark.parametrize("where", ["talk", "title", "copilot"])
+def test_a_number_can_start_in_a_decision_id(ctx_factory, sent_prompts, where):
+    from rushes import copilot, feedback, standing
+
+    own = "cut:1b0243a202"
+    text = f"call {own} 555-0100"
+    cfg = {"provider": "openai"}
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        if where == "copilot":
+            copilot._ask(cfg, "Choose", {"decisions": [{"id": own, "text": text}]}, {"type": "object"})
+        else:
+            pack = {"cuts": [{"id": own, "title": text if where == "title" else ""}]}
+            context = standing.Standing(talk=[text] if where == "talk" else [])
+            assert feedback.propose(llm.Provider(cfg), pack, {"text": "shorten"}, standing=context)[2]
+    assert not sent_prompts
+
+
+@pytest.mark.parametrize("path", ["", r"C:\clips\cut:f7cafed3ff.mov", "/Volumes/clips/cut:f7cafed3ff.mov"])
+def test_private_words_in_decisions_and_paths(ctx_factory, sent_prompts, path):
     from rushes import feedback
 
-    ctx = _take(ctx_factory, ["a clean line"])
-    provider = llm.Provider({"provider": service, "job": "notes"})
-    own = "trim:8295717433"
-    pack = {"trims": [{"id": own}]}
-    note = {"t": 0, "near": [own], "text": "shorten this"}
+    ctx = _take(ctx_factory, ["clean"], **{"scan.words": ["cafe" if not path else "cafe.*mov"]})
     with disclosure.bound(ctx):
-        assert feedback.propose(provider, pack, {"structure_only": True, "notes": [note]}) == ([], {}, [])
-        assert sent_prompts[0].count(own) == 2
-        for text in (
-            "call:8295717433",
-            "trim:2025550100",
-            f"{own}1",
-            f"{own}@example.invalid",
-            "mail:box@example.invalid",
-            f"key:{SECRET}",
-        ):
-            assert feedback.propose(provider, pack, {"text": text})[2], text
-        assert feedback.propose(provider, {}, {"text": own})[2]
-    assert len(sent_prompts) == 1
+        pack = {"cuts": [{"id": "cut:f7cafed3ff"}]}
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": path or "shorten"})[2]
+    assert not sent_prompts
+
+
+def test_notes_provider_keeps_its_call(ctx_factory, sent_prompts):
+    from rushes import feedback
+
+    provider = llm.Provider({"provider": "openai", "job": "notes"})
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        assert feedback.propose(provider, {}, {"text": "shorten"}) == ([], {}, [])
+    assert provider.sent and provider.skills and provider.system and provider.user == sent_prompts[0]
+
+
+def test_gitleaks_sees_the_sent_prompt(ctx_factory, sent_prompts, monkeypatch):
+    from rushes import detect, feedback
+
+    checked = []
+
+    def scan(text):
+        checked.append(text)
+        return [], "ran"
+
+    monkeypatch.setattr(detect, "gitleaks_scan", scan)
+    provider = llm.Provider({"provider": "openai", "job": "notes"})
+    pack = {"cuts": [{"id": "cut:f7cafed3ff"}]}
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        assert feedback.propose(provider, pack, {"text": "shorten"}) == ([], {}, [])
+    assert checked[-1] == f"{provider.system}\n{sent_prompts[0]}"
+
+
+def test_a_copied_sound_id_cannot_hide_its_suffix(ctx_factory, sent_prompts):
+    from rushes import feedback, review_pack
+
+    sound = {"kind": "sfx", "key": ["graphic", "main", 1000], "ref": "sfx:024b265e41-2025550100"}
+    pack = review_pack.pack({"pieces": []}, sound=[sound])
+    assert pack["sound"][0]["id"] == sound["ref"]
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": "shorten"})[2]
+    assert not sent_prompts
+
+
+def test_structure_only_keeps_only_current_decisions(ctx_factory, sent_prompts):
+    from rushes import feedback, review_pack, standing
+
+    ctx = _take(ctx_factory, ["clean"])
+    pack = review_pack.pack({"fps": 25, "pieces": [{"src0": 0, "src1": 3, "out0": 0, "out1": 3}]})
+    old, current = "cut:8282771666", pack["cuts"][0]["id"]
+    saved = [{"id": old, "action": "reject"}, {"id": current, "action": "approve"}]
+    write_artifact(ctx.take / "feedback.json", "feedback", {"decisions": saved})
+    context = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, structure_only=True)
+    with disclosure.bound(ctx):
+        request = {"text": "shorten", "structure_only": True}
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, request, standing=context) == ([], {}, [])
+    assert old not in sent_prompts[0] and current in context.decided and "approve" in context.decided
 
 
 def test_copilot_decisions_in_the_ballot_and_program_schema(ctx_factory, monkeypatch):
     from rushes import copilot
+    from rushes.decision_id import decision_key
 
-    own = "cut:8295717433"
+    own = decision_key("cut", ["main", 0, 2800])
     data = {"decisions": [{"id": own, "text": "clean"}]}
     schema = {"type": "object", "properties": {"id": {"enum": [own]}}}
     reply = {"id": own}
-    monkeypatch.setattr(llm.Provider, "_send", lambda *args: json.dumps(reply))
+    sent = []
+    monkeypatch.setattr(llm.Provider, "_send", lambda self, p, system, user, schema: sent.append(user) or json.dumps(reply))
     with disclosure.bound(_take(ctx_factory, ["clean"])):
         assert copilot._ask({"provider": next(iter(llm.TEXT_PROGRAMS))}, "Choose", data, schema) == reply
+    assert json.loads(sent[0].splitlines()[0]) == data
+    assert json.loads(sent[0].splitlines()[-1]) == schema
 
 
 def test_generated_decisions_pass_all_text_patterns(ctx_factory, sent_prompts):
@@ -265,7 +345,7 @@ def test_generated_decisions_pass_all_text_patterns(ctx_factory, sent_prompts):
 
     rows = [{"key": ["main", i, i + 1], "rev": ""} for i in range(5000)]
     assign_ids(rows, lambda row: "trim" if row["key"][1] % 2 else "graphic:link-card")
-    assert sum(bool(detect.scan_text(row["id"])) for row in rows) > 0  # includes hashes made of digits only
+    assert not any(detect.scan_text(row["id"]) for row in rows)
     pack = {"trims": rows[1::2], "graphics": rows[::2]}
     with disclosure.bound(_take(ctx_factory, ["clean"])):
         assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": "shorten"}) == ([], {}, [])

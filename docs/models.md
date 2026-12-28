@@ -90,7 +90,7 @@ propose, tier by tier, and code validates every proposal:
 off loopback, a WanGP server off loopback and the signed-in CLI tiers are disclosures. (Tool results in an agent
 session are too, with a rule of their own: [agent sessions](explanation/agent-sessions.md#what-the-agents-model-sees).)
 Before each request, Rushes runs its local text detectors (the scan's secret and personal-data patterns, `scan.words`, gitleaks when installed) over
-the whole transcript, across sentence boundaries too, and over the outgoing text itself. The request is refused, with
+the whole transcript, across sentence boundaries too, and over the outgoing text, including decision ids. The request is refused, with
 no outbound call, in any of these cases:
 - there is no transcript yet, or gitleaks failed;
 - a detector finds something;
@@ -239,8 +239,9 @@ QA fails a run in which a model did a job without its skills (`first_choice`,
 [stages/qa.md](stages/qa.md)).
 
 In a conversation about a take every message is one complete request: the skills, your own rules (`style.notes` and
-`locks`), what you already decided in this project, then the earlier messages, then the new one. Only the earlier messages
-are ever shortened, from the oldest on. A program that keeps its own conversation gets the same things again with every
+`locks`), what you already decided in this project, then the earlier messages, then the new one. When Studio asks for
+edits using only the structure of the video, it includes only decisions in the current review pack and your side of
+the conversation. Earlier messages are shortened from the oldest on. A program that keeps its own conversation gets the same things again with every
 tool result ([how-to/mcp.md](how-to/mcp.md)).
 
 In Studio, open **Outputs → Editing skills by job** to see the form and abbreviated source hash.

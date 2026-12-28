@@ -167,12 +167,11 @@ class Provider:
             or p in ("openai", "anthropic")
             or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or ""))
         ):
-            from .disclosure import FRAMES_KEY, mask_decision_ids, refusal  # noqa: PLC0415
+            from .disclosure import FRAMES_KEY, refusal  # noqa: PLC0415
 
             target = "hosted model" if p != "openai-compatible" else "model endpoint off loopback"
             marker = "\n" + FRAMES_KEY if self.cfg.get("images") else ""
-            checked = mask_decision_ids(user, self.cfg.get("decision_ids", ()))
-            if why := refusal(target, text=f"{system}\n{checked}{marker}"):
+            if why := refusal(target, text=f"{system}\n{user}{marker}"):
                 raise LLMError(f"refused before any outbound call: {why}")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')

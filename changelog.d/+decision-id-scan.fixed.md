@@ -1,1 +1,1 @@
-Studio requests and agent tool results no longer get blocked when a Rushes decision ID looks like a phone number.
+New decision hashes avoid phone-like digit runs. Studio and agent tools still check decision ids for private information.

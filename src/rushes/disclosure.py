@@ -15,8 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
@@ -120,22 +119,6 @@ def policy_revision(ctx: Ctx) -> str:
     """Digest of the scan settings the detectors ran with."""
     keys = ("scan.secrets", "scan.pii", "scan.words")
     return hashlib.sha256(json.dumps([ctx.p(k) for k in keys], default=str).encode()).hexdigest()[:16]
-
-
-# Review pack ids can have a longer hash on a clash and a suffix for duplicates. A storyboard option can name a beat.
-_DECISION_ID = re.compile(
-    r"(?<![\w-])(cut|removed|trim|chapter|caption|(?:graphic|overlay):[a-z0-9-]+|move|cover|music|ambience|sfx|"
-    r"broll|card|intro|layout|split|cold_open|(?:drop:|keep:)?beat|short|crop|generated|track|shots|hold)"
-    r":[0-9a-f]{10,64}(?:-[0-9]+)?(?![\w@-])"
-)
-
-
-def mask_decision_ids(text: str, ids: Iterable[str]) -> str:
-    """Hide only the hashes of whole ids supplied by this request, on the copy used for discovery."""
-    known = set(ids)
-    if not known:
-        return text
-    return _DECISION_ID.sub(lambda m: m[1] if m[0] in known else m[0], text)
 
 
 def _text_hits(ctx: Ctx, text: str) -> tuple[list[str], str]:

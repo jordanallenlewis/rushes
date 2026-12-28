@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import json
 import os
 import re
 import threading
@@ -63,10 +62,7 @@ LEFTOVERS = ("words.json", "transcript.txt", "whisper*.json")  # transcribe writ
 PICTURES_ENV = "RUSHES_AGENT_PICTURES"  # "1": the person lets the agent program see pictures of the recordings
 TARGET = "agent program"
 HIDDEN = "(kept on this machine)"
-FIX = (
-    "go on without this result and tell the user; they can run the same `rushes` command in a terminal to read it, "
-    "or take the finding out of the footage"
-)
+FIX = "Go on without this result. Tell the user they can run the same `rushes` command in a terminal to read it."
 # Two reasons that go away by reading the recording to its end. ``OF_BOARD``: it was the storyboard's reading that stopped.
 HALF_READ = "transcribe did not finish, so the words it left are unchecked"
 UNREAD = "there is no work/sentences.json yet, so the take text in this result is unchecked"
@@ -83,11 +79,7 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
 # phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
-# The fields that hold decision ids, or the digests that name an entry of the history.
-_ID_FIELDS = frozenset({"id", "ref", "source", "decision", "decision_id", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history", "op", "undo", "redo"})
-# What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
-_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen|fit|type@[0-9]{1,8}))?")
 _ENV_LOCK = threading.Lock()
 
 
@@ -113,7 +105,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             # Thumbnail cache paths in state.files use a SHA-256 filename.
             if field == "files" and isinstance(v, dict) and v.get("stage") == "thumbnails":
                 yield re.sub(r"^(work/thumbs/candidate-\d+/generated/[\w-]+/)[a-f0-9]{64}(?=\.png(?:\.json)?$)", r"\1", str(k))
-            elif not _PART_ENTRY.fullmatch(str(k)):
+            else:
                 yield str(k)
             if isinstance(v, str):
                 if _RUN_ID.fullmatch(v):
@@ -147,32 +139,16 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             yield from _strings(v, field if isinstance(v, str) and field in _ENTRY_FIELDS else "")
     elif isinstance(value, str) and field in _ENTRY_FIELDS and _DIGEST.fullmatch(value):
         return
-    elif isinstance(value, str) and not _RUN_ID.fullmatch(value) and not _PART_ENTRY.fullmatch(value):
+    elif isinstance(value, str) and not _RUN_ID.fullmatch(value):
         yield value
 
 
-def _named_ids(value: Any, field: str = "") -> Iterator[str]:
-    """The decision ids in the fields that hold them."""
-    if isinstance(value, dict):
-        for k, v in value.items():
-            yield from _named_ids(v, k)
-    elif isinstance(value, (list, tuple)):
-        for v in value:
-            yield from _named_ids(v, field if isinstance(v, str) else "")
-    elif isinstance(value, str) and field in _ID_FIELDS:
-        yield value
-
-
-def outgoing_text(env: dict, paths: tuple[str, ...] = (), sent_ids: Iterable[str] = ()) -> str:
-    """Every string of the envelope (numbers are sizes, times and scores), without digests and without ``paths`` (the folders the agent itself named). The
-    separator keeps a pattern from matching across two unrelated strings."""
-    from ..disclosure import mask_decision_ids  # noqa: PLC0415
-
+def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
+    """Scan strings separately, omitting cache digests and the folders the agent itself named."""
     text = "\n|\n".join(_strings(env))
     for p in paths:
         text = text.replace(p, "")
-    # A sentence may name a decision that stands beside it under its id.
-    return mask_decision_ids(text, (*sent_ids, *_named_ids(env)))
+    return text
 
 
 def _own(tool: str, env: dict) -> dict:
@@ -355,22 +331,6 @@ def _board(ctx: Any) -> Any:
     return Ctx(take=ctx.take, outdir=ctx.outdir / "work" / "storyboard", profile=ctx.profile, apply_take_profile=False)
 
 
-def _sent_ids(args: dict) -> list[str]:
-    """The ids of decisions named in this call or saved in the take's feedback.json or thread.json: an answer that repeats one ("there is
-    no cut:0123456789") tells nothing new, and one with only digits would read as a phone number."""
-    try:
-        saved = json.loads((Path(args["take"]) / "feedback.json").read_text(encoding="utf-8")).get("decisions")
-    except (OSError, ValueError, AttributeError):
-        saved = None
-    try:
-        said = json.loads((Path(args["take"]) / "thread.json").read_text(encoding="utf-8")).get("messages")
-    except (OSError, ValueError, AttributeError):
-        said = None
-    rows = [args, *(d for d in [*(args.get("decisions") or []), *(saved or [])] if isinstance(d, dict))]
-    rows += [{"id": m.get("decision")} for m in said or [] if isinstance(m, dict)]
-    return [r["id"] for r in rows if isinstance(r.get("id"), str)]
-
-
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     from .. import disclosure, profiles  # noqa: PLC0415
     from ..pipeline import load_state  # noqa: PLC0415
@@ -382,7 +342,7 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    text = outgoing_text(_own(tool, env), (str(ctx.outdir), str(ctx.take)), _sent_ids(args))
+    text = outgoing_text(_own(tool, env), (str(ctx.outdir), str(ctx.take)))
     if (env.get("error") or {}).get("kind") == "locked" and not env.get("data"):
         rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
         if not rules and state != "failed":

@@ -1196,13 +1196,13 @@ def model_keys(profile: Any) -> list[str]:
     return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
 
 
-def notes_provider(provider: Any, **options: Any) -> Any:
+def notes_provider(provider: Any) -> Any:
     """Also tag a provider supplied directly to propose, without changing the caller's other requests."""
     cfg = getattr(provider, "cfg", {})
-    if cfg.get("job") == "notes" and not options:
+    if cfg.get("job") == "notes":
         return provider
     tagged = copy.copy(provider)
-    tagged.cfg = {**cfg, "job": "notes", **options}
+    tagged.cfg = {**cfg, "job": "notes"}
     return tagged
 
 
@@ -1304,9 +1304,10 @@ def propose(
             errs += check_entry({k: v for k, v in p.items() if k != "why"}, index)
         return errs + profile_check(d.get("profile") or {})
 
-    provider = notes_provider(provider, decision_ids=list(index))
+    provider = notes_provider(provider)
     if standing is not None and standing.talk:
-        provider.cfg["talk"] = standing.talk
+        provider = copy.copy(provider)
+        provider.cfg = {**provider.cfg, "talk": standing.talk}
 
     def ask(asks: list[tuple[float | None, str]], lines: list[tuple[float, str]]) -> dict:
         """One request; where the skills do not fit beside it: one note at a time, then only the decisions near it."""
