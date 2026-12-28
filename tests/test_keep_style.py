@@ -658,3 +658,20 @@ def test_a_typed_change_belongs_to_whoever_typed_it(world, monkeypatch, actor):
     assert keys(ask(ctx)) == ({"captions.position": 0.2} if actor == "person" else {})
     history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
     assert history == {"profile/captions.position": actor, "profile/captions.bold": "model"}
+    authors = fb.authors(ctx.take)
+    assert authors[fb.setting_fp("captions.position", 0.2)] == actor
+    assert authors[fb.setting_fp("captions.bold", False)] == "model"
+
+
+def test_the_history_names_the_author_of_each_saved_setting(world):
+    from rushes import edit_log
+
+    ctx = world.take(prof="talking-head", accepted=False)
+    doc = {"schema": "rushes.feedback/1", "decisions": [], "notes": [], "profile": {"captions.bold": False}}
+    with origin.acting("agent"):
+        fb.save(ctx.take, ctx.outdir, doc, ctx.profile)
+    with origin.acting("person"):
+        fb.save(ctx.take, ctx.outdir, doc | {"profile": {"captions.bold": False, "captions.position": 0.2}}, ctx.profile)
+        fb.apply_to_run(ctx, ctx.profile)
+    history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
+    assert history == {"profile/captions.bold": "agent", "profile/captions.position": "person"}

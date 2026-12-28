@@ -1605,7 +1605,8 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
-    return edit_history.steps(before, after, decided, origin.who(), sentences)
+    settings = {f"profile/{r['key']}": r["by"] for r in res["settings"] if "by" in r}
+    return edit_history.steps(before, after, decided, origin.who(), sentences, settings)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)
