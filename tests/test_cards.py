@@ -889,22 +889,31 @@ def test_python_fetch_cuts_off_a_slow_drip_at_the_absolute_request_deadline():
     assert len(backend.stream.timeouts) >= backend.stream.recv_calls
 
 
-@pytest.mark.parametrize("resolve_s", [0.0, 0.1], ids=["fast", "slow-runner"])
-def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body(resolve_s):
-    """The watchdog closes a socket stalled mid-body at the deadline. The budget leaves room to reach the stalled read
-    on a loaded CI runner (0.05 s did not: the deadline could pass before the socket existed, so nothing was closed),
-    and the stall is ten times the budget, so ending well before it proves the watchdog cut it."""
+def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body(monkeypatch):
+    """The watchdog closes a socket that is stalled mid-body. Its timer fires when the read has stalled, not after a real
+    wait, so the speed of the computer decides nothing."""
     from rushes.cards import _fetch_once
 
     stalled = threading.Event()
     released = threading.Event()
+    seconds = []
+
+    class WhenStalled(threading.Thread):
+        def __init__(self, interval, function):
+            super().__init__(target=lambda: stalled.wait(30) and function())
+            seconds.append(interval)
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(threading, "Timer", WhenStalled)
 
     class SlowCloseDelimitedStream(_WireSocket):
         def recv(self, max_bytes):
             if self.chunks:
                 return super().recv(max_bytes)
             stalled.set()
-            released.wait(5.0)
+            released.wait(30)
             return b""
 
         def close(self):
@@ -913,19 +922,18 @@ def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body(resolve_s)
 
     backend = _WireBackend([b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\nx"], socket_class=SlowCloseDelimitedStream)
 
-    started = time.monotonic()
     with pytest.raises(RuntimeError, match="wall-clock deadline exceeded"):
         _fetch_once(
             "https://example.com/slow-close",
             method="GET",
             headers={},
             body=None,
-            timeout_s=0.5,
-            resolver=lambda *a, **k: time.sleep(resolve_s) or _public_resolver(*a, **k),
+            timeout_s=60,
+            resolver=_public_resolver,
             **backend.fetch_args,
         )
     assert stalled.is_set() and released.is_set()
-    assert time.monotonic() - started < 2.5
+    assert len(seconds) == 1 and 0 < seconds[0] <= 60
 
 
 def test_pinned_h11_transport_sends_the_hostname_as_http_host_and_tls_sni():
