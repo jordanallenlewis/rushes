@@ -234,6 +234,12 @@ def exact_emphasis_echo(words: list[list], proposal: str) -> list[list] | None:
     return None
 
 
+def emphasis_end(words: Sequence[Sequence]) -> float:
+    """When a card leaves: its complete text stands for at least a second, however late the last word is said."""
+    t0, last = float(words[0][0]), words[-1]
+    return max(min(t0 + 2.8, float(last[1]) + 0.35), t0 + 1.4, float(last[0]) + 1.0)
+
+
 def emphasis_candidates(
     words: list[list],
     topic_terms: Sequence[str] = (),
@@ -257,6 +263,18 @@ def emphasis_candidates(
         one_247 = b - a == 1 and str(words[a][2]) == "24/7"
         if not (one_247 or 2 <= b - a <= 3) or not (a <= accent_i < b) or (a, b, rule) in seen:
             return
+        if rule not in {"opinion", "problem"} and norms[b - 1] in STOP:
+            # "thousands of" says nothing: take the word it leads to, else the word before, else no card
+            if b - a == 2 and b < len(words) and norms[b] not in STOP:
+                b += 1
+            elif b - a == 2 and a > 0 and accent_i == a and norms[a - 1] not in STOP:
+                a, b = a - 1, b - 1
+            else:
+                if dropped is not None:
+                    dropped.append({"text": _echo_text(words[a:b]), "reason": "ends on a function word"})
+                return
+            if (a, b, rule) in seen:
+                return
         seen.add((a, b, rule))
         ws = [list(w[:3]) for w in words[a:b]]
         text = _echo_text(ws)
@@ -265,7 +283,7 @@ def emphasis_candidates(
                 dropped.append({"text": text, "reason": "not real words or a quantity after normalisation"})
             return
         t0 = float(ws[0][0])
-        t1 = min(t0 + 2.8, max(t0 + 1.0, float(ws[-1][1]) + 0.35))
+        t1 = emphasis_end(ws)
         out.append(
             {
                 "i0": int(words[a][3]),
@@ -378,7 +396,7 @@ def select_emphasis(
     for raw in ranked:
         c = dict(raw)
         c["t0"] = float(c["words"][0][0])  # edited words are the timing authority
-        c["t1"] = min(float(runtime), c["t0"] + 2.8, max(c["t0"] + 1.0, float(c["words"][-1][1]) + 0.35))
+        c["t1"] = min(float(runtime), emphasis_end(c["words"]))
         if c["t1"] - c["t0"] < 1.0 - 1e-9 or any(abs(c["t0"] - x["t0"]) < min_gap_s for x in chosen):
             continue
         if any(
@@ -1834,7 +1852,7 @@ def build_emphasis_subs(
         x = int(W * float(placed[k].get("cx", 0.5))) if placed and cx is None else W // 2 if cx is None else cx
         scale = float(placed[k].get("scale", 1.0)) if placed else 1.0
         size = "" if scale == 1.0 else f"\\fs{max(1, round(fs * scale))}\\bord{max(1.0, round(st.outline * scale, 1))}"
-        return f"{{\\an2\\pos({x},{int(H * baseline)})\\blur{max(1.0, round(fs * 0.045, 1))}{size}}}"
+        return f"{{\\an2\\pos({x},{int(H * baseline)}){size}}}"  # no \\blur: with an opaque box it softens the letters
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     accent = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))

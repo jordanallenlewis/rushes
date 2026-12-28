@@ -425,3 +425,25 @@ def test_off_mode_removes_platform_caption_tracks(ctx_factory):
     assert not ctx.o("captions.srt").exists() and not ctx.o("captions.vtt").exists()
     report = read_artifact(ctx.w("captions.json"), "captions")
     assert report["mode"] == "off" and report["cues"] == []
+
+
+def test_a_card_never_ends_on_a_function_word():
+    from rushes.stages.captions import emphasis_candidates
+
+    words = [[0.0, 0.3, "runs"], [0.4, 0.9, "thousands"], [0.9, 1.0, "of"], [1.0, 1.5, "tasks"], [1.6, 1.9, "daily"]]
+    found = emphasis_candidates(words, ["thousands"])
+    assert [c["text"] for c in found] == ["THOUSANDS OF TASKS"]
+    assert emphasis_candidates(words[1:3], ["thousands"]) == []
+
+
+def test_the_complete_card_stands_for_a_second_and_its_letters_are_sharp():
+    from rushes.stages.captions import build_emphasis_subs, emphasis_candidates, select_emphasis
+
+    words = [[1.0, 1.4, "seven"], [2.0, 2.2, "agents"]]
+    card = emphasis_candidates(words)[0]
+    assert card["t1"] >= 2.0 + 1.0
+    chosen = select_emphasis([card], 60.0)
+    assert chosen[0]["t1"] == card["t1"]
+    cfg = {"captions": {"emphasis_build": True}, "brand": {}}
+    subs = build_emphasis_subs(chosen, cfg, 3840, 2160)
+    assert subs and not any("\\blur" in e.text for e in subs)

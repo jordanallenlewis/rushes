@@ -2009,6 +2009,8 @@ def captions_render_gate(r: QARun, captions: dict) -> None:
             checks.append({"text": cue.get("text"), "pass": False, "problem": "no rendered card region"})
             continue
         t0, t1 = float(cue["t0"]), float(cue["t1"])
+        spoken = cue.get("words") or []
+        t0 = max(t0, float(spoken[-1][0])) if spoken else t0  # words may appear as they are said: read the full text
         frame = _screen_sample(r.master, offset + (t0 + t1) / 2)
         if frame is None:
             checks.append({"text": cue.get("text"), "pass": False, "problem": "hold frame did not decode"})
