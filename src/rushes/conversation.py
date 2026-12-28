@@ -123,6 +123,7 @@ def _files(ctx: Any) -> dict:
     return {
         "edits": ctx.take / "edits.json",
         "feedback": feedback.path(ctx.take),
+        "feedback_by": ctx.take / feedback.BY_FILE,
         "feedback_log": ctx.outdir / feedback.LOG_FILE,
     }
 
@@ -130,7 +131,7 @@ def _files(ctx: Any) -> dict:
 def _read(path: Path, kind: str) -> dict:
     if path.exists():
         return read_artifact(path, kind)
-    empty = {"feedback_log": {"applied": []}, "feedback": {"decisions": [], "notes": []}}
+    empty = {"feedback_by": {"entries": {}}, "feedback_log": {"applied": []}, "feedback": {"decisions": [], "notes": []}}
     return {"schema": schema_id(kind), **empty.get(kind, {})}
 
 
@@ -140,7 +141,7 @@ def _delta(before: dict, after: dict) -> dict:
     for key in before.keys() | after.keys():
         if before.get(key) == after.get(key) and (key in before) == (key in after):
             continue
-        if key == "profile":
+        if key in ("profile", "entries"):
             result[key] = _delta(before.get(key, {}), after.get(key, {}))
         else:
             result[key] = [{key: d[key]} if key in d else {} for d in (before, after)]
@@ -149,9 +150,9 @@ def _delta(before: dict, after: dict) -> dict:
 
 def _restore(doc: dict, delta: dict) -> None:
     for key, change in delta.items():
-        if key == "profile":
+        if key in ("profile", "entries"):
             _restore(doc.setdefault(key, {}), change)
-            if not doc[key]:
+            if key == "profile" and not doc[key]:
                 doc.pop(key)
             continue
         old, new = change
@@ -270,7 +271,7 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                thread._save(ctx, profile, before["feedback"], parsed, note)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None

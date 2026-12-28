@@ -959,6 +959,8 @@ export interface FeedbackNote {
   mark?: NoteMark;
 }
 export interface Feedback {
+  /** Read only, from GET /feedback. The exact entries already in the edit. */
+  already?: string[];
   schema?: 'rushes.feedback/1';
   decisions?: FeedbackDecision[];
   notes?: FeedbackNote[];

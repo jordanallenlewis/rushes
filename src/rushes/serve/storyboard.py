@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, hearing, origin, pages, procs, speech_model
+from .. import edit_history, edit_log, hearing, origin, pages, procs, speech_model
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -62,6 +62,7 @@ class Boards:
     """What the page needs, per take and profile. Documents are kept in memory by content; everything else is read again."""
 
     def __init__(self) -> None:
+        self._model_numbers: dict[tuple[Path, str], dict] = {}
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
@@ -71,6 +72,37 @@ class Boards:
         self.films = films.Films()
         self.large = large_type.Maker()
         self._lock = threading.Lock()
+
+    def previewed(self, run: Path, result: dict) -> None:
+        """Remember the model's preview until the page sends the finished picture. Never take an author from the page."""
+        key = run, result["entry"]
+        with self._lock:
+            self._model_numbers.pop(key, None)
+            if origin.interpreted(result["by"]) == origin.MODEL:
+                self._model_numbers[key] = result["row"]
+                if len(self._model_numbers) > KEEP_BOARDS:
+                    del self._model_numbers[next(iter(self._model_numbers))]
+
+    def authored(self, run: Path, row: dict) -> list[dict]:
+        """An accepted numbers proposal belongs to the model. Other choices in the same edit keep their writer."""
+        if row["by"] != origin.PERSON or not isinstance(row.get("set"), list):
+            return [row]
+        with self._lock:
+            model = [
+                c
+                for c in row["set"]
+                if isinstance(c, dict) and c.get("to") and c["to"] == self._model_numbers.get((run, str(c.get("entry"))))
+            ]
+        if not model:
+            return [row]
+        own = [c for c in row["set"] if c not in model]
+        if not own:
+            return [{**row, "by": origin.MODEL}]
+        # A shared id stem lets Undo take both rows together without changing the log format.
+        return [
+            {**row, "set": own},
+            {**row, "op": row["op"] + "-model", "by": origin.MODEL, "say": "Added a picture of numbers", "set": model},
+        ]
 
     def _doc(self, path: Path) -> tuple[dict, str] | None:
         """A proposal and its rev: what it says, without how long it took to make."""
@@ -623,6 +655,7 @@ def edit(
     rows = [_operation(x) for x in given]
     if dirs is not None:
         _only_ours(rows)
+    rows = [part for row in rows for part in boards.authored(run, row)]
     # which parts play and in what order says something about a clip only where one runs on into the next part
     about = re.compile(
         r"beats/[^/]+/(?:start|end|seen)|storyboard/.+" + (r"|beats/[^/]+/keep|order/.+" if boards.runs_on(run) else "")
@@ -635,6 +668,10 @@ def edit(
         clips = {r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))}
 
     def check(state: dict, history: dict) -> None:
+        for row in rows:
+            if isinstance(target := row.get("undo"), str) and target.endswith("-model"):
+                row["undo"] = edit_history.together(history["operations"], target)
+                state.update(edit_log.add_up(**history))
         entries = state["entries"]
         got = boards.board(run, prof, entries, take=take)
         if got is None:

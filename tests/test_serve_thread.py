@@ -139,3 +139,27 @@ def test_answer_is_a_change_and_only_the_words_go_in_the_bubble(root, monkeypatc
     assert json.loads((root / "take1/edits.json").read_text())["profile"]["captions.mode"] == "emphasis"
     mine, reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"]
     assert mine["text"] == body["words"] and reply["undoable"]
+
+
+def test_review_knows_which_saved_changes_are_already_made(root):
+    from rushes import edit_history
+
+    c = make_client(root)
+    url = "/api/takes/take1/feedback"
+    body = {"mode": "change", "run": False, "text": "Move the captions to the top."}
+    assert c.post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]["reply"]["status"] == "applied"
+    graphic = _graphic(c)
+    body.update(text="remove this", id=graphic)
+    assert c.post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]["reply"]["status"] == "applied"
+    saved = json.loads((root / "take1/feedback.json").read_text())
+    again = make_client(root)
+    shown = again.get(url, headers=AUTH).json()["data"]
+    assert set(shown["already"]) == {graphic, "profile:captions.position"}
+    assert json.loads((root / "take1/feedback.json").read_text()) == saved
+    edit_history.act(root / "take1", "undo", by="person")
+    assert c.get(url, headers=AUTH).json()["data"]["already"] == ["profile:captions.position"]
+    edit_history.act(root / "take1", "redo", by="person")
+    saved["profile"]["captions.position"] = 0.7
+    saved["decisions"][0]["action"] = "approve"
+    assert c.post(url, json=saved, headers=AUTH).status_code == 200
+    assert not c.get(url, headers=AUTH).json()["data"].get("already")

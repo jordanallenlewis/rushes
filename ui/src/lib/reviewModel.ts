@@ -108,6 +108,7 @@ export function currentIndex(list: Decision[], t: number, kinds?: Set<DecisionKi
 // ---- feedback
 
 export interface Vote {
+  applied?: boolean;
   action: 'approve' | 'reject';
   rev: string;
   note?: string;
@@ -152,9 +153,10 @@ export function toFeedback(s: FeedbackState): Feedback {
 export function fromFeedback(fb: Feedback | null | undefined): FeedbackState {
   const s = emptyFeedback();
   if (!fb) return s;
+  const done = new Set(fb.already);
   for (const e of fb.decisions ?? []) {
     if (e.note?.startsWith(PROPOSED)) continue; // a proposed reject (a typed direction) is a pending change, not a vote
-    if (e.action === 'approve' || e.action === 'reject') s.votes[e.id] = { action: e.action, rev: e.rev ?? '', note: e.note };
+    if (e.action === 'approve' || e.action === 'reject') s.votes[e.id] = { action: e.action, rev: e.rev ?? '', note: e.note, ...(done.has(e.id) ? { applied: true } : {}) };
   }
   s.notes = (fb.notes ?? []).filter((n) => !n.text.startsWith(PROPOSED));
   return s;
@@ -163,7 +165,7 @@ export function fromFeedback(fb: Feedback | null | undefined): FeedbackState {
 /** How many rejects Apply would act on. One for a decision the edit no longer has was applied already, from the command
  *  line or by an agent, which leave feedback.json as it was. */
 export function openRejects(s: FeedbackState, list: Decision[]): number {
-  return list.filter((d) => s.votes[d.id]?.action === 'reject').length;
+  return list.filter((d) => s.votes[d.id]?.action === 'reject' && !s.votes[d.id].applied).length;
 }
 
 /** A vote given on an earlier rev of the decision: the decision changed since. */

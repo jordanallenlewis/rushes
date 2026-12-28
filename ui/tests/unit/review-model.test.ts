@@ -36,6 +36,13 @@ describe('decision list', () => {
     expect(d.t1).toBe(d.t0);
   });
 
+  it('keeps a saved reject as a vote without offering to apply it twice', () => {
+    const [d] = list;
+    const fb = fromFeedback({ decisions: [{ id: d.id, action: 'reject' }], already: [d.id] });
+    expect(fb.votes[d.id].action).toBe('reject');
+    expect(openRejects(fb, list)).toBe(0);
+  });
+
   it('a reject for a decision that is gone is not offered again', () => {
     const [d] = list;
     const fb = { ...fromFeedback(null), votes: { [d.id]: { action: 'reject' as const, rev: d.rev }, gone: { action: 'reject' as const, rev: 'x' } } };

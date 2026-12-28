@@ -2,8 +2,8 @@
 
 The page draws the storyboard and sends finished edits; a program or a person at a terminal says what should change in
 words: "end part 3 at 'the wall'", "show low-water.mp4 on part 2". ``change`` turns such a list into one edit of the
-same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. All of
-a call is one entry in the history: one undo takes it back.
+same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. A call has
+one history row per author. One undo takes the whole call back.
 
 A change in free words ("tell it more calmly") is not one of ``CHANGES``: it needs a model (#1034). It belongs here, as
 one more ``do`` that ends in the same edit.
@@ -695,6 +695,7 @@ def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
 def _numbers(t: Table, c: dict, row: dict) -> list[dict]:
     """The numbers a part shows, instead of the ones it showed."""
     got = plan_numbers(t, c, row)
+    t.boards.previewed(t.run, got)
     return [*({"entry": e, "drop": True} for e in got["drop"]), {"entry": got["entry"], "to": got["row"]}]
 
 

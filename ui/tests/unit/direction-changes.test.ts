@@ -39,3 +39,18 @@ describe('typed directions as proposed changes', () => {
     expect(fromFeedback(f).votes['graphic:lower-third:0123456789']).toBeUndefined();
   });
 });
+
+it('leaves only pending changes on reload and describes settings in words', () => {
+  const saved = withChanges({}, fromDirection(answer));
+  const profile = { 'captions.position': 0.2, 'captions.bold': false, 'other.some_key': true };
+  const already = saved.decisions!.map((d) => d.id);
+  const pending = changesFrom({ ...saved, profile, already });
+  expect(pending.map((c) => c.label)).toEqual(['Caption place at the top', 'Bold letters no', 'Other some key on']);
+  expect(withChanges({}, pending).profile).toEqual(profile);
+  expect(changesFrom({ ...saved, profile, already: [...already, ...pending.map((c) => c.id)] })).toEqual([]);
+});
+
+it('uses the setting words for a proposal before its first save', () => {
+  const change = { profile: { 'captions.position': 0.2 }, say: 'Set captions.position to 0.2', stage: 'captions', t: null };
+  expect(fromDirection({ ...answer, via: 'model', changes: [change] })[0].label).toBe('Caption place at the top');
+});

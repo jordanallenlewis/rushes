@@ -12,6 +12,7 @@
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
+import { settingChange } from './styleSettings';
 import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
@@ -123,7 +124,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
-  for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
+  for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: settingChange(k, v), profile: { [k]: v }, stage: stageOfKey(k) });
   (f.notes ?? []).forEach((n, i) => {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });
   });
@@ -138,7 +139,8 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     }
     out.push({ id: `text:${i}`, ...parse(l) });
   });
-  return out;
+  const done = new Set(f.already);
+  return out.filter((c) => !done.has(c.id));
 }
 
 /** What `rushes feedback parse` proposed for a typed direction, as pending changes in its plain words. */
@@ -147,6 +149,7 @@ export function fromDirection(a: DirectionAnswer): Change[] {
     const base = { label: c.say, ...(c.stage ? { stage: c.stage } : {}), ...(typeof c.t === 'number' ? { t: c.t } : {}) };
     if (c.profile) {
       const k = Object.keys(c.profile)[0];
+      if (base.label.includes(k)) base.label = settingChange(k, c.profile[k]);
       return { id: `profile:${k}`, profile: c.profile, ...base };
     }
     const d = c.decision!;

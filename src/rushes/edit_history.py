@@ -140,12 +140,22 @@ def _again(keys: set[str], touched: set[str]) -> list[str]:
     return sorted(keys & touched | meets)
 
 
+def together(operations: list[dict], op: str) -> list[str]:
+    """Two consecutive rows of one mixed storyboard edit share an id stem. Undo them in one step."""
+    if op.endswith("-model"):
+        first = op.removesuffix("-model")
+        for a, b in zip(operations, operations[1:], strict=False):
+            if a["op"] == first and b["op"] == op and a["by"] == "person" and b["by"] == "model":
+                return [first, op]
+    return [op]
+
+
 def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]]:
     """The later changes that undoing ``op`` would leave without effect or without meaning, and why: each needs
     something only an undone change set, or changed the same thing again. In log order, ``op`` itself left out."""
     before = edit_log.add_up(start, operations)
     off = set(before["undone"])
-    chosen, why = {op}, {}
+    chosen, why = set(together(operations, op)), {}
     while True:
         trial = {"schema": edit_log.SCHEMA, "op": "trial", "by": "person", "at": "2026-01-01T00:00:00Z", "undo": sorted(chosen)}
         after = edit_log.add_up(start, [*operations, trial])
@@ -252,9 +262,10 @@ def _work_out(
             count = "one later change" if len(also) == 1 else f"{len(also)} later changes"
             ask = [{"op": k, "say": said(by_op[k]), "why": " ".join(v)} for k, v in also.items()]
             return None, {"say": f"{said(target)}: {count} {'goes' if len(also) == 1 else 'go'} with it.", "ask": ask}
-        both = [r["op"] for r in operations if r["op"] == op or r["op"] in also]
+        group = together(operations, op)
+        both = [r["op"] for r in operations if r["op"] in group or r["op"] in also]
         more = f" and {len(also)} later" if also else ""
-        return row(by, undo=both if also else op), {"say": f"Undone: {said(target)}{more}.", "ask": []}
+        return row(by, undo=both if len(both) > 1 else op), {"say": f"Undone: {said(target)}{more}.", "ask": []}
     if action == "redo":
         op = op or last_redo
         if op is None:
@@ -452,10 +463,17 @@ def needs(entries: dict, changes: list[dict], sentences: list[dict] | None = Non
     return sorted(set(out) - own)
 
 
-def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]], by: str, sentences: list[dict]) -> list[dict]:
+def steps(
+    before: dict,
+    after: dict,
+    decided: list[tuple[list[dict], str, str]],
+    by: str,
+    sentences: list[dict],
+    settings: dict[str, str] | None = None,
+) -> list[dict]:
     """The rows that turn the document ``before`` into ``after``: one for each decision that changed something, in
-    order, and one more for the rest. ``decided``: (its changes as ``feedback.apply`` reports them, what it is called,
-    who made it). Decisions that changed the same entry are one row."""
+    order, then the remaining settings grouped by author. ``decided``: (its changes as ``feedback.apply`` reports them,
+    what it is called, who made it). Decisions that changed the same entry are one row."""
     was, now_ = edit_log._entries(before), edit_log._entries(after)
     left = {c["entry"]: c for c in edit_log._file_changes(was, now_)}
     groups: list[tuple[list[str], list[str], str]] = []  # (entries, names, who)
@@ -471,9 +489,12 @@ def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]],
         groups[home][0].extend(k for k in dict.fromkeys(keys) if k not in owner)
         groups[home][1].append(say)
         owner |= {k: owner.get(k, home) for k in keys}
-    rest = [k for k in left if k not in owner]
-    if rest:
-        groups.append((rest, [_words(left[k]) for k in rest[:3]], by))
+    rest: dict[str, list[str]] = {}
+    for key in left:
+        if key not in owner:
+            rest.setdefault((settings or {}).get(key, by), []).append(key)
+    for who, keys in rest.items():
+        groups.append((keys, [_words(left[k]) for k in keys[:3]], who))
     rows, entries = [], dict(was)
     for keys, names, who in groups:
         changes = [left[k] for k in keys]

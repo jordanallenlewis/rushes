@@ -1,0 +1,1 @@
+Rushes now offers to keep settings you typed when its rules understood them. History credits each choice to you, the agent or the model that made it. Review leaves applied changes out of the proposed list and describes settings in plain words.

@@ -187,6 +187,7 @@ def test_a_models_picture_that_cannot_be_drawn_gives_way(board, monkeypatch):
         board.do({"do": "numbers", "part": 1, "file": "temperature.csv", "text": "bars, source NASA"})
     ((_, row),) = rows(board.take).items()
     assert row["scene"]["data"]["title"] == "Change"
+    assert board.ops()[-1]["by"] == "person"
 
 
 def test_the_page_tries_before_it_saves(board, client):  # noqa: F811
@@ -502,3 +503,39 @@ def test_a_preview_leaves_existing_edits_alone(board, client):  # noqa: F811
     before = set(board.take.rglob("*"))
     assert client.post(URL, json={"part": A, "data": DATA}).json()["data"]["scene"]
     assert set(board.take.rglob("*")) == before
+
+
+def test_storyboard_keeps_the_author_of_each_request(board, monkeypatch):
+    from rushes import edit_history, origin
+    from rushes.scenes.numbers import write
+
+    def answer(cfg, *args):
+        return write.by_rule(*args), {"by": "model" if cfg else "rules", "why": ""}
+
+    monkeypatch.setattr(write, "write", answer)
+    ask = {"do": "numbers", "part": 1, "file": "temperature.csv", "text": "bars, source NASA"}
+    with origin.acting("person"):
+        board.do({"do": "title", "text": "The harbour"}, ask)
+    authors = {c["entry"].partition("/")[0]: row["by"] for row in board.ops() for c in row["set"]}
+    assert authors["title"] == "person" and authors["scenes"] == "model"
+    edit_history.act(board.take, "undo", by="person")
+    assert not rows(board.take) and board.view()["title"] != "The harbour"
+    with origin.acting("agent"):
+        board.do({**ask, "text": "lines, source NASA"})
+    assert board.ops()[-1]["by"] == "agent"
+
+
+def test_keeping_a_models_preview_records_the_model(board, client, monkeypatch):  # noqa: F811
+    from rushes.scenes.numbers import write
+
+    monkeypatch.setattr(write, "write", lambda cfg, *a: (write.by_rule(*a), {"by": "model", "why": ""}))
+    body = {"part": A, "file": "temperature.csv", "text": "bars, source NASA"}
+    got = client.post(URL, json=body).json()["data"]
+    assert got["by"] == "model"
+    change = {"entry": got["entry"], "to": got["row"]}
+    assert send(client, {"op": "n1", "say": "Numbers", "set": [change]}).status_code == 200
+    assert board.ops()[-1]["by"] == "model"
+    # A changed picture is the person's own choice.
+    got["row"]["scene"]["data"]["title"] = "Yearly change"
+    assert send(client, {"op": "n2", "say": "Numbers", "set": [change]}).status_code == 200
+    assert board.ops()[-1]["by"] == "person"

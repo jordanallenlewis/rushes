@@ -642,3 +642,68 @@ def test_a_second_project_starts_with_the_kept_choices_and_nothing_of_the_first_
             continue
         text = (p.name + p.read_text(encoding="utf-8", errors="replace")).lower()
         assert not any(w in text for w in ("seal", "orkney", "harbour", "14 may")), p
+
+
+@pytest.mark.parametrize("door", ["conversation", "thread"])
+@pytest.mark.parametrize("actor", ["person", "agent"])
+def test_typed_choices_reach_keep_and_history(world, monkeypatch, capsys, door, actor):
+    from rushes import conversation, directions, edit_log, thread
+
+    ctx = world.take(prof="talking-head", accepted=False)
+
+    def say(words):
+        if door == "thread":
+            thread.say(ctx, ctx.profile, words)
+        else:
+            conversation.turn(ctx, "change", words, None, None, None)
+
+    with origin.acting(actor):
+        say("Move the captions to the top.")
+        say("no music please")  # read by the phrasebook
+    sign(ctx.outdir)
+    rc, env = cli(capsys, "keep", ctx.take, "--json")
+    assert rc == 0 and env["data"]["ask"] == (actor == "person")
+    assert keys(env["data"]) == ({"captions.position": 0.2, "sound.music": "none"} if actor == "person" else {})
+    with origin.acting(actor):
+        graphic = _pack(ctx)["graphics"][0]
+        decision = {"id": graphic["id"], "action": "reject"}
+        changes = [
+            {"profile": {"captions.position": 0.55}, "via": "rules", "say": "Move captions"},
+            {"profile": {"captions.bold": False}, "via": "model", "say": "Lighter letters"},
+            {"decision": decision, "say": "Remove card"},
+        ]
+        result = {"understood": True, "via": "model", "changes": changes}
+        monkeypatch.setattr(directions, "parse_to_run", lambda *a, **kw: result)
+        say("Move captions to the middle and simplify the picture")
+    inferred = "model" if actor == "person" else "agent"
+    log = read_artifact(ctx.outdir / "feedback_log.json", "feedback_log")
+    assert {r["key"]: r["by"] for r in log["settings"]} == {
+        "captions.position": actor,
+        "sound.music": actor,
+        "captions.bold": inferred,
+    }
+    assert [row["by"] for row in log["applied"]] == [actor, inferred]
+    authors = fb.authors(ctx.take)
+    assert authors[fb.setting_fp("captions.position", 0.55)] == actor
+    assert authors[fb.setting_fp("captions.bold", False)] == authors[fb.entry_fp(decision)] == inferred
+    history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
+    assert history["profile/captions.position"] == history["profile/sound.music"] == actor
+    assert history["profile/captions.bold"] == inferred
+    assert keys(ask(ctx)) == ({"captions.position": 0.55, "sound.music": "none"} if actor == "person" else {})
+    if door == "conversation":
+        conversation.turn(ctx, "undo", "Undo", None, None, "m6")
+        assert fb.authors(ctx.take)[fb.setting_fp("captions.position", 0.2)] == actor
+        assert fb.entry_fp(decision) not in fb.authors(ctx.take)
+
+
+def test_mcp_typed_change_is_the_agents(world):
+    from rushes import edit_log
+    from rushes.agent import tools
+
+    ctx = world.take(prof="talking-head")
+    args = {"take": ctx.take.name, "text": "Move the captions to the top."}
+    got = tools.call_tool("rushes_say", args, root=ctx.take.parent)
+    assert got["ok"], got
+    assert edit_log.load(ctx.take)["operations"][-1]["by"] == "agent"
+    assert read_artifact(ctx.outdir / "feedback_log.json", "feedback_log")["settings"][-1]["by"] == "agent"
+    assert not ask(ctx)["rows"]

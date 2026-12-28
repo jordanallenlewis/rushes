@@ -197,13 +197,29 @@ def authors(take: Path) -> dict[str, str]:
     return read_artifact(p, "feedback_by")["entries"] if p.is_file() else {}
 
 
-def _authors(doc: dict, old: dict, known: dict[str, str]) -> dict[str, str]:
-    """The authors of ``doc``: what was in ``old`` keeps its author (or stays without one), the rest is whoever acts
-    now."""
+def already_applied(take: Path, log: Path, doc: dict) -> list[str]:
+    """Review ids for saved choices still in force. A newer value or decision with the same id stays pending."""
+    from . import edit_log  # noqa: PLC0415
+
+    if not doc.get("profile") and not doc.get("decisions"):
+        return []
+    state, _ = edit_log._update(take, read_only=True)
+    entries = state["entries"]
+    ids = [f"profile:{k}" for k, v in (doc.get("profile") or {}).items() if entries.get(f"profile/{k}", ...) == v]
+    if doc.get("decisions") and log.is_file():
+        applied = read_artifact(log, "feedback_log")["applied"]
+        done = {r["entry"] for r in applied if r.get("edit") not in state["undone"]}
+        ids.extend(d["id"] for d in doc["decisions"] if entry_fp(d) in done)
+    return ids
+
+
+def _authors(doc: dict, old: dict, known: dict[str, str], authored: dict[str, str]) -> dict[str, str]:
+    """The authors of ``doc``: what was in ``old`` keeps its author (or stays without one), new entries use the direction
+    reader or, by default, whoever acts now."""
     from . import origin  # noqa: PLC0415
 
     had, now_by = _entry_keys(old), origin.who()
-    return {k: by for k in sorted(_entry_keys(doc)) if (by := known.get(k) if k in had else now_by)}
+    return {k: by for k in sorted(_entry_keys(doc)) if (by := known.get(k) if k in had else authored.get(k, now_by))}
 
 
 def _section(e_id: str) -> str | None:
@@ -1384,7 +1400,7 @@ def apply_to_run(
         doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
-        # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
+    if decisions is not None:  # co-pilot suggestions belong to the model, whoever pressed Apply
         by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:
         by = authors(take)
@@ -1604,7 +1620,8 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
-    return edit_history.steps(before, after, decided, origin.who(), sentences)
+    settings = {f"profile/{r['key']}": r["by"] for r in res["settings"] if "by" in r}
+    return edit_history.steps(before, after, decided, origin.who(), sentences, settings)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)
@@ -1738,7 +1755,9 @@ class Changed(RushesError):
         )
 
 
-def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None) -> dict:
+def save(
+    take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None, *, authored: dict[str, str] | None = None
+) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
@@ -1795,6 +1814,7 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     with _SAVING:
         if since is not None and since != rev(take):
             raise Changed(where)
-        write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
+        entries = _authors(doc, read_doc(take), authors(take), authored or {})
+        write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": entries})
         write_artifact(path(take), "feedback", doc)
     return {"path": where, **doc}

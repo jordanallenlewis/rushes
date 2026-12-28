@@ -774,12 +774,17 @@ def build_app(cfg: Config) -> Starlette:
         from .. import feedback  # noqa: PLC0415
         from ..cli import call  # noqa: PLC0415
 
-        t = take_dir(request.path_params["take"])
-        argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        argv = ["feedback", "show", str(t), "--profile", prof, *profile_flags()]
         rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
             env["data"]["rev"] = rev
+            log = in_run(run, feedback.LOG_FILE)
+            already = await anyio.to_thread.run_sync(feedback.already_applied, t, log, env["data"])
+            if already:
+                env["data"]["already"] = already
         return _json(env)
 
     @handle("feedback save")
@@ -973,7 +978,7 @@ def build_app(cfg: Config) -> Starlette:
                 in_run(run, "work/events.ndjson")
                 in_run(run, "work/storyboard/proposal.json")
                 in_run(run, "work/flags.json")
-                for name in ("thread.json", "edits.json", "feedback.json"):
+                for name in ("thread.json", "edits.json", "feedback.json", "feedback_by.json"):
                     in_run(t, name)
 
                 def converse() -> dict:
@@ -1496,6 +1501,8 @@ def build_app(cfg: Config) -> Starlette:
         body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
         async with heavy:
             got = await anyio.to_thread.run_sync(story_mod.try_numbers, t, run, prof, body, profile_dirs())
+        if "entry" in got:
+            boards.previewed(run, got)
         return _ok("storyboard numbers", got)
 
     @handle("edits list")

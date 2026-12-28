@@ -41,3 +41,9 @@ def who() -> str:
     if guarded():
         return AGENT
     return _ACTING.get() or (PERSON if sys.stdin is not None and sys.stdin.isatty() else AGENT)
+
+
+def interpreted(via: str | None) -> str:
+    """A rule carries out the writer's choice. A model can make a choice for a person."""
+    writer = who()
+    return MODEL if writer == PERSON and via == MODEL else writer

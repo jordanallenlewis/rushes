@@ -66,6 +66,19 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     return doc
 
 
+def _save(ctx: Any, profile: Any, before: dict, parsed: dict, note: dict | None) -> None:
+    """Store each choice with whoever made it. A change can name its own reader in a mixed reply."""
+    by = {}
+    for change in parsed.get("changes") or []:
+        author = origin.interpreted(change.get("via", parsed.get("via")))
+        if "decision" in change:
+            by[fb.entry_fp(change["decision"])] = author
+        else:
+            for key, value in change["profile"].items():
+                by[fb.setting_fp(key, value)] = author
+    fb.save(ctx.take, ctx.outdir, _merge(before, parsed, note), profile, authored=by)
+
+
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
     if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
@@ -107,7 +120,7 @@ def say(
     clean = (text or "").strip()
     if not clean:
         raise RushesError("usage", "the message is empty", fix='rushes thread say <take> --text "cut the long pause"')
-    take, run = Path(ctx.take), Path(ctx.outdir)
+    take = Path(ctx.take)
     with file_lock(take / LOCK):
         thread = load(take)
         said_before = thread["messages"]
@@ -117,9 +130,7 @@ def say(
             if parsed.get("understood") or parsed.get("refused")
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
-        # what a language model read into the message is the model's choice, not the person's
-        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+        _save(ctx, base_profile, fb.read_doc(take), parsed, note)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])

@@ -120,6 +120,12 @@ const WORDS: Record<string, Say> = {
 };
 /** Which settings have words, and for which values: held against the settings Rushes has (tests/unit/style-words.test.ts). */
 export const saidBy = (key: string, v: unknown): string | null => (WORDS[key] ? WORDS[key][2](v) ?? (WORDS[key][1] ? null : sayKnown(key, v)) : null);
+/** One setting in Review, including keys outside the shared style list. */
+export function settingChange(key: string, value: unknown): string {
+  const words = key.replace(/[._]/g, ' ');
+  const name = WORDS[key]?.[1] || sayLabel(key, words.charAt(0).toUpperCase() + words.slice(1));
+  return `${name} ${saidBy(key, value) ?? sayValue(key, value)}`;
+}
 export const KEYS = Object.keys(WORDS);
 const GROUPS = [...new Set(Object.values(WORDS).map(([g]) => g))];
 
