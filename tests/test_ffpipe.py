@@ -55,6 +55,7 @@ def test_abort_kills_and_cleans_up():
     p = Pipe([sys.executable, "-c", "import time; time.sleep(30)"], stdout=True)
     p.abort()
     assert p.proc.returncode is not None
+    assert p.stdout.closed and p._err.closed
 
 
 def _piped(node: ast.expr, pipe_names: set[str]) -> bool:
@@ -153,9 +154,17 @@ def test_screen_samples_early_stop_kills_quietly(monkeypatch):
 
     monkeypatch.setattr(S, "display_size", lambda p: (480, 270))
     _fake_decoder(monkeypatch, S, "import sys, time\nwhile True: sys.stdout.buffer.write(b'g' * 480 * 270)")
+    fake, started = S.Pipe, []
+
+    def record(cmd, **kw):
+        started.append(fake(cmd, **kw))
+        return started[-1]
+
+    monkeypatch.setattr(S, "Pipe", record)
     gen = S.screen_samples(Path("screen.mp4"), 0.0, 10.0)
     assert next(gen).shape == (270, 480)
     gen.close()  # the consumer stopped early: no error
+    assert started[0].proc.poll() is not None  # and the decoder is not left running
 
 
 def test_bokeh_planes_natural_end_logs_a_failed_decode(monkeypatch):
