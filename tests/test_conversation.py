@@ -298,3 +298,53 @@ def test_a_profile_without_ai_says_where_to_turn_it_on(ctx):
     assert "Choose a service in Settings" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
     ctx.profile.source["llm.provider"] = str(ctx.profile.path)
     assert "AI is off for this profile" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
+
+
+def test_repeat_at_same_playhead_then_replay(ctx):
+    from rushes import feedback
+
+    for size in (0.0897, 0.1032):
+        conversation.turn(ctx, "change", "bigger captions", 1, None, None)
+        assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.size"] == size
+    assert not feedback.apply_to_run(ctx, ctx.profile)["edits_changed"]
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_interrupted_relative_note_counts_once(ctx, monkeypatch, written):
+    from rushes import edit_log, feedback
+
+    feedback.save(ctx.take, ctx.outdir, {"notes": [{"text": "bigger captions", "t": 1}]}, ctx.profile)
+    write = edit_log.write
+
+    def stop(*args, **kwargs):
+        if written:
+            write(*args, **kwargs)
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(edit_log, "write", stop)
+        with pytest.raises(InterruptedError):
+            feedback.apply_to_run(ctx, ctx.profile)
+    retry = feedback.apply_to_run(ctx, ctx.profile)
+    assert retry["notes"][0]["status"] == ("already" if written else "applied")
+    log = read_artifact(ctx.outdir / feedback.LOG_FILE, "feedback_log")
+    assert len(log["applied"]) == len(log["settings"]) == 1
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.size"] == 0.0897
+
+
+@pytest.mark.parametrize("text", ["Move the captions higher from 0:01 to 0:02", "At 1.5 seconds, captions higher"])
+def test_timed_setting_waits_for_yes(ctx, text):
+    reply = conversation.turn(ctx, "change", text, 1, None, None)["reply"]
+    assert reply["status"] == "unchanged" and "whole video" in reply["text"] and "?" in reply["text"]
+    assert not (ctx.take / "edits.json").exists() and not (ctx.take / "feedback.json").exists()
+    assert conversation.turn(ctx, "change", "Yes", 1, None, None)["reply"]["status"] == "applied"
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.position"] == round(
+        ctx.profile.get("captions.position") - 0.03, 4
+    )
+
+
+def test_no_declines_the_whole_video_offer(ctx):
+    conversation.turn(ctx, "change", "smaller captions at 0:02", None, None, None)
+    reply = conversation.turn(ctx, "change", "No", None, None, None)["reply"]
+    assert reply["status"] == "unchanged"
+    assert not (ctx.take / "feedback.json").exists() and not (ctx.take / "edits.json").exists()

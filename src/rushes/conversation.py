@@ -267,8 +267,10 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
-            note = {"text": text, "scope": "video", "t": float(at or 0)}
+            parsed = thread.answer_offer(text, msgs, profile.name) or directions.parse_to_run(
+                ctx, profile, text, at=at, selected=selected, meant=meant
+            )
+            note = {"text": parsed.get("note", text), "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
@@ -276,7 +278,7 @@ def turn(
             refused = bool(parsed.get("refused"))
             if refused:  # understood, and it would spoil the picture: the answer says what works instead
                 reply.update(status="unchanged", text=parsed["message"])
-            if not parsed["understood"] and not refused:
+            if not parsed["understood"] and not refused and not parsed.get("note"):
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
@@ -299,7 +301,11 @@ def turn(
             if "status" not in reply:
                 with origin.acting(author):
                     result = feedback.apply_to_run(
-                        ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
+                        ctx,
+                        profile,
+                        direction=scoped,
+                        prior_notes=before["feedback"].get("notes", []),
+                        take_choice=(int(pick[1]), int(pick[2])) if pick else None,
                     )
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
