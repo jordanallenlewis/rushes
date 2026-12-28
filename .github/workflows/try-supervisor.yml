@@ -1,0 +1,41 @@
+name: Try supervisor 4
+# Only on this throw-away branch: pausing, runs, pickup and shutdown. It reads the repository and publishes nothing.
+on:
+  push: {branches: [try/supervisor-4]}
+permissions: {}
+concurrency: {group: try-supervisor-4, cancel-in-progress: true}
+defaults: {run: {shell: bash}}
+env: {T: tests/test_paused.py tests/test_serve_pickup.py tests/test_serve_going.py tests/test_serve_runs.py tests/test_agent_next.py}
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg
+        run: |
+          case "$RUNNER_OS $RUNNER_ARCH" in
+            "macOS ARM64") brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Linux*) sudo apt-get update -q && sudo apt-get install -yq ffmpeg ;;
+            Windows*) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: uv sync --group dev --extra serve
+      - name: Tests
+        run: uv run pytest $T -v -n auto --dist worksteal -m "not budget" -rfEs --tb=long
+      - name: Pauses measured
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 15
+        run: uv run python probe_pause.py
+      - name: Tests on a crowded computer
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: for i in 1 2 3; do uv run pytest $T -q -n 12 -m "not budget" -rfE --tb=short || true; done
