@@ -44,6 +44,8 @@ def test_report(parts):
     model = next(p for p in report["parts"] if p["id"] == MODEL)
     assert model["size"] == 224005088 and model["licence"] == "MIT"
     assert any(p["id"] == "faster-whisper" and not p["download"] for p in report["parts"])
+    fix = readiness.manual("faster-whisper", "python", 0)["fix"]
+    assert "asr" in fix and "install.md#" in fix and "pip install" not in fix
 
 
 @pytest.mark.parametrize("ids", [[], ["unknown"], ["https://192.0.2.1"], ["../file"], ["pytorch"], [MODEL, MODEL], [{}]])

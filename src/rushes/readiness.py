@@ -28,7 +28,7 @@ import urllib.error
 from pathlib import Path
 from typing import Any
 
-from . import __version__, deps, filters, hardware, models, workers
+from . import __version__, deps, filters, firstaid, hardware, models, workers
 from .cache import RunLock
 from .contract import RushesError
 from .util import log
@@ -106,7 +106,7 @@ UPDATES = {
     "menu": "Choose Check for Updates in the desktop menu.",
     "package": "Install the latest Rushes .deb with the package manager and reopen Rushes.",
     "installer": "Download and run the latest Rushes installer for that computer.",
-    "python": "Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.",
+    "python": f"Update Rushes on that computer using the guide at {firstaid.INSTALL_HELP}",
 }
 _LOCK = threading.Lock()
 _GOING: dict[int, list[str]] = {}  # each download of this process, paused ones too -> its models
@@ -177,7 +177,7 @@ def manual(pid: str, method: str, graphics_mb: int) -> dict:
     """A part no button downloads. ``finish``: something can be done about it on the computer that misses it."""
     name, _, extra = PACKAGES[pid]
     mb = graphics_mb if pid == NVIDIA else 0
-    fix = f"Run python -m pip install 'rushes[{extra}]' in the Rushes environment and restart Rushes."
+    fix = firstaid.add_extra(extra)
     if method != "python":
         fix = "Part of the installation is missing. Install Rushes again."
     if mb:

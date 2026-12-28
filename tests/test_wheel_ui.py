@@ -164,7 +164,7 @@ def test_without_node_the_wheel_is_built_without_the_studio_and_says_so(tmp_path
     assert hb.ui_dist(_ui(tmp_path), prebuilt=False, npm=None) is None
     said = capsys.readouterr().err
     assert "WARNING" in said and "without the studio" in said and "Node.js 22.12 or newer" in said
-    assert "rushes doctor" in said and "kept" in said and "then this again" not in said  # the same again brings this build back
+    assert "rushes doctor" in said and "cached" in said and "then this again" not in said  # the same again brings this build back
     assert "everything else works" in said
 
 
@@ -285,3 +285,9 @@ def test_an_install_from_git_works_without_node(tmp_path):
     assert r.returncode == 0, r.stderr
     (cli,) = venv.rglob("rushes/cli.py")
     assert (cli.parent / "data" / "registry.yaml").is_file() and not (cli.parent / "data" / "ui").exists()
+
+
+def test_required_ui_needs_its_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_UI_BUILD", "require")
+    with pytest.raises(RuntimeError, match="ui/package.json"):
+        _hook(monkeypatch).ui_dist(tmp_path, prebuilt=False, npm=None)

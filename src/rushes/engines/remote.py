@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .. import filters
+from .. import filters, firstaid
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -985,7 +985,7 @@ class Client:
                 "protocol",
                 redact_url(
                     f"remote worker speaks protocol {peer!r}; this Rushes needs protocol {PROTOCOL}: "
-                    "update the worker (pip install -U rushes on the worker machine)"
+                    f"update the worker using the guide at {firstaid.INSTALL_HELP}"
                 ),
             )
         if live:
@@ -1142,9 +1142,7 @@ class Client:
                     raise failure(
                         kind,
                         redact_url(f"remote worker: {e.get('message') or 'failed without a message'}"),
-                        fix=redact_url(
-                            f"On the other computer: {e['fix']}" if "install" in str(e.get("fix")) else e.get("fix") or ""
-                        ),
+                        fix=redact_url(e.get("fix") or ""),
                     )
             raise WorkerDisconnected("unavailable", "remote worker closed the connection before the result")
         finally:
@@ -2542,7 +2540,7 @@ def _needs_filters(engine_id: str, client: Client, health: Mapping[str, Any]) ->
     name = computer_name(client)
     fix = f"On {name}, open Rushes, then Hardware, and choose Add graphics filters"
     if how == "pip":
-        fix = f"On {name}, run: python -m pip install 'rushes[gpu]'"
+        fix = f"Add the gpu extra on {name} using the guide at {firstaid.INSTALL_HELP}"
     why = f"{name} cannot {filters.ENGINES[engine_id]} yet: it needs the graphics filters"
     return {"code": "filters_missing", "why": why, "fix": fix}
 

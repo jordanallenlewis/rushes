@@ -5,7 +5,7 @@ shrinks into the room above the band, and the captions keep their one position.
 
 Invariants:
 - Strip URL queries and fragments from both links and phrases in saved card edits. Test: tests/test_cards.py::test_cards_edits_copy_never_persists_a_url_query_token
-- Missing Playwright skips browser-dependent cards and reports the install command. Test: tests/test_cards.py::test_missing_playwright_skips_with_exact_notice
+- Missing Playwright skips browser-dependent cards and links to installation instructions. Test: tests/test_cards.py::test_missing_playwright_skips_with_exact_notice
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq
 from ..engines.ports import EngineError
+from ..firstaid import CARDS_HELP
 from ..media import count_frames
 from ..pipeline import Ctx, StageFailed, stage
 from ..templates import FONTS_DIR, RUNTIME_DIR, fill_params, load_spec, resolve
@@ -30,7 +31,7 @@ from ..templates.lint import lint_template
 from ..timeline import from_dicts, output_fps
 from ..util import log
 
-INSTALL_FIX = "pip install 'rushes[cards]' && playwright install chromium"
+INSTALL_FIX = CARDS_HELP
 
 
 def browser_info(*, timeout_ms: int = 15_000) -> dict:

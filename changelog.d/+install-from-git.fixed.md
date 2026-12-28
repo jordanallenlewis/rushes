@@ -1,1 +1,1 @@
-Installing from git works on a computer without Node.js, or with one older than 22.12: the command line is there, and `rushes serve` shows one page with the command that brings the studio once Node.js is installed, also for uv and uvx, which keep the first build. `RUSHES_UI_BUILD=require` makes a missing Node.js an error, `skip` leaves the studio out.
+Git installs can run without Node.js. If the studio pages are missing, Rushes links to the rebuild instructions. Release builds require the UI source and built pages.

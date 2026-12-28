@@ -1,4 +1,4 @@
-"""What a new user reads when the computer is in the way: one sentence, one next step, and a command that fits."""
+"""What a new user reads when the computer is in the way: one sentence, one next step, and an install guide."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import __version__, firstaid, hardware, newest, pipeline, util
+from rushes import firstaid, hardware, newest, pipeline, util
 from rushes.artifacts import write_artifact
 from rushes.cli import main
 from rushes.contract import RushesError, envelope
@@ -92,7 +92,7 @@ def test_a_failed_download_names_the_proxy_without_its_password(monkeypatch):
 
 
 def test_a_folder_of_someone_else_in_the_container(monkeypatch):
-    monkeypatch.setattr(firstaid, "method", lambda: "docker")
+    monkeypatch.setattr(newest, "method", lambda: "docker")
     plain = firstaid.explain(PermissionError(errno.EACCES, "Permission denied", "/work/my-take/_rushes"))
     assert "/work/my-take/_rushes" in plain.message and plain.fix.startswith('add --user "$(id -u):$(id -g)"')
 
@@ -187,103 +187,11 @@ def test_a_fault_of_rushes_says_where_to_report_it(monkeypatch, capsys):
     assert err.rstrip().endswith("fix: report it with the lines above: https://github.com/jordanallenlewis/rushes/issues")
 
 
-# --------------------------------------------------------------------------------- commands for this very installation
+# --------------------------------------------------------------------------------- installation help
 ASR = 'faster-whisper is not installed: pip install "rushes[asr]"'
-BOTH = "pip install 'rushes[cards]' && playwright install chromium"
-GIT = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "main", "commit_id": "a" * 40}}
 
 
-@pytest.fixture
-def installed(monkeypatch, tmp_path):
-    def make(how, *, extras=None, more=""):
-        monkeypatch.setattr(firstaid, "method", lambda: how)
-        monkeypatch.setattr(firstaid.sys, "prefix", str(tmp_path))
-        monkeypatch.setattr(firstaid.sys, "executable", "/env/bin/python")
-        monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
-        monkeypatch.setattr(firstaid.importlib.metadata, "requires", lambda name: [])
-        monkeypatch.setattr(newest, "_direct", dict)
-        if extras is not None:
-            (tmp_path / "uv-receipt.toml").write_text(
-                f"[tool]\nrequirements = [{{ name = 'rushes', extras = {extras}{more} }}]\n"
-            )
-
-    return make
-
-
-@pytest.mark.parametrize(
-    ("how", "asr"),
-    [
-        ("pipx", 'pipx runpip rushes install "rushes[asr]"'),
-        ("uvx", f'uvx --from "rushes[asr]=={__version__}" rushes'),
-        ("pip", '/env/bin/python -m pip install "rushes[asr]"'),
-        ("source", 'pip install "rushes[asr]"'),
-        ("menu", 'pip install "rushes[asr]"'),
-    ],
-)
-def test_a_missing_part_is_added_the_way_rushes_was_installed(how, asr, installed, monkeypatch):
-    installed(how)
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
-    assert firstaid.fit(ASR) == f"faster-whisper is not installed: {asr}"
-
-
-def test_uv_keeps_the_parts_that_are_there(installed):
-    installed("uv", extras=["serve", "align"])
-    assert firstaid.fit(ASR).endswith('uv tool install "rushes[align,asr,serve]"')
-
-
-def test_uv_with_a_version_or_an_own_build(installed):
-    installed("uv", extras=[], more=", specifier = '==0.4.0b2'")
-    assert firstaid.fit(ASR).endswith('uv tool install "rushes[asr]==0.4.0b2"')
-    installed("uv", extras=[], more=", git = 'https://example.org/x'")  # the release must not take the place of a build
-    assert "uv tool install" not in firstaid.fit(ASR) and "/env/bin/python" in firstaid.fit(ASR)
-
-
-def test_the_container_says_that_the_part_is_not_in_it(installed):
-    installed("docker")
-    assert "pip install" not in firstaid.fit(ASR) and "not in the container" in firstaid.fit(ASR)
-
-
-def test_a_tool_of_the_environment_is_started_from_it(installed, monkeypatch):
-    installed("pipx")
-    monkeypatch.setattr(firstaid.sys, "platform", "linux")  # PowerShell's && has a test of its own
-    assert firstaid.fit(BOTH) == "pipx runpip rushes install 'rushes[cards]' && /env/bin/python -m playwright install chromium"
-
-
-@pytest.mark.parametrize(("how", "want"), [("pipx", "pipx upgrade rushes"), ("uv", "uv tool upgrade rushes")])
-def test_an_update_is_the_one_of_the_installer(how, want, installed):
-    installed(how)
-    assert (
-        firstaid.fit("Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.") == f"Run {want} and restart Rushes."
-    )
-
-
-def test_pip_in_its_active_environment_stays_short(monkeypatch):
-    monkeypatch.setattr(firstaid, "method", lambda: "pip")
-    monkeypatch.setattr(firstaid.shutil, "which", lambda name: os.path.join(os.path.dirname(sys.executable), name))
-    assert firstaid.fit(ASR) == ASR
-
-
-def test_uvx_is_known_by_its_folder(monkeypatch):
-    monkeypatch.setattr(newest, "method", lambda: "pip")
-    monkeypatch.setattr(firstaid.sys, "prefix", "/u/.cache/uv/archive-v0/abc")
-    assert firstaid.method() == "uvx"
-    monkeypatch.setattr(firstaid.sys, "prefix", "/u/env")
-    assert firstaid.method() == "pip"
-
-
-def test_the_answer_for_programs_carries_the_same_command(installed):
-    installed("pipx")
-    env = envelope("run", False, {}, RushesError("missing_tool", ASR, fix='pip install "rushes[asr]"'), warnings=[ASR])
-    assert env["error"]["fix"] == 'pipx runpip rushes install "rushes[asr]"'
-    assert (
-        env["error"]["message"]
-        == env["warnings"][0]
-        == 'faster-whisper is not installed: pipx runpip rushes install "rushes[asr]"'
-    )
-
-
-def test_feedback_show_preserves_install_commands(tmp_path, installed, capsys):
-    installed("uvx")
+def test_feedback_show_preserves_install_commands(tmp_path, capsys):
     note = {"t": 1.0, "text": "Please show pip install 'rushes[serve]' on screen"}
     doc = {"schema": "rushes.feedback/1", "decisions": [], "notes": [note]}
     (tmp_path / "feedback.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -291,36 +199,31 @@ def test_feedback_show_preserves_install_commands(tmp_path, installed, capsys):
     assert json.loads(capsys.readouterr().out) == doc
 
 
-def test_worker_check_formats_only_local_install_steps(installed, monkeypatch, capsys):
-    from rushes import readiness
-
-    installed("pipx")
-    part = {"name": "ASR", "does": "Speech", "size": None, "licence": "MIT", "fix": ASR}
-    reports = {key: {"parts": [part.copy()]} for key in ("local", "remote")}
-    monkeypatch.setattr(readiness, "terminal", lambda *args: reports)
-    assert main(["worker", "check", "--json"]) == 0
-    shown = json.loads(capsys.readouterr().out)["data"]["computers"]
-    assert "pipx runpip" in shown["local"]["parts"][0]["fix"]
-    assert shown["remote"]["parts"][0]["fix"] == ASR
-
-
 @pytest.mark.parametrize("system", ["win32", "darwin", "linux"])
+@pytest.mark.parametrize("private", [True, False])
 @pytest.mark.parametrize("stream", [True, False])
-def test_worker_install_commands_stay_portable(system, stream, installed, monkeypatch):
+def test_worker_install_commands_stay_portable(system, stream, private, monkeypatch):
     from unittest.mock import Mock
 
     from rushes import worker
     from rushes.engines.ports import EngineError
 
-    installed("pip")
     monkeypatch.setattr(sys, "platform", system)
     if system == "win32":
         monkeypatch.setattr(sys, "executable", r"C:\env\Scripts\python.exe")
     error = EngineError("unavailable", ASR, fix="pip install 'rushes[matte]'")
-    work = Mock(pairing=None, run=Mock(side_effect=error))
+    if private:
+        error.fix = f"{sys.executable} -m pip install 'rushes[asr]'"
+
+    def fail(msg, send, controls):
+        send({"log": sys.executable if private else ASR})
+        raise error
+
+    work = Mock(pairing=None, run=fail, root=Path("work-root"))
     if stream:
         seen = []
         worker._stream_run(work, {}, seen.append)
+        assert sys.executable not in seen[0]["log"]
         reply = seen[-1]
     else:
         server = Mock()
@@ -332,8 +235,8 @@ def test_worker_install_commands_stay_portable(system, stream, installed, monkey
         reply = request._json.call_args.args[1]
     sent = reply["error"]
     assert all(sys.executable not in value for value in sent.values())
-    assert ASR in sent["message"] and error.fix in sent["fix"]
-    assert "worker" in sent["fix"] and "environment" in sent["fix"]
+    assert sent["message"] == ASR
+    assert firstaid.INSTALL_PAGE in sent["fix"] if private else sent["fix"] == error.fix
 
 
 # ------------------------------------------------------------------------------------------------------------- doctor
@@ -375,56 +278,6 @@ def test_doctor_ends_with_the_next_step_when_ffmpeg_is_missing(monkeypatch, caps
     assert main(["doctor"]) == 127
     *_, verdict, step = capsys.readouterr().out.rstrip().splitlines()
     assert verdict.startswith("Not ready: ffmpeg not found") and step == f"fix: {firstaid.ffmpeg_step()}"
-
-
-def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
-    pytest.importorskip("starlette")
-    from rushes.serve import app
-
-    monkeypatch.setattr(firstaid, "method", lambda: "pipx")
-    monkeypatch.setattr(newest, "_direct", lambda: GIT)
-    page = app._placeholder()
-    assert "pipx runpip rushes install --force-reinstall" in page and "Node.js 22" in page and "can be older" in page
-    assert "Start <code>rushes serve --open</code> again" in page
-    assert "%" not in page.split("</style>")[1]
-    monkeypatch.setattr(firstaid, "method", lambda: "uvx")  # there is no `rushes` to start, and the kept copy stays as it is
-    page = app._placeholder()
-    assert "rushes serve --open</pre>" in page and "Start <code>" not in page and "every time" in page
-    assert "%" not in page.split("</style>")[1]
-    monkeypatch.setattr(firstaid, "method", lambda: "source")
-    assert "npm --prefix ui run build" in app._placeholder() and "can be older" not in app._placeholder()
-    monkeypatch.setattr(firstaid, "method", lambda: "pip")
-    monkeypatch.setattr(firstaid, "_active", lambda: True)
-    page = app._placeholder()
-    assert page.index("activate") < page.index("pip install")
-
-
-# --------------------------------------------------------------------------------------- what the first review broke
-@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
-@pytest.mark.parametrize("text", [ASR, BOTH, "pip install 'rushes[asr]' and python -m pip install torch"])
-@pytest.mark.parametrize("pip", [True, False])
-def test_a_text_that_passes_twice_stays_the_same(how, text, pip, installed, monkeypatch):
-    installed(how)
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object() if pip else None)
-    for exe in ("/env/bin/python", "/env/bin/python3.13", "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe"):
-        monkeypatch.setattr(firstaid.sys, "executable", exe)
-        assert firstaid.fit(firstaid.fit(text)) == firstaid.fit(text)
-
-
-def test_a_path_with_a_space_starts_in_powershell(installed, monkeypatch):
-    installed("pip")
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
-    monkeypatch.setattr(firstaid.sys, "platform", "win32")
-    monkeypatch.setattr(firstaid.sys, "executable", "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe")
-    said = firstaid.fit(BOTH)
-    assert said.startswith('& "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe" -m pip install') and "&&" not in said
-
-
-def test_the_container_says_whole_sentences(installed):
-    installed("docker")
-    said = firstaid.fit("Run python -m pip install 'rushes[asr]' in the Rushes environment and restart Rushes.")
-    assert said.startswith("this part is not in the container") and "Run" not in said and "environment" not in said
-    assert firstaid.fit("pip install torch") == "pip install torch"
 
 
 @pytest.mark.parametrize(
@@ -471,74 +324,6 @@ def test_the_full_disk_of_another_computer_is_not_this_one():
     from rushes.engines.ports import EngineError
 
     assert not firstaid.disk_full(EngineError("unavailable", "worker gpu1: No space left on device"))
-
-
-@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
-def test_a_command_for_another_computer_stays(how, installed):
-    installed(how)
-    for text in ("(pip install -U rushes on the worker machine)", "run pip install 'rushes[asr]' on the worker machine"):
-        assert firstaid.fit(text) == text
-
-
-@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "On mac-mini, run: python -m pip install 'rushes[gpu]'",
-        "The step runs here. On Jane's PC (2), run: python -m pip install 'rushes[gpu]'",
-        'asr: remote worker: faster-whisper is not installed: pip install "rushes[asr]"',
-        "On the other computer: install the matte extra (pip install 'rushes[matte]')",
-        "Then cd app && pip install -r requirements.txt && make",
-        f"On mac-mini, run: {BOTH}",
-        "So you type pip install numpy, and then playwright install, and it works.",
-        'He says "pip install rushes" and then pip install -U rushes, and python -m pip install torch.',
-    ],
-)
-@pytest.mark.parametrize("system", ["linux", "win32"])
-def test_words_of_people_and_steps_for_another_computer_stay(how, text, system, installed, monkeypatch):
-    installed(how)
-    monkeypatch.setattr(firstaid.sys, "platform", system)
-    assert firstaid.fit(text) == text
-
-
-def test_only_the_step_after_the_other_computers_line_is_changed(installed):
-    """Also in one text of several lines."""
-    installed("pipx")
-    text = f"On mac-mini, run: {BOTH}\n{ASR}"
-    assert (
-        firstaid.fit(text)
-        == f'On mac-mini, run: {BOTH}\nfaster-whisper is not installed: pipx runpip rushes install "rushes[asr]"'
-    )
-
-
-@pytest.mark.parametrize("how", ["pipx", "pip"])
-def test_the_few_other_packages_that_rushes_names_go_to_its_own_environment(how, installed, monkeypatch):
-    from rushes.engines.asr import CT2_CUDA_FIX
-    from rushes.generate.earshot_sfx import INSTALL
-    from rushes.hardware import opencv_conflict
-
-    installed(how)
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
-    head = {"pipx": "pipx runpip rushes install ", "pip": "/env/bin/python -m pip install "}[how]
-    for text in (CT2_CUDA_FIX, INSTALL, opencv_conflict(["opencv-python", "opencv-contrib-python"])):
-        assert "pip install " in text and firstaid.fit(text) == text.replace("pip install ", head, 1), text
-
-
-def test_the_browser_for_the_cards_belongs_to_the_same_way(installed):
-    installed("docker")
-    assert "playwright" not in firstaid.fit(BOTH) and "not in the container" in firstaid.fit(BOTH)
-    installed("uvx")
-    copy = f'uvx --from "rushes[cards]=={__version__}"'  # `rushes` alone ends with an error, and && would stop there
-    assert firstaid.fit(BOTH) in [f"{copy} rushes --version{then}{copy} playwright install chromium" for then in (" && ", "; ")]
-
-
-def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
-    installed("uv")
-    row = "[tool]\nrequirements = [{ name = 'cowsay', specifier = '==6.1' }, { name = 'rushes', extras = ['serve'] }, %s]\n"
-    (tmp_path / "uv-receipt.toml").write_text(row % "{ name = 'httpx', extras = ['http2'] }")
-    assert firstaid.fit(ASR).endswith('uv tool install "rushes[asr,serve]" --with "cowsay==6.1" --with "httpx[http2]"')
-    (tmp_path / "uv-receipt.toml").write_text(row % "{ name = 'mine', directory = '/x' }")  # more than a name can say
-    assert "uv tool install" not in firstaid.fit(ASR) and "/env/bin/python" in firstaid.fit(ASR)
 
 
 def test_a_pipe_that_breaks_inside_is_still_an_error(monkeypatch, capsys):
@@ -589,26 +374,7 @@ def test_a_run_that_burns_no_captions_needs_no_caption_filter(how, where, tmp_pa
 @pytest.mark.parametrize("engine", ["none", "whisper.cpp", "faster-whisper"])
 def test_an_ignored_transcript_needs_no_caption_filter(engine, tmp_path, no_libass):
     main(["run", str(_spoken(tmp_path)), "--profile", "talking-head", "--set", f"transcribe.engine={engine}"])
-    (ctx,) = no_libass
-    pipeline._caption_filter(ctx, {}, ["cut", "render"], {}, True)
-
-
-@pytest.mark.parametrize("words", [None, ()])
-def test_nobody_is_refused_captions_for_a_recording_that_may_be_silent(words, tmp_path, no_libass, capsys):
-    if words is not None:
-        _spoken(tmp_path, words)
-    main(["run", str(tmp_path)])
     assert len(no_libass) == 1
-    ctx = no_libass[0]
-    pipeline._caption_filter(ctx, {}, ["cut", "render"], {}, True)
-    err = capsys.readouterr().err
-    assert "WARNING: This ffmpeg cannot draw captions" in err and "captions.mode=off" in err
-    write_artifact(ctx.w("words.json"), "words", [])
-    pipeline._stop_without_caption_filter(ctx, "cut")  # nothing is said: the edit goes on
-    write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
-    pipeline._stop_without_caption_filter(ctx, "transcribe")
-    with pytest.raises(RushesError, match="cannot draw captions"):
-        pipeline._stop_without_caption_filter(ctx, "cut")
 
 
 @pytest.mark.parametrize(
@@ -629,197 +395,8 @@ def test_a_short_asks_for_the_caption_filter_only_when_it_draws_one(burn, events
     assert shorts._burned(ctx, subs, ass) == (ass if burned else None) and ass.is_file()
 
 
-@pytest.mark.parametrize("said", [True, False])
-def test_a_run_stops_at_the_first_words_it_cannot_draw(said, ctx_factory, monkeypatch):
-    """The whole way through the pipeline: the transcript is made and kept, and `cut` does not start."""
-    ran = []
-
-    def transcribe(ctx):
-        ran.append("transcribe")
-        write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}] if said else [])
-
-    def cut(ctx):
-        ran.append("cut")
-        ctx.w("cut.txt").write_text("x")
-
-    stages = {
-        "transcribe": pipeline.Stage("transcribe", transcribe, [], [], ["work/words.json"], "words"),
-        "cut": pipeline.Stage("cut", cut, [], ["work/words.json"], ["work/cut.txt"], "cut"),
-        "render": pipeline.Stage("render", lambda ctx: ran.append("render"), [], ["work/cut.txt"], [], "render"),
-    }
-    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
-    ctx = ctx_factory()
-    ctx._shared["no_caption_filter"] = True
-    assert pipeline.run(ctx, only=list(stages)) is not said
-    state = pipeline.load_state(ctx)["stages"]
-    assert state["transcribe"]["status"] == "done" and ("cut" in ran) is not said
-    if said:
-        assert "cannot draw captions" in state["cut"]["error"]
-        ran.clear()
-        ctx._shared["no_caption_filter"] = True
-        with pytest.raises(RushesError, match="cannot draw captions"):  # known from the start now
-            pipeline.run(ctx, only=list(stages))
-        assert ran == [] and pipeline.load_state(ctx)["stages"] == state, "no step began, and no record changed"
-        end = json.loads(ctx.w("events.ndjson").read_text(encoding="utf-8").splitlines()[-1])
-        assert end["type"] == "run_end" and "cannot draw captions" in json.dumps(end)
-
-
-def test_a_project_that_is_there_is_judged_by_what_would_be_made(ctx_factory, tmp_path, monkeypatch):
-    """The steps that stand decide, not files of an earlier transcript."""
-    ctx = ctx_factory()
-    stands: set[str] = set()
-    monkeypatch.setattr(pipeline, "_standing", lambda c, s, n, d, of: {x for x in stands if of(x)})
-
-    def judge(force=False):
-        ctx._shared["no_caption_filter"] = True
-        pipeline._caption_filter(ctx, {}, ["transcribe", "cut", "render"], {}, force)
-        return ctx._shared["no_caption_filter"]
-
-    write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
-    _spoken(ctx.take, ())
-    assert judge() is True  # the words are of an older transcript, and the new one has none: `cut` looks again
-    stands.add("transcribe")
-    with pytest.raises(RushesError, match="cannot draw captions"):
-        judge()
-    stands.add("render")
-    assert judge() is False  # the video is finished
-    _spoken(ctx.take)
-    with pytest.raises(RushesError, match="cannot draw captions"):
-        judge(force=True)
-
-
-AGAIN = "--force-reinstall --no-deps --no-cache-dir"
-UV = "uv pip install --python /env/bin/python"
-
-
-@pytest.mark.parametrize(("url", "what"), [("git", f"git+https://example.org/r@{'a' * 40}"), ("folder", "file:///x/my%20rushes")])
-@pytest.mark.parametrize(
-    ("how", "pip", "head"),
-    [
-        ("pipx", True, "pipx runpip rushes install"),
-        ("uv", False, UV),
-        ("pip", True, "/env/bin/python -m pip install"),
-        ("pip", False, UV),
-    ],
-)
-def test_the_studio_step_changes_rushes_alone(how, pip, head, url, what, installed, monkeypatch):
-    """The parts that were added stay (`uv tool upgrade` and `pipx reinstall` remove them), and no kept build comes back.
-    The commit, not the branch: a newer one can need packages that ``--no-deps`` does not bring."""
-    installed(how)
-    monkeypatch.setattr(newest, "_direct", lambda: GIT if url == "git" else {"url": what, "dir_info": {}})
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object() if pip else None)
-    assert firstaid.studio_step() == f'{head} {AGAIN} "{what}"'
-
-
-@pytest.mark.parametrize("direct", [{}, {"url": "file:///x/rushes-0-py3-none-any.whl", "archive_info": {}}])
-@pytest.mark.parametrize(("how", "head"), [("pipx", "pipx runpip rushes install"), ("uv", UV), ("pip", UV)])
-def test_the_studio_of_a_release_comes_from_the_release(how, head, direct, installed, monkeypatch):
-    """A wheel without the pages has none the next time either."""
-    installed(how)
-    monkeypatch.setattr(newest, "_direct", lambda: direct)
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: None)
-    assert firstaid.studio_step() == f'{head} {AGAIN} "rushes=={__version__}"'
-    installed("uvx")
-    monkeypatch.setattr(newest, "_direct", lambda: direct)
-    assert firstaid.studio_step() == f'uvx --no-cache --from "rushes[serve]=={__version__}" rushes serve --open'
-
-
-def test_uvx_without_a_kept_build_stays_so(installed, monkeypatch):
-    """This copy may have the studio only because it was built past the kept one."""
-    installed("uvx")
-    monkeypatch.setattr(newest, "_direct", lambda: GIT)
-    monkeypatch.setattr(firstaid.sys, "prefix", "/tmp/.tmpAb12Cd/archive-v0/xyz")
-    assert 'uvx --no-cache --from "rushes[asr] @ git+' in firstaid.fit(ASR)
-    assert firstaid.studio_step().count("--no-cache") == 1
-
-
-def test_pipx_with_a_suffix_is_named_by_its_folder(installed, monkeypatch):
-    installed("pipx")
-    monkeypatch.setattr(firstaid.sys, "prefix", "/u/pipx/venvs/rushes-git")
-    assert firstaid.fit(ASR).endswith('pipx runpip rushes-git install "rushes[asr]"')
-    assert "pipx upgrade rushes-git" in firstaid.fit("Run pip install -U 'rushes[serve]'")
-
-
-def test_uvx_builds_the_studio_past_the_kept_build(installed, monkeypatch):
-    """`--refresh-package` is not enough: uv never builds one commit twice."""
-    installed("uvx")
-    monkeypatch.setattr(newest, "_direct", lambda: GIT)
-    want = f'uvx --no-cache --from "rushes[serve] @ git+https://example.org/r@{"a" * 40}" rushes serve --open'
-    assert firstaid.studio_step() == want
-
-
-@pytest.mark.parametrize(
-    ("direct", "here"),
-    [
-        ({}, f"=={__version__}"),
-        (GIT, f" @ git+https://example.org/r@{'a' * 40}"),
-        ({"url": "file:///x/rushes-0-py3-none-any.whl", "archive_info": {}}, " @ file:///x/rushes-0-py3-none-any.whl"),
-    ],
-)
-def test_uvx_keeps_the_version_and_the_parts(direct, here, installed, monkeypatch):
-    installed("uvx")
-    monkeypatch.setattr(newest, "_direct", lambda: direct)
-    monkeypatch.setattr(firstaid, "_parts", lambda: ["serve"])
-    assert firstaid.fit(ASR).endswith(f'uvx --from "rushes[asr,serve]{here}" rushes')
-    assert firstaid.fit(BOTH).endswith(f'uvx --from "rushes[cards,serve]{here}" playwright install chromium')
-
-
-@pytest.mark.parametrize(
-    ("there", "parts"),
-    [
-        ("", []),
-        ("cryptography", ["hub"]),
-        ("starlette uvicorn cryptography", ["serve"]),  # hub comes with it
-        ("Faster_Whisper requests onnxruntime", ["asr"]),  # align too
-        ("onnxruntime", ["align"]),
-        ("onnxruntime onnxconverter-common", ["matte"]),  # on ARM, where mediapipe has no package
-        ("onnxruntime onnxconverter-common mediapipe faster-whisper requests starlette uvicorn cryptography", ["asr", "matte", "serve"]),
-    ],
-)  # fmt: skip
-def test_the_parts_that_are_there_are_known_by_their_packages(there, parts, monkeypatch):
-    import platform
-
-    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
-    rows = {
-        "rushes": [
-            "numpy>=1.26", "faster-whisper>=1.2; extra == 'asr'", "requests>=2.32; extra == 'asr'", "onnxruntime>=1.18; extra == 'align'",
-            "onnxruntime>=1.18; extra == 'matte'", "onnxconverter_common>=1; extra == 'matte'",
-            "mediapipe<0.10.34,>=0.10.14; (platform_machine != 'aarch64') and extra == 'matte'",
-            "onnxruntime-rocm>=1.18; platform_system == 'Linux' and extra == 'rocm'",
-            "starlette>=0.46; extra == 'serve'", "uvicorn>=0.34; extra == 'serve'", "cryptography>=42; extra == 'serve'",
-            "cryptography>=42; extra == 'hub'",
-        ],
-        "faster-whisper": ["onnxruntime<2,>=1.14"],
-    }  # fmt: skip
-    has = {x.lower().replace("_", "-") for x in there.split()}
-
-    def requires(name):
-        if name != "rushes" and name not in has:
-            raise firstaid.importlib.metadata.PackageNotFoundError(name)
-        return rows.get(name)
-
-    monkeypatch.setattr(firstaid.importlib.metadata, "requires", requires)
-    assert firstaid._parts() == parts
-
-
-@pytest.mark.parametrize("machine", ["x86_64", "AMD64", "arm64"])
-def test_uvx_does_not_add_mediapipe_for_alignment(machine, installed, monkeypatch):
-    import platform
-
-    installed("uvx")
-    monkeypatch.setattr(platform, "machine", lambda: machine)
-    rows = [
-        "onnxruntime; extra == 'align'",
-        "onnxruntime; extra == 'face'",
-        "mediapipe; (platform_machine != 'aarch64' and platform_machine != 'ARM64') and extra == 'face'",
-    ]
-    monkeypatch.setattr(firstaid, "_requires", {"rushes": rows, "onnxruntime": []}.get)
-    assert "rushes[align,serve]" in firstaid.fit("pip install 'rushes[serve]'")
-
-
 def test_a_reader_that_goes_away_is_no_fault(tmp_path):
-    code = "import sys; from rushes.cli import main; sys.exit(main(['stages']))"
-    p = subprocess.Popen([sys.executable, "-c", code], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, "-m", "rushes", "stages"], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     p.stdout.close()
     err = p.stderr.read()
     p.wait(60)
@@ -827,7 +404,7 @@ def test_a_reader_that_goes_away_is_no_fault(tmp_path):
 
 
 def test_a_reader_that_goes_away_is_known_on_windows_too(monkeypatch):
-    """There a broken pipe is "Invalid argument", and nothing but another write tells whose pipe it was."""
+    """On Windows a broken pipe can report "Invalid argument". A working pipe gets only the requested output."""
     from rushes import cli
 
     error = OSError(errno.EINVAL, "Invalid argument")
@@ -836,12 +413,14 @@ def test_a_reader_that_goes_away_is_known_on_windows_too(monkeypatch):
     for gone in (True, False):
         r, w = os.pipe()
         with open(w, "w", encoding="utf-8") as out:
+            out.write("answer")
             monkeypatch.setattr(sys, "stdout", out)
             if gone:
                 os.close(r)
             assert cli._reader_gone(error) == gone
             assert not cli._reader_gone(OSError(errno.ENOENT, "No such file"))
         if not gone:
+            assert os.read(r, 32) == b"answer"
             os.close(r)
 
 
@@ -894,13 +473,6 @@ def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):
     assert "Not ready: ffprobe not found" in capsys.readouterr().out
     assert main(["doctor", "--json"]) == 127
     assert "ffprobe" in json.loads(capsys.readouterr().out)["error"]["message"]
-
-
-def test_an_ffmpeg_without_captions_is_said_before_the_work(tmp_path, no_libass, capsys):
-    assert main(["run", str(_spoken(tmp_path))]) == 127 and no_libass == []
-    err = capsys.readouterr().err
-    assert "cannot draw captions" in err and "\nfix: " in err and "captions.mode=off" in err
-    assert not (tmp_path / "_rushes").exists()
 
 
 def test_a_step_that_misses_the_caption_filter_says_so(ctx_factory, monkeypatch):
@@ -1027,3 +599,119 @@ def test_a_line_of_the_log_has_no_system_code_for_a_full_disk(error, monkeypatch
     monkeypatch.setattr(util, "QUIET", False)
     util.log(f"ingest: not kept in the take store ({error})")
     assert capsys.readouterr().err.rstrip().endswith("ingest: not kept in the take store (the disk is full)")
+
+
+@pytest.mark.parametrize("install", ["uvx", "broken-receipt"])
+@pytest.mark.parametrize("json_mode", [True, False])
+def test_serve_help_needs_no_installer_metadata(install, json_mode, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    monkeypatch.setattr(newest, "_checkout", lambda: None)
+    monkeypatch.setattr(newest, "_direct", dict)
+    if install == "broken-receipt":
+        (tmp_path / "uv-receipt.toml").write_text('[tool]\nrequirements = [{name="rushes", extras=1}]')
+    else:
+        tmp_path = tmp_path / "archive-v0" / "tool"
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    assert main(["serve", *(["--json"] if json_mode else [])]) == 127
+    out = capsys.readouterr()
+    fix = json.loads(out.out)["error"]["fix"] if json_mode else out.err.partition("fix: ")[2]
+    assert "serve" in fix and firstaid.INSTALL_PAGE + "#add-a-part-update" in fix
+
+
+@pytest.mark.parametrize("system", ["win32", "darwin", "linux"])
+def test_cards_help_is_independent_of_the_shell(system, monkeypatch, tmp_path):
+    from rushes.stages.cards import INSTALL_FIX
+
+    monkeypatch.setattr(newest, "method", lambda: "pip")
+    monkeypatch.setattr(sys, "platform", system)
+    folder = tmp_path / "a'b$Work"
+    monkeypatch.setattr(sys, "executable", str(folder / "python"))
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: str(folder / name) if system == "win32" else None)
+    fix = envelope("run", False, {}, RushesError("missing_tool", "browser", fix=INSTALL_FIX))["error"]["fix"]
+    assert "&&" not in fix and "$Work" not in fix and firstaid.INSTALL_PAGE in fix
+
+
+@pytest.mark.parametrize("system", ["win32", "darwin", "linux"])
+def test_studio_help_contains_no_install_paths(system, monkeypatch, tmp_path):
+    pytest.importorskip("starlette")
+    from rushes.serve import app
+
+    monkeypatch.setattr(newest, "method", lambda: "pip")
+    monkeypatch.setattr(newest, "_direct", lambda: {"url": (tmp_path / "private-source").as_uri()})
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "private-python"))
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
+    page = app._placeholder()
+    assert "private-python" not in page and "private-source" not in page
+    assert firstaid.INSTALL_PAGE + "#from-git-without-node" in page
+
+
+@pytest.mark.parametrize("filename", ["project.toml", "shared/options.toml"])
+def test_doctor_names_only_the_settings_file(filename, monkeypatch, capsys):
+    monkeypatch.setenv("RUSHES_SETTINGS", filename)
+    monkeypatch.setattr(hardware, "detect", lambda **kwargs: _caps())
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert f"settings file: {Path(filename)}" in out and "folders of Rushes" not in out
+
+
+def test_whisper_cli_alone_cannot_transcribe(monkeypatch, capsys):
+    caps = _caps()
+    caps["tools"]["whisper-cli"] = "whisper-cli"
+    monkeypatch.delenv("RUSHES_WHISPER_MODEL", raising=False)
+    monkeypatch.setattr(hardware, "detect", lambda **kwargs: caps)
+    assert main(["doctor"]) == 0
+    assert "asr" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_windows_sharing_error_survives_retries(monkeypatch):
+    from unittest.mock import Mock
+
+    from rushes import cache
+
+    locked = PermissionError(errno.EACCES, "denied")
+    locked.winerror = 32
+    monkeypatch.setattr(cache, "_on_windows", lambda: True)
+    monkeypatch.setattr(cache, "_sleep", lambda delay: None)
+    with pytest.raises(PermissionError) as failed:
+        cache._sharing_retry(Mock(side_effect=locked), Path("model"), "replace")
+    assert "open in another program" in firstaid.explain(failed.value).message
+
+
+def test_disk_advice_names_the_range_cache():
+    fix = firstaid.full_disk_error().fix
+    assert "range cache" in fix and "rushes cache info" in fix
+
+
+@pytest.mark.parametrize("words", [None, (), ("hello",)])
+def test_transcript_never_blocks_a_cut(words, tmp_path, no_libass):
+    if words is not None:
+        _spoken(tmp_path, words)
+    assert main(["run", str(tmp_path)]) == 0
+    assert len(no_libass) == 1
+
+
+def test_existing_project_cuts_all_speech(ctx_factory, monkeypatch):
+    from rushes.stages.captions import caption_stream
+
+    words = [{"w": "hello", "t0": 0.2, "t1": 0.7, "i": 0}]
+    edl = {"pieces": [{"src0": 1, "src1": 8, "out0": 0, "out1": 7}]}
+    ctx = ctx_factory()
+
+    def transcribe(ctx):
+        write_artifact(ctx.w("words.json"), "words", words)
+
+    def cut(ctx):
+        assert caption_stream(words, edl, [])[0] == []
+        ctx.w("cut.txt").write_text("silent")
+
+    stages = {
+        "transcribe": pipeline.Stage("transcribe", transcribe, [], [], ["work/words.json"], "words"),
+        "cut": pipeline.Stage("cut", cut, [], ["work/words.json"], ["work/cut.txt"], "cut"),
+        "render": pipeline.Stage("render", lambda ctx: None, [], ["work/cut.txt"], [], "render"),
+    }
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    assert pipeline.run(ctx, only=["transcribe"])
+    ctx._shared["no_caption_filter"] = True
+    assert pipeline.run(ctx, only=list(stages))
+    assert ctx.w("cut.txt").read_text() == "silent"

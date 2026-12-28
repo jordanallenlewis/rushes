@@ -1,7 +1,7 @@
 """Wheel build hook: build the web UI (ui/) and ship it as rushes/data/ui, where `rushes serve` looks first.
 
 Runs `npm ci --ignore-scripts && npm run build` in ui/ for a regular wheel. Skipped for editable installs (a source
-checkout serves ui/dist directly) and when there is no ui/ folder. RUSHES_UI_PREBUILT=1 uses an existing ui/dist
+checkout serves ui/dist directly) and when there is no ui/ folder in auto mode. RUSHES_UI_PREBUILT=1 uses an existing ui/dist
 without running npm (a release job that built it in an earlier step).
 
 Only the studio's pages need Node.js, so an install from git works on a computer without it: the wheel then ships the
@@ -73,9 +73,7 @@ def _npm(npm: str, args: list[str], ui: Path, cache: Path | None) -> None:
         ]
     fixes.append(f"{'or ' if fixes else ''}install without the studio's pages: RUSHES_UI_BUILD=skip")
     raise RuntimeError(
-        f"npm {' '.join(args)} failed (exit {r.returncode}): {why}.\n  fix: "
-        + "\n  ".join(fixes)
-        + f"\n  npm said: {err[-600:]}"
+        f"npm {' '.join(args)} failed (exit {r.returncode}): {why}.\n  fix: " + "\n  ".join(fixes) + f"\n  npm said: {err[-600:]}"
     )
 
 
@@ -87,6 +85,8 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
     if mode not in MODES:
         raise RuntimeError(f"RUSHES_UI_BUILD={mode}: use {', '.join(MODES[:-1])} or {MODES[-1]}")
     if not (ui / "package.json").is_file():
+        if mode == "require":
+            raise RuntimeError("Missing ui/package.json (RUSHES_UI_BUILD=require)")
         return None
     if mode == "skip":
         _warn("installed without the studio (RUSHES_UI_BUILD=skip); everything else works.")
@@ -94,14 +94,15 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
     if not prebuilt:
         if not npm:
             if mode == "require":
-                raise RuntimeError(f"the studio's pages (ui/) need {NEED} with npm, and it was not found (RUSHES_UI_BUILD=require)")
+                raise RuntimeError(
+                    f"the studio's pages (ui/) need {NEED} with npm, and it was not found (RUSHES_UI_BUILD=require)"
+                )
             if (dist / "index.html").is_file():
                 _warn(f"{NEED} was not found: the studio's pages that were already built in ui/dist are used as they are.")
                 return dist
             _warn(
                 f"{NEED} was not found: installed without the studio (`rushes serve`); everything else works.\n"
-                "  To get the studio, install Node.js, then run the command that `rushes doctor` names: pip and uv have kept this\n"
-                "  build and would only bring it back. Or install a release (pipx install rushes), which can be older."
+                "  Run `rushes doctor` for the guide to rebuilding the studio without the cached copy."
             )
             return None
         cache = npm_cache_dir()

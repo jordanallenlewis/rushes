@@ -8,13 +8,13 @@ import json
 
 import pytest
 
-from rushes import align, deps, models
+from rushes import align, deps, firstaid, models
 from rushes.models import CORE_CMD
 
 from .conftest import heard_voice
 
 TRIMS = {"transcribe.language": "en", "transcribe.align": "auto", "cut.fillers": "remove"}
-PIP = 'pip install "rushes[align]"'
+ALIGN = firstaid.add_extra("align")
 
 
 def _run_ctx(ctx_factory, stage="transcribe", **values):
@@ -67,9 +67,9 @@ def test_readiness_names_the_exact_fix(ort, fetched):
     assert align.readiness() is None
     ort(False)
     problem, fix = align.readiness()
-    assert "onnxruntime" in problem and fix == PIP
+    assert "onnxruntime" in problem and fix == ALIGN
     fetched["on"] = False
-    assert align.readiness()[1] == f"{PIP} && {CORE_CMD}"  # both missing: one line fixes both
+    assert align.readiness()[1] == f"{ALIGN} then run {CORE_CMD}"
 
 
 def test_language_note_offers_a_real_option():
@@ -173,7 +173,7 @@ def test_missing_onnxruntime_warns_with_a_notice(ctx_factory, ort, fetched):
     assert align_mode(ctx, "whisper.cpp")[0] == "none"
     assert align_mode(ctx, "whisper.cpp")[0] == "none"  # asked twice in one run: one notice
     (n,) = _notices(sink)
-    assert n["kind"] == "warning" and n["fix"] == PIP and "onnxruntime" in n["message"]
+    assert n["kind"] == "warning" and n["fix"] == ALIGN and "onnxruntime" in n["message"]
 
 
 def test_no_notice_when_no_trims_are_wanted(ctx_factory, ort, fetched):
@@ -245,7 +245,7 @@ def test_align_record(ctx_factory, ort, fetched):
     ort(False)
     fetched["on"] = True
     rec = _align_record(ctx_factory(**TRIMS), "onnxruntime is not installed (the align extra)")["align"]
-    assert rec["fix"] == PIP and "missing" not in rec  # only onnxruntime is missing: no model id
+    assert rec["fix"] == ALIGN and "missing" not in rec  # only onnxruntime is missing: no model id
 
 
 def test_transcribe_writes_the_align_record(ctx_factory, ort, fetched):
@@ -278,7 +278,7 @@ def test_both_missing_with_auto_fetch_fetches_the_model_then_names_onnxruntime(c
     assert align_mode(ctx, "whisper.cpp")[0] == "none"
     assert got == [align.MODEL_ID]
     (n,) = _notices(sink)
-    assert n["fix"] == PIP and "models" not in n  # the model is there now: no model id
+    assert n["fix"] == ALIGN and "models" not in n  # the model is there now: no model id
 
 
 def test_both_missing_with_failed_auto_fetch_emits_one_notice(ctx_factory, ort, fetched, monkeypatch):

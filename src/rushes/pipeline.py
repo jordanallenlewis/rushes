@@ -1241,52 +1241,6 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
-class Refused(RushesError):
-    """Nothing was begun, so the records of the steps stay: a finished video is still finished."""
-
-
-def wants_captions(ctx: Ctx) -> bool:
-    """Whether the settings want captions drawn into the master, by the rule of the `render` stage."""
-    burn = ctx.p("captions.burn", True) and ctx.p("captions.mode", "running") != "off"
-    return bool(burn) and not {"captions", "render"} & set(ctx.p("stages.skip") or [])
-
-
-def words_given(ctx: Ctx) -> bool:
-    """Transcription will use the supplied words. Leave unreadable transcripts to the stage that reports the error."""
-    # not a plain import: every stage's key holds the code that this module imports
-    transcribe = importlib.import_module(".stages.transcribe", __package__)
-    given = transcribe._sidecar(ctx.take)
-    if given is None or transcribe.asr_engine(ctx) != "sidecar":
-        return False
-    try:
-        return bool(transcribe.read_sidecar(given))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
-
-
-def _caption_filter(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], force: bool) -> None:
-    """The run began with an ffmpeg that cannot draw captions (``no_caption_filter``, set by the CLI). Stop now when it
-    would draw some for sure. A finished video needs no filter, and neither does a recording in which nothing is said:
-    that is known only after `transcribe`, so then `cut` looks again."""
-    if not ctx._shared.get("no_caption_filter") or "render" not in names:
-        return
-    stand = set() if force else _standing(ctx, stages, names, deps, {"render", "transcribe"}.__contains__)
-    if "render" in stand:
-        ctx._shared["no_caption_filter"] = False
-    elif read_artifact(ctx.w("words.json"), "words") if "transcribe" in stand else words_given(ctx):
-        no = no_captions()
-        raise Refused(no.kind, no.message, fix=no.fix, stage="render")
-    else:
-        no = no_captions()
-        log(f"WARNING: {no.message} This run stops when it finds words to draw. fix: {no.fix}")
-
-
-def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
-    """Now the words are there: stop before the long steps, with the transcript kept."""
-    if stage == "cut" and ctx._shared.get("no_caption_filter") and read_artifact(ctx.w("words.json"), "words"):
-        raise no_captions()
-
-
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
@@ -1371,7 +1325,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     workfiles = importlib.import_module(".workfiles", __package__)
     workfiles.step_begins(ctx.outdir, st.name)
     try:
-        _stop_without_caption_filter(ctx, st.name)
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
@@ -2252,7 +2205,6 @@ def _run(
             if not force:
                 _bring_back(ctx, stages, names, deps)
             done = set() if force else _standing(ctx, stages, names, deps)
-            _caption_filter(ctx, stages, names, deps, force)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
@@ -2273,7 +2225,7 @@ def _run(
         if ctx.failed in sched.doc["stages"]:
             sched.update(ctx.failed, "failed", None, [])
         fields = failure_fields(ctx.failed or "", e.envelope_kind, e)
-        if ctx.failed and not isinstance(e, Refused):
+        if ctx.failed:
             mark(
                 ctx,
                 ctx.failed,
@@ -2287,8 +2239,6 @@ def _run(
                 **fields,
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
-        if isinstance(e, Refused):
-            raise
         return False
     if short := workfiles.lack_of_space(ctx, [n for n in names if n not in done]):
         log(f"WARNING: {short}")

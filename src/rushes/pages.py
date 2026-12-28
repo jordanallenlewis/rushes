@@ -43,6 +43,7 @@ from . import cards as C
 from .cache import atomic_write
 from .contract import RushesError
 from .decision_id import rev_of
+from .firstaid import CARDS_HELP
 from .render.camera import IDENTITY, sample
 from .util import log
 
@@ -152,7 +153,7 @@ def reachable() -> dict:
     return {"ok": True, "why": "", "fix": ""}
 
 
-_INSTALL = "pip install 'rushes[cards]' && playwright install chromium"
+_INSTALL = CARDS_HELP
 
 
 def window_of(size: tuple[int, int]) -> tuple[int, int]:

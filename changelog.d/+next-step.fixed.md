@@ -1,1 +1,1 @@
-Rushes suggests fixes for common disk, network, permission and FFmpeg errors. Local install commands take account of how you installed Rushes. Paired computers get instructions for the worker’s environment without its Python path.
+Rushes suggests fixes for common disk, network, permission and FFmpeg errors. The studio links to the install guide and leaves worker instructions unchanged.

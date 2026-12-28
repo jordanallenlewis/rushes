@@ -87,7 +87,7 @@ def _intact(p: Path, f: dict, *, deep: bool) -> bool:
     try:
         if _stamp(p).read_text(encoding="utf-8").strip() != f["sha256"]:
             return False
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return not deep or _sha256(p) == f["sha256"]
 
@@ -219,12 +219,24 @@ def _room(need: int, what: str, root: Path) -> None:
 
 
 @contextlib.contextmanager
-def _written(part: Path, *, new: bool, size: int) -> Iterator[IO[bytes]]:
-    """``part`` to go on with. A ``new`` one that begins again takes its place only when more of it came, so that a line
-    that breaks costs nothing; on a disk without room for both it is written over what is here."""
+def _written(part: Path, *, new: bool, size: int, read: Callable[[int], bytes]) -> Iterator[IO[bytes]]:
+    """Keep the longest download. Without room for a second copy, check the prefix before appending."""
     had = part.stat().st_size if new and part.exists() else 0
     if not had or shutil.disk_usage(part.parent).free <= size:
-        with open(part, "wb" if new else "ab") as out:
+        if had:
+            with open(part, "rb") as saved:
+                while had:
+                    chunk = read(min(had, CHUNK))
+                    if not chunk:
+                        raise ConnectionResetError("the connection ended early")
+                    if saved.read(len(chunk)) != chunk:
+                        raise RushesError(
+                            "stage_failed",
+                            "The download differs from the saved part.",
+                            fix="free space for a second copy and try again",
+                        )
+                    had -= len(chunk)
+        with open(part, "ab") as out:
             yield out
         return
     beside = _beside(part)
@@ -258,7 +270,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             part.unlink()
             have = 0
         if have < f["size"]:
-            _room(f["size"] - have, mid, dest.parent)  # what is here is gone on with, or written over
+            _room(f["size"] - have, mid, dest.parent)
             have = have if resume else 0
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
@@ -275,11 +287,14 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                 ):
                     have = 0  # a server that cannot go on in the middle sends the whole file
                 length = said.get("content-length")
-                if length and length.isdigit() and have + int(length) != f["size"]:
-                    more = have + int(length) > f["size"]
-                    raise _changed_upstream(f, mid, f"{'more than ' if more else ''}{f['size'] if more else have + int(length)}")
-                n = have
-                with _written(part, new=not have, size=f["size"]) as out:
+                if length is not None:
+                    if not (len(length) <= 20 and length.isascii() and length.isdigit()):
+                        raise RushesError("stage_failed", f"{mid}: invalid download length", fix="try again later")
+                    total = have + int(length)
+                    if total != f["size"]:
+                        raise _changed_upstream(f, mid, str(total) if total < f["size"] else f"more than {f['size']}")
+                with _written(part, new=not have, size=f["size"], read=r.read1) as out:
+                    n = out.tell()
                     while chunk := r.read1(CHUNK):
                         n += len(chunk)
                         if n > f["size"]:

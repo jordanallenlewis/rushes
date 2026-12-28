@@ -1908,10 +1908,10 @@ components:
   update_source:
     type: pypi
     id: playwright
-  install: pip install 'rushes[cards]' && playwright install chromium
+  install: Add the cards extra and install Chromium (docs/how-to/install.md)
   used_by:
   - cards
-  fallback: skip source cards with a warning notice and the exact install command
+  fallback: skip browser-backed cards and link to the install guide
   format_coverage:
   - all
   hardware_profiles:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -785,16 +786,27 @@ def test_devices_follow_the_root_but_saved_profiles_follow_the_user(root, tmp_pa
         assert second.post(url, headers=AUTH, json={"store": store}).json()["data"] == (values if store == "profiles" else {})
 
 
-def test_desktop_replaces_install_commands_in_diagnostics_only(monkeypatch):
-    from rushes.serve.app import _ok
+@pytest.mark.parametrize("how", ["pipx", "pip", "desktop"])
+def test_studio_preserves_worker_instructions(how, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
 
-    command = "pip install 'rushes[cut]'"
-    data = {"message": command, "fix": command, "warnings": [command], "title": command}
-    assert json.loads(_ok("test", data).body)["data"] == data
-    monkeypatch.setenv("RUSHES_DESKTOP", "external")
-    shown = json.loads(_ok("test", data).body)["data"]
-    assert shown.pop("title") == command
-    assert "pip install" not in str(shown)
+    from rushes import newest
+    from rushes.serve import app
+
+    monkeypatch.setattr(newest, "method", lambda: how)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    if how == "desktop":
+        monkeypatch.setenv("RUSHES_DESKTOP", "external")
+    fix = "Run python -m pip install 'rushes[asr]' in the Rushes environment and restart Rushes."
+    data = {"remote": {"parts": [{"fix": fix}]}, "title": fix}
+    assert json.loads(app._ok("readiness", data).body)["data"] == data
+    path = tmp_path / "events.ndjson"
+    line = json.dumps({"type": "notice", "fix": fix})
+    path.write_text(line + "\n")
+    ws = Mock(send_text=AsyncMock(side_effect=EOFError))
+    with pytest.raises(EOFError):
+        app._follow(ws, path.resolve()).send(None)
+    ws.send_text.assert_awaited_once_with(line)
 
 
 def test_the_studio_says_that_it_drew(root):

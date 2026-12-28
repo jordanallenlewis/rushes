@@ -92,16 +92,16 @@ def have_onnxruntime() -> bool:
 
 def readiness(registry: list[dict] | None = None) -> tuple[str, str] | None:
     """Why word alignment (and so word-level trims: fillers, repeats, false starts) cannot run on this install, as
-    ``(problem, fix)`` with one command line that fixes everything missing, or None when it can. Offline: never
+    ``(problem, fix)`` with the next steps, or None when it can. Offline: never
     fetches. The language is separate (`language_note`): it is a fact of the take, not of the install."""
-    from . import models  # noqa: PLC0415
+    from . import firstaid, models  # noqa: PLC0415
 
     reg = models.load() if registry is None else registry
-    pip = 'pip install "rushes[align]"'
     fetch = models.fix_for([MODEL_ID], reg)
     model_ok = not model_missing(reg)
     if not have_onnxruntime():
-        return "onnxruntime is not installed (the align extra)", pip if model_ok else f"{pip} && {fetch}"
+        fix = firstaid.add_extra("align")
+        return "onnxruntime is not installed (the align extra)", fix if model_ok else f"{fix} then run {fetch}"
     if not model_ok:
         return "model not fetched", fetch
     return None

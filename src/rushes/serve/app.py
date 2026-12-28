@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import filecmp
 import functools
-import html
 import ipaddress
 import itertools
 import json
@@ -191,30 +190,10 @@ class Config:
     account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
 
-def _install_help(value: Any, key: str = "") -> Any:
-    """Stages also send terminal instructions through errors and run events: say them as they work for this installation.
-    Leave project content alone."""
-    if isinstance(value, dict):
-        return {k: _install_help(v, k) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_install_help(v, key) for v in value]
-    if (
-        isinstance(value, str)
-        and key in {"message", "fix", "warnings", "warning", "error", "why", "reason", "detail", "install", "hint", "log"}
-        and "pip install" in value
-    ):
-        if os.getenv("RUSHES_DESKTOP"):
-            return "This feature needs extra software that is unavailable in the desktop app."
-        return firstaid.fit(value)
-    return value
-
-
 def _json(env: dict, status: int | None = None) -> Response:
     if status is None:
         status = 200 if env["ok"] else STATUS.get((env.get("error") or {}).get("kind"), 500)
     body = json.dumps(env, default=str)
-    if "pip install" in body:
-        body = json.dumps(_install_help(env), default=str)
     return Response(body, status_code=status, media_type="application/json")
 
 
@@ -3267,9 +3246,6 @@ async def _follow(ws: WebSocket, path: Path) -> None:
                     continue
                 if line.strip():
                     text = line.decode("utf-8", errors="replace")
-                    if "pip install" in text:
-                        with contextlib.suppress(ValueError):
-                            text = json.dumps(_install_help(json.loads(text)))
                     await ws.send_text(text)
             if len(buf) > WS_MAX_LINE:
                 buf, skipping = b"", True  # a runaway partial line: dropped up to its newline
@@ -3761,47 +3737,14 @@ def _int(v: str | None, default: int, lo: int, hi: int, name: str) -> int:
     return x
 
 
-_PLACEHOLDER = """<!doctype html>
+def _placeholder() -> str:
+    return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Rushes</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<style>
-:root{--bg:#fafafa;--fg:#18181b;--quiet:#52525b;--box:#ededf0}
-@media (prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f4f4f5;--quiet:#b4b4bd;--box:#202024}}
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:1.5rem;background:var(--bg);color:var(--fg);
-font:clamp(1rem,.8rem + .5vw,2rem)/1.55 system-ui,sans-serif}
-main{width:100%;max-width:42em}
-h1{font-size:1.6em;line-height:1.2;margin:0 0 .6em}
-p,li{margin:0 0 .8em}
-ol{padding-left:1.3em;margin:0 0 1.2em}
-pre{margin:.5em 0 0;padding:.7em .9em;border-radius:.5em;background:var(--box);white-space:pre-wrap;overflow-wrap:anywhere;
-font:.9em/1.5 ui-monospace,Menlo,Consolas,monospace}
-.quiet{color:var(--quiet);font-size:.9em}
-a{color:inherit}
-code{white-space:nowrap}
-</style>
-</head><body><main>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}</style>
+</head><body>
 <h1>The studio is not in this copy of Rushes</h1>
-<p>Its pages are made with %NODE% when Rushes is installed, and this copy was made without them. The command line works as always.</p>
-<ol>
-<li>Install <a href="https://nodejs.org/en/download">%NODE%</a>.</li>
-<li>In the terminal where Rushes runs, press Ctrl+C.</li>
-<li>Open a new terminal. If you use a virtual environment, activate it again. Then run<pre>%STEP%</pre></li>
-%THEN%</ol>
-<p class="quiet">%WHY% <a href="%PAGE%#from-git-without-node">More about it</a></p>
-</main></body></html>
-"""
-
-
-def _placeholder() -> str:
-    """The page of an installation without the studio's pages (made from git without Node.js, or a fresh checkout)."""
-    why = "" if firstaid.method() == "source" else "Releases have the studio inside, but can be older than this copy."
-    if firstaid.method() == "uvx":  # it starts the studio itself, and uv keeps the old build beside it
-        why = (
-            "Use this command every time: without <code>--no-cache</code>, uv starts the copy it kept, without the studio. " + why
-        )
-    page = _PLACEHOLDER.replace("%STEP%", html.escape(firstaid.studio_step())).replace("%WHY%", why)
-    then = "" if firstaid.method() == "uvx" else "<li>Start <code>rushes serve --open</code> again.</li>\n"
-    page = page.replace("%NODE%", firstaid.NODE).replace("%THEN%", then)
-    return page.replace("%PAGE%", firstaid.INSTALL_PAGE)
+<p>Ask the owner to run <code>rushes doctor</code> on the computer serving this page.
+See <a href="{firstaid.INSTALL_PAGE}#from-git-without-node">how to build the studio pages</a>.</p>
+</body></html>"""

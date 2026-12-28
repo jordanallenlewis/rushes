@@ -6,7 +6,7 @@
     python3 scripts/ci/install_walk.py --git git+https://github.com/O/rushes@REF --only git,git-pipx,git-uv,git-uvx
 
 Try pip, pipx, uv tool and uvx from a wheel or the package index. The Git checks use the same four installers
-without Node.js, then use the recovery command from ``rushes doctor`` to build the studio with Node.js.
+without Node.js, then rebuild the studio with Node.js. Check the install guide links in both cases.
 ``trouble`` meets the usual faults in an installation of its own: no ffmpeg, no network, a download that
 breaks, a missing folder, an old Python. ``edit`` makes the first video, makes it again, and tries it on a full disk. No
 failure may show a traceback, and each must name a next step.
@@ -44,7 +44,11 @@ class Walk:
         self.work, self.python = work, python
         home = work / "home"
         home.mkdir(parents=True, exist_ok=True)
-        keep = {k: v for k, v in os.environ.items() if not k.upper().startswith(("RUSHES_", "XDG_", "PIPX_", "VIRTUAL_ENV", "PYTHONPATH"))}
+        keep = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.upper().startswith(("RUSHES_", "XDG_", "PIPX_", "VIRTUAL_ENV", "PYTHONPATH"))
+        }
         self.env = keep | {
             "HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData" / "Local"),
             "PIPX_HOME": str(work / "pipx"), "PIPX_BIN_DIR": str(work / "bin"), "PIPX_DEFAULT_PYTHON": python,
@@ -137,45 +141,44 @@ def studio(w: Walk, name: str, serve: list[str], want: str) -> None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(ready["pid"])], capture_output=True, check=False)
 
 
-def words(command: str) -> list[str]:
-    """A printed command as a terminal reads it."""
-    return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', command.removeprefix("& "))]
+def with_serve(what: str) -> str:
+    if what.endswith(".whl"):
+        return f"rushes[serve] @ {Path(what).as_uri()}"
+    if what.startswith("git+"):
+        return f"rushes[serve] @ {what}"
+    return what.replace("rushes", "rushes[serve]", 1)
 
 
-def studio_step(w: Walk, way: str, rushes: list[str]) -> str:
-    """What doctor says to the person who has installed Node.js since; nothing where this computer has none."""
-    if not shutil.which("node", path=w.env["PATH"]):
-        print(f"--   {way}: the studio with Node.js: not looked at (there is none here)")
-        return ""
-    code, said = w.run(*rushes, "doctor")
-    step = re.search(r"^studio: .*, then: (.+)$", said, re.M)
-    check(f"{way}: doctor names the command for the studio", step is not None, said)
-    return step[1] if step else ""
-
-
-def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: str, version: str, **env: str) -> None:
-    """One way from the first command to nothing left."""
+def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: str, version: str) -> None:
+    """Check the bare install, add the studio, then remove Rushes."""
+    git = way.startswith("git")
+    path = without_node(w, way) if git else w.env["PATH"]
+    *install, what = install
+    extra = with_serve(what)
     for again in ("", ", a second time"):
-        code, said = w.run(*install, timeout=900, **env)
+        code, said = w.run(*install, extra if git else what, timeout=900, PATH=path)
         if not check(f"{way}: installs{again}", code == 0, said):
             return
     code, said = w.run(rushes, "--version")
     check(f"{way}: rushes --version", code == 0 and said.startswith("rushes ") and version in said, said)
     code, said = w.run(rushes, "doctor")
     check(f"{way}: rushes doctor ends with Ready", code == 0 and said.strip().splitlines()[-1].startswith("Ready"), said)
-    if way == "git-pipx":  # the guide installs the serve extra up front
+    if git:
+        check(f"{way}: doctor links to the rebuild guide", "install.md#from-git-without-node" in said, said)
         studio(w, way, [rushes, "serve"], WITHOUT_STUDIO)
+        flags = {
+            "git": ["--no-cache-dir", "--force-reinstall"],
+            "git-pipx": ["--force", "--pip-args=--no-cache-dir"],
+            "git-uv": ["--no-cache", "--force"],
+        }[way]
     else:
         code, said = w.run(rushes, "serve")
-        if plain(f"{way}: the studio's part is missing, and the command to add it is printed", code, said, "serve extra"):
-            command = step_of(said)
-            code, said = w.run(*words(command), timeout=900, **env)
-            check(f"{way}: that command works as printed: {command}", code == 0, said)
-            studio(w, way, [rushes, "serve"], WITHOUT_STUDIO if way.startswith("git") else STUDIO)
-    if way.startswith("git") and (step := studio_step(w, way, [rushes])):
-        code, said = w.run(*words(step), timeout=900)
-        check(f"{way}: with Node.js that command works as printed: {step}", code == 0, said)
-        studio(w, way, [rushes, "serve"], STUDIO)  # the server is a part that was added before: it has to be there still
+        plain(f"{way}: missing serve extra", code, said, "serve extra", "install.md#add-a-part-update")
+        flags = ["--force"] if way == "pipx" else []
+    if not git or shutil.which("node", path=w.env["PATH"]):
+        code, said = w.run(*install, *flags, extra, timeout=900)
+        if check(f"{way}: installs with the studio", code == 0, said):
+            studio(w, way, [rushes, "serve"], STUDIO)
     code, said = w.run(*remove)
     left = shutil.which(rushes, path=w.env["PATH"])
     check(f"{way}: removed, and nothing is left on PATH", code == 0 and left is None, f"{said}\n{left}")
@@ -194,12 +197,11 @@ def by_pipx(w: Walk, what: str, version: str, way: str = "pipx") -> None:
     code, said = w.run(program(tool, "python"), "-m", "pip", "install", "pipx")
     check("pipx: is there", code == 0, said)
     w.env["PATH"] = os.pathsep.join([str(Path(program(tool, "pipx")).parent), w.env["PATH"]])
-    path = without_node(w, way) if way == "git-pipx" else w.env["PATH"]
-    installed(w, way, ["pipx", "install", what], ["pipx", "uninstall", "rushes"], "rushes", version, PATH=path)
+    installed(w, way, ["pipx", "install", what], ["pipx", "uninstall", "rushes"], "rushes", version)
 
 
 def by_git_pipx(w: Walk, what: str) -> None:
-    by_pipx(w, f"rushes[serve] @ {what}", "", "git-pipx")
+    by_pipx(w, what, "", "git-pipx")
 
 
 def by_uv(w: Walk, what: str, version: str) -> None:
@@ -211,46 +213,38 @@ def by_uvx(w: Walk, what: str, version: str) -> None:
         code, said = w.run("uvx", "--from", what, "rushes", "--version", timeout=900)
         check(f"uvx: runs without an installation{again}", code == 0 and version in said, said)
     code, said = w.run("uvx", "--from", what, "rushes", "serve")
-    if plain("uvx: names its own command for the studio", code, said, "uvx --from", "rushes[serve]"):
-        studio(w, "uvx", [*words(step_of(said)), "serve"], STUDIO)
+    if plain("uvx: missing serve extra", code, said, "serve extra", "install.md#add-a-part-update"):
+        studio(w, "uvx", ["uvx", "--from", with_serve(what), "rushes", "serve"], STUDIO)
 
 
 def without_node(w: Walk, way: str) -> str:
     path = w.path_without("node", "npm", "npx", "corepack")
-    check(f"{way}: Node.js is not on this PATH", shutil.which("node", path=path) is None and shutil.which("npm", path=path) is None)
+    check(
+        f"{way}: Node.js is not on this PATH", shutil.which("node", path=path) is None and shutil.which("npm", path=path) is None
+    )
     return path
 
 
 def by_git_uv(w: Walk, what: str) -> None:
-    path = without_node(w, "git-uv")
-    installed(w, "git-uv", ["uv", "tool", "install", what], ["uv", "tool", "uninstall", "rushes"], "rushes", "", PATH=path)
+    installed(w, "git-uv", ["uv", "tool", "install", what], ["uv", "tool", "uninstall", "rushes"], "rushes", "")
 
 
 def by_git_uvx(w: Walk, what: str) -> None:
-    """uv keeps the build that was made without Node.js, and starts it again and again."""
-    path, way = without_node(w, "git-uvx"), "git-uvx"
-    code, said = w.run("uvx", "--from", what, "rushes", "serve", timeout=900, PATH=path)
-    if not plain(f"{way}: names its own command for the studio", code, said, "uvx --from", "git+"):
-        return
-    rushes = words(step_of(said))
-    code, said = w.run(*rushes, "--version", timeout=900, PATH=path)
-    check(f"{way}: that command works as printed: {' '.join(rushes)}", code == 0 and said.splitlines()[-1].startswith("rushes "), said)
-    studio(w, way, [*rushes, "serve"], WITHOUT_STUDIO)
-    if step := studio_step(w, way, rushes):
-        serve = [x for x in words(step) if x != "--open"]  # it opens a browser
-        check(f"{way}: with Node.js: {step}", serve[-1] == "serve", step)
-        for again in ("", ", a second time"):
-            studio(w, way + again, serve, STUDIO)
+    serve = ["--from", with_serve(what), "rushes"]
+    code, said = w.run("uvx", *serve, "doctor", timeout=900, PATH=without_node(w, "git-uvx"))
+    check("git-uvx: doctor links to the rebuild guide", code == 0 and "install.md#from-git-without-node" in said, said)
+    studio(w, "git-uvx", ["uvx", *serve, "serve"], WITHOUT_STUDIO)
+    if shutil.which("node", path=w.env["PATH"]):
+        studio(w, "git-uvx", ["uvx", "--no-cache", *serve, "serve"], STUDIO)
 
 
 def by_git(w: Walk, what: str) -> None:
     """On a computer without Node.js. pip's own output hides what the build says, so the page has to say it."""
-    path = without_node(w, "git")
     env = w.work / "venv-git"
     w.run(w.python, "-m", "venv", str(env))
     py, rushes = program(env, "python"), program(env, "rushes")
     remove = [py, "-m", "pip", "uninstall", "-y", "rushes"]
-    installed(w, "git", [py, "-m", "pip", "install", what], remove, rushes, "", PATH=path)
+    installed(w, "git", [py, "-m", "pip", "install", what], remove, rushes, "")
 
 
 # ------------------------------------------------------------------------------------------------------- the trouble
@@ -298,13 +292,20 @@ def small_disk(w: Walk) -> tuple[Path, list[str]] | None:
     at.mkdir(exist_ok=True)
     sudo = [] if WINDOWS or os.geteuid() == 0 else ["sudo", "-n"]
     if sys.platform == "linux":
-        if subprocess.run([*sudo, "mount", "-t", "tmpfs", "-o", "size=24m,mode=1777", "tmpfs", str(at)], capture_output=True).returncode:
+        if subprocess.run(
+            [*sudo, "mount", "-t", "tmpfs", "-o", "size=24m,mode=1777", "tmpfs", str(at)], capture_output=True
+        ).returncode:
             return None
         return at, [*sudo, "umount", str(at)]
     if sys.platform == "darwin":
         image = w.work / "small.dmg"
-        made = subprocess.run(["hdiutil", "create", "-size", "24m", "-fs", "HFS+", "-volname", "small", str(image)], capture_output=True)
-        if made.returncode or subprocess.run(["hdiutil", "attach", "-mountpoint", str(at), str(image)], capture_output=True).returncode:
+        made = subprocess.run(
+            ["hdiutil", "create", "-size", "24m", "-fs", "HFS+", "-volname", "small", str(image)], capture_output=True
+        )
+        if (
+            made.returncode
+            or subprocess.run(["hdiutil", "attach", "-mountpoint", str(at), str(image)], capture_output=True).returncode
+        ):
             return None
         return at, ["hdiutil", "detach", "-force", str(at)]
     return None
@@ -349,7 +350,11 @@ def trouble(w: Walk, what: str) -> None:
     script.write_text(BROKEN, encoding="utf-8")
     url = f"http://127.0.0.1:{server.server_address[1]}/w.bin"
     code, said = w.run(py, str(script), url, str(blob), RUSHES_CACHE=str(w.work / "broken-cache"))
-    check("a connection that breaks: goes on where it stopped", code == 0 and server.asked == ["", "bytes=2000000-", "bytes=4000000-"], said)
+    check(
+        "a connection that breaks: goes on where it stopped",
+        code == 0 and server.asked == ["", "bytes=2000000-", "bytes=4000000-"],
+        said,
+    )
     code, said = w.run(py, str(script), url, str(blob), RUSHES_CACHE=str(w.work / "broken-cache"))
     check("models fetched twice: nothing is loaded again", code == 0 and "all fetched" in said and len(server.asked) == 3, said)
     server.shutdown()

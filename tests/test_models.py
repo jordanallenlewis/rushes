@@ -354,7 +354,7 @@ def test_a_server_that_cannot_go_on_is_known_in_the_first_command_too(server, st
     assert asked == ["", ""] and {p.name for p in _kept(store)} == {"w.bin", "w.bin.sha256"}
 
 
-def test_without_room_for_two_the_whole_file_is_written_over_the_part(server, store, waits, monkeypatch):
+def test_without_room_for_two_a_full_response_extends_the_part(server, store, waits, monkeypatch):
     monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": len(BLOB)})())
     monkeypatch.setattr(models, "SPARE_BYTES", 0)
     (store / "toy").mkdir(parents=True)
@@ -723,7 +723,7 @@ def test_doctor_reports_filler_alignment_readiness(server, monkeypatch, capsys):
     env = json.loads(capsys.readouterr().out)
     fa = env["data"]["filler_alignment"]
     assert fa["ready"] is False and fa["model"] == align.MODEL_ID and "onnxruntime" in fa["problem"]
-    assert fa["fix"] == 'pip install "rushes[align]" && rushes models fetch --core'
+    assert "align" in fa["fix"] and "install.md#" in fa["fix"] and fa["fix"].endswith(models.CORE_CMD)
     assert any("filler cuts" in w and fa["fix"] in w for w in env["warnings"])  # talking-head removes fillers
     monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}))
     main(["doctor"])
@@ -840,3 +840,50 @@ def test_a_failed_auto_fetch_is_not_retried_in_the_same_run(server, ctx_factory,
         assert models.degraded(ctx, ["toy"], "thumbnails: no subject cut-out") is False
     assert tries == ["toy"]
     assert len([e for e in _evs(sink) if e["type"] == "notice"]) == 1
+
+
+@pytest.mark.parametrize(
+    "body", [b"", BLOB[:5000], b"x" * 16000, BLOB[:17000], BLOB], ids=["empty", "early", "changed", "longer", "complete"]
+)
+def test_full_retry_preserves_the_prefix_on_a_small_disk(body, store, waits, monkeypatch):
+    dest = store / "toy" / "w.bin"
+    dest.parent.mkdir(parents=True)
+    part = models._part(dest)
+    part.write_bytes(BLOB[:15000])
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=16000))
+    monkeypatch.setattr(models, "CHUNK", 4096)
+    requests = []
+
+    def retry(req, **kwargs):
+        requests.append(req.get_header("Range"))
+        if requests[-1]:
+            raise ConnectionResetError
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *args: SimpleNamespace(open=retry))
+    reg = _reg("https://example.org")
+    if body == BLOB:
+        assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    else:
+        with pytest.raises(RushesError):
+            models.fetch("toy", registry=reg)
+        assert part.read_bytes() == (body if body.startswith(BLOB[:15000]) else BLOB[:15000])
+    assert requests == ["bytes=15000-"] * 4 + [None]
+
+
+def test_bad_download_length_is_reported(store, monkeypatch):
+    response = io.BytesIO(BLOB)
+    response.headers = {"content-length": "9" * 4400}
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *args: Mock(open=lambda *a, **kw: response))
+    with pytest.raises(RushesError, match="length"):
+        models.fetch("toy", registry=_reg("https://example.org"))
+    assert not _kept(store)
+
+
+def test_damaged_stamp_is_rewritten_offline(store):
+    dest = store / "toy" / "w.bin"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(BLOB)
+    models._stamp(dest).write_bytes(b"\xff")
+    assert models.fetch("toy", registry=_reg("https://example.org")) == dest
+    assert models._stamp(dest).read_text().strip() == hashlib.sha256(BLOB).hexdigest()

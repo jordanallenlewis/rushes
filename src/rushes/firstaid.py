@@ -1,18 +1,9 @@
-"""The next step for a person whose computer, not whose edit, is in the way.
-
-Two things a new user meets before any video is made: an error that comes from outside Rushes (a full disk, a missing
-ffmpeg, no network, a folder that is not theirs), and a command that does not fit how they installed it. ``explain`` turns
-the first into one plain sentence with a next step. ``fit`` rewrites the ``pip install`` in a message for pipx, uv, uvx,
-a container or a virtual environment that is not active, where plain ``pip`` would install into another place.
-"""
+"""Practical help for missing tools, disk errors and failed downloads."""
 
 from __future__ import annotations
 
 import contextlib
 import errno
-import importlib.metadata
-import importlib.util
-import platform
 import re
 import shutil
 import socket
@@ -21,16 +12,17 @@ import subprocess
 import sys
 import urllib.error
 import urllib.parse
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__
 from .contract import RushesError
 
 FFMPEG_MIN = 6
 NODE = "Node.js 22.12 or newer"  # to build the studio's pages: hatch_build.py, NODE_MIN
 INSTALL_PAGE = "https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/install.md"
+INSTALL_HELP = f"{INSTALL_PAGE}#add-a-part-update"
+STUDIO_HELP = f"To build the studio pages with {NODE}, follow the guide at {INSTALL_PAGE}#from-git-without-node"
+CARDS_HELP = f"Install the cards extra and Chromium using the guide at {INSTALL_HELP}"
 ISSUES = "https://github.com/jordanallenlewis/rushes/issues"
 REPORT = f"report it with the lines above: {ISSUES}"
 _FULL = re.compile(r"No space left on device|not enough space on the disk|Disk quota exceeded", re.I)
@@ -81,8 +73,6 @@ def ffmpeg_can(name: str) -> bool:
 def no_captions() -> RushesError:
     """This ffmpeg was built without libass."""
     fix = ffmpeg_step()
-    if sys.platform not in ("darwin", "win32"):  # a build of one's own comes before the good one of the system
-        fix = f"use the ffmpeg of your system instead of {shutil.which('ffmpeg') or 'this one'} ({ffmpeg_step()})"
     fix += "; or run without them: --set captions.mode=off"
     return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", fix=fix)
 
@@ -144,8 +134,8 @@ _FULL_RAW = re.compile(rf"\[(?:Errno|WinError) \d+\] (?:There is )?(?:{_FULL.pat
 
 
 def in_log(text: str) -> str:
-    """A line of the log as a person reads it: the system's words for a full disk in plain ones, and `fit`."""
-    return fit(_FULL_RAW.sub("the disk is full", text) if "[Errno " in text or "[WinError " in text else text)
+    """A line of the log as a person reads it: the system's words for a full disk in plain ones."""
+    return _FULL_RAW.sub("the disk is full", text) if "[Errno " in text or "[WinError " in text else text
 
 
 def why(e: BaseException) -> str:
@@ -158,7 +148,7 @@ def full_disk_error(where: Any = None) -> RushesError:
     return RushesError(
         "stage_failed",
         "The disk is full" + (f": there is no room left to write {where}." if where else "."),
-        fix="free some space (rushes cache gc --max-gb 1 empties most of Rushes' own cache), then run the same command again",
+        fix="free some space and try again. Check the range cache size with rushes cache info",
     )
 
 
@@ -258,17 +248,19 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
             fix="name another folder",
         )
     if isinstance(e, PermissionError) or (isinstance(e, OSError) and e.errno == errno.EROFS):
-        if getattr(e, "winerror", None) in _IN_USE_WINDOWS:
+        if any(getattr(x, "winerror", None) in _IN_USE_WINDOWS for x in _chain(e)):
             what = f"{e.filename} is" if e.filename else "a file is"
             return RushesError(
                 "stage_failed", f"{what} open in another program.", fix="close that program, then run the same command again"
             )
         if e.filename:
+            from . import newest  # noqa: PLC0415
+
             return RushesError(
                 "bad_input",
                 f"Rushes has no permission to use {e.filename}.",
                 fix='add --user "$(id -u):$(id -g)" after docker run, so that it works as you'
-                if method() == "docker"
+                if newest.method() == "docker"
                 else "use a folder of your own, or give your user the right to write there",
             )
         return None
@@ -277,195 +269,5 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
     return None
 
 
-# ---------------------------------------------------------------------------------- commands for this very installation
-# Only a command of Rushes: with a part of it in brackets, or one of the few other packages that Rushes itself tells people
-# to install. Any other "pip install" is somebody's text (what is said in a recording, a file of theirs) and stays.
-_PIP = re.compile(
-    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
-    r"(?:(?P<what>[\"']?rushes\[(?P<extras>[\w, -]+)\][\"']?)|(?=\"nvidia-|--force-reinstall --no-deps |\"earshot @ ))"
-)
-_IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.| && playwright install \w+)?")
-_PLAYWRIGHT = re.compile(r" && playwright install\b")
-_ELSEWHERE = re.compile(
-    r"(?:\bOn [^\n]{1,80}, run|\bOn the other computer|\bremote worker): [^\n]*$"
-)  # what follows is for another computer
-
-
-def _python() -> str:
-    """This environment's python as a terminal starts it. PowerShell needs ``&`` before a program in quotes."""
-    exe = sys.executable
-    if not re.search(r"[\s()&]", exe):
-        return exe
-    return f'& "{exe}"' if sys.platform == "win32" else f'"{exe}"'
-
-
-def _uv_receipt() -> list[dict[str, Any]]:
-    """What ``uv tool install`` was asked for, Rushes first and then every ``--with``: ``{"name": "rushes", "extras":
-    [...]}``, with a url for an own build."""
-    import tomllib  # noqa: PLC0415
-
-    try:
-        with open(Path(sys.prefix) / "uv-receipt.toml", "rb") as f:
-            wanted = tomllib.load(f)["tool"]["requirements"]
-        return sorted((dict(r) for r in wanted), key=lambda r: r["name"] != "rushes")
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
-
-
-def _uv_again(names: list[str]) -> str | None:
-    """The ``uv tool install`` that adds the parts ``names`` and keeps what is there (it replaces the whole choice), or
-    None where that takes more than names and versions: a build of one's own, a folder, a marker."""
-    rows = _uv_receipt()
-    if not rows or rows[0]["name"] != "rushes" or any(set(r) - {"name", "extras", "specifier"} for r in rows):
-        return None
-    rows[0]["extras"] = sorted({*(rows[0].get("extras") or []), *names})
-    asked = [r["name"] + (f"[{','.join(e)}]" if (e := r.get("extras")) else "") + r.get("specifier", "") for r in rows]
-    return " --with ".join(f'"{x}"' for x in asked)
-
-
-def method() -> str:
-    """How this copy was installed, as ``newest.method``, with ``uvx`` (a copy uv throws away again) on its own."""
-    from . import newest  # noqa: PLC0415
-
-    how = newest.method()
-    if how == "pip" and re.search(r"[\\/](archive-v\d+|environments-v\d+)[\\/]", sys.prefix):
-        return "uvx"
-    return how
-
-
-def _plain(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-def _requires(name: str) -> list[str] | None:
-    """What an installed package asks for; None when it is not there."""
-    try:
-        return importlib.metadata.requires(name) or []
-    except importlib.metadata.PackageNotFoundError:
-        return None
-
-
-def _from() -> str:
-    """Where this copy came from when it was no index: the very commit of a git repository, a folder, a file."""
-    from . import newest  # noqa: PLC0415
-
-    direct = newest._direct()  # noqa: SLF001
-    url, vcs = str(direct.get("url") or ""), direct.get("vcs_info") or {}
-    return f"{vcs.get('vcs')}+{url}@{vcs.get('commit_id')}" if url and vcs else url
-
-
-def _parts() -> list[str]:
-    """Infer extras from their installed packages, respecting the platform markers in pyproject.toml."""
-    asked: dict[str, set[str]] = {}
-    for row in _requires("rushes") or []:
-        if m := re.fullmatch(r"([\w.-]+)[^;]*;(.*)extra == ['\"]([\w-]+)['\"]\s*", row):
-            if platform.machine() in re.findall(r"""platform_machine != ['"]([^'"]+)['"]""", m[2]):
-                continue
-            if "platform_system" in m[2] and platform.system() not in m[2]:
-                continue
-            asked.setdefault(m[3], set()).add(_plain(m[1]))
-    out, there = [], set[str]()
-    for part, wants in sorted(asked.items(), key=lambda x: (-len(x[1]), x[0])):
-        if not wants <= there and all(_requires(name) is not None for name in wants):
-            out.append(part)
-            there |= wants | {_plain(re.split(r"[^\w.-]", row)[0]) for name in wants for row in _requires(name) or []}
-    return sorted(out)
-
-
-def _version_or(here: str) -> str:
-    """``here``, or nothing for a wheel: one without the studio's pages has none the next time either."""
-    return "" if here.endswith(".whl") else here
-
-
-def _uvx(names: list[str], *, new: bool = False) -> str:
-    """``uvx --from`` for this very copy with the parts ``names`` too: a bare name would start another version. A ``new``
-    build, or a copy that is one (its folder is in a cache for this start only), leaves out what uv has kept."""
-    here = _version_or(_from()) if new else _from()
-    parts = ",".join(sorted({*_parts(), *names}))
-    new = new or re.search(r"[\\/]\.tmp\w+[\\/]", sys.prefix) is not None
-    return f'uvx {"--no-cache " if new else ""}--from "rushes[{parts}]{f" @ {here}" if here else f"=={__version__}"}"'
-
-
-def _venv() -> str:
-    """What pipx calls this installation: rushes, or a longer name with ``pipx install --suffix``."""
-    name = Path(sys.prefix).name
-    return name if name.startswith("rushes") else "rushes"
-
-
-def _active() -> bool:
-    """A plain ``pip`` typed here is the one of this environment."""
-    pip = shutil.which("pip")
-    return pip is not None and Path(pip).parent == Path(sys.executable).parent
-
-
-def _install(m: re.Match[str], how: str) -> str:
-    up, what, extras = m["up"], m["what"] or "", m["extras"]
-    names = [x.strip() for x in (extras or "").split(",") if x.strip()]
-    if up and what:  # an update, not a new part
-        if how in ("pipx", "uv"):
-            return {"pipx": f"pipx upgrade {_venv()}", "uv": "uv tool upgrade rushes"}[how]
-        if how == "docker":
-            return "docker pull ghcr.io/jordanallenlewis/rushes"
-    if how == "docker":
-        if not what:
-            return m[0]  # not a part of Rushes: left as it is
-        return f"this part is not in the container; install Rushes on the computer itself for it ({INSTALL_PAGE})"
-    head = {"pipx": f"pipx runpip {_venv()} install "}.get(how)
-    if how == "uvx" and names:
-        return f"{_uvx(names)} rushes"
-    if how == "uv" and names and (again := _uv_again(names)):
-        return f"uv tool install {again}"
-    if head is None:
-        if importlib.util.find_spec("pip"):
-            head = f"{_python()} -m pip install "
-        else:
-            head = f"uv pip install --python {_python().removeprefix('& ')} "
-    return f"{head}{up or ''}{what}"
-
-
-def fit(text: str) -> str:
-    """``text`` with the ``pip install`` commands of Rushes in it as they work for this installation."""
-    if "pip install" not in text and "playwright install" not in text:
-        return text
-    how = method()
-    if how not in ("pipx", "uv", "uvx", "docker", "pip") or (how == "pip" and _active()):
-        return text  # a source checkout, the desktop app, or pip in its active environment: right as it is
-
-    def here(m: re.Match[str], command: Callable[[], str]) -> str:
-        return m[0] if _ELSEWHERE.search(m.string, 0, m.start()) else command()
-
-    text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
-    if how != "docker":
-        then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
-        if how == "uvx":
-            then = " --version" + then  # `rushes` alone, which is before it, ends with an error, and && would stop there
-        own = f"{_uvx(['cards'])} playwright install" if how == "uvx" else f"{_python()} -m playwright install"
-        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: then + own), text)
-    return text
-
-
-def fit_all(value: Any) -> Any:
-    """``fit`` for every text of a JSON document."""
-    if isinstance(value, str):
-        return fit(value)
-    if isinstance(value, dict):
-        return {k: fit_all(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [fit_all(v) for v in value]
-    return value
-
-
-def studio_step() -> str:
-    """The command that installs this very version again, once Node.js is there to make the studio's pages. It changes
-    nothing but Rushes: `uv tool upgrade` and `pipx reinstall` would remove the parts that were added since."""
-    how, here = method(), _from()
-    if how == "source":
-        return "npm --prefix ui ci; npm --prefix ui run build"
-    # without the caches: they keep the wheel that was built without Node.js. uv never builds a commit again, not even with
-    # --refresh-package or after `uv cache clean rushes`.
-    if how == "uvx":
-        return f"{_uvx(['serve'], new=True)} rushes serve --open"
-    if how in ("pip", "pipx", "uv"):
-        here = _version_or(here) or f"rushes=={__version__}"
-        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "{here}"')
-    return "install Rushes again the way you did"
+def add_extra(name: str) -> str:
+    return f"Add the {name} extra using the install guide at {INSTALL_HELP}"

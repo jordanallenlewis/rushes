@@ -1655,7 +1655,7 @@ def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monke
     assert done == (local_html in ("gone", "twice"))
     if done:
         return
-    assert doc["notice"]["fix"] == "pip install 'rushes[cards]' && playwright install chromium"
+    assert "cards" in doc["notice"]["fix"] and "install.md" in doc["notice"]["fix"]
 
 
 def test_review_pack_has_vetoable_card_decision():

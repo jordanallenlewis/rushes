@@ -64,7 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, copies, discovery, firewall, lan, mesh
+from . import __version__, copies, discovery, firewall, firstaid, lan, mesh
 from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
@@ -1765,12 +1765,16 @@ class Worker:
             self.close()
 
 
-def _worker_error(e: EngineError) -> dict:
-    """Installation paths belong on the worker."""
-    fix = e.fix
-    if "pip install" in e.message or "pip install" in fix:
-        fix = f"Use the worker's Rushes environment. {fix}".rstrip()
-    return {"kind": e.kind, "message": e.message, "fix": fix}
+def _worker_text(worker: Worker, text: str) -> str:
+    """Pass through the engine's words unless they contain a path private to this worker."""
+    roots = (sys.executable, sys.prefix, os.path.expanduser("~"), os.path.abspath(getattr(worker, "root", ".")))
+    if any(path and path != os.sep and path in text for path in roots):
+        return f"Run rushes doctor on the worker. See {firstaid.INSTALL_PAGE}"
+    return text
+
+
+def _worker_error(worker: Worker, e: EngineError) -> dict:
+    return {"kind": e.kind, "message": _worker_text(worker, e.message), "fix": _worker_text(worker, e.fix)}
 
 
 def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> None:
@@ -1798,7 +1802,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
         try:
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
-            err = _worker_error(e)
+            err = _worker_error(worker, e)
             if isinstance(e, ProviderCreationError):
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if getattr(e, "own_work", False):
@@ -1809,7 +1813,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
         except Exception as e:  # noqa: BLE001
-            result.append({"ok": False, "error": {"kind": "failed", "message": f"{type(e).__name__}: {e}"}})
+            result.append({"ok": False, "error": _worker_error(worker, EngineError("failed", f"{type(e).__name__}: {e}"))})
         finally:
             lines.put(None)
 
@@ -1830,6 +1834,9 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             worker.last_request = time.monotonic()
             if item is None:
                 break
+            for key in ("log", "warning"):
+                if key in item:
+                    item[key] = _worker_text(worker, item[key])
             write(item)
         if (sample := utilization_sample()) is not None:
             result[0]["utilization"] = sample
@@ -1903,7 +1910,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                     self.connection.settimeout(before)
 
         def _err(self, code: int, e: EngineError) -> None:
-            self._json(code, {"ok": False, "error": _worker_error(e)})
+            self._json(code, {"ok": False, "error": _worker_error(worker, e)})
 
         def _gate(self) -> bool:
             worker.last_request = time.monotonic()

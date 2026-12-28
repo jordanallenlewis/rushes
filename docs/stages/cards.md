@@ -4,15 +4,11 @@ The experimental, off-by-default `cards` stage floats a named source over the ed
 The capture is tilted 3--6 degrees over a blurred, dim A-roll plate, with a word-timed marker and a publisher/path/date caption.
 Each card is a stable, vetoable `card:` decision.
 
-Install browser support for local HTML and network captures:
-
-```bash
-pip install 'rushes[cards]' && playwright install chromium
-```
+For local HTML and network captures, [install the cards extra and Chromium](../how-to/install.md#add-a-part-update).
 
 Supplied screenshots do not need Playwright. Every card is drawn by the graphics engine, so all three kinds need
 `rushes tools install hyperframes` (or another graphics engine); without one the stage skips the cards with a warning.
-Missing browser support emits a warning with that exact installation fix and skips the browser-backed cards. When no
+Without a browser, Rushes links to the install guide and skips browser-backed cards. When no
 other card is left, the stage fails and the run stops there.
 
 ## Choose local or network material

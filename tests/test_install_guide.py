@@ -28,7 +28,7 @@ KNOWN = {
     "ffmpeg-cannot-draw-captions": ("libass", "ffmpeg-full"),
     "fedora-unknown-encoder-libx264": ("RPM Fusion",),
     "ffmpeg-made-no-progress-and-was-stopped": ("9.1",),
-    "the-disk-is-full": ("RUSHES_MODELS", "TMPDIR"),
+    "the-disk-is-full": ("RUSHES_MODELS", "TMPDIR", "rushes cache info", "range cache"),
     "a-slow-connection-or-one-that-breaks": ("goes on where it stopped",),
     "the-certificate-is-not-trusted": ("Install Certificates.command", "SSL_CERT_FILE"),
     "no-permission-to-use-a-folder": ("Controlled folder access", "chown"),
@@ -132,3 +132,9 @@ def test_the_page_says_what_the_container_has():
     assert extras and "serve" not in extras[1].split(",")
     assert "The studio and the parts for a graphics card are not in it" in _section("the-container")
     assert "container" not in _section("from-git-without-node")
+
+
+def test_install_steps_and_doctor_verdicts():
+    assert 'uvx --from "rushes[serve]" rushes serve' in _section("add-a-part-update")
+    assert "Almost ready" in _section("healthy-output") and "127" in _section("healthy-output")
+    assert "RUSHES_SETTINGS" in _section("uninstall")

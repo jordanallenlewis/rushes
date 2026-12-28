@@ -66,9 +66,19 @@ This works without Node.js. The command line is complete, but the pages of the s
 Node.js 22.12 or newer. Without it, or with an older one, the studio shows one page that says how to get them. Installs
 from PyPI, the nightly and the desktop app have the studio inside.
 
-To get the studio later, install Node.js and open a new terminal. If you used a virtual environment, activate it again.
-Run the command shown on the page or by `rushes doctor`. It skips the cached build that lacks the studio.
-With `uvx`, use the command with `--no-cache` every time.
+To build the pages later, install Node.js 22.12 or newer with npm. Open a new terminal and stop the old server.
+Use the same Git address and revision as before in place of `GIT_URL` below, including the `git+` prefix.
+Include all your extras in the brackets. These commands bypass cached builds.
+
+| Installed with | Rebuild with the studio |
+|---|---|
+| pip in an active environment | `python -m pip install --no-cache-dir --force-reinstall "rushes[serve] @ GIT_URL"` |
+| pipx | `pipx install --force --pip-args=--no-cache-dir "rushes[serve] @ GIT_URL"` |
+| uv tool | `uv tool install --no-cache --force "rushes[serve] @ GIT_URL"` |
+| uvx | `uvx --no-cache --from "rushes[serve] @ GIT_URL" rushes serve` |
+
+With uvx, use that command each time. For the other installs, start `rushes serve` after rebuilding.
+For a source checkout, follow [the studio build steps](gui.md#if-the-page-says-the-studio-is-missing).
 
 `RUSHES_UI_BUILD` decides what the build does, for `pip`, `pipx`, `uv` and `uv build` alike:
 
@@ -76,7 +86,7 @@ With `uvx`, use the command with `--no-cache` every time.
 |---|---|
 | `auto` (default) | Builds the pages. Without Node.js 22.12 or newer it uses pages that are already built, or goes on without. `rushes doctor` says so; pip and uv show the warning of the build only with `-v` |
 | `skip` | Leaves the pages out, also with Node.js. The fastest build |
-| `require` | Stops when Node.js is missing. For whoever publishes a build |
+| `require` | Requires the UI source and a finished build. Needs Node.js and npm unless the pages are prebuilt |
 
 ## The container
 
@@ -206,9 +216,9 @@ suggested hardware profile: apple  (rushes run ... --hardware apple)
 Ready.
 ```
 
-The last lines are the answer: `Ready`, or `Not ready` with what is missing and the next step.
-
-The setup is healthy when `ffmpeg` is found, and `ass`, `ffmpeg` and `ffprobe` are not marked `(missing)`.
+`Ready` means you can try the sample. The last line also says if you need a transcript.
+`Almost ready` warns about an old FFmpeg, missing caption support or no usable H.264 encoder.
+Both return exit status 0. `Not ready` means FFmpeg or ffprobe is missing and returns 127.
 
 ## Lines you can ignore
 
@@ -228,10 +238,7 @@ To transcribe your own footage and cut filler words (the `asr` warning), use the
 
 ## Extras
 
-Extras are optional engines, named in brackets: `pipx install "rushes[asr,align,face]"`. To change the set,
-reinstall with the full list: `pipx install --force "rushes[...]"`. Some reference pages write
-`pip install "rushes[...]"`: that is for a Python environment of your own; with pipx use the line above. `--force` keeps the old Python; to change it add
-`--python /path/to/python3.13`.
+Extras add optional features. To change them, see [Add a part, update](#add-a-part-update).
 
 | Extra | What it adds | Used by |
 |---|---|---|
@@ -270,27 +277,42 @@ using the selected index. Run `rushes doctor` again to check availability.
 
 ## Add a part, update
 
-Check the suggested command before you run it. With `uvx`, Rushes guesses which extras you use from the installed
-packages. Include every extra you want to keep. For a worker, run the command in that computer's Rushes environment.
+Use the row for your installation. For a worker, do this on the worker. These examples add `serve` for the studio.
+Replace `serve` with the extras you need, separated by commas. Include any extras and version pin you want to keep.
+For Git installs, use [the Git instructions](#from-git-without-node).
 
 | Installed with | Add a part | Update |
 |---|---|---|
-| pipx | `pipx runpip rushes install "rushes[serve]"` | `pipx upgrade rushes` |
-| uv | `uv tool install "rushes[asr,serve]"` (name all the parts you want) | `uv tool upgrade rushes` |
-| uv, without installing | `uvx --from "rushes[asr,serve]" rushes --help` (name all the parts you want) | `uvx rushes@latest --help` |
-| pip | `python -m pip install "rushes[serve]"` in its environment | `python -m pip install -U rushes` |
-| Container | | `docker pull ghcr.io/jordanallenlewis/rushes` |
+| pipx | `pipx install --force "rushes[serve]"` | `pipx upgrade rushes` |
+| uv tool | `uv tool install "rushes[serve]"` | `uv tool upgrade rushes` |
+| uvx | `uvx --from "rushes[serve]" rushes serve` | `uvx rushes@latest --help` |
+| pip in an active environment | `python -m pip install "rushes[serve]"` | `python -m pip install -U "rushes[serve]"` |
+| Source checkout | `uv sync --inexact --extra serve` | [Contributing](../../CONTRIBUTING.md) |
+| Container | Use a Python installation for other extras | `docker pull ghcr.io/jordanallenlewis/rushes` |
+| Desktop | Use Hardware for supported add-ons | [Desktop guide](../desktop.md) |
 
-After an install from git with uv, Rushes names a `uv pip install` for a part. `uv tool upgrade` removes such a part again:
-add it once more after an update.
+With uvx, repeat your original command after `rushes` each time. For example, to check speech support,
+run `uvx --from "rushes[asr]" rushes doctor`.
+
+For browser captures, add the `cards` extra, then install Chromium.
+
+- In an active pip environment, run `python -m playwright install chromium`.
+- With pipx, read the version from `pipx runpip rushes show playwright`. Replace `VERSION` in
+  `pipx run --spec "playwright==VERSION" playwright install chromium` with that number.
+- With uvx or uv tool, use `uvx --from "rushes[cards]" playwright install chromium` with the same Rushes version.
+- In a source checkout, run `uv run --extra cards playwright install chromium`.
 
 Installs that use the same models folder can share downloaded models.
 
 ## Uninstall
 
-1. Remove the program: `pipx uninstall rushes`, `uv tool uninstall rushes`, or delete the environment. For the container:
-   `docker rmi ghcr.io/jordanallenlewis/rushes` and `docker volume rm rushes-cache`.
-2. Remove what it kept. `rushes doctor` lists these folders near its end, so look before step 1 if you moved them:
+Run `rushes doctor` before uninstalling to see the locations in use.
+
+1. Remove Rushes with `pipx uninstall rushes`, `uv tool uninstall rushes`, or `python -m pip uninstall rushes`
+   in its environment. For the container, use `docker rmi ghcr.io/jordanallenlewis/rushes`.
+2. To remove saved data, check the default folders below first. Keep models used by other installations.
+   In shared or custom locations, remove only Rushes files. `RUSHES_SETTINGS` names one file. Leave its parent folder alone.
+   `RUSHES_CACHE`, `RUSHES_DATA` and `RUSHES_MODELS` can each point to a shared folder.
 
    | | Models and cache | Programs it fetched, notes | Settings and your own profiles |
    |---|---|---|---|
@@ -394,10 +416,9 @@ way by itself. If a run still ends with this line, run it again: the finished st
 
 ### The disk is full
 
-Free some space and run the same command again. Rushes can reuse finished steps. `rushes cache gc --max-gb 1`
-empties most of Rushes' own cache, and `rushes project delete <take> --all --permanent` removes the videos Rushes made of a take, for good; the recording
-stays. What you deleted before waits in the trash for 7 days: `rushes project trash <take> --empty --days 0`. To
-keep the models on another disk, set `RUSHES_MODELS` to a folder there before `rushes models fetch --core`.
+Check the range cache with `rushes cache info`. If it is large, `rushes cache gc --max-gb 1` trims that cache to
+about 1 GB. Downloaded models stay. To store new models on another disk, set `RUSHES_MODELS` to a folder there
+before running `rushes models fetch --core`. Once you have space, retry the command.
 
 If the install itself stops with `No space left on device`, `pip` may have run out of room in the folder for temporary
 files: set `TMPDIR` (Windows: `TEMP`) to a folder on a bigger disk and try again.
