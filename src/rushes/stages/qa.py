@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Compare voice tone over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_tone_checks_only_the_words
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
@@ -121,7 +122,7 @@ from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
-from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
+from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, speech_phrases, tone_ratios
 from ..cache import read_text_shared
 from ..canvas import crop_notice
 from ..caption_band import Band
@@ -381,7 +382,7 @@ def spoken_s(r: QARun) -> float | None:
 
 def harshness_check(r: QARun, wav: Path) -> None:
     """The tone gates: the finished voice (work/voice_bus.wav, the voice chain's output before any music bed or SFX)
-    against its source (work/voice_edit.wav), on speech frames (``audiolab.tone_ratios``):
+    against its source (work/voice_edit.wav), on speech frames within the kept words when timed:
 
     - ``harshness``: at most ``qa.max_harshness`` dB brighter (energy above 5 kHz relative to energy from 150 Hz up).
       More than 2.5 dB darker is a notice ("may sound dull"), never a failure.
@@ -398,7 +399,8 @@ def harshness_check(r: QARun, wav: Path) -> None:
     with no spliced voice, no voice bus or too little speech they are recorded as not checked."""
     import soundfile as sf  # noqa: PLC0415
 
-    if soundrun.no_speech(r.transcript, r.speech_words):
+    # A transcript and the cut can also confirm that every spoken word was removed.
+    if not r.speech_words and (r.transcript == [] or (r.transcript and (r.edl or {}).get("pieces"))):
         r.info["harshness"] = r.info["tone"] = "not checked (no speech in this edit)"
         return
     voice, bus = r.ctx.w("voice_edit.wav"), r.ctx.w("voice_bus.wav")
@@ -407,7 +409,15 @@ def harshness_check(r: QARun, wav: Path) -> None:
         return
     x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
     b, srb = sf.read(str(bus), dtype="float32", always_2d=True)
-    src, out = tone_ratios(x, sr), tone_ratios(b, srb)
+    # Pick the same spans before estimating speech levels. A loud passage without words can drown out the voice.
+    spans = speech_phrases([(a, b) for a, b, *_ in r.speech_words if b > a], max_gap=0.0)
+
+    def spoken(samples: np.ndarray, rate: int) -> np.ndarray:
+        if not spans:  # no usable word lengths: keep the level-based check
+            return samples
+        return np.concatenate([samples[max(0, round(start * rate)) : max(0, round(end * rate))] for start, end in spans])
+
+    src, out = tone_ratios(spoken(x, sr), sr), tone_ratios(spoken(b, srb), srb)
     if src["hf_ratio"] is None or out["hf_ratio"] is None:
         r.info["harshness"] = r.info["tone"] = "not checked (too little speech)"
         return

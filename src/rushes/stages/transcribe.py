@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
@@ -14,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -25,6 +27,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING, Any
 
 from .. import hearing, signs, voice_activity
@@ -428,17 +431,51 @@ def sidecar_words(path: Path) -> list[dict]:
     return join_words(sorted(read_sidecar(path), key=lambda w: w["t0"]))
 
 
+def _bad_time(word: dict) -> StageFailed:
+    message = f"Cannot fix the times for '{word['w']}' ({word.get('t0', '?')} to {word.get('t1', '?')} seconds)."
+    return StageFailed(message, detail=message)
+
+
+def _repair_word_times(words: list[dict], duration: float | None) -> int:
+    """Keep point times. Give a backwards word at most a typical word's length, within the available sound."""
+    repaired, usual = 0, None
+    for i, word in enumerate(words):
+        start, end = word["t0"], word["t1"]
+        if not math.isfinite(start) or not math.isfinite(end):
+            raise _bad_time(word)
+        if end >= start:
+            continue
+        if usual is None:
+            lengths = [d for w in words if (d := w["t1"] - w["t0"]) > 0 and math.isfinite(d)]
+            usual = median(lengths) if lengths else 0.3
+        end = start + usual
+        if i + 1 < len(words):
+            end = min(end, words[i + 1]["t0"])
+        if duration is not None:
+            end = min(end, duration)
+        if not math.isfinite(end) or end < start:
+            raise _bad_time(word)
+        word["t1"] = end
+        repaired += 1
+    return repaired
+
+
 def read_sidecar(p: Path) -> list[dict]:
     """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue."""
     if p.suffix == ".json":
         d = jload(p)
         ws = d.get("words", d) if isinstance(d, dict) else d
         fields = ("aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
-        return [
-            {"w": str(w["w"]), "t0": float(w["t0"]), "t1": float(w["t1"])} | {k: w[k] for k in fields if k in w}
-            for w in ws
-            if str(w["w"]).strip()
-        ]
+        words = []
+        for w in ws:
+            if not str(w["w"]).strip():
+                continue
+            try:
+                times = {"t0": float(w["t0"]), "t1": float(w["t1"])}
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise _bad_time(w) from exc
+            words.append({"w": str(w["w"]), **times} | {k: w[k] for k in fields if k in w})
+        return words
     words = []
     blocks = re.split(r"\n\s*\n", read_text_shared(p).replace("\r", ""))
     for b in blocks:
@@ -962,7 +999,7 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         import soundfile as sf  # noqa: PLC0415
 
         return float(sf.info(str(ctx.w("voice.wav"))).duration)
-    except Exception:  # noqa: BLE001 - a hint for the sentence split only
+    except Exception:  # noqa: BLE001 - word repairs and the sentence split can work without the recording's length
         return None
 
 
@@ -1090,10 +1127,6 @@ def transcribe(ctx: Ctx) -> None:
                 detail="Add a transcript to the project folder.",
             )
         words = sidecar_words(side)
-        if amode == "ctc" and words:
-            if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
-                words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
-            words = align_ctc(ctx, wav16, words)
     elif nothing:
         words = []
         message = "The recording's sound is silent, so there are no words to read."
@@ -1125,8 +1158,17 @@ def transcribe(ctx: Ctx) -> None:
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
+    duration = _voice_seconds(ctx)
+    if repaired := _repair_word_times(words, duration):
+        message = f"Repaired {repaired} word {'time' if repaired == 1 else 'times'}."
+        log(f"transcribe: {message}")
+        ctx.events.notice("notice", message)
     timing = "sidecar" if exact else "asr" if words else "none"
     if amode == "ctc" and words:
+        if eng == "sidecar":
+            if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
+                words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
+            words = align_ctc(ctx, wav16, words)
         timing = "aligned"
         # Possible recogniser insertions stay in canonical words/sentences so cuts and plans protect their original
         # audio. Captions filters the flag from words_out.json (and therefore the packaged description).
@@ -1147,7 +1189,7 @@ def transcribe(ctx: Ctx) -> None:
         if b in proper:
             w["w"] = w["w"].replace(re.sub(r"[^\w]", "", w["w"]), proper[b])
     sents = sentences_from_words(
-        words, float(ctx.p("transcribe.sentence_gap", 1.6)), _voice_seconds(ctx), str(ctx.p("transcribe.language", "en"))
+        words, float(ctx.p("transcribe.sentence_gap", 1.6)), duration, str(ctx.p("transcribe.language", "en"))
     )
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
