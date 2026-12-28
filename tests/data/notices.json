@@ -300,7 +300,7 @@
    },
    {
     "message": "thumbnails: a local scene model is not ready; get a local scene model",
-    "say": "The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video."
+    "say": "If I can’t make new scenes for the thumbnails, I’ll use pictures from your video."
    }
   ],
   "stages/qa.py::tools_family": [
@@ -816,6 +816,10 @@
    {
     "message": "1 picture of your style is not in the approved storyboard: logo.png (part 2)",
     "say": "1 picture of your style is not in the storyboard you approved. Look at part 2."
+   },
+   {
+    "message": "2 pictures of your style are not in the approved storyboard: \"a (part 9), b.png\" (part 2), c.png (part 3)",
+    "say": "2 pictures of your style are not in the storyboard you approved. Look at parts 2 and 3."
    },
    {
     "message": "8 pictures of your style are not in the approved storyboard: a.png (part 10), b.png (part 2), c.png (part 4), d.png (part 5), e.png (part 2), f.png (part 7) and 2 more",

@@ -89,6 +89,7 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
       that on the drawn clip: a card stands about 4 frames after its cue at 30 fps, the end card about 8. For the large
       words and quick camera moves it is worked out from the plan.
     - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The heavier moment is placed first.
+      Rushes leaves at least 30 ms between sounds in the family, even in a list.
       A small layout sweep aims for 11 dB below the main reveal. If speech would put the gap outside 8 to 12 dB,
       Rushes leaves out the small sweep and records the gap in `work/sfx.json`.
     - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets

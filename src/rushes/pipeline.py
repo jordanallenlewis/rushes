@@ -1248,7 +1248,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
-        for message in toolreport.preflight(ctx.p, ready, [st.name]):
+        for message in toolreport.preflight(ctx.p, ready, [st.name], ctx=ctx):
             ctx.events.notice("warning", message)
     skip = ctx.p("stages.skip") or []
     if st.name in skip:
@@ -2185,7 +2185,7 @@ def _run(
 
         ready = toolreport.machine(ctx.p, ctx.profile.section)
         ctx._shared["tool_ready"] = ready
-        for message in toolreport.preflight(ctx.p, ready, names):
+        for message in toolreport.preflight(ctx.p, ready, names, ctx=ctx):
             log(f"tools: {message}")
     runplan = importlib.import_module(".runplan", __package__)
     inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen

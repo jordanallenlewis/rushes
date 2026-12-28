@@ -34,6 +34,8 @@ rushes profile suggest film.mp4 --look --as my-look --answer letters=serif --ans
 stays as it is there. The folder of fonts that profile may name is left out when you take the letters of the video, because those come
 with Rushes. A brand file it uses keeps the last word: the command says which parts that file decides. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
 
+If you give `--extends` a local file outside the built-in profiles, Rushes saves its full path. You can then run the new profile from another folder.
+
 ## With a connected agent
 
 Put the video in the session folder and ask for its look. The agent uses `rushes_style_from_video`, and asks you what Rushes could not read.

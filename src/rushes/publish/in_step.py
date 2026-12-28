@@ -14,6 +14,7 @@ Invariants:
 - A change that waits is said until a run has made it, and refuses only what it alone is about. Test: tests/test_publish_in_step.py::test_a_change_that_waits_is_said_and_refuses_nothing
 - A request for the title still counts when a video step reads it too. Test: tests/test_publish_in_step.py::test_an_older_run_still_checks_the_text_and_thumbnails
 - Only captions the render put in the picture have to stay in step with that picture. Test: tests/test_publish_in_step.py::test_separate_captions_can_be_updated
+- When subtitles are enabled and captions are not skipped, a recorded subtitle file must still be there. Test: tests/test_publish_in_step.py::test_missing_subtitle_file
 - A step that ended early is not finished, also when it took its file with it. Test: tests/test_publish_in_step.py::test_a_step_that_ended_early_took_its_file_with_it
 - The command in the answer can be run as it is, and ends the refusal. Test: tests/test_publish_in_step.py::test_the_command_ends_the_refusal
 - What an older Rushes left without records is never called right because nothing speaks against it. Test: tests/test_publish_in_step.py::test_an_older_project_whose_cut_moved_on
@@ -55,6 +56,7 @@ MAYBE = "may be from a different edit than the finished video"
 AGAIN = "were made again after the finished video"
 UNKNOWN = "were made by an older Rushes, which did not note the edit they belong to"
 UNFINISHED = "are not finished"
+MISSING = "are missing their subtitle file (out/captions.srt)"
 UNREADABLE = "cannot be read"
 WISH = "were made before your last change to them"
 WAITS = "your last changes wait for the next run, so this video does not have them yet"
@@ -129,6 +131,9 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
         if not same_length:
             faults["package"] = OTHER
         return _answer(ctx, faults, command, only=False, force=_stands(ctx)) if faults else None
+    srt = FILES["captions"]
+    if "captions" not in skip and ctx.p("captions.srt") and not (out / srt).is_file() and _made(film, srt):
+        faults.setdefault("captions", MISSING)
     video = {**_inputs(film["stages"].get("qa")), **_inputs(film["stages"].get("render"))}
     if (
         EDL not in video and film is now and _cut_at(now) <= _at(now, "render")
@@ -159,7 +164,12 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     if not faults:
         return None
     if whole := moved or "captions" in faults:
-        force = left or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
+        # The optional SRT is outside the outputs the runner checks on a cache hit.
+        force = (
+            left
+            or faults.get("captions") == MISSING
+            or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
+        )
     return _answer(ctx, {n: faults[n] for n in PARTS if n in faults}, command, only=not whole, force=force)
 
 

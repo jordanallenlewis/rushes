@@ -7,6 +7,7 @@ for this look, so a new profile of an old name does not inherit it.
 Invariants:
 - A profile that exists is never replaced. Test: tests/test_look_propose.py::test_an_existing_profile_is_never_replaced
 - A question nobody answered is unknown, never a difference wanted. Test: tests/test_look_match.py::test_an_open_question_is_unknown_and_not_wanted
+- Hex colours compare without case. Test: tests/test_look_propose.py::test_capitals_do_not_change_a_brand_colour
 """
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ def save(  # noqa: PLR0913
     except ProfileBuilderError as e:
         raise RushesError("usage", str(e), fix="choose another folder") from e
     now = profiles.load(str(path), [*(paths or []), str(folder)]).get
-    lost = {k for k, v in info["keys"].items() if k.startswith("brand_values.") and now(k) != v}
+    lost = {k for k, v in info["keys"].items() if k.startswith("brand_values.") and not _same(now(k), v)}
     decided = [x["title"] for x in doc["rows"] if lost & {*x.get("sets", []), *(k for c in x["choices"] for k in c["keys"])}]
     kept = kept_on_purpose(doc, info)
     asked = {x["id"]: x["guess"] for x in doc["rows"] if x["ask"]}
@@ -110,6 +111,10 @@ def _number(v: Any) -> bool:
 
 def _colour(v: Any) -> bool:
     return isinstance(v, str) and bool(propose.COLOUR.fullmatch(v))
+
+
+def _same(a: Any, b: Any) -> bool:
+    return a == b or (_colour(a) and _colour(b) and a.lower() == b.lower())
 
 
 # what `rushes.look.match` counts with, by what it has to be
@@ -164,7 +169,7 @@ def _changed(doc: dict, now: Callable[[str], Any]) -> list[dict]:
     named = {k["part"] for k in doc["kept"]}
     out = []
     for row, one in (doc.get("set") or {}).items():
-        other = [(k, v) for k, was in one["keys"].items() if (v := propose.value_of(now, k)) != was]
+        other = [(k, v) for k, was in one["keys"].items() if not _same(v := propose.value_of(now, k), was)]
         if other and row not in named:
             k, v = other[0]
             out.append({"part": row, "what": one["title"], "why": f"You changed it in the profile: {k} is now {json.dumps(v)}."})
