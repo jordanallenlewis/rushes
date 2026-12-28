@@ -269,12 +269,16 @@ def turn(
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
+            # what a language model read into the message is the model's choice, not the person's
+            author = origin.MODEL if parsed.get("via") == "model" else origin.who()
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                with origin.acting(author):
+                    feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
             if "status" not in reply:
-                result = feedback.apply_to_run(
-                    ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
-                )
+                with origin.acting(author):
+                    result = feedback.apply_to_run(
+                        ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
+                    )
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
