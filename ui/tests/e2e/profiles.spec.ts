@@ -359,19 +359,6 @@ test('a profile gets an AI service of its own, saved in it, and gives it back (#
   await expect(page).toHaveURL(new RegExp(`#/profiles/${id}$`));
   await expect(style(page).getByTestId('profile-ai')).toContainText('Local model server');
   await style(page).getByRole('button', { name: 'AI services for this profile' }).click();
-<<<<<<< HEAD
-  await expect(page).toHaveURL(/#\/settings\/ai$/);
-  await expect(page.locator('#current-title')).toHaveText('In use for Podcast');
-  await page.getByRole('link', { name: 'Open the profile' }).click();
-  await expect(page).toHaveURL(/#\/profiles\/podcast-2cam$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Podcast');
-||||||| 2fce74c2f
-  await expect(page).toHaveURL(/#\/settings\/ai$/);
-  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
-  await page.getByRole('link', { name: 'Open the profile' }).click();
-  await expect(page).toHaveURL(/#\/profiles\/podcast-2cam$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two-camera podcast');
-=======
   await expect(page).toHaveURL(new RegExp(`#/profiles/${id}$`));
   await expect(page.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true');
   const pane = page.locator('#pf-stage');
@@ -390,7 +377,6 @@ test('a profile gets an AI service of its own, saved in it, and gives it back (#
   await page.getByRole('tab', { name: 'AI' }).click();
   await pane.getByRole('button', { name: 'Follow the settings' }).click();
   await expect(style(page).getByTestId('profile-ai')).toContainText('Local model server');
->>>>>>> origin/feat/ai-per-style
 });
 
 test('duplicate starts with typed values from the selected profile', async ({ page }) => {

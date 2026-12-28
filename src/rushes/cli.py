@@ -4206,12 +4206,9 @@ def main(argv: list[str] | None = None) -> int:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
-<<<<<<< HEAD
-    if err.kind == "missing_tool" and err.fix == firstaid.ffmpeg_step():
-||||||| d53395119
-=======
-    if err.fix and (err.envelope_kind == "stage_failed" or "read-only disk" in err.message):  # a disk: what to do now
->>>>>>> origin/cloud/hard-recordings
+    ffmpeg_missing = err.kind == "missing_tool" and err.fix == firstaid.ffmpeg_step()
+    disk = err.envelope_kind == "stage_failed" or "read-only disk" in err.message  # what to do now
+    if err.fix and (ffmpeg_missing or disk):
         print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 
@@ -4245,19 +4242,11 @@ def _as_error(e: BaseException, args: argparse.Namespace | None = None) -> Rushe
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
-<<<<<<< HEAD
     if missing := firstaid.missing_program(e):
         return missing
-    if isinstance(e, PermissionError):
-        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
-||||||| d53395119
-    if isinstance(e, PermissionError):
-        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
-=======
     place = getattr(args, "out", None) or getattr(args, "take", None)  # where a command writes
     if (storage := storage_error(e, place if isinstance(place, (str, Path)) else None)) is not None:
         return storage
->>>>>>> origin/cloud/hard-recordings
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

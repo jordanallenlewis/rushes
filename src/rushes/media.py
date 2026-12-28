@@ -605,8 +605,6 @@ _SPACES = {
 # After a conversion to limited range: a frame that keeps a full-range pixel format is read as a full-range one by every filter
 # after it. ``scale`` stretches it a second time, and ``lutyuv`` looks for grey at 0 and turns it magenta.
 NOT_FULL = "noformat=yuvj420p|yuvj422p|yuvj444p|yuvj440p|yuvj411p"
-# the kinds of picture that can hold limited range (ffmpeg takes the one nearest to the source)
-LIMITED_FORMATS = "|".join(f"yuv{c}p{depth}" for depth in ("", "10le", "12le") for c in (420, 422, 444))
 
 
 @dataclass(frozen=True)
