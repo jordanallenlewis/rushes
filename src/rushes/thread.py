@@ -73,14 +73,18 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
-        said = [f"Applied the note: {what}" if what else "Applied the note"]
+        what = ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
+        said = [mine.get("why") or (f"Applied the note: {what}" if what else "Applied the note")]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""
         return "applied", "Changed: " + "; ".join(s.rstrip(".") for s in said) + "." + tail, said
     if parsed.get("understood"):
+        if not said and parsed.get("message"):
+            return "unchanged", parsed["message"], []
         return "unchanged", "Nothing changed: the edit already does that.", said
+    if mine and mine["status"] == "not_understood":
+        return "noted", f"{directions.NOT_APPLIED}. {mine['why']} Saved as a note.", []
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
     if why and why not in msg:

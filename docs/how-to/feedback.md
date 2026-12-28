@@ -108,6 +108,8 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "remove filler words", "cut the ums", "no more uh" | Turn on `cut.fillers = "remove"` for this take. If it is already on, list the filler words still heard in the current edit and their times. |
+| "remove the pauses", "cut the dead air", "remove silences" | Lower the profile’s `cut.max_pause` by 20% to shorten long pauses. |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -178,13 +180,14 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 
 | Note | What it does |
 |---|---|
-| "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
+| "cut", "remove", "cut this", "remove that line", "delete the sentence", "don't need that" | cuts the sentence on screen at `t` (several candidates give `needs_pick`) |
+| "remove filler words", "cut the ums", "no more uh" | sets `cut.fillers = "remove"` or lists remaining fillers if removal is already on |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
 | "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
 | "hold this two seconds longer", "show it a little shorter" | the b-roll insert or graphic on screen stays that much longer or shorter (no number: 1 s; never under 0.5 s) |
 | "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
 | "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
-| "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
+| "remove the pauses", "cut the dead air", "remove silences", "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
 | "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
 
 A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
@@ -201,8 +204,10 @@ log keeps each video's repeat-note rate. The second time a style note repeats (a
 writing it with scope `always`. A dry run reports the same but writes nothing; delete the file to start counting
 again.
 
-Notes the phrasebook does not understand are listed (`not_understood`), never guessed; `--propose` asks the LLM port
-for them.
+When you name something after “remove”, “cut”, “delete”, “drop” or “lose”, Rushes checks the whole request.
+“Remove the background” and “cut to the wide shot” leave the sentence at the playhead alone. Unrecognized notes
+are listed as `not_understood` with an example. Studio can ask your chosen model about them. On the command line,
+use `--propose` to ask the model. Use `rushes feedback apply --dry-run` to preview saved notes.
 
 ### A note drawn on the frame
 

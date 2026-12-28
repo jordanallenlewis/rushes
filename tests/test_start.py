@@ -53,15 +53,17 @@ def listed(b):
         ("IMG_1234.MOV", "IMG_1234", "IMG_1234"),
         ("Übung am See (1).mp4", "Ubung am See 1", "Übung am See (1)"),
         ("..hidden.mp4", "hidden", "..hidden"),
-        ("CON.mp4", f"Video {date.today()}", "CON"),
-        ("profiles.mp4", f"Video {date.today()}", "profiles"),
-        ("旅行.mp4", f"Video {date.today()}", "旅行"),
+        ("CON.mp4", "Video 2026-03-14", "CON"),
+        ("profiles.mp4", "Video 2026-03-14", "profiles"),
+        ("旅行.mp4", "Video 2026-03-14", "旅行"),
         ("a/../../b.mp4", "a .. .. b", "a/../../b"),
         (".mp4", "mp4", ".mp4"),
         ("x" * 300 + ".mp4", "x" * 100, "x" * 120),
     ],
 )
-def test_a_project_is_called_after_its_recording(root, file, folder, name):
+def test_a_project_is_called_after_its_recording(root, monkeypatch, file, folder, name):
+    # a fixed day: the real one may change between the list above and this test
+    monkeypatch.setattr(start, "date", SimpleNamespace(today=lambda: date(2026, 3, 14)))
     got = post(make_client(root), "/api/takes", file=file).json()["data"]
     assert (got["take"], got["name"]) == (folder, name)
     assert (root / folder).is_dir()

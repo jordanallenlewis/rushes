@@ -49,7 +49,7 @@ from .contract import RushesError
 from .events import Events
 from .profiles import Profile
 from .skill_guides import one_look
-from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
+from .util import fhash, jload, jsave, log, now, restore_replaced, short_hash, stderr_of
 
 if TYPE_CHECKING:
     from .engines import Engines
@@ -837,7 +837,7 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None)
         view[name] = value
     if not view:
         return fhash([p.with_name(".none") / p.name])
-    return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+    return "edits.json:" + short_hash(hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest())
 
 
 def own_values(ctx: Ctx, edits: dict) -> dict:
@@ -905,7 +905,7 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
         data = p.read_bytes()
         if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
             data = _SOURCE.sub(b"", data, count=1)
-        return f"{p.name}:{hashlib.sha256(data).hexdigest()[:16]}"
+        return f"{p.name}:{short_hash(hashlib.sha256(data).hexdigest())}"
     if rel == "storyboard.json" and p.is_file():  # who approved it and when changes nothing about it
         approve = importlib.import_module("rushes.storyboard.approve")
         return f"{p.name}:{approve.said_rev(read_artifact(p, 'storyboard_approved'))}"
@@ -1226,7 +1226,7 @@ def _made_for(ctx: Ctx, records: dict) -> dict[str, str]:
 
 def asked_rev(rows: Any) -> str:
     """The version of what the storyboard asks of one step."""
-    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return short_hash(hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest())
 
 
 def add_note(ctx: Ctx, note: str) -> None:

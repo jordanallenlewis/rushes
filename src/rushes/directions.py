@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
-from . import subtitles
+from . import notes, subtitles
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -354,7 +354,10 @@ def _to(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list
 def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
     if isinstance(hit, str):
-        name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])  # "take out the uh" names no decision, but may name a word
+        # "take out the uh" can name a word. "remove the background" must never guess a spoken word.
+        if not m[0].startswith("take "):
+            return hit
+        name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])
         got = _word(name_, pack, at, selected) if name_ and at is not None else hit
         return hit if isinstance(got, str) else got
     sec, e = hit
@@ -770,6 +773,21 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
+    intent = notes.intent(text)
+    removal = notes.removal(text)
+    if intent == "remove_fillers" or (intent == "tighter" and removal):
+        # Preview the same style change as a feedback note, before a named target or a model can claim it.
+        note = {"text": text, "t": float(at or 0)}
+        row = notes.resolve(note, pack, None, base_profile.get, fb._bounds, ctx.own)
+        answer = {"understood": True, "via": "rules", "text": text, "message": row["why"], "changes": []}
+        if row["status"] == "already":
+            return answer
+        key = row["key"]
+        if key in (base_profile.get("locks") or []):
+            return {**answer, "message": f"The profile locks this setting ({key}). Nothing changed."}
+        stage = fb.rerun_from([{"path": f"profile.{key}"}], ctx)
+        change = {"profile": {key: row["value"]}, "say": row["why"], "stage": stage, "t": None}
+        return {**answer, "changes": [change]}
     scene = lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera)  # noqa: E731
     r = parse(text, pack, at=at, selected=selected, scene=scene, shows=ctx.profile)
     if r["understood"]:
@@ -780,7 +798,9 @@ def parse_to_run(
     why = r["message"]
     if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
         return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}
-    if not llm:
+    if intent is None and removal:
+        why = notes.NOT_UNDERSTOOD.rstrip(".")
+    if not llm or (removal and intent is not None):
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
     # edits.json never picks where notes go.
     provider = Provider({**base_profile.section("llm"), "job": "notes"})
@@ -805,6 +825,9 @@ def parse_to_run(
             props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, context)
     finally:
         job_report.keep_notes(ctx)
+    # A valid piece id alone does not make it the object of an unknown removal request.
+    if removal and any(fb._section(p["id"]) == "cuts" for p in props):
+        props, prof, warns = [], {}, ["the request did not identify a piece to cut"]
     changes = []
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}
