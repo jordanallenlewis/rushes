@@ -1,1 +1,1 @@
-“Remove filler words” and “cut the dead air” now adjust filler removal and pause length. If filler removal is already on, Rushes lists the remaining fillers. Unrecognized requests like “remove the background” no longer cut the sentence at the playhead.
+“Remove filler words” turns on filler removal. “Cut the dead air” lowers the pause limit. Each request leaves older notes waiting.

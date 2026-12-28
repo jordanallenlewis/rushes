@@ -314,10 +314,7 @@ def _to(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list
 def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
     if isinstance(hit, str):
-        # "take out the uh" can name a word. "remove the background" must never guess a spoken word.
-        if not m[0].startswith("take "):
-            return hit
-        name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])
+        name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])  # "take out the uh" names no decision, but may name a word
         got = _word(name_, pack, at, selected) if name_ and at is not None else hit
         return hit if isinstance(got, str) else got
     sec, e = hit
@@ -648,21 +645,17 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    intent = notes.intent(text)
-    removal = notes.removal(text)
-    if intent == "remove_fillers" or (intent == "tighter" and removal):
-        # Preview the same style change as a feedback note, before a named target or a model can claim it.
-        note = {"text": text, "t": float(at or 0)}
-        row = notes.resolve(note, pack, None, base_profile.get, fb._bounds, ctx.own)
-        answer = {"understood": True, "via": "rules", "text": text, "message": row["why"], "changes": []}
-        if row["status"] == "already":
-            return answer
-        key = row["key"]
+    if style := notes.cleanup(text):
+        key, op, amount = notes.STYLE[style]
+        answer = {"understood": True, "via": "rules", "text": text, "changes": []}
+        if style == "remove_fillers" and ctx.p(key) == "remove":
+            return {**answer, "message": notes.filler_report(pack, ctx.p)}
         if key in (base_profile.get("locks") or []):
-            return {**answer, "message": f"The profile locks this setting ({key}). Nothing changed."}
-        stage = fb.rerun_from([{"path": f"profile.{key}"}], ctx)
-        change = {"profile": {key: row["value"]}, "say": row["why"], "stage": stage, "t": None}
-        return {**answer, "changes": [change]}
+            return {**answer, "message": f"The profile locks {key}. Nothing changed."}
+        value = notes.style_value(key, op, amount, base_profile.get(key), fb._bounds(key))
+        say = "Turn on filler removal" if style == "remove_fillers" else f"Limit long pauses to {value:g} seconds"
+        change = {"profile": {key: value}, "say": say, "stage": "cut", "t": None}
+        return {**answer, "message": say, "changes": [change]}
     r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
@@ -672,9 +665,7 @@ def parse_to_run(
     why = r["message"]
     if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
         return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}
-    if intent is None and removal:
-        why = notes.NOT_UNDERSTOOD.rstrip(".")
-    if not llm or (removal and intent is not None):
+    if not llm:
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
     # edits.json never picks where notes go.
     provider = Provider({**base_profile.section("llm"), "job": "notes"})
@@ -699,13 +690,15 @@ def parse_to_run(
             props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, context)
     finally:
         job_report.keep_notes(ctx)
-    # A valid piece id alone does not make it the object of an unknown removal request.
-    if removal and any(fb._section(p["id"]) == "cuts" for p in props):
-        props, prof, warns = [], {}, ["the request did not identify a piece to cut"]
     changes = []
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}
         sec = fb._section(str(entry["id"])) or ""
+        # A chat turn applies its changes immediately. Keep model-only cuts in the preview.
+        cuts_speech = entry["action"] == "reject" or "edges" in entry or entry.get("words", {}).get("out")
+        if messages is not None and sec == "cuts" and cuts_speech:
+            msg = f"{NOT_APPLIED}. The model proposed “{describe(entry, pack)}”."
+            return {"understood": True, "changes": [], "message": msg, "via": "model", "text": text}
         e = _index(pack).get(entry["id"], ("", {}))[1]
         say = describe(entry, pack) + f" (proposed by the language model{': ' + p['why'] if p.get('why') else ''})"
         span = _span(sec, e)

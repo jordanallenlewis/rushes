@@ -277,20 +277,48 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     assert requests == [ordered, ordered[: feedback.NEAR_LEAST]]
 
 
-def test_studio_lists_fillers_before_asking_a_model_about_an_unknown_object(ctx, monkeypatch):
-    from rushes import feedback
-
-    seen = []
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Remove the background",
+        "Take out the background music",
+        "Remvoe filler words",
+        "Trim out the ums",
+        "Please no more background noise",
+    ],
+)
+def test_model_only_cut_is_a_proposal(ctx, monkeypatch, text):
+    from rushes import directions, feedback, thread
 
     def propose(provider, pack, for_agent, profile, standing):
-        seen.append(for_agent["notes"][0]["text"])
         return [{"id": pack["cuts"][0]["id"], "action": "reject"}], {}, []
 
     monkeypatch.setattr(feedback, "propose", propose)
     monkeypatch.setattr("rushes.llm.Provider.enabled", True)
-    reply = conversation.turn(ctx, "change", "Remove filler words.", 0.5, None, None)["reply"]
-    assert reply["status"] == "unchanged" and "already on" in reply["text"] and "filler" in reply["text"].lower()
-    result = conversation.turn(ctx, "change", "remove the background", 0.5, None, None)
-    assert seen == ["remove the background"]
-    assert result["reply"]["status"] == "noted" and "cut this" in result["reply"]["text"]
+    preview = directions.parse_to_run(ctx, ctx.profile, text, at=0.3, llm=True)
+    assert preview["via"] == "model" and preview["changes"][0]["decision"]["action"] == "reject"
+    if text == "Remove the background":  # Studio's original phrasebook reads this before it asks a model.
+        result = thread.say(ctx, ctx.profile, text, at=0.3, llm=True)
+    else:
+        result = conversation.turn(ctx, "change", text, 0.3, None, None)
     assert not result["next"] and not (ctx.take / "edits.json").exists()
+    assert "piece 1" in result["reply"]["text"] and "NOT applied" in result["reply"]["text"]
+    assert not feedback.read_doc(ctx.take).get("decisions")
+
+
+def test_repeating_pause_request_uses_the_profile_limit(ctx):
+    for _ in range(2):
+        fresh = Ctx(ctx.take, ctx.outdir, load("vlog"))
+        conversation.turn(fresh, "change", "cut the dead air", 0.3, None, None)
+        assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"cut.max_pause": 0.88}
+
+
+def test_studio_leaves_other_notes_waiting(ctx):
+    from rushes import feedback
+
+    old = {"t": 0.3, "text": "Cut this"}
+    feedback.save(ctx.take, ctx.outdir, {"notes": [old], "decisions": []}, ctx.profile)
+    result = conversation.turn(ctx, "change", "Remove filler words", 0.3, None, None)
+    assert not result["next"] and "already on" in result["reply"]["text"]
+    assert old["text"] in result["reply"]["text"]
+    assert feedback.read_doc(ctx.take)["notes"] == [old]

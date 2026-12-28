@@ -100,53 +100,43 @@ def test_a_word_is_taken_out_and_put_back_by_asking(tmp_path, capsys):
     assert rc == 0 and "cut_words" not in read_artifact(take / "edits.json", "edits"), env
 
 
-def test_preview_and_thread_agree_on_pauses_and_unknown_objects(tmp_path, capsys):
-    take, run, _ = _synthetic_run(tmp_path)
-    args = [str(take), "--out", str(run), "--at", "0.5", "--text"]
-    rc, env = _cli(capsys, "feedback", "parse", *args, "cut the dead air", "--propose")
-    assert rc == 0 and not (take / "edits.json").exists()
-    (change,) = env["data"]["changes"]
-    assert change["profile"] == {"cut.max_pause": 0.72} and "pause" in change["say"]
-    rc, env = _cli(capsys, "thread", "say", *args, "cut the dead air")
-    assert rc == 0 and change["say"] in env["data"]["reply"]["text"]
-    assert env["data"]["rerun_from"] == change["stage"]
-    rc, env = _cli(capsys, "thread", "say", *args, "remove the background")
-    assert rc == 0 and env["data"]["reply"]["status"] == "noted"
-    assert "cut this" in env["data"]["reply"]["text"]
-    assert env["data"]["apply"]["notes"][-1]["status"] == "not_understood"
-    assert not env["data"]["next"]
-
-
-def test_mcp_say_turns_on_filler_removal(tmp_path):
+def test_mcp_direction_leaves_older_notes_waiting(tmp_path):
     from rushes.agent import tools
 
     take, run, _ = _synthetic_run(tmp_path)
     (take / "_rushes").mkdir()
     run.rename(take / "_rushes" / "vlog")
-    args = {"take": take.name, "profile": "vlog", "text": "cut the ums", "at": 0.5}
-    env = tools.call_tool("rushes_say", args, root=tmp_path)
-    assert env["ok"], env
-    assert "filler" in env["data"]["reply"]["text"].lower()
-    edits = read_artifact(take / "edits.json", "edits")
-    assert edits["profile"] == {"cut.fillers": "remove"} and "cut" not in edits
+    notes = [{"t": 0.3, "text": text} for text in ("Get rid of its watermark.", "Cut this")]
+    (take / "feedback.json").write_text(json.dumps({"schema": "rushes.feedback/1", "decisions": [], "notes": notes}))
+    args = {"take": take.name, "profile": "vlog", "text": "Remove filler words", "at": 0.3}
+    for status in ("applied", "unchanged"):
+        env = tools.call_tool("rushes_say", args, root=tmp_path)
+        assert env["ok"], env
+        reply = env["data"]["reply"]
+        assert reply["status"] == status and "filler" in reply["text"].lower()
+        assert all(n["text"] in reply["text"] for n in notes)
+        assert read_artifact(take / "feedback.json", "feedback")["notes"] == notes
+        edits = read_artifact(take / "edits.json", "edits")
+        assert edits["profile"] == {"cut.fillers": "remove"} and "cut" not in edits
 
 
-def test_only_an_unknown_object_reaches_the_chosen_model(tmp_path, capsys, monkeypatch):
+def test_selected_graphic_and_unresolved_requests_keep_the_original_direction_parser(tmp_path):
+    from rushes import directions
+
+    _, _, pack = _synthetic_run(tmp_path)
+    selected = pack["graphics"][0]["id"]
+    assert directions.parse("Remove this", pack, at=0.6, selected=selected)["changes"][0]["decision"]["id"] == selected
+    for text in ("Remove this here", "Get rid of that right now", "Remove it, it’s too bright"):
+        assert not directions.parse(text, pack, at=0.6, selected=selected)["understood"]
+    assert not directions.parse("remove this", pack)["understood"]
+
+
+def test_only_generated_note_entries_are_excluded_from_the_phone_check():
     from rushes import feedback
+    from rushes.agent.gate import outgoing_text
 
-    take, run, _ = _synthetic_run(tmp_path)
-    seen = []
-
-    def propose(provider, pack, for_agent, profile, standing):
-        seen.append(for_agent["notes"][0]["text"])
-        return [], {"sound.music_under_db": 18}, []
-
-    monkeypatch.setattr(feedback, "propose", propose)
-    monkeypatch.setattr("rushes.llm.Provider.enabled", True)
-    args = [str(take), "--out", str(run), "-p", "vlog", "--propose", "--text"]
-    rc, env = _cli(capsys, "feedback", "parse", *args, "remove filler words")
-    assert rc == 0 and env["data"]["via"] == "rules"
-    assert env["data"]["changes"][0]["profile"] == {"cut.fillers": "remove"}
-    rc, env = _cli(capsys, "feedback", "parse", *args, "drop the volume")
-    assert rc == 0 and env["data"]["via"] == "model" and seen == ["drop the volume"]
-    assert not (take / "edits.json").exists()
+    for text in ("Delete its captions", "Cut here"):
+        fp = feedback.note_fp({"text": text, "t": 0.6})
+        assert fp not in outgoing_text({"entry": fp})
+        assert fp in outgoing_text({"text": fp})
+        assert fp in outgoing_text({"entry": fp + "0"})

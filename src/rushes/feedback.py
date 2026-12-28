@@ -1071,19 +1071,17 @@ def apply(
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
+        if base and n.get("scope") != "always" and notes.cleanup(n["text"]) == "remove_fillers":
+            if ed.get("profile", {}).get("cut.fillers", base("cut.fillers")) == "remove":
+                note_report.append({**n, "entry": fp, "status": "already", "why": notes.filler_report(pack, base)})
+                continue
         if fp in done:
-            prior = {"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp}
-            # Report what the latest cut kept without reapplying an old note.
-            if base and notes.intent(n["text"]) == "remove_fillers":
-                current = notes.resolve(n, pack, sentences, base, overrides=ed.get("profile"))
-                if current["status"] == "already":
-                    prior.update(current)
-            note_report.append(prior)
+            note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
-        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)), ed.get("profile"))
+        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
@@ -1194,6 +1192,7 @@ def model_keys(profile: Any) -> list[str]:
     from .setkeys import LENGTH_KEYS, SAFE_SET_KEYS  # noqa: PLC0415
 
     choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS - LENGTH_KEYS)
+    choose.discard("cut.fillers")  # Only a whole phrasebook request turns on filler removal from a note.
     choose -= {"sound.sfx_mute", "cut.straight_joins"}  # rejecting a sound or a split join writes them
     if str(profile.get("sound.sfx") or "off") == "off":
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
@@ -1390,6 +1389,7 @@ def apply_to_run(
         doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
+    if decisions is not None:
         # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
         by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:

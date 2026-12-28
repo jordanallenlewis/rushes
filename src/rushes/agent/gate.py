@@ -150,6 +150,8 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             yield from _strings(v, field if isinstance(v, str) and field in _ID_FIELDS | _ENTRY_FIELDS else "")
     elif isinstance(value, str) and field in _ID_FIELDS and (made := _DECISION_ID.fullmatch(value)):
         yield made.group(1)
+    elif isinstance(value, str) and field == "entry" and re.fullmatch(r"note:[0-9a-f]{16}", value):
+        return
     elif isinstance(value, str) and field in _ENTRY_FIELDS and _DIGEST.fullmatch(value):
         return
     elif isinstance(value, str) and not _RUN_ID.fullmatch(value) and not _PART_ENTRY.fullmatch(value):

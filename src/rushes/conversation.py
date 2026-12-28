@@ -246,7 +246,7 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
+            parsed = directions.parse_to_run(ctx, ctx.base_profile, text, at=at, selected=selected)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
@@ -270,7 +270,8 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
+                    feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
@@ -278,10 +279,12 @@ def turn(
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
-                if status == "noted" and (words or not any(n["status"] == "not_understood" for n in result["notes"])):
+                if status == "noted":
                     answer = "I can't change that yet. Saved as a note. The video has not changed."
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
+                if status != "noted":
+                    answer += thread._waiting(before["feedback"], before["feedback_log"], note)
                 reply.update(
                     text=answer,
                     status=status,

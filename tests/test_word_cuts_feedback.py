@@ -196,8 +196,21 @@ def test_remove_fillers_keeps_the_sentence_through_the_next_cut(tmp_path, capsys
     assert playing(again) == "So the way we keep track of it."
 
 
-def test_a_named_object_is_not_a_request_to_cut_a_matching_word(ctx):
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [
+        ("Take out the background", "background"),
+        ("Take the noise out", "noise"),
+        ("Remove the background at 0:01", "background"),
+        ("Please remove the uh", "uh"),
+        ("remove the uh", "uh"),
+    ],
+)
+def test_single_spoken_word_keeps_the_original_target(ctx, monkeypatch, text, word):
     pack = packed(ctx)
-    at = out_time(pack, "measured")
-    assert not D.parse("remove the measured", pack, at=at)["understood"]
-    assert D.parse("remove the word measured", pack, at=at)["understood"]
+    words = [w for c in pack["cuts"] for w in c["words"]]
+    for w, said in zip(words, "Check the background noise uh please.".split(), strict=False):
+        w["text"] = said
+    monkeypatch.setattr(review_pack, "build", lambda *a, **kw: pack)
+    got = D.parse_to_run(ctx, ctx.profile, text, at=0.6)
+    assert got["changes"][0]["decision"]["words"] == {"out": [piece_with(pack, word)[1]["ref"]]}
