@@ -49,6 +49,10 @@ test('a long project name: two lines at most, and nothing lies on anything else'
     for (const width of [320, 393, 600, 700, 820, 1024, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PAGE(view));
+      if (width === 320) {
+        await expect(page.getByTestId('project-name')).toHaveCSS('white-space', 'nowrap');
+        await expect(page.getByTestId('project-name')).toHaveCSS('text-overflow', 'ellipsis');
+      }
       await expect(page.getByTestId('project-name')).toHaveText(LONG);
       if (view === 'review') await expect(page.getByRole('button', { name: /^Apply/ })).toBeVisible();
       await expect.poll(() => faults(page), { message: `${view} at ${width}` }).toEqual([]);

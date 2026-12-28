@@ -650,8 +650,11 @@ def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict
     own = max(us, key=lambda u: u["s"])
     main = shots.get(own["shot"] or 0) or main
     if rows[us[0]["file"]]["role"] == "talk":
-        talking = main is None or main["face"] is None or main["face"] >= 0.5
-        filmed = {"kind": "speaker" if talking and rows[us[0]["file"]].get("width") else "scene" if main else "sound"}
+        picture = rows[us[0]["file"]].get("width")
+        talking = main and main["face"] is not None and main["face"] >= 0.5
+        filmed = {"kind": "speaker" if talking and picture else "scene" if main or picture else "sound"}
+        if picture and (not main or main["face"] is None):
+            filmed["shows"] = "The picture has not been checked"
     else:
         filmed = {
             "kind": "still" if rows[us[0]["file"]]["role"] == "still" else "clip",
@@ -679,8 +682,13 @@ def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict
 
 def _views(turns: list[int], shots: dict[int, dict]) -> list[str]:
     """Where the camera goes during a beat, in words."""
-    face = lambda s: s["face"] is None or s["face"] >= 0.5  # noqa: E731
-    return [shots[n].get("shows") or ("the speaker" if face(shots[n]) else "what the speaker talks about") for n in turns]
+
+    def subject(shot: dict) -> str:
+        if shot["face"] is None:
+            return "another view"
+        return "the speaker" if shot["face"] >= 0.5 else "what the speaker talks about"
+
+    return [shots[n].get("shows") or subject(shots[n]) for n in turns]
 
 
 def _run_on(beats: list[dict], files: list[dict]) -> None:

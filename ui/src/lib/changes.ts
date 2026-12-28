@@ -12,6 +12,7 @@
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
+import { sayLabel, sayValue } from './styleWords';
 import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
@@ -132,7 +133,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
   const subtitles: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(f.profile ?? {})) {
     if (k === 'captions.burn' || (k === 'captions.mode' && (v === 'off' || f.profile?.['captions.burn'] !== undefined))) subtitles[k] = v;
-    else out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
+    else out.push({ id: `profile:${k}`, label: `${sayLabel(k, k.replace(/[._]/g, ' '))} ${sayValue(k, v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
   }
   if (Object.keys(subtitles).length) out.push(subtitleChange(subtitles));
   (f.notes ?? []).forEach((n, i) => {

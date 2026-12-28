@@ -139,3 +139,20 @@ describe('ThreadPanel', () => {
     });
   });
 });
+
+it('offers the missing face model with the caption reply', async () => {
+  const caps = app.caps;
+  app.caps = { ...caps, readiness: true };
+  try {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [
+      { ...saved[1], text: 'Changed: Put the captions at the top. The face model was missing. Check that nobody is covered.' },
+    ] });
+    const check = vi.spyOn(app.client, 'readiness').mockResolvedValue({
+      parts: [{ id: 'yunet', name: 'Face detection', size: 232589, licence: 'MIT', download: true }],
+      tasks: [{ id: 'face', name: 'Find faces', state: 'missing', missing: ['yunet'] }],
+    });
+    render(ThreadPanel, { take: 't', profile: 'p' });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Download face model' }));
+    expect(check).toHaveBeenCalledWith('local', ['yunet']);
+  } finally { app.caps = caps; cleanup(); vi.restoreAllMocks(); }
+});

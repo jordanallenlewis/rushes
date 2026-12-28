@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { devicesSince, endedSince, needsAnswer, runNotice } from '../../src/lib/happenings';
 import { BEFORE_AN_EDIT, hush, HUSH_S, suggestion } from '../../src/lib/suggest';
 import type { Readiness, Run } from '../../src/lib/types';
@@ -47,4 +47,24 @@ it('a device is gone after two looks without it, and back after one with it', ()
   d = devicesSince(d.seen, at('missing')); expect(d.went).toEqual([]);
   d = devicesSince(d.seen, at('ok')); expect(d.came).toEqual(['Desk']);
   d = devicesSince(d.seen, at('off')); expect(d.went).toEqual([]); // somebody switched it off
+});
+
+it('remembers Not now for this project across reloads, without hiding the offer on another', async () => {
+  async function open(take: string) {
+    vi.resetModules();
+    const { app } = await import('../../src/lib/app.svelte');
+    const { notices } = await import('../../src/lib/notices.svelte');
+    const { forTheNextEdit } = await import('../../src/lib/noticeSources.svelte');
+    app.route = { ...app.route, take, profile: 'p' };
+    app.caps = { ...app.caps, readiness: true };
+    vi.spyOn(app.client, 'readiness').mockResolvedValue(report([WORDS]));
+    await forTheNextEdit([]);
+    return notices.find('model');
+  }
+  const card = await open('one');
+  expect(card?.later?.label).toBe('Not now');
+  card!.later!.run();
+  expect(await open('one')).toBeUndefined();
+  expect(await open('two')).toBeDefined();
+  vi.restoreAllMocks();
 });

@@ -65,6 +65,10 @@ test.describe('on a phone', () => {
     const music = page.getByRole('group', { name: 'Music' });
     await music.getByRole('radio', { name: 'Always' }).tap();
     await shot(page, 'phone');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.getByTestId('keep-style').evaluate(el => { el.scrollTop = 0; });
+    await expect(page.getByRole('button', { name: 'Keep 1' })).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     for (const label of await page.getByTestId('keep-style').locator('.choice label').all()) {
       const box = (await label.boundingBox())!;

@@ -55,3 +55,7 @@ it('saves a draft caption suggestion as a revision-checked feedback change', asy
   expect(change && withChanges(base,[change]).decisions).toEqual([{...d,note:'Missing letter'}]);
   expect(draftCorrection({kind:'cut',time:1,reason:'Abrupt join'})).toBeNull();
 });
+
+it('names a proposed caption position in words', () => {
+  expect(changesFrom({ ...base, profile: { 'captions.position': 0.2 } })[0].label).toBe('Caption place at the top');
+});

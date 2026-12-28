@@ -298,3 +298,13 @@ def test_a_profile_without_ai_says_where_to_turn_it_on(ctx):
     assert "Choose a service in Settings" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
     ctx.profile.source["llm.provider"] = str(ctx.profile.path)
     assert "AI is off for this profile" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
+
+
+def test_typed_setting_is_not_proposed_again(ctx):
+    from rushes import feedback
+
+    feedback.save(ctx.take, ctx.outdir, {"schema": "rushes.feedback/1", "profile": {"sound.music": "none"}}, ctx.profile)
+    for _ in range(2):
+        conversation.turn(ctx, "change", "Move the captions to the top.", None, None, None)
+        assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.position"] == 0.2
+        assert feedback.read_doc(ctx.take)["profile"] == {"sound.music": "none"}

@@ -292,15 +292,31 @@ def turn(
             scoped = thread._merge({}, parsed, note)
             # what a language model read into the message is the model's choice, not the person's
             author = origin.MODEL if parsed.get("via") == "model" else origin.who()
+            pending = None
             if not pick and not unavailable and not refused:
                 stays = directions.lasting(parsed)
                 with origin.acting(author):
-                    feedback.save(take, ctx.outdir, thread._merge(before["feedback"], stays, note), profile)
+                    pending = thread._merge(before["feedback"], stays, note)
+                    feedback.save(take, ctx.outdir, pending, profile)
+                    saved = feedback.rev(take)
             if "status" not in reply:
                 with origin.acting(author):
                     result = feedback.apply_to_run(
                         ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
                     )
+                    if pending is not None:
+                        # Only this turn was applied. Leave other proposals, skipped settings and votes alone.
+                        done = {d["id"] for d in result["applied"] + result["already"]}
+                        kept = [d for d in pending["decisions"] if d["action"] != "change" or d["id"] not in done]
+                        values = _read(files["edits"], "edits").get("profile", {})
+                        made = {k for k, v in scoped.get("profile", {}).items() if k in values and values[k] == v}
+                        if made or kept != pending["decisions"]:
+                            pending["decisions"] = kept
+                            for key in made:
+                                pending["profile"].pop(key, None)
+                            if not pending.get("profile"):
+                                pending.pop("profile", None)
+                            feedback.save(take, ctx.outdir, pending, profile, since=saved)
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)

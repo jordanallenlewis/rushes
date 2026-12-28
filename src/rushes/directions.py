@@ -582,12 +582,17 @@ def caption_scene(ctx: Any, *, moves_camera: bool = False) -> Any:
             continue
         (fixed if camera else loose).append((float(o["out0"]), float(o["out1"]), (b["x"], b["y"], b["w"], b["h"])))
     lowest = vertical_limit(platforms, W, H)
+    reason = ""
+    if faces is None and ctx.w("analysis.json").exists():
+        analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+        reason = analysis["rushes"].get("main", {}).get("face_reason") or ""
     return Scene(
         look(cues, (faces or {}).get("samples") or []),
         fixed=tuple(fixed),
         loose=tuple(loose),
         lowest=1.0 if lowest is None else lowest,
         checked=faces is not None,
+        missing_model="needs its model:" in reason,
         place=str(ctx.p("captions.place", "band")),
         allowed=bool(ctx.p("captions.over_faces", False)),
     )

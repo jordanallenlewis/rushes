@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { applyButton, submitChange } from './util';
 
 // Against a real `rushes serve` (RUSHES_E2E_URL = the tokenised URL it printed) whose --root holds at least one take.
 // RUSHES_E2E_TAKE / RUSHES_E2E_PROFILE name a take with a finished run for the review checks.
@@ -108,3 +109,56 @@ test('the real sample wipe renders a saved profile and changes with a draft', as
   const still = await frame('Home');
   expect(await frame('End')).not.toEqual(still);
 });
+
+// A disposable, finished take with movable captions, initially at the bottom.
+for (const width of [1600, 320]) {
+  test(`a typed change plays in both views without reloading at ${width}px`, async ({ page }) => {
+    test.skip(!take, 'RUSHES_E2E_TAKE not set');
+    test.setTimeout(240_000);
+    await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`#/take/${take}/${profile}/review`);
+    const master = async () => {
+      if (width === 320) await page.getByRole('button', { name: /^Picture tools/ }).click();
+      await page.getByRole('tab', { name: 'Master', exact: true }).click();
+    };
+    await master();
+    const review = page.locator('.review video[src*="/master"]').first();
+    const play = async (video: typeof review) => {
+      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.duration)).toBeGreaterThan(0);
+      await video.evaluate(async (v: HTMLVideoElement) => { v.muted = true; v.currentTime = 0; await v.play(); });
+      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.1);
+      await video.evaluate((v: HTMLVideoElement) => v.pause());
+    };
+    await expect(review).toHaveAttribute('src', /rev=/);
+    await play(review);
+    const before = await review.getAttribute('src');
+    const opened = await page.evaluate(() => performance.timeOrigin);
+    if (width === 320) await page.locator('.agent-link').click();
+    else await page.getByRole('tab', { name: 'Agent' }).click();
+    await page.getByLabel('Message to Rushes').fill(`Move the captions to the ${width === 320 ? 'bottom' : 'top'}.`);
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/thread'));
+    await submitChange(page, () => page.getByRole('button', { name: 'Send', exact: true }).click());
+    const { data } = await (await response).json();
+    expect(data.reply.status).toBe('applied');
+    expect(data.run.run_id).toBeTruthy();
+    if (width === 320) await page.keyboard.press('Escape');
+    await page.waitForResponse(async r => {
+      if (!new URL(r.url()).pathname.endsWith('/api/runs') || !r.ok()) return false;
+      const runs = (await r.json()).data;
+      return runs.some((run: { run_id: string; state: string }) => run.run_id === data.run.run_id && run.state === 'done');
+    }, { timeout: 180_000 });
+    await page.getByRole('tab', { name: 'Outputs' }).click();
+    const output = page.locator('video[aria-label="Master"]');
+    await play(output);
+    const after = await output.getAttribute('src');
+    expect(after).not.toBe(before);
+    await page.getByRole('tab', { name: /^Review/ }).click();
+    await master();
+    await expect(review).toHaveAttribute('src', after!);
+    await play(review);
+    await expect(applyButton(page)).toHaveCount(0);
+    await expect(page.getByText(/Proposed · Apply/)).toHaveCount(0);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
+  });
+}

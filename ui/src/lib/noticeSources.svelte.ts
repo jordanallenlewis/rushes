@@ -72,22 +72,32 @@ class Suggestions {
   private busy = false;
   /** `wanted`: the models that were missing, or that what comes next would use. */
   async offer(wanted: readonly string[]): Promise<void> {
-    const key = wanted.join();
+    const project = JSON.stringify([app.route.take, app.route.profile]);
+    const key = project + wanted.join();
     if (!app.caps.readiness || !wanted.length || this.busy || this.asked === key || notices.off.includes('models') || notices.find('model')?.live) return;
     this.asked = key;
     try {
-      const s = suggestion(await app.client.readiness('local'), wanted, readJsonPref<Hushed>(HUSHED, {}), now());
-      if (s) this.show(s);
+      const report = await app.client.readiness('local');
+      if (key !== this.asked || project !== JSON.stringify([app.route.take, app.route.profile])) return;
+      const eligible = wanted.filter(id => {
+        try { return !localStorage.getItem(HUSHED + project + id); } catch { return true; }
+      });
+      const s = suggestion(report, eligible, readJsonPref<Hushed>(HUSHED, {}), now());
+      if (s) this.show(s, project);
     } catch { /* it was only a suggestion */ }
   }
-  private show(s: Suggestion): void {
+  private show(s: Suggestion, project: string): void {
     notices.post({
       key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
       main: { label: 'Download', run: () => void this.download(s) },
-      later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids, now())) },
+      later: { label: 'Not now', run: () => {
+        // Project names stay in this browser, never in a cookie sent to other local servers.
+        try { for (const id of s.ids) localStorage.setItem(HUSHED + project + id, '1'); }
+        catch { writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids, now())); }
+      } },
     });
   }
-  private async download(s: Suggestion): Promise<void> {
+  async download(s: Suggestion): Promise<void> {
     this.busy = true;
     const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: j?.state === 'paused' ? 'The download waits' : 'Downloading', text: j?.state === 'paused' && j.message ? j.message : s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
     going();

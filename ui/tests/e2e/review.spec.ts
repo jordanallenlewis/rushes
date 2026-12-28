@@ -618,3 +618,13 @@ ownServer('subtitles under Look wait for Apply and can be undone', async ({ page
   await page.getByRole('button', { name: 'Look', exact: true }).click();
   await expect(subs.getByLabel('Only in Shorts')).toBeChecked();
 });
+
+test('an open inspector leaves room for the player below 1400 px', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const inspector = page.locator('.inspector');
+  if (!await inspector.isVisible()) await page.getByRole('button', { name: 'Show the inspector' }).click();
+  await expect(inspector).toBeVisible();
+  const video = page.locator('.review video').first();
+  await expect(video).toBeVisible();
+  expect(await video.evaluate(v => v.getBoundingClientRect().right)).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
+});
