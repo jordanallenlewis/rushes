@@ -149,6 +149,24 @@ provider's model id plus its snapshot date. Where the model runs (URL, timeouts)
 model and is recorded, `--replay=strict` fails instead. A cached reply that no longer passes the current checks is a
 miss. The run's JSON summary carries `replay` (hits, misses, recorded).
 
+## A service for one profile
+
+**Settings → AI services** sets the default for all profiles. To choose for one, open **Profiles**, select a saved
+profile and click **AI services for this profile**. For a built-in profile, duplicate it and save the copy first.
+
+Rushes saves the choice in the profile file. The storyboard, assistant and thumbnail text and judging jobs use that
+service for text only. Disabled thumbnail jobs stay off. Earlier messages go to a service only if Rushes can match
+them to the same profile. A running edit keeps its original settings.
+
+* **No AI** keeps the edit from sending anything to model services, including programs and servers that generate
+  media. Local effects still work. **Test** sends a fixed sentence when you ask. With **No AI** in Settings,
+  `rushes agent` also refuses to start a service.
+* A service chosen here stays with this profile. Profiles based on it can inherit **No AI**.
+* Saving again keeps the choice. A copy keeps **No AI** if either profile has it. Otherwise it keeps the
+  destination's choice or follows the default for a new name.
+* **Follow the settings** removes this profile's choice. The base profile or the default then applies.
+  Rushes refuses a change that would turn on a new service for a profile based on this one.
+
 ## Choosing services by job
 
 Open **Settings → AI services** and save a job choice. Until you save, your existing single-provider settings
@@ -178,7 +196,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
 | `storyboard` | Words of the light read, clip names and lengths, what you wrote about the video, your style notes, optional stills and what a model read in them | Point, opening, cuts and pictures per beat, and the check of its own result |
-| `notes` | Your notes, rules and earlier messages, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
+| `notes` | Your notes, rules and earlier messages from this profile, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. With

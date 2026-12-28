@@ -69,8 +69,9 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
    check, and when a mixed staged set needs another headline from the transcript, it takes the first whole sentence that
    passes every option check. The model does not choose plates or panels.
-   Local text models are tried before configured hosted tiers. Frames are included only when
-   `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
+   A [service chosen for this profile](../models.md#a-service-for-one-profile) takes precedence over a thumbnail
+   program and gets text only. Without job routing, pictures require both `llm.frames` and
+   `thumbnails.creative.send_frames`. Signed-in programs get text only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
    Its exact logged prompt is the generic topic phrase—never a name, frame, or transcript—and is recorded with the plate
    in `thumbnails.json`. Code tries a usable generated plate first, then usable B-roll, then usable screen crops, and the
@@ -359,8 +360,8 @@ feed-size total and is flagged as too close to call. King of the hill: the curre
 With `thumbnails.judge.provider = "auto"`, each pair is also put to the model tiers (a detected local server first,
 then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
 reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
-candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
-goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies. With saved
+candidate that fails its gates over one that passes. Without job routing, pictures require both `llm.frames` and
+`thumbnails.judge.send_frames`. The disclosure check still applies. With saved
 job choices (`llm.routing`, [models](../models.md#choosing-services-by-job)) `llm.frames` decides instead: the judge job
 needs it and then sends both pictures.
 

@@ -86,6 +86,8 @@ def _family(ctx: Ctx) -> str:
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """Without a family the key is the one from before there were families."""
+    if values.pop("llm.provider", None) == "none":
+        values["generate.no_ai"] = True
     if values.get("sound.sfx_family", "off") in ("off", None, ""):
         values = {k: v for k, v in values.items() if k != "sound.sfx_family"}
         if values.get("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot"):
@@ -178,6 +180,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
         "sound.sfx_family",
         "sound.sfx_source",
         "sound.sfx_character",
+        "llm.provider",
         "generate.preference",
         "generate.providers",
         "sound.library",

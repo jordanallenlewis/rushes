@@ -135,8 +135,8 @@ of work, Studio asks before making a change. The estimate covers the affected st
 After a stop for approval, **Hands-off** includes the remaining work. If timings are missing, Studio can ask
 without showing a time. Cached work can make the update faster.
 
-Choose a service in **Settings → AI services** for questions and more flexible directions. Simple edits work without
-one. Answers use the existing review and style notes service. Recent messages, editing reasons and relevant take text
+Choose a service in **Settings → AI services** or [for one profile](../models.md#a-service-for-one-profile).
+Simple edits work without one. Recent messages from this profile, editing reasons and relevant take text
 may go to that service under the project's disclosure checks. An answer has no tools. Automatic edit proposals use
 decision references and times, without the words of the footage. Rushes checks proposed changes before applying them.
 

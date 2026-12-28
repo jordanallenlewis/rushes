@@ -253,6 +253,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
     if not values.get("ingest.clips"):  # one recording: the key a take had before ingest.clips existed
         values = {k: v for k, v in values.items() if k != "ingest.clips"}
+    if values.pop("llm.provider", None) == "none":
+        values["generate.no_ai"] = True
     if not _wants_generation(values):
         values = {k: v for k, v in values.items() if not k.startswith("generate.") and k != "render.fps"}
     elif _storyboard_waits(ctx):
@@ -853,7 +855,7 @@ def _sound_of(path: Path, track: int, wav: Path) -> None:
 @stage(
     "ingest",
     version=2,
-    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate", "render.fps"],
+    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate", "llm.provider", "render.fps"],
     inputs=_inputs,
     outputs=["work/ingest.json", "work/voice.wav"],
     tool="ffmpeg",

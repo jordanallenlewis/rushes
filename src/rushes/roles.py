@@ -70,7 +70,7 @@ def pins(cfg: dict) -> dict:
 def order(cfg: dict) -> list[str]:
     key = cfg.get("job")
     mode = cfg.get("routing")
-    if key not in JOBS or mode not in ("local", "first", "best") or cfg.get("provider") == "none":
+    if key not in JOBS or mode not in ("local", "first", "best") or llm.service(cfg) == "none":
         return []
     job = JOBS[key]
     pin = pins(cfg).get(key, job.default)

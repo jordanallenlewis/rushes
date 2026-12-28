@@ -3,7 +3,8 @@
 Invariants:
 - The rules decide with no model; a model verdict is advice that code validates. Test: tests/test_thumbs_judge.py::test_rules_pick_the_best_with_no_model
 - A model reply has a strict schema, and a verdict for a candidate that fails its gates over one that passes is refused. Test: tests/test_thumbs_judge.py::test_a_model_cannot_pick_a_failing_candidate
-- No picture goes to any model unless ``thumbnails.judge.send_frames`` is true; then the disclosure check still applies. Test: tests/test_thumbs_judge.py::test_frames_stay_local_unless_sent_on_purpose
+- A profile service gets text only. Test: tests/test_profile_service.py::test_thumbnail_requests_use_only_the_chosen_service_and_text
+- With no routing, a picture needs the judge’s permission and no veto from the profile. Test: tests/test_thumbs_judge.py::test_frames_stay_local_unless_sent_on_purpose
 
 The bar has four criteria, the ones the hand-made references are judged on: ``expression`` (a real smile, eyes open),
 ``light`` (a lit, contrasty picture, no clipped skin), ``type`` (the headline at feed size: glyph height, contrast, OCR
@@ -16,7 +17,7 @@ criteria goes to the higher feed-size total and is recorded as close.
 The candidates meet king-of-the-hill: the current best meets the next candidate, so ``n`` candidates need ``n - 1``
 comparisons (and at most ``n - 1`` model calls). The local model tier is asked first, then a configured hosted one
 (``llm.ask_tiers``). The model sees the two candidates' headlines and measurements; it sees the pictures only with
-``thumbnails.judge.send_frames = true``.
+permission from the profile and the job.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from jsonschema import Draft202012Validator
 from PIL import Image
 
 from ..disclosure import FRAMES_KEY
-from ..llm import TierBudget, ask_tiers
+from ..llm import TierBudget, ask_tiers, service
 from .score import expression_value
 
 SCHEMA_ID = "rushes.thumb-judge/1"
@@ -225,9 +226,10 @@ def judge(
     ``best`` is the winner's index in ``cards``; ``flags`` says when it needs a look (it fails its gates, or a pair was
     too close to call). Every pair is recorded with the rules' verdict and, when one was used, the model's."""
     settings = _settings(cfg)
-    provider = str(settings.get("provider", "auto"))
-    routed = _llm(cfg, 0).get("routing")
-    send_frames = not routed and bool(settings.get("send_frames", False))
+    model = _llm(cfg, 0)
+    provider = service(model, thumbnail=settings.get("provider", "auto"))
+    routed = model.get("routing")
+    send_frames = not routed and model.get("frames", True) and settings.get("send_frames", False)
     started = time.monotonic()
     timeout_s = max(1.0, float(settings.get("timeout_s", 120.0)))
     budget = TierBudget(2 * max(0, len(cards) - 1), started + timeout_s)
@@ -245,8 +247,7 @@ def judge(
         verdict, close = rules["winner"], rules["close"]
         if provider == "auto" and budget.remaining > 0 and time.monotonic() < budget.deadline:
             system, user = build_prompt(a, b, send_frames=send_frames)
-            job = _llm(cfg, max(1.0, budget.deadline - time.monotonic()))
-            job["job"] = "judge"
+            job = {**model, "timeout": max(1.0, budget.deadline - time.monotonic()), "job": "judge"}
             if routed:
                 images = [_frame_b64(c.get("file")) for c in (a, b)] if job.get("frames") else []
                 if all(images) and images:

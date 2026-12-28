@@ -16,7 +16,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
-from ..llm import LLMError, Provider, ask_tiers
+from ..llm import LLMError, Provider, ask_tiers, service
 from ..phrases import half_phrase, is_adverb, is_function, needs_context, tokens
 from ..util import extract_json, log
 from . import said
@@ -838,17 +838,13 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
         return CreativeResult(plain_creative(request), "fallback")  # no words could be true
     started = time.monotonic()
     settings = _creative_settings(cfg)
-    provider = str(settings.get("provider", "auto"))
-    routed = _llm_settings(cfg, 0).get("routing")
-    if routed and provider != "none":
-        provider = "auto"
     timeout_s = max(1.0, float(settings.get("timeout_s", 300.0)))
-    include_frames = not routed and bool(settings.get("send_frames", False)) and request.send_frames
-    system, user = build_prompt(request, include_frames=include_frames and provider != "cli:codex")
+    job = _llm_settings(cfg, timeout_s)
+    provider = service(job, thumbnail=settings.get("provider", "auto"))
+    frames = provider == "auto" and not job.get("routing") and job.get("frames", True)
+    system, user = build_prompt(request, include_frames=frames and settings.get("send_frames", False) and request.send_frames)
 
     if provider == "cli:codex":
-        # The CLI tier is always text-only, even when HTTP model tiers have explicit frame consent.
-        system, user = build_prompt(request, include_frames=False)
         brief, attempts = _ask_codex(system, user, request, timeout_s)
         if brief is not None:
             return CreativeResult(brief, "cli:codex", attempts)
@@ -856,7 +852,7 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
         attempts = []
     elif provider == "auto":
         answer = ask_tiers(
-            _llm_settings(cfg, timeout_s),
+            job,
             system,
             user,
             _CALL_SCHEMA,

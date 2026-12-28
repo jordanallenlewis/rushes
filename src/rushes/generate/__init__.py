@@ -23,7 +23,7 @@ from PIL import Image, ImageOps, PngImagePlugin
 from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
-from ..llm import is_loopback
+from ..llm import is_loopback, service
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
@@ -78,6 +78,7 @@ def plate_prompt(
 def _settings(ctx: Any) -> dict[str, Any]:
     if ctx is None:
         return {}
+    profile = getattr(ctx, "profile", ctx)
     if isinstance(ctx, dict):
         section = ctx.get("generate")
         if isinstance(section, dict):
@@ -86,9 +87,7 @@ def _settings(ctx: Any) -> dict[str, Any]:
             out = {k.removeprefix("generate."): v for k, v in ctx.items() if str(k).startswith("generate.")}
         if "hardware.accel" in ctx:
             out["accel"] = ctx["hardware.accel"]
-        return _nested_provider_settings(out)
-    profile = getattr(ctx, "profile", ctx)
-    if hasattr(profile, "section"):
+    elif hasattr(profile, "section"):
         out = dict(profile.section("generate"))
     elif hasattr(profile, "get"):
         keys = ("enabled", "provider", "preference", "send_frames", "timeout_s", "max_per_run", "providers")
@@ -101,7 +100,25 @@ def _settings(ctx: Any) -> dict[str, Any]:
         with_caps = getattr(ctx, "_caps", None)
         if with_caps is not None:
             out["caps"] = with_caps
+    if hasattr(profile, "get"):
+        provider = profile.get("llm.provider", (profile.get("llm") or {}).get("provider"))
+        if service({"provider": provider}) == "none":
+            out["no_ai"] = True
     return _nested_provider_settings(out)
+
+
+def _off(provider: Provider, settings: dict[str, Any]) -> str | None:
+    """Why ``provider`` may not be used although it is set up: with No AI only what Rushes makes itself is left, never a
+    program or a server that is given the words."""
+    if not settings.get("no_ai") or provider.kind == ProviderKind.NONE:
+        return None
+    if provider.kind == ProviderKind.LOCAL:
+        try:
+            if not _endpoint_identity(_provider_settings(settings, provider)):
+                return None
+        except ValueError:  # a malformed address is a server too
+            pass
+    return "No AI is chosen, so nothing is sent to it"
 
 
 def profile_settings(ctx: Any) -> dict[str, Any]:
@@ -448,6 +465,9 @@ def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = F
         if prompted and not provider.follows_prompt:
             continue
         own = _provider_settings(settings, provider)
+        if off := _off(provider, settings):
+            reasons.append(f"{provider.id}: {off}")
+            continue
         if provider.available(own):
             return provider.id, reasons
         if reason := provider.unavailable_reason(own):
@@ -519,6 +539,9 @@ def image(
             notices.append(
                 f"{provider.id} supports at most {provider.limits.max_size[0]}x{provider.limits.max_size[1]}; tried the next provider"
             )
+            continue
+        if off := _off(provider, settings):
+            notices.append(f"{provider.id} not asked: {off}")
             continue
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
@@ -696,6 +719,9 @@ def _generate_media(
     suffix = MEDIA_SUFFIX[capability]
     for provider in providers:
         if provider is None or not provider.supports(capability):
+            continue
+        if off := _off(provider, settings):
+            notices.append(f"{provider.id} not asked: {off}")
             continue
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
@@ -887,14 +913,15 @@ def sound_providers(choice: str, settings: dict[str, Any] | None = None) -> list
     """Who may make a sound effect: ``pack``/``none`` = nobody (the caller keeps its bundled sounds); a provider id =
     that provider; ``auto`` = the ``generate.preference`` providers that make sounds, then local ones by quality rank.
     No installed sound provider gives an empty list, so a run without one is unchanged."""
-    choice = str(choice or "auto")
+    choice, settings = str(choice or "auto"), settings or {}
     if choice in ("pack", "none"):
         return []
     if choice != "auto":
         pinned = get(choice)
-        return [pinned] if pinned is not None and pinned.supports(Capability.SFX) else []
+        fits = pinned is not None and pinned.supports(Capability.SFX) and not _off(pinned, settings)
+        return [pinned] if fits else []
     result: list[Provider] = []
-    for provider_id in _normalise_preference((settings or {}).get("preference")):
+    for provider_id in _normalise_preference(settings.get("preference")):
         provider = get(provider_id)
         if provider is not None and provider.supports(Capability.SFX) and provider not in result:
             result.append(provider)
@@ -904,7 +931,7 @@ def sound_providers(choice: str, settings: dict[str, Any] | None = None) -> list
             key=lambda p: (-p.quality_rank, p.id),
         )
     )
-    return result
+    return [p for p in result if not _off(p, settings)]
 
 
 def fit_sound(y: np.ndarray, n: int, sr: int) -> np.ndarray:

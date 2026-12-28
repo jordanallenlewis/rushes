@@ -6,6 +6,7 @@ decided in this project, then the earlier talk, then what the person says now. O
 (``llm.NoRoom``). Nothing is carried from one request to the next, so there is nothing a model could forget.
 
 Invariants:
+- A service gets earlier messages only from this profile. Test: tests/test_standing.py::test_only_this_profiles_messages_reach_the_service
 - The 60th turn has the skills, the rules and the decisions of the first, byte for byte. Test: tests/test_standing.py::test_the_sixtieth_turn_has_what_the_first_had
 - The person's rules come from the profile, never from the take or the talk. Test: tests/test_standing.py::test_rules_come_from_the_profile_only
 """
@@ -74,7 +75,14 @@ def talk(messages: list[dict]) -> list[str]:
 def standing(
     take: Path, run: Path, pack: dict, profile: Any, messages: list[dict] | None = None, *, structure_only: bool = False
 ) -> Standing:
-    history = messages or []
-    if structure_only:
-        history = [m for m in history if m["from"] == "you"]
+    history, mine = [], set()
+    for message in messages or []:
+        if message["from"] == "you":
+            if not profile.name or message.get("profile") != profile.name:
+                continue
+            if message.get("id"):
+                mine.add(message["id"])
+        elif structure_only or message.get("reply_to") not in mine or message.get("profile", profile.name) != profile.name:
+            continue
+        history.append(message)
     return Standing(rules(profile), decided(Path(take), Path(run), pack, structure_only=structure_only), talk(history))

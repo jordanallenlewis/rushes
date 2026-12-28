@@ -44,8 +44,9 @@ export const SENDS_TEXT: Record<AiSends, string> = {
 
 const llmLines = (...lines: string[]): string => ['[llm]', ...lines].join('\n');
 
-// This serve can write the choice, and the profile leaves it to the settings. Else the step shows the profile lines.
-const canChoose = (d: AiServices): boolean => d.own === false;
+// This serve can write the choice: into this profile, or into the settings when the profile leaves it to them. Else the
+// step shows the profile lines.
+const canChoose = (d: AiServices): boolean => !!d.can_choose || d.own === false;
 
 function noneRow(d: AiServices, programInUse: boolean): ServiceRow {
   // Nothing chosen and nothing found: the rules are what runs, until a local server does. "No AI" can still be fixed.
@@ -54,7 +55,9 @@ function noneRow(d: AiServices, programInUse: boolean): ServiceRow {
   return {
     id: 'none', name: 'No AI', sends: d.none.sends, tone: on ? 'on' : 'ready', state: on ? 'In use' : 'Available',
     detail: `Every step uses its own rules.${idle && d.provider === 'auto' ? ' If a local model server starts, Rushes uses it.' : ''}`,
-    step: d.none.in_use
+    step: d.none.in_use && d.can_choose && !d.here
+      ? { kind: 'choose', label: 'Keep AI off', text: 'AI stays off for this profile, whatever the settings say.', choose: 'none' }
+      : d.none.in_use
       ? { kind: 'none', label: 'In use', text: 'Nothing to do.' }
       : canChoose(d) ? { kind: 'choose', label: idle ? 'Keep AI off' : 'Use this', text: 'Turn AI off.', choose: 'none' }
       : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} to turn AI off.`, copy: llmLines('provider = "none"') },

@@ -113,6 +113,10 @@ export interface AiServices {
   local: AiLocal; providers: AiProvider[]; agents: AiAgent[]; agent_terms_issue: number;
   /** The profile names its own provider, so the settings page cannot change it. Absent on a serve that cannot choose. */
   own?: boolean;
+  /** Its own file names it, not one it builds on. */
+  here?: boolean;
+  /** A service can be saved in this profile (never true for all profiles, a built-in or a shared one). */
+  can_choose?: boolean;
 }
 /** GET /api/hardware: this computer's devices, the choice, and who uses the GPU now. */
 /**

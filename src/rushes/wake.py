@@ -154,12 +154,13 @@ class Model:
 def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None) -> None:
     """Ask the local model of ``cfg`` for one token, in the background. Returns at once. With detection the first server
     that is there is asked, as ``llm.detect_local`` picks it."""
-    if cfg.get("provider") == "openai-compatible" and cfg.get("base_url"):
+    provider = llm.service(cfg)
+    if provider == "openai-compatible" and cfg.get("base_url"):
         if cfg.get("routing") != "local" or is_loopback(cfg["base_url"]):  # "local" asks no other computer
             _begin(cfg, cfg["base_url"], tell)
         return
 
-    if cfg.get("provider", "auto") != "none":
+    if provider != "none":
         url, model, _ = llm.detect_local(cfg, announce=False)
         if url:
             _begin(llm.local_cfg(cfg, url, model), url, tell)
