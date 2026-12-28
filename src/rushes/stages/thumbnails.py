@@ -1159,7 +1159,8 @@ def _band_thumbnails(
     prior_directions: list[dict[str, Any]] = []
 
     def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
-        """Use the chosen position, the freer edge or the opposite edge."""
+        """The style's ``own`` layout; ``auto``: at the freer edge; ``edge``: at the other edge; ``beside``: the words stacked next to the face."""
+        beside = layout == "beside"
         image = Image.open(item["path"]).convert("RGB")
         picture = item.get("row") or {}
         # The place that hides least of the subject. A presenter's own frame has none: there the face decides.
@@ -1176,19 +1177,19 @@ def _band_thumbnails(
             round(shows[2] * image.width),
             round(shows[3] * image.height),
         )
-        if style == "poster":
+        if style == "poster" or beside:
             return render_poster(
                 np.asarray(image, np.uint8),
                 canvas,
                 line_words,
                 accent,
                 faces=faces,
-                look=look,
-                position="auto" if layout == "auto" else str(position or poster.get("position") or "auto"),
-                accent=str(poster.get("accent") or "auto"),
-                font=font_path,
-                number=str(poster.get("number") or ""),
-                crop=str(poster.get("crop") or "frame"),
+                look=look if style == "poster" else "bold",
+                position="side" if beside else "auto" if layout == "auto" else str(position or poster.get("position") or "auto"),
+                accent=str((poster if style == "poster" else band).get("accent") or "auto"),
+                font=font_path if style == "poster" else None,
+                number=str(poster.get("number") or "") if style == "poster" else "",
+                crop=str(poster.get("crop") or "frame") if style == "poster" else "frame",
                 max_words=max(max_words, len(line_words)),  # already a phrase that fits, or the user's own words
                 box=box,
                 text_boxes=text_of(item, image) if line_words else None,
@@ -1230,7 +1231,7 @@ def _band_thumbnails(
     fixed_side = str((poster if style == "poster" else band).get("position") or "auto") != "auto"
 
     def passing(index: int, line_words: list[str], accent: set[int], given: bool) -> tuple[dict, Any, str | None]:
-        """The frame, its picture and what had to change: the style's layout, the other edge,
+        """The frame, its picture and what had to change: the style's layout, the other edge, the words beside the face,
         the same on another frame, at last the picture without words. Words never ship over a face or over text burned
         into the footage. ``given``: the user's own words; others never cost a card its picture for such a text."""
         item = frames[index - 1]
@@ -1247,7 +1248,7 @@ def _band_thumbnails(
             [f for f in frames[index:] if f["kind"] == "presenter"] if index == 1 and "shot" in (item.get("row") or {}) else []
         )
         placed = bool((item.get("row") or {}).get("headline_position"))
-        layouts = ["own", "auto"] if covers and (fixed_side or placed) else ["own"]
+        layouts = ["own", *(["auto"] if fixed_side or placed else []), "beside"] if covers else ["own"]
         if writing and not fixed_side:
             layouts.insert(1, "edge")
         portrait = ((item.get("row") or {}).get("portrait") or 0) >= STRONG_PORTRAIT and "shot" in item["row"]
@@ -1260,7 +1261,9 @@ def _band_thumbnails(
                 if other is item and layout == "own":
                     continue
                 trial = render(other, line_words, accent, layout)
-                if not trial.gates[face_gate]:
+                if layout == "beside" and trial.metrics["position"] not in ("left", "right"):
+                    continue  # no room beside this face
+                if not trial.gates.get(face_gate, trial.gates.get("clear_of_faces", True)):
                     continue
                 if not trial.gates["clear_of_burned_in_text"]:
                     continue

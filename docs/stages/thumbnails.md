@@ -259,8 +259,8 @@ Band gates: one line, at most two accent words, no face box and no burned-in tex
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
 
-If words would cover a detected face, Rushes can try another edge or frame, then leave out the words.
-Poster text can sit beside the face without moving a chosen screen crop. `notices` says what changed.
+If words would cover a detected face, Rushes tries another edge, the words stacked beside the face and other frames, then leaves
+out the words. A chosen screen crop never moves for them. `notices` says what changed.
 
 ## Poster style
 
