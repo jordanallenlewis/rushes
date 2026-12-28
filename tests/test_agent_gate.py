@@ -695,3 +695,19 @@ def test_what_a_library_says_of_its_pictures_is_not_of_the_take(tmp_path, monkey
     assert _call(tmp_path, "rushes_footage")["data"]["results"] == [row]
     _answers(monkeypatch, {"text": f"the key is {SECRET}", "results": [row]})
     assert _withheld(_call(tmp_path, "rushes_footage"), "aws-access-key")
+
+
+@pytest.mark.parametrize("storyboard", [False, True])
+def test_feedback_near_an_unresolved_note_passes_the_gate(tmp_path, monkeypatch, storyboard):
+    from rushes import feedback, review_pack
+
+    take = _take(tmp_path, "clean")
+    if storyboard:
+        _board_words(take, "also clean")
+    pack = review_pack.pack({"fps": 25, "pieces": [{"src0": 0, "src1": 2.8, "out0": 0, "out1": 2.8}]})
+    write_artifact(take / "_rushes/talking-head/work/draft/review.json", "review_pack", pack)
+    note = {"t": 0, "text": "Could this be dreamier?", "scope": "video"}
+    result = feedback.apply(pack, {"notes": [note]}, {})
+    assert result["for_agent"]["notes"][0]["near"] == ["cut:8282771666"]
+    _answers(monkeypatch, result)
+    assert _call(tmp_path, "rushes_feedback_apply")["ok"]

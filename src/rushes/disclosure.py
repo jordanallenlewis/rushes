@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -173,6 +174,38 @@ def ocr_complete(ctx: Ctx) -> bool:
     return bool(cov) and all(v == "complete" for v in cov.values())
 
 
+def _request_scan_text(ctx: Ctx, text: str) -> str:
+    """Leave out the hash of each decision id Rushes made itself, in the copy the detectors read. All else stays."""
+    from .contract import RushesError  # noqa: PLC0415
+    from .decision_id import HASH_LEN, digest  # noqa: PLC0415
+
+    if ":" not in text:
+        return text
+    kept: dict[str, str] = {}  # id: what the detectors read in its place
+    with contextlib.suppress(OSError, RushesError, ValueError, KeyError, TypeError, AttributeError):
+        # MCP checks the same result against both the run and its storyboard transcript.
+        work = ctx.outdir.parent if ctx.outdir.parts[-2:] == ("work", "storyboard") else ctx.work
+        pack = read_artifact(work / "draft/review.json", "review_pack")
+        # The pack counts its decision sections. Shorts and their crop holds are added separately.
+        rows = [row for section in (*pack["counts"], "shorts") for row in pack.get(section, [])]
+        rows += [crop for short in pack.get("shorts", []) for crop in short.get("crop", [])]
+        for row in rows:
+            m = re.fullmatch(r"(.+:)([0-9a-f]{%d,64})(-\d{1,4})?" % HASH_LEN, row["id"])
+            if m and row.get("key") and digest(row["key"]).startswith(m[2]):  # the row's own content makes this hash
+                kept[row["id"]] = m[1]
+    with contextlib.suppress(OSError, RushesError, ValueError):
+        edits = read_artifact(ctx.take / "edits.json", "edits")
+        own = edits.get("profile", {})
+        # The row a saved id came from may be gone, so only the exact form of a generated id counts.
+        saved = {"trim:": edits.get("keep_trims"), "sfx:": own.get("sound.sfx_mute"), "split:": own.get("cut.straight_joins")}
+        for kind, refs in saved.items():
+            for ref in refs if isinstance(refs, list) else ():
+                if isinstance(ref, str) and re.fullmatch(kind + r"[0-9a-f]{%d}(-\d{1,4})?" % HASH_LEN, ref):
+                    kept[ref] = kind
+    # Colons and hyphens inside a token belong to it, so a longer name around an id is not that id.
+    return re.sub(r"[\w:-]*\w", lambda m: kept.get(m[0], m[0]), text) if kept else text
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
@@ -191,7 +224,7 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         )
         return f"local discovery found secrets or personal data in {what}"
     if text is not None:
-        rules, state = _text_hits(ctx, text)
+        rules, state = _text_hits(ctx, _request_scan_text(ctx, text))
         if rules or state == "failed":
             return f"the outgoing text holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
         if FRAMES_KEY in text and not ocr_complete(ctx):

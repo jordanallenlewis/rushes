@@ -18,8 +18,8 @@ from typing import Any
 from .. import edit_effects, edit_history, edit_log, origin, shorts_view
 from ..contract import RushesError
 from ..pipeline import Ctx
-from ..profiles import Profile, load
-from . import storyboard
+from ..profiles import Profile, ProfileError, load, with_take_values
+from . import start, storyboard
 
 OP = re.compile(r"[A-Za-z0-9_-]{1,64}")
 AGREED_MOST = 5000
@@ -47,13 +47,22 @@ def _op(value: Any) -> str | None:
 def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
     """The answer of ``GET /edits``: ``edit_history.view`` with ``written`` and ``waiting``, what the next run makes
     (None: the video shows every change, or it is not known because no run of this version finished yet)."""
-    if not (take / edit_log.LOG).exists() and not (take / "edits.json").exists():
-        return edit_history.view({"start": {}, "operations": []}) | {"written": True, "waiting": None}
-    written = edit_log.settle(take)
-    seen = edit_history.view(edit_log.load(take))
-    ready = (run / "state.json").is_file()
-    now = edit_log.snapshot(take)
-    return seen | {"written": written, "waiting": edit_effects.waiting(_ctx(take, run, prof, dirs), now) if ready else None}
+    known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
+    written = not known or edit_log.settle(take)
+    seen = edit_history.view(edit_log.load(take) if known else {"start": {}, "operations": []})
+    seen.update(written=written, waiting=None)
+    now = edit_log.snapshot(take) if known else {}
+    try:
+        base = load(prof, dirs)
+        current = with_take_values(base, edit_log.document(now).get("profile", {}), "edits.json")
+    except (ProfileError, RushesError):
+        return seen
+    mode, lock = start.subtitles(current)
+    upright = start.shape_of(current) == "upright"
+    seen["captions"] = {"mode": mode, "burn": current.get("captions.burn"), "upright": upright, "lock": lock}
+    if known and (run / "state.json").is_file():
+        seen["waiting"] = edit_effects.waiting(Ctx(take, run, base), now)
+    return seen
 
 
 def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: storyboard.Boards | None = None) -> dict:

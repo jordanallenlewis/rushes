@@ -37,6 +37,18 @@ const no = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { actio
 const change = (id: string, fb: object): Change => ({ id, label: id, fb }) as unknown as Change;
 const urls: LiveUrls = { light: (k, p) => `${k}/${p}`, still: (k, at) => `${k}@${at}`, sound: (n) => n, font: (k) => k };
 
+it.each([{ 'captions.mode': 'off' }, { 'captions.burn': false }])('hides live subtitles immediately for %o', (profile) => {
+  const changes = [{ id: 'profile:captions.burn', label: '', profile }];
+  expect(changed(plan, pack, changes, {}).captions).toBeNull();
+  expect(notShown(pack, plan, changes, {})).toBeNull();
+  expect(plan.captions).toBe(letters);
+});
+
+it('says when turning subtitles on will show in the live picture', () => {
+  const changes = [{ id: 'profile:captions.burn', label: '', profile: { 'captions.burn': true } }];
+  expect(notShown(pack, { ...plan, captions: null }, changes, {})).toBe('You see this change after the update.');
+});
+
 describe('the camera of the planned edit', () => {
   it('is the one the render uses, on every case both run', () => {
     for (const c of cases) for (const [f, want] of c.at) moveAt([c.move], f).forEach((v, i) => expect(v).toBeCloseTo(want[i], 5));

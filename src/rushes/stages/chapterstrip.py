@@ -98,7 +98,10 @@ def spans(chapters: list[dict], runtime: float, blockers: list[dict], duration: 
 
 
 def _font(size: int, title: str = "") -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(covering_font(FONT, title)), size)
+    try:
+        return ImageFont.truetype(str(covering_font(FONT, title)), size)
+    except OSError:  # a font of pictures opens only at the sizes it holds
+        return ImageFont.truetype(str(FONT), size)
 
 
 def text_size(height: int) -> int:

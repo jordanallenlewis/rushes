@@ -24,7 +24,7 @@ import re
 import sys
 import tomllib
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,6 +66,7 @@ class BrandFileMissing(ProfileError):
 
 
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
+SUBTITLE_KEYS = {"captions.mode", "captions.burn"}
 
 DEPRECATED_THUMBNAIL_KEYS = frozenset(
     {
@@ -183,7 +184,7 @@ def _agent_refused(flat: dict[str, Any]) -> list[str]:
     )
 
 
-def _locked(values: dict[str, Any], locks: list[str]) -> list[str]:
+def _locked(values: Collection[str], locks: Collection[str]) -> list[str]:
     """The keys of ``values`` a lock holds: a locked key itself, or a key inside a locked table."""
     return sorted(k for k in values if any(k == lock or k.startswith(f"{lock}.") for lock in locks))
 
@@ -941,6 +942,12 @@ def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
     return [e for e in validate(out) if e not in before]
 
 
+def take_locks(locks: Collection[str] | None) -> set[str]:
+    """Lock the subtitle choice as a pair. Other take settings keep their individual locks."""
+    held = set(locks or ())
+    return held | SUBTITLE_KEYS if _locked(SUBTITLE_KEYS, held) else held
+
+
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
     """``prof`` with per-take values (edits.json ``profile``: ``{"<dotted key>": value}``) layered last, after
     ``--set``. Locked keys stay at their profile values except when validating an explicit profile edit. Each key must be a known profile key, and a value must not add a validation error the profile did not
@@ -949,7 +956,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     from .setkeys import is_safe_set_key  # noqa: PLC0415
 
     if respect_locks:
-        locks = set(prof.get("locks") or [])
+        locks = take_locks(prof.get("locks"))
         values = {k: v for k, v in values.items() if k not in locks}
     if not values:
         return prof
@@ -963,7 +970,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
                 fix=f"in {where} profile: " + (f"did you mean '{hint[0]}'?" if hint else "see docs/profile-reference.md"),
                 file=where,
             )
-        if not is_safe_set_key(k):
+        if not is_safe_set_key(k) and not (where == "edits.json" and k == "cut.fillers" and values[k] == "remove"):
             raise RushesError(
                 "usage",
                 f"{where}: profile: '{k}' cannot be set per take",

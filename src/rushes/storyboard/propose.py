@@ -1409,7 +1409,7 @@ class Maker:
         rows = {r["name"]: r for r in look["files"]}
         said = edits.words_of(doc, {name: r["words"] or [] for name, r in rows.items()})
         first = rows.get(doc["beats"][0]["at"]["file"]) or {}
-        drawn.scenes_of(doc, said, {}, self.prof, first, True, films.Pictures(self.ctx))
+        drawn.scenes_of(doc, said, {}, self.prof, first, films.Pictures(self.ctx))
         self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:

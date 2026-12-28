@@ -87,18 +87,19 @@ def test_a_project_without_footage_is_listed(beach):
 
 
 def test_choices_are_there_after_a_restart(beach):
-    post(beach.c, f"{beach.url}/start", style="vlog", shape="upright")
+    post(beach.c, f"{beach.url}/start", style="vlog", shape="upright", subtitles="off")
     post(beach.c, f"{beach.url}/start", length=30, about="Our day\nat the beach", name="Summer")
     again = make_client(beach.root).get(f"{beach.url}/start", headers=AUTH).json()["data"]
     want = {
         "name": "Summer",
+        "subtitles": "off",
         "named": "person",
         "style": "vlog",
         "shape": "upright",
         "length": 30,
         "about": "Our day\nat the beach",
     }
-    assert again == {"take": "Beach day", "likely": [], **want}
+    assert again == {"take": "Beach day", "likely": [], "fresh": True, **want}
     assert (listed(beach)["name"], listed(beach)["name_source"]) == ("Summer", "manual")
 
 
@@ -174,7 +175,7 @@ def test_the_choices_are_where_the_history_starts(beach):
     start.save(beach.take, {"about": "two", "shape": None})  # still nothing was edited
     start.apply(beach.take, prof())
     history = edit_log.load(beach.take)
-    assert history["operations"] == [] and history["start"] == {"brief": "two"}
+    assert history["operations"] == [] and history["start"] == {"brief": "two", "profile/captions.burn": True}
 
 
 def test_a_later_choice_is_a_change_that_can_be_undone(beach):
@@ -192,7 +193,7 @@ def test_a_later_choice_is_a_change_that_can_be_undone(beach):
     start.save(beach.take, {"about": "two", "length": 0})
     start.apply(beach.take, prof())
     state = edit_log.sync(beach.take)["entries"]
-    assert state == {"brief": "two", "title": "T"}
+    assert state == {"brief": "two", "title": "T", "profile/captions.burn": False}
     assert [r["say"] for r in edit_log.load(beach.take)["operations"]] == ["x", start.SAY]
 
 
@@ -212,10 +213,10 @@ def test_words_changed_later_stay(beach):
     assert (entries["brief"], entries["profile/captions.position"], entries["profile/cut.target_s"]) == ("mine", 0.3, 60.0)
 
 
-def test_a_shape_the_style_has_anyway_changes_nothing(beach):
+def test_a_shape_the_style_has_anyway_sets_no_dimensions(beach):
     start.save(beach.take, {"shape": "wide", "length": 0})
     start.apply(beach.take, prof())
-    assert not (beach.take / "edits.json").exists()
+    assert edit_log.snapshot(beach.take) == {"profile/captions.burn": False}
     assert start.settings_of({"shape": "upright"}, prof("short-vertical")) == {}
     assert start.settings_of({"shape": "wide"}, prof("short-vertical"))["render.width"] == 1920
 
@@ -579,3 +580,17 @@ def test_an_ambiguous_transcript_is_not_promised(beach, monkeypatch):
             assert "which recording" in got["transcript_problem"]
             put = beach.c.put(f"{beach.url}/upload/transcript.vtt", content=SRT.encode(), headers=AUTH)
             assert put.status_code == 400 and (beach.take / "transcript.srt").read_text() == SRT
+
+
+def test_styles_for_start_include_the_caption_lock_and_mode(beach):
+    folder = beach.root / "profiles"
+    folder.mkdir()
+    (folder / "quiet.toml").write_text('extends = "vlog"\nlocks = ["captions.burn"]\n[captions]\nmode = "off"\n')
+    (folder / "silent.toml").write_text('extends = "vlog"\n[stages]\nskip = ["captions"]\n')
+    rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    silent = next(r for r in rows if r["name"] == "silent")
+    assert silent["facts"]["captions.mode"] == "off"
+    assert silent["captionLock"] == "This style makes no subtitles."
+    row = next(r for r in rows if r["name"] == "quiet")
+    assert row["facts"]["captions.mode"] == "off"
+    assert row["captionLock"] == "Choose another style to change subtitles."

@@ -73,6 +73,7 @@ STYLE: dict[str, tuple[str, str, Any]] = {
     "music_quieter": ("sound.music_under_db", "add", 3),
     "music_louder": ("sound.music_under_db", "add", -3),
     "no_music": ("sound.music", "set", "none"),
+    "remove_fillers": ("cut.fillers", "set", "remove"),
     "tighter": ("cut.max_pause", "mul", 0.8),
     "looser": ("cut.max_pause", "mul", 1.25),
     "fewer_zooms": ("moves.max_per_min", "fewer", 4),
@@ -94,8 +95,22 @@ def normal(text: str) -> str:
     return " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
 
 
+def cleanup(text: str) -> str | None:
+    """Only whole requests for the entire video. A single “uh” can name a spoken word."""
+    t = re.sub(r"^please,? |,? please$", "", normal(text).rstrip(".! "), count=1)
+    fillers = ("remove filler words", "remove the filler words", "remove fillers", "remove the fillers")
+    sounds = ("remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums")
+    if t in fillers or t in sounds:
+        return "remove_fillers"
+    if t in ("cut the dead air", "remove the dead air", "remove pauses", "remove the pauses", "remove silences"):
+        return "tighter"
+    return None
+
+
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
+    if style := cleanup(text):
+        return style
     t = normal(text)
     if re.search(r"\b(?:not|don'?t|never)\b", t):
         if re.search(
@@ -202,6 +217,8 @@ def resolve(
     out["intent"] = i
     if i in STYLE:
         key, op, amount = STYLE[i]
+        if op == "mul" and base(key) is None:
+            return out | {"status": "no_target", "why": f"Load a profile to change {key}."}
         return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
@@ -277,7 +294,7 @@ def record(
     rate = round(len(repeated) / len(rows), 4) if rows else 0.0
     proposals = []
     for s in dict.fromkeys(r["sig"] for r in repeated):
-        key = STYLE[s][0] if s in STYLE else None
+        key = STYLE[s][0] if s in STYLE and s != "remove_fillers" else None
         mine = [r for r in rows if r["sig"] == s]
         if key is None or key in locks or len(seen[s]) < PROPOSE_AFTER or all(r["scope"] == "always" for r in mine):
             continue

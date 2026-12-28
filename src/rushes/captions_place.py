@@ -27,6 +27,7 @@ from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 
+from . import coretext
 from .fonts import BOLD, BUNDLED, REGULAR, cell, covering_font, supports
 
 CHAR_W = 0.58  # average glyph advance as a share of the font size (a wide sans)
@@ -127,7 +128,13 @@ def text_measurer(family: str, bold: bool, fontsdir: str = "") -> Callable[[str,
         width = 0.0
         for covered, chars in groupby(text, lambda c: supports(primary, c)):
             run = "".join(chars)
-            width += advance(primary if covered else covering_font(primary, run), run, size_px)
+            if not covered and (drawn := coretext.width(run, primary == BOLD)) is not None:
+                width += drawn * size_px
+            else:
+                try:
+                    width += advance(primary if covered else covering_font(primary, run), run, size_px)
+                except OSError:  # that font is broken or of fixed sizes: one character never ends the captions
+                    width += advance(primary, run, size_px)
         return width
 
     return measure
