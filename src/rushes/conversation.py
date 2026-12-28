@@ -230,6 +230,7 @@ def turn(
         }
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
+        suggestion = None
         if mode == "ask":
             try:
                 reply["text"] = _answer(ctx, text, msgs, at, selected)
@@ -252,18 +253,18 @@ def turn(
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
                 parsed = {"understood": True, "changes": []}
-            refused = bool(parsed.get("refused"))
-            if refused:  # understood, and it would spoil the picture: the answer says what works instead
-                reply.update(status="unchanged", text=parsed["message"])
-            if not parsed["understood"] and not refused:
+            if not parsed["understood"] and not parsed.get("refused"):
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
-                        parsed = directions.parse_to_run(
-                            ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
-                        )
+                        opts = dict(at=at, selected=selected, llm=True, structure_only=True, messages=msgs)
+                        parsed = directions.parse_to_run(ctx, profile, text, typed=words is None, **opts)
                     except NoRoom as error:
                         reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
+            refused = parsed.get("refused") or "suggestion" in parsed
+            if refused:
+                reply.update(status="unchanged", text=parsed["message"])
+                suggestion = parsed.get("suggestion")
             if parsed["understood"] or refused:
                 note = None
             files = _files(ctx)
@@ -296,6 +297,8 @@ def turn(
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
+        if suggestion:
+            reply["suggestion"] = suggestion
         if next_run:
             reply["undoable"] = True
         return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}

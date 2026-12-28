@@ -2127,15 +2127,18 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_again(args: argparse.Namespace) -> str:
-    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
+def _run_again(args: argparse.Namespace, suggestion: str | None = None) -> str:
+    """A command for the same take, profile, settings and folder, ready to paste."""
     from .publish.in_step import typed  # noqa: PLC0415
 
-    words = ["rushes", "run", args.take, "--profile", args.profile]
+    words = ["rushes", "thread", "say"] if suggestion else ["rushes", "run"]
+    words += [args.take, "--profile", args.profile]
     words += [w for d in args.profile_path for w in ("--profile-path", d)]
     words += ["--hardware", args.hardware] if args.hardware else []
-    words += [w for v in args.set for w in ("--set", v)]
+    words += [w for v in args.set if not (suggestion and v.startswith("llm.")) for w in ("--set", v)]
     words += ["--out", args.out] if args.out else []
+    if suggestion:
+        words += ["--text", suggestion]
     return typed(words)
 
 
@@ -3103,6 +3106,8 @@ def cmd_feedback(args: argparse.Namespace) -> int:
             )
         d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
+        if d.get("suggestion"):
+            lines.append(_run_again(args, d["suggestion"]))
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0
     if args.draft and (args.dry_run or args.propose):
@@ -3167,6 +3172,8 @@ def cmd_thread(args: argparse.Namespace) -> int:
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     d = thread.say(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
     lines = [f"rushes: {d['reply']['text']}"] + ([f"next: {d['next']}"] if d["next"] else [])
+    if d["reply"].get("suggestion"):
+        lines.append(_run_again(args, d["reply"]["suggestion"]))
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
     return 0
 

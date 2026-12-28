@@ -58,6 +58,27 @@ it('queues changes with Cancel but sends questions immediately past them', async
   expect(saved.map(m => m.text)).not.toContain('No music');
 });
 
+it('offers a suggestion received when a running edit picks up the request', async () => {
+  app.caps = { ...app.caps, live_edit: true };
+  const { s } = open();
+  s.active = { state: 'running' } as never;
+  vi.spyOn(s.live, 'refresh').mockResolvedValue();
+  const waiting = { id: 'w1', kind: 'chat', say: 'Add captions.', state: 'waiting', why: null, result: null } as const;
+  vi.mocked(app.client.say).mockResolvedValueOnce({ waiting } as never);
+  await send(waiting.say);
+  await screen.findByText('The run picks this up');
+  const suggestion = 'Captions: every sentence';
+  const reply: ThreadMessage = { id: 'm2', from: 'rushes', text: `Try “${suggestion}”.`, status: 'unchanged', at };
+  saved.push({ id: 'm1', from: 'you', text: waiting.say, at }, reply);
+  s.live.waiting = [{ ...waiting, state: 'applied', result: { reply: { ...reply, suggestion } } }];
+  s.live.known = true;
+  const box = screen.getByLabelText('Message to Rushes') as HTMLTextAreaElement;
+  await waitFor(() => expect(box).toHaveFocus());
+  expect(box.value).toBe(suggestion);
+  expect([box.selectionStart, box.selectionEnd]).toEqual([0, suggestion.length]);
+  expect(app.client.say).toHaveBeenCalledOnce();
+});
+
 it('confirms expensive changes before writing and undoes a saved turn after remount', async () => {
   const { s, panel } = open();
   s.lastSecs = { render: 100 };

@@ -21,14 +21,16 @@ def _words(n):
     return f"wish {n}: the harbour should seem somehow bluer, like the evening of day {n}, " + "you know what I mean, " * 8
 
 
-def _project(tmp_path, monkeypatch, context):
-    """A take with a brief, the person's rules and one applied decision, and a local model that never changes anything."""
+def _project(tmp_path, monkeypatch, context, *, local=False):
+    """A take with a brief, the person's rules and one applied decision. Simulate the editorial service's window."""
+    from rushes import disclosure
+
     monkeypatch.setenv(llm.DETECT_ENV, "1")
     take, run, pack = _synthetic_run(tmp_path)
     base = load("talking-head", hardware="cpu")
     base.values.update(
         {
-            "llm.provider": "openai-compatible",
+            "llm.provider": "openai-compatible" if local else "openai",
             "llm.base_url": "http://127.0.0.1/v1",
             "llm.model": "demo",
             "llm.max_tokens": 500,
@@ -57,6 +59,9 @@ def _project(tmp_path, monkeypatch, context):
         return BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", reply)
+    if not local:
+        monkeypatch.setattr(disclosure, "refusal", lambda *a, **kw: None)
+        monkeypatch.setattr("urllib.request.build_opener", lambda: llm._DIRECT)
     monkeypatch.setattr(skill_guides, "context", lambda cfg: context)
     return ctx, base, link, sent
 

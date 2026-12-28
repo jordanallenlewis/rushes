@@ -115,6 +115,8 @@ def api_key(cfg: dict[str, Any]) -> str | None:
 
 
 class Provider:
+    require_schema = False  # Some callers cannot use a free text retry or a partial reply.
+
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
         self.version: str | None = None
@@ -265,6 +267,8 @@ class Provider:
         if self.cfg.get("seed") is not None:  # llm.seed: the same request samples the same way where the server can
             req_body["seed"] = int(self.cfg["seed"])
         refused = _REFUSED.get((base, mode)) if schema is not None else None
+        if self.require_schema and (refused or schema is None):
+            raise LLMError("No structured output")
         if refused:
             self.constraint = {"mode": "none", "why": refused}
             schema = None
@@ -286,7 +290,7 @@ class Provider:
                 detail = e.read(4096).decode("utf-8", "replace").strip()
                 if self.skills and "context_length_exceeded" in detail.lower():
                     self._overflow("the server rejected a request longer than its context")
-                if not constrained or e.code not in (400, 404, 415, 422, 501):
+                if self.require_schema or not constrained or e.code not in (400, 404, 415, 422, 501):
                     raise
                 why = f"{p} at {base} refused {mode} constraint (HTTP {e.code}: {detail[:160]}); free text instead"
                 with _PROBE_LOCK:
@@ -308,11 +312,15 @@ class Provider:
             raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
+        if self.require_schema and choice.get("finish_reason") == "length":
+            return ""
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         calls = msg.get("tool_calls") or []
         if self.constraint["mode"] == "tool" and calls:
             content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
+        if self.require_schema and not isinstance(content, str):
+            raise ValueError("Expected JSON text")
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -876,6 +884,8 @@ def ask_tiers(
     from .skill_guides import look_anew  # noqa: PLC0415
 
     ts, note = tiers(cfg)
+    if cfg.get("hosted_direction"):
+        ts = [t for t in ts if t.provider.cfg["provider"] in ("openai", "anthropic", *TEXT_PROGRAMS)]
     if prefer_hosted and not cfg.get("routing"):
         ts.sort(key=lambda t: t.name != "hosted")
     attempts: list[dict] = []

@@ -34,7 +34,13 @@ Press **Enter** to send or **Shift+Enter** for a new line. Suggestions fill the 
 your first message. An open question leaves the box free for ordinary conversation. A request like
 “Could you cut the intro?” prompts you to choose whether to make the change or explain it.
 
-Each model request includes the editing skills, your profile rules and your earlier choices. Only older
+Try “Remove pieces 4 and 6” with the numbers in Review. If the rules miss a request, a local model
+can reword it. It sees your request, the numbered pieces with their first words and a list of settings.
+Rushes skips unknown remote services here. Check the quoted pieces in the reply. Rushes selects the
+sentence in the empty box. If you started typing, **Use this** replaces your draft. You can edit it
+or clear it. Nothing changes until you send it. Rushes uses the piece numbers you see then.
+
+Cloud requests include editing skills, your profile rules and earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.
 If the essentials cannot fit, the question stays in the thread or the change request is saved as a note.
@@ -121,7 +127,7 @@ Without timings, the estimate is unavailable. Cached work can make the update fa
 
 Choose a service in **Settings → AI services** for questions and more flexible directions. Simple edits work without
 one. Answers use the existing review and style notes service. Recent messages, editing reasons and relevant take text
-may go to that service under the project's disclosure checks. An answer has no tools. Automatic edit proposals use
+may go to that service under the project's disclosure checks. An answer has no tools. Automatic cloud edit proposals use
 decision references and times, without the words of the footage. Rushes checks proposed changes before applying them.
 
 Use **Undo** on a change card even after reopening the page. Storyboard changes use the board history.

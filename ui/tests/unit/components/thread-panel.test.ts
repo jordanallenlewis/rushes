@@ -13,6 +13,44 @@ const saved: ThreadMessage[] = [
 describe('ThreadPanel', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it.each(['', 'My next request', '   '])('offers a sentence while the box contains "%s"', async (draft) => {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+    const suggestion = 'Remove pieces 1 and 3';
+    const text = 'Try “Remove pieces 1 and 3”. Piece 1 starts with “Visit example.com”. Piece 3 starts with “Bye”.';
+    const message: ThreadMessage = { id: 'm1', from: 'you', text: 'Keep only the ice age comparison.', at };
+    const reply: ThreadMessage = { id: 'm2', from: 'rushes', status: 'unchanged', text, suggestion, at };
+    const answer = { message, reply, rerun_from: null, next: null, run: null };
+    let finish!: () => void;
+    const say = vi.spyOn(app.client, 'say').mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve(answer);
+    })).mockResolvedValue({ ...answer, reply: { ...reply, suggestion: undefined, text: 'Done.' } });
+    render(ThreadPanel, { take: 't', profile: 'p' });
+    await screen.findByText(/Say what to change/);
+    const box = screen.getByLabelText('Message to Rushes') as HTMLTextAreaElement;
+    await fireEvent.input(box, { target: { value: message.text } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+    if (draft) {
+      await fireEvent.input(box, { target: { value: draft } });
+      box.setSelectionRange(1, 2);
+    }
+    finish();
+    await screen.findByText(text, { selector: '.msg > p' });
+    if (draft) {
+      expect(box.value).toBe(draft);
+      expect([box.selectionStart, box.selectionEnd]).toEqual([1, 2]);
+      await fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    }
+    await vi.waitFor(() => expect(box).toHaveFocus());
+    expect(box.value).toBe(suggestion);
+    expect([box.selectionStart, box.selectionEnd]).toEqual([0, suggestion.length]);
+    expect(say).toHaveBeenCalledOnce();
+    await fireEvent.input(box, { target: { value: 'Remove piece 3' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledTimes(2));
+    expect(say.mock.calls[1][1]).toMatchObject({ mode: 'change', text: 'Remove piece 3' });
+  });
+
   it('shows the saved thread, sends a message and asks for the run it started', async () => {
     vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: saved });
     const say = vi.spyOn(app.client, 'say').mockResolvedValue({

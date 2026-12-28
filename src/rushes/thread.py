@@ -68,7 +68,7 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
 
 def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[str]]:
     """(status, the answer in the past tense, each change in plain words)."""
-    if parsed.get("refused"):  # understood, and it would spoil the picture: the answer says what works instead
+    if parsed.get("refused") or "suggestion" in parsed:
         return "unchanged", parsed["message"], []
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
@@ -117,10 +117,15 @@ def say(
             if parsed.get("understood") or parsed.get("refused")
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
-        # what a language model read into the message is the model's choice, not the person's
-        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-        res = fb.apply_to_run(ctx, base_profile)
+        if "suggestion" in parsed or (parsed.get("numbered") and parsed.get("refused")):
+            # Even unrelated feedback waiting to be applied must stay untouched.
+            res = dict(
+                applied=[], changes=[], notes=[], conflicts=[], edits_changed=False, warnings=[], rerun_from=None, next=None
+            )
+        else:
+            with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
+                fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+            res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0
@@ -132,6 +137,8 @@ def say(
         reply |= {"status": status, "changes": said, "decisions": decided, "rerun_from": res["rerun_from"]}
         msgs = [*msgs, mine, reply][-MAX_MESSAGES:]
         write_artifact(path(take), "thread", {"messages": msgs})
+        if parsed.get("suggestion"):
+            reply["suggestion"] = parsed["suggestion"]
     return {
         "message": mine,
         "reply": reply,

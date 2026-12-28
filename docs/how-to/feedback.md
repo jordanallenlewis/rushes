@@ -108,6 +108,8 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "Remove pieces 1, 3 and 4" | Remove the pieces with those numbers in Review. Keep at least one piece. |
+| "Captions: every sentence", "Captions: key lines only", "Captions: off" | Set which lines get captions. |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -138,10 +140,13 @@ understood.
 `data` holds `understood`, `via` (`rules`, `model`, or `null` when it was not understood), `message`, and `changes`: each with the `decision` entry (or a
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
 
-A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
---propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
-there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
-studio then keeps the words as a note for whoever drives Rushes.
+With `--propose`, both `rushes feedback parse` and `rushes thread say` can ask a local model to reword a
+request the rules miss. For example, “Add captions.” can become “Captions: every sentence”.
+Rushes prints a command you can check and run. For a cut, check the first words of each piece in the reply.
+The suggestion leaves the edit alone. Running the command uses the edit as it stands then.
+
+Rushes skips unknown remote services for this step. Known cloud services still use the checked feedback
+proposals described below. Without a model, `thread say` keeps a request it cannot read as a note.
 
 ## Batch notes to a v2 proxy in one pass
 

@@ -79,11 +79,23 @@
     void tick().then(() => box?.focus());
   }
 
-  async function load() {
+  async function offer(reply: ThreadMessage, replace = false) {
+    if (readOnly || !reply.suggestion || (text && !replace)) return;
+    replyId = '';
+    text = reply.suggestion;
+    await tick();
+    if (text === reply.suggestion) { box?.focus(); box?.select(); }
+  }
+
+  async function load(arrivals: (ThreadMessage | undefined)[] = []) {
     if (!enabled) return;
     phase = 'loading';
     try {
       messages = (await app.client.thread(take)).messages;
+      for (const reply of arrivals) {
+        const row = reply?.suggestion && messages.find(m => m.id === reply.id);
+        if (row) { row.suggestion = reply.suggestion; void offer(row); }
+      }
       if (!sending && !failed) {
         for (const turn of queue.filter(q => !q.held && arrived(q, messages))) done(turn);
         failed = queue.find(q => q.sent !== undefined && !q.held) ?? null;
@@ -107,16 +119,19 @@
     if (!during || !s?.live.known) return;
     const now = s.live.waiting;
     untrack(() => {
-      let took = false;
+      const arrivals = [];
       for (const turn of queue.filter(q => q.held)) {
         const w = now.find(x => x.id === turn.held);
         if (w?.state === 'waiting') continue;
         turn.held = undefined;
         if (!w) turn.sent = undefined;
         else if (w.state === 'refused' && !w.result) { turn.why = w.why ?? 'It could not be applied.'; turn.sent = undefined; }
-        else { done(turn); took = true; }
+        else {
+          done(turn);
+          arrivals.push((w.result as { reply?: ThreadMessage } | null)?.reply);
+        }
       }
-      if (took) void load();
+      if (arrivals.length) void load(arrivals);
     });
   });
   // The run is asked about them, wherever the person is.
@@ -279,6 +294,7 @@
         return;
       }
       messages = appendPair(messages, said.message, said.reply);
+      void offer(said.reply);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
@@ -309,7 +325,7 @@
       {#if enabled && phase === 'loading'}
         <p class="quiet">Loading messages…</p>
       {:else if phase === 'error'}
-        <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
+        <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={() => load()}>Try again</button></div>
       {:else if !rows.length && !filled && !queue.length}
         <p class="quiet">Say what to change, or ask about the edit.</p>
       {/if}
@@ -319,10 +335,13 @@
         {:else if row.message}
           {@const m = row.message}
           <div class="msg enter" class:you={m.from === 'you'} data-testid="thread-message">
-            <p>{#if m.from === 'you'}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
+            <p>{#if m.from === 'you' || m.suggestion || (m.status === 'unchanged' && m.text.startsWith('Try “'))}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
             {#if m.status === 'noted'}<small>Not applied · kept as a note</small>{/if}
             {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
+                {#if m.suggestion && m.suggestion !== text && !readOnly}
+                  <button class="btn sm" onclick={() => offer(m, true)}>Use this</button>
+                {/if}
                 {#if m.undoable && !readOnly}
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}

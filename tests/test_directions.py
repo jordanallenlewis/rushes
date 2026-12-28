@@ -168,9 +168,22 @@ def test_cli_parse_hands_what_it_does_not_understand_to_the_model(tmp_path, caps
         )
 
     monkeypatch.setattr(fb, "propose", fake)
-    monkeypatch.setattr("rushes.llm.Provider.enabled", True, raising=False)
     rc, env = _cli(
-        capsys, "feedback", "parse", str(take), "--out", str(run), "--text", "say hello there", "--at", "0.5", "--propose"
+        capsys,
+        "feedback",
+        "parse",
+        str(take),
+        "--out",
+        str(run),
+        "--text",
+        "say hello there",
+        "--at",
+        "0.5",
+        "--propose",
+        "--set",
+        "llm.provider=openai",
+        "--set",
+        "llm.model=demo",
     )
     d = env["data"]
     assert rc == 0 and d["understood"] and d["via"] == "model", d
@@ -463,3 +476,38 @@ def test_a_word_that_changes_the_meaning_at_any_place_makes_it_not_understood(wo
         for i in range(len(words) + 1):
             bad = " ".join([*words[:i], word, *words[i:]])
             assert not D.parse(bad, _full(), at=3.0, selected=sel)["understood"], bad
+
+
+def test_windows_rephrasing_command_quotes_shell_characters(monkeypatch):
+    from rushes import cli
+    from rushes.publish import in_step
+    from tests.test_publish_in_step import _as_cmd_reads
+
+    typed = in_step.typed
+    monkeypatch.setattr(in_step, "typed", lambda words: typed(words, windows=True))
+    args = [r"D:\Clips & drafts\Bay's take", "--profile", "talking-head", "--out", r"D:\R&D"]
+    ns = cli.build_parser().parse_args(["thread", "say", *args, "--propose", "--text", "Add captions."])
+    line = cli._run_again(ns, "Captions: every sentence")
+    assert _as_cmd_reads(line) == ["rushes", "thread", "say", *args, "--text", "Captions: every sentence"]
+
+
+def test_numbered_removal_uses_studio_numbers_and_whole_sentences():
+    pack = _full()
+    first, second = pack["cuts"]
+    first["n"], second["n"] = 4, 6
+    other = {**second, "n": 2, "id": "cut:abcdef0123", "sids": [1]}
+    pack["cuts"] = [second, other, first]
+    read = D.parse("Remove pieces 4 and 6", pack, at=0, selected=other["id"])
+    assert [c["decision"]["id"] for c in read["changes"]] == [first["id"], second["id"]]
+    assert D.parse("Remove pieces 2 and 3", pack)["message"] == "There is no piece 3 in this edit."
+    assert D.parse("Remove pieces 4 and 6 if possible", pack)["refused"]
+    assert D.parse("Remove pieces 4 and 6 and remove this", pack)["refused"]
+    other["sids"] = first["sids"]
+    assert D.parse("Remove pieces 4 and 6", pack)["refused"]
+
+
+def test_piece_quotes_only_include_words_still_in_the_edit():
+    piece = {"text": "The old speech", "words": [{"text": "old", "out": "hand"}, {"text": "new"}]}
+    assert D._start(piece) == "new"
+    piece["words"][1]["out"] = "trim"
+    assert D._start(piece) == ""

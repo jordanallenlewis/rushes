@@ -857,6 +857,7 @@ export interface DirectionAnswer {
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
   undoable?: boolean;
+  suggestion?: string;
   id: string;
   from: 'you' | 'rushes';
   text: string;
