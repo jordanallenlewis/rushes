@@ -50,7 +50,7 @@ from ..media import (
     voice_filter,
 )
 from ..pipeline import Ctx, StageFailed, stage
-from ..util import log, run, vhash
+from ..util import input_time_base, log, run, vhash
 
 # auto track choice: words in a stream's title (or handler name) that mark the voice to edit, strongest first, and words
 # that mark a track that is not the voice (a finished mix, the desktop, a game, music)
@@ -587,7 +587,7 @@ def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, li
         if filters:
             tag = [] if not sdr.ordinary(vs) else [output_colour(vs).tag()]
             colour = output_colour(vs) if tag else sdr.ORDINARY
-            picture = ["-vf", ",".join([*tag, *filters]), "-fps_mode", "passthrough", "-enc_time_base", "-1"]
+            picture = ["-vf", ",".join([*tag, *filters]), "-fps_mode", "passthrough", *input_time_base()]
             picture += [*PLAIN_ENCODE, *colour.args()]
             sound = ["-af", ON_FILE_CLOCK, "-c:a", "pcm_f32le"] if tracks else []
             sound += [
