@@ -71,22 +71,20 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-The storyboard and the cut listen to the same sound in the same way. Even a short countdown counts as talking.
-A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
-voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
-when the evidence is unclear. A line goes only when all of these hold.
+The storyboard and the cut can both recognise a short countdown as speech.
+A recogniser can make up words over an engine or music. Rushes can check a line again when it hears no voice or the
+voice lasts less time than the words. One or two words that continue a sentence can stay even across a pause.
 
-- the aligner did not find the letters of most of its words;
-- the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
-  long enough for these words (0.06 s for each);
-- one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
-  same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
-  empty room), or nobody is heard in the whole recording.
+The voice check drops a line only if all three conditions hold.
 
-Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
-enough to have said them they stay. A notice and `no_voice`
-in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
-(it comes with faster-whisper) everything stays.
+- The aligner did not confirm a majority of the words.
+- After adjusting the volume and filtering out rumble, the detector still hears too little speech.
+  Confirmation takes at least 0.3 s in total and at least 0.06 s per word.
+- There is another clue. For example, the words repeat, the timing is implausible, alignment failed or the sound
+  is at least 1 dB louder than the median speech level.
+
+A notice gives the time of the first omission. You can check the words in `no_voice` in `transcribe.json`.
+They can include speech masked by noise. Without the detector (part of faster-whisper), Rushes skips this voice check.
 
 Earlier measurements without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
 they are and after a nearer voice, 35,910 words in all. Words of real speech left out:

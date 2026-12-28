@@ -219,6 +219,7 @@ pub fn status(phase: Phase, runs: &[Run], jobs: usize) -> String {
     match live.as_slice() {
         [] if jobs > 0 => "Helping another computer".into(),
         [] => "Nothing is running".into(),
+        [run] if run.state == "checking" => "Checking edit status".into(),
         [run] if run.state == "paused" => "Editing is paused".into(),
         [run] => match run.left_s {
             Some(s) if s < 120.0 => "Editing, less than 2 min left".into(),
@@ -468,6 +469,7 @@ mod tests {
             "Editing, about 3 hours left"
         );
         assert_eq!(ready(&[run("paused", None)], 0), "Editing is paused");
+        assert_eq!(ready(&[run("checking", None)], 0), "Checking edit status");
         assert_eq!(
             ready(&[run("running", None), run("paused", None)], 0),
             "Editing 2 videos"

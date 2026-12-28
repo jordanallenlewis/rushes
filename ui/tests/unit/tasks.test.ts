@@ -66,6 +66,7 @@ describe('background tasks', () => {
     const row = taskRows([run({ last_event: { stage: 'retakes' } as never })], takes, { 'kitchen/talking-head': old }, {}, now).active[0];
     expect(row).toMatchObject({ phase: 'Choosing the moments · Finding retakes', progress: null, left: null });
     expect(taskRows([run({ state: 'paused' })], takes, {}, {}, now).active[0].phase).toBe('Paused');
+    expect(taskRows([run({ state: 'checking' })], takes, {}, {}, now).active[0].phase).toBe('Checking');
   });
   it('keeps a finished run for a day, the newest of each project only, and not a draft preview', () => {
     const runs = [

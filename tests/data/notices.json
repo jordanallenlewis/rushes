@@ -824,8 +824,8 @@
     "say": "I heard nobody speaking in the recording, so there are no words to read."
    },
    {
-    "message": "Left out because nobody was heard speaking there: \"Thank you for watching.\" at 1:15.",
-    "say": "I left “Thank you for watching.” at 1:15 out of the transcript, because I heard nobody speaking there."
+    "message": "Speech was unclear at 1:15. Check the words left out of the transcript.",
+    "say": "Speech was unclear at 1:15. Check the words left out of the transcript."
    }
   ],
   "storyboard/offers.py::say": [

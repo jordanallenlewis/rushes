@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 
-from rushes import thread
+import pytest
+
+from rushes import directions, thread
 from rushes.artifacts import read_artifact
 
 from .test_feedback import _cli, _synthetic_run
@@ -62,6 +64,32 @@ def test_a_phrasebook_note_is_applied_too(tmp_path, capsys):
     assert rc == 0 and d["reply"]["status"] == "applied", d["reply"]
     assert read_artifact(take / "edits.json", "edits")["profile"]["sound.music"] == "none"
     assert d["rerun_from"] == "audio"
+
+
+@pytest.mark.parametrize("text", ["remove the pauses", "Remove filler words, please."])
+def test_a_cleanup_request_never_cuts_a_sentence(tmp_path, monkeypatch, text):
+    """Neither a word of the same name at the playhead nor a language model may read it first."""
+    from types import SimpleNamespace
+
+    from rushes import llm, profiles, review_pack
+
+    take, run, _ = _synthetic_run(tmp_path)
+
+    def asked(*_a, **_k):
+        raise AssertionError("the request was read as a direction")
+
+    monkeypatch.setattr(directions, "parse", asked)
+    monkeypatch.setattr(review_pack, "build", asked)
+    monkeypatch.setattr(llm, "Provider", asked)
+    ctx = SimpleNamespace(take=take, outdir=run)
+    got = directions.parse_to_run(ctx, profiles.load("vlog"), text, at=0.6, llm=True)
+    assert not got["understood"] and not got["changes"] and "whole video" in got["message"]
+
+
+def test_a_setting_that_is_already_on_says_so(tmp_path, capsys):
+    take, run, _ = _synthetic_run(tmp_path)
+    _, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "remove filler words")
+    assert env["data"]["reply"]["status"] == "unchanged" and env["data"]["reply"]["text"] == "Filler removal is already on."
 
 
 def test_the_review_pack_lists_the_thread_and_how_to_steer(tmp_path, capsys):

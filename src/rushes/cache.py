@@ -9,6 +9,7 @@ import importlib.util
 import json
 import locale
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .contract import RushesError
+from .util import short_hash
 
 try:
     import fcntl
@@ -225,7 +227,7 @@ def stage_key(
         "profile": profile_subset,
         "inputs": list(input_fps),
     }
-    return hashlib.sha256(json.dumps(blob, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return short_hash(hashlib.sha256(json.dumps(blob, sort_keys=True, default=str).encode()).hexdigest())
 
 
 def _fsync_dir(d: Path) -> None:
@@ -421,25 +423,25 @@ def file_lock(path: Path, waiting: Callable[[], None] | None = None) -> Iterator
 
 # A run started by ``rushes serve`` inherits the folder's lock, already taken by the server when it accepted the run
 # (so no delete or second run can get in between the acceptance and the run's own lock): the open descriptor's number
-# is in this variable, and the first ``RunLock`` of that same file adopts it instead of opening the file again.
+# is in this variable. The edit keeps one private copy for the draft, feedback and full run.
 INHERITED_LOCK_ENV = "RUSHES_RUN_LOCK_FD"
+_inherited: tuple[int, int] | None = None  # process, descriptor
 
 
 def _inherited_lock(path: Path) -> int | None:
-    """The inherited descriptor of ``path``'s lock file, or None (no variable, a bad number, another file)."""
-    raw = os.environ.get(INHERITED_LOCK_ENV)
-    if not raw:
-        return None
+    """Borrow the supervisor's lock only in the edit process and only for the same file."""
+    global _inherited
     try:
-        fd = int(raw)
-        held, here = os.fstat(fd), os.stat(path)
-    except (ValueError, OSError):
+        pid, fd = _inherited or (os.getpid(), int(os.environ[INHERITED_LOCK_ENV]))
+        if pid != os.getpid() or not os.path.samestat(os.fstat(fd), os.stat(path)):
+            return None
+    except (KeyError, ValueError, OverflowError, OSError):
         return None
-    if (held.st_dev, held.st_ino) != (here.st_dev, here.st_ino):
-        return None
-    os.environ.pop(INHERITED_LOCK_ENV, None)  # adopted once; never handed on to this process's own children
-    os.set_inheritable(fd, False)
-    return fd
+    if _inherited is None:
+        os.set_inheritable(fd, False)
+        _inherited = pid, fd
+        os.environ.pop(INHERITED_LOCK_ENV, None)
+    return os.dup(fd)
 
 
 class RunLock:
@@ -447,12 +449,13 @@ class RunLock:
 
     ``transfer()`` (POSIX) hands a taken lock to a child process: the descriptor goes to the child (``pass_fds``) with
     ``INHERITED_LOCK_ENV`` naming it, the child's own ``RunLock`` of the folder adopts it, and the parent closes its copy
-    without unlocking, so the folder is locked without a gap from the parent's ``__enter__`` until the child is done.
+    without unlocking, so the folder is locked without a gap from the parent's ``reserve`` until the child is done.
     """
 
     def __init__(self, outdir: Path):
         self.path = Path(outdir) / ".lock"
         self._fd: int | None = None
+        self._adopted = False
 
     def transfer(self) -> int:
         """The held descriptor, for ``pass_fds``; this object no longer releases it (``disown`` closes the copy)."""
@@ -461,51 +464,62 @@ class RunLock:
         return self._fd
 
     def disown(self) -> None:
-        """Close this process's copy of a transferred lock without unlocking: the child's copy keeps it locked."""
+        """Close this copy without unlocking or writing to the transferred file."""
         if self._fd is not None:
             os.close(self._fd)
             self._fd = None
 
-    def _holder(self) -> str:
-        try:
-            with open(self.path, "rb") as f:
-                f.seek(1)  # byte 0 is the Windows lock region
-                return f.read().decode(errors="replace").strip() or "unknown"
-        except OSError:
-            return "unknown"
+    def _refused(self) -> RushesError:
+        # A file can be stale or edited. It cannot prove which process holds the OS lock.
+        return RushesError(
+            "locked",
+            "the project is locked and Rushes cannot tell who holds it",
+            fix="check for a running or paused edit in Studio or rushes_job. "
+            "If the session is gone and the lock stays, save your work and restart your computer.",
+        )
+
+    def reserve(self) -> RunLock:
+        """Take the lock for transfer. The supervisor publishes its number before starting the edit."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        plain = not os.path.islink(self.path)
+        if plain:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o644)
+            info = os.fstat(fd)
+            if not (plain := stat.S_ISREG(info.st_mode) and info.st_nlink < 2):  # a second name: another file's text
+                os.close(fd)
+        if not plain:  # its text would be written into whatever is there
+            raise RushesError("locked", "the project lock is not a plain file", fix="remove the damaged lock, then try again")
+        self._take(fd)
+        return self
+
+    def _take(self, fd: int) -> None:
+        if not _try_lock(fd):
+            os.close(fd)
+            raise self._refused()
+        self._fd = fd
 
     def __enter__(self) -> RunLock:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = _inherited_lock(self.path) if fcntl is not None else None
-        if fd is None:
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        self._adopted = fd is not None
+        if fd is not None:
+            self._take(fd)
+            return self
+        self.reserve()
+        fd = self.transfer()
         try:
-            if fcntl is not None:  # on an inherited descriptor that holds the lock this succeeds at once
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            data = str(os.getpid()).encode()
+            os.lseek(fd, 1, 0)
+            os.write(fd, data)
+            os.ftruncate(fd, len(data) + 1)
         except OSError:
-            os.close(fd)
-            raise RushesError(
-                "locked",
-                f"another rushes run (pid {self._holder()}) holds {self.path.parent}",
-                fix="wait for that run to finish; the lock frees itself when the process exits",
-            ) from None
-        os.ftruncate(fd, 1)
-        os.lseek(fd, 1, 0)
-        os.write(fd, str(os.getpid()).encode())
-        self._fd = fd
+            self.disown()
+            raise
         return self
 
     def __exit__(self, *exc: object) -> None:
-        if self._fd is not None:
-            if fcntl is not None:
-                fcntl.flock(self._fd, fcntl.LOCK_UN)
-            else:
-                os.lseek(self._fd, 0, 0)
-                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
-            os.close(self._fd)
-            self._fd = None
+        if self._fd is not None and not self._adopted:
+            _unlock(self._fd)
+        self.disown()  # an adopted descriptor shares the supervisor's lock
 
 
 def _try_lock(fd: int) -> bool:

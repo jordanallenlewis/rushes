@@ -15,6 +15,7 @@ Invariants:
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Without its speech model the read ends and says so; it never goes on without the words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- A wordless loud part stays between transcript words. Test: tests/test_made_up_words.py::test_approved_loud_parts_never_restore_a_word
 - Only a recording with sound gets the shared transcript. Test: tests/test_storyboard_read.py::test_only_the_recording_with_sound_gets_the_transcript
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
@@ -22,6 +23,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -175,10 +177,14 @@ def loud_parts(row: dict, most: float) -> list[dict]:
     wav = voice_files(row)[1]
     y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
-    two = lambda t: round(t, 2)  # noqa: E731
     words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
-    found = loud_moments.moments(y, rate, words, most, black)
-    return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
+    found = loud_moments.moments(y, rate, words, most, black, fps=row.get("fps", 0))
+
+    def inward(a: float, b: float) -> list[float]:
+        # The storyboard stores hundredths. Approval rounds back out to whole frames.
+        return [math.ceil(a * 100 - 1e-6) / 100, math.floor(b * 100 + 1e-6) / 100]
+
+    return [{"kept": inward(*m.kept), "rest": [[*inward(a, b), why] for a, b, why in m.rest]} for m in found]
 
 
 def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
