@@ -270,7 +270,9 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:
                 said = getattr(r, "headers", None) or {}
                 chunk = r.read1(CHUNK)
-                page = re.match(rb"\s*<(?:!doctype html|html)\b", chunk, re.I)  # some networks do not say its type
+                page = re.match(
+                    rb"(?:\xef\xbb\xbf)?\s*<(?:!--|(?:!doctype html|html|head)\b)", chunk, re.I
+                )  # some networks do not say its type
                 if page or "text/html" in str(said.get("content-type", "")):  # the network's own page, as in a hotel
                     raise RushesError(
                         "stage_failed",

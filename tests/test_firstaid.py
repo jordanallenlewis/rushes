@@ -16,6 +16,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -461,6 +462,42 @@ def test_an_engine_that_finds_no_room_here_is_still_a_full_disk():
     assert firstaid.disk_full(_caught(engine, pipeline.StageFailed(f"matte: {engine}"), cause=True))
 
 
+def test_a_full_disk_here_is_named_also_after_the_paired_computer_was_lost(ctx_factory, monkeypatch):
+    """The engine here starts while the other one's error is handled: that error is behind everything that follows."""
+    from rushes.engines.ports import BoundEngine, EngineError
+
+    def lost(self, req, ctx):
+        raise EngineError("unavailable", "remote worker closed the connection before the result")
+
+    class Here:
+        def run(self, req, ctx):
+            raise error
+
+    monkeypatch.setattr(BoundEngine, "attempt", lost)
+    monkeypatch.setattr(BoundEngine, "to_local", lambda self, e, ctx: Here())
+    engine = SimpleNamespace(manifest=SimpleNamespace(unit="whole", id="x"))
+    away = BoundEngine(engine, ("remote:cuda",), local=Here())
+    monkeypatch.setattr(
+        pipeline, "load_stages", lambda: {"cut": pipeline.Stage("cut", lambda c: away.run(None, c), [], [], [], "cut")}
+    )
+    for error in (
+        subprocess.CalledProcessError(1, "ffmpeg", stderr="Error muxing a packet: No space left on device\n"),
+        pipeline.StageFailed("layout: x.mp4 failed:\nError muxing a packet: No space left on device"),
+    ):
+        ctx = ctx_factory()
+        assert not pipeline.run(ctx, only=["cut"], force=True)
+        state = pipeline.load_state(ctx)["stages"]["cut"]
+        assert state["error"] == "The disk is full." and "free some space" in state["fix"], error
+
+
+def test_the_words_of_a_program_started_here_count_below_an_engines_error():
+    from rushes.engines.ports import EngineError
+
+    ffmpeg = subprocess.CalledProcessError(1, "ffmpeg", stderr=b"x.mov: No space left on device")
+    engine = _caught(ffmpeg, EngineError("unavailable", f"matte/x on cuda: {ffmpeg}"), cause=True)
+    assert firstaid.disk_full(_caught(engine, pipeline.StageFailed(f"matte: {engine}"), cause=True))
+
+
 @pytest.mark.parametrize(
     "said",
     [
@@ -488,6 +525,9 @@ def test_a_step_that_only_quotes_the_words_is_no_full_disk(said):
         "could not write: [Errno 28] No space left on device: '/x/a.wav'",
         "could not write: [WinError 112] There is not enough space on the disk: 'C:\\x'",
         "Error: ENOSPC: no space left on device, write",
+        "error: failed to write /x: No space left on device (os error 28)",
+        "write failed: No space left on device (28)",
+        "filesystem error: cannot copy: No space left on device [/x]",
     ],
 )
 def test_the_last_words_of_a_program_are_a_full_disk(said):
@@ -522,6 +562,8 @@ def test_a_command_for_another_computer_stays(how, installed):
         "On the other computer: install the matte extra (pip install 'rushes[matte]')",
         "Then cd app && pip install -r requirements.txt && make",
         f"On mac-mini, run: {BOTH}",
+        f"On gpu1, run: {BOTH}; On gpu2, run: {BOTH}",
+        f"On the other computer: {BOTH}. On gpu2, run: {BOTH}",
         "So you type pip install numpy, and then playwright install, and it works.",
         'He says "pip install rushes" and then pip install -U rushes, and python -m pip install torch.',
     ],
@@ -556,6 +598,16 @@ def test_a_command_before_the_other_computers_one_and_one_on_the_next_line_are_c
     assert firstaid.fit(text) == text, "the whole line says where"
 
 
+def test_a_line_that_joins_the_steps_of_every_check_is_changed(installed):
+    from rushes import gatehelp
+
+    installed("pipx")
+    _, fix = gatehelp.failure("qa", list(gatehelp.GATE_HELP))
+    asked = fix.count('pip install "rushes[')
+    assert len(fix) > 10_000 and asked
+    assert firstaid.fit(fix).count('pipx runpip rushes install "rushes[') == asked
+
+
 P = 'pip install "rushes[asr]" '
 HOSTILE = {
     "one line": P * 20_000,
@@ -563,6 +615,8 @@ HOSTILE = {
     "other computers": ("On x " * 4 + P) * 10_000,
     "the word of another one": "remote worker : " * 20_000 + P * 5_000,
     "short lines of it": ("On x " * 400 + P * 60 + "\n") * 150,
+    "lines just short enough": (P * 1100 + " on the worker\n") * 25,
+    "long lines of other computers": ("On x " * 5500 + P * 60 + "\n") * 25,
     "other parts": "".join(f'pip install "rushes[a{n}]"\n' for n in range(20_000)),
     "never closed": 'pip install "rushes[' * 20_000 + P,
     "on the worker": "pip install " * 40_000 + " on the worker",

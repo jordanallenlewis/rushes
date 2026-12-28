@@ -35,7 +35,9 @@ REPORT = f"report it with the lines above: {ISSUES}"
 _FULL = re.compile(r"No space left on device|not enough space on the disk|Disk quota exceeded", re.I)
 # as a program ends a line with it: after a colon or a number, and with nothing behind it that goes on with the sentence. The
 # list of a video's own title and tags has a space before the colon.
-_FULL_SAID = re.compile(rf"(?:^|\S: |\] |-\d+ \()(?:There is )?(?:{_FULL.pattern})(?=\.?\s*(?:$|[:;,)]))", re.I | re.M)
+_FULL_SAID = re.compile(
+    rf"(?:^|\S: |\] |-\d+ \()(?:There is )?(?:{_FULL.pattern})(?=\.?\s*(?:$|[:;,)\[]|\((?:os error )?\d+\)))", re.I | re.M
+)
 _FULL_CODES = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 _FULL_WINDOWS = (39, 112)  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 _IN_USE_WINDOWS = (32, 33)  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
@@ -126,10 +128,11 @@ def _is(e: BaseException, name: str) -> bool:
     return any(c.__name__ == name for c in type(e).__mro__)
 
 
-def _of_an_engine(e: BaseException | None) -> bool:
-    """An engine's error is behind ``e``, also one that is hidden: the words in ``e`` may be the engine's all the same."""
+def _from_an_engine(e: BaseException | None) -> bool:
+    """An engine's error with the words for a full disk is behind ``e``, also one that is hidden: the words in ``e`` are the
+    engine's then. One without them, as of a paired computer that was lost before the work went on here, says nothing."""
     for _ in range(12):
-        if e is None or _is(e, "EngineError"):
+        if e is None or (_is(e, "EngineError") and _FULL.search(str(e))):
             return e is not None
         e = e.__cause__ or e.__context__
     return False
@@ -138,16 +141,16 @@ def _of_an_engine(e: BaseException | None) -> bool:
 def disk_full(e: BaseException) -> bool:
     """The system said so, or a program that Rushes started here did. A text that only quotes the words is no proof, what an
     engine reports may be the disk of another computer, and an error that was handled is not why a later one came."""
-    words = not _of_an_engine(e)
+    words = not _from_an_engine(e)
     for x in _chain(e, ("__cause__", "reason")):
         if "inotify" in str(x):
             continue
         if isinstance(x, OSError) and (x.errno in _FULL_CODES or getattr(x, "winerror", None) in _FULL_WINDOWS):
             return True
         said = [getattr(x, "stderr", None), getattr(x, "output", None)]
-        if type(x) is RuntimeError or _is(x, "StageFailed"):  # ffmpeg's last words, in our message
+        if words and (type(x) is RuntimeError or _is(x, "StageFailed")):  # ffmpeg's last words, in our message
             said.append(str(x))
-        if words and any(_said_full(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
+        if any(_said_full(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
             return True
     return False
 
@@ -298,13 +301,13 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
 # Only a command of Rushes: with a part of it in brackets, or one of the few other packages that Rushes itself tells people
 # to install. Any other "pip install" is somebody's text (what is said in a recording, a file of theirs) and stays.
 _PIP = re.compile(
-    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
+    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?P<up>-U |--upgrade )?"
     r"(?:(?P<what>[\"']?rushes\[(?P<extras>[\w, -]+)\][\"']?)|(?=\"nvidia-|--force-reinstall --no-deps |\"earshot @ ))"
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.| && playwright install \w+)?")
 _PLAYWRIGHT = re.compile(r" && playwright install\b")
-_ELSEWHERE = re.compile(r"\b(?:On [^\n]{1,80}, run|On the other computer|remote worker): ")  # the rest of the line is for it
-_LINE_MAX = 4000  # characters: no line that Rushes writes is as long, so a longer one is somebody's text and stays
+_ELSEWHERE = re.compile(r"\b(?:On the other computer|On [^\n]{1,80}?, run|remote worker): ")  # the rest of the line is for it
+_LINE_MAX = 30_000  # characters: the steps of every check in one line are 21,500; a longer one is somebody's text and stays
 _COMMANDS_MAX = 50  # different ones in one text, for the same reason
 
 
@@ -377,7 +380,7 @@ def _from() -> str:
 
     direct = newest._direct()  # noqa: SLF001
     url, vcs = re.split(r"[?#]", str(direct.get("url") or ""))[0], direct.get("vcs_info") or {}
-    url = re.sub(r"^(https?://)[^/]*@|^(ssh://[^/:@]*):[^/]*(?=@)", r"\1\2", url)
+    url = re.sub(r"(?i)^(https?://)[^/]*@|^(ssh://[^/:@]*):[^/]*(?=@)", r"\1\2", url)
     return f"{vcs.get('vcs')}+{url}@{vcs.get('commit_id')}" if url and vcs else url
 
 
@@ -466,7 +469,8 @@ def fit(text: str) -> str:
 
         def once(command: Callable[[re.Match[str]], str]) -> Callable[[re.Match[str]], str]:
             def new(m: re.Match[str]) -> str:
-                if len(m.string) - m.start() <= tail:
+                worker = m.string.find(" on the worker", m.start())
+                if len(m.string) - m.start() <= tail or (worker >= 0 and ")" not in m.string[m.start() : worker]):
                     return m[0]
                 if m[0] not in made and len(made) < _COMMANDS_MAX:
                     made[m[0]] = command(m)

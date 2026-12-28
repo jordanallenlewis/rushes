@@ -40,6 +40,8 @@ def server(tmp_path):
     (root / "w.bin").write_bytes(BLOB)
     (root / "login.html").write_text("<html>Welcome to the hotel</html>")
     (root / "login").write_text("\n<!DOCTYPE HTML>\n<title>Welcome to the hotel</title>")  # sent as application/octet-stream
+    (root / "login-bom").write_bytes(b"\xef\xbb\xbf<!doctype html><title>Welcome</title>")
+    (root / "login-note").write_text("<!-- portal --><html>Welcome</html>")
     fails.clear()
     breaks.clear()
     asked.clear()
@@ -241,7 +243,7 @@ def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
 
 
-@pytest.mark.parametrize("page", ["login.html", "login"])
+@pytest.mark.parametrize("page", ["login.html", "login", "login-bom", "login-note"])
 def test_a_login_page_costs_nothing_that_arrived(page, server, store):
     reg = _reg(server)
     reg[0]["files"][0]["url"] = f"{server}/{page}"
