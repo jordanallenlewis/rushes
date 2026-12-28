@@ -47,7 +47,7 @@ from .artifacts import read_artifact, stale_reason, validation_on, write_artifac
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError, storage_error
 from .events import Events
-from .profiles import Profile
+from .profiles import Profile, take_locks
 from .skill_guides import one_look
 from .util import fhash, jload, jsave, log, now, restore_replaced, short_hash, stderr_of
 
@@ -840,7 +840,8 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None)
 
 def own_values(ctx: Ctx, edits: dict) -> dict:
     """This video's own settings that ``edits`` puts in force: a lock of the style refuses one."""
-    return {k: v for k, v in (edits.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
+    locks = take_locks(ctx.p("locks"))
+    return {k: v for k, v in (edits.get("profile") or {}).items() if k not in locks}
 
 
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:

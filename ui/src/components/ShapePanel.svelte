@@ -6,8 +6,9 @@
   import { fmtTime } from '../lib/runModel';
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
-  import type { NoteMark } from '../lib/types';
-  import { applies } from '../lib/changes';
+  import SubtitleChoice from './SubtitleChoice.svelte';
+  import type { NoteMark, SubtitleChoice as Choice } from '../lib/types';
+  import { applies, subtitleChange } from '../lib/changes';
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
@@ -45,6 +46,22 @@
   let skin = $state(0.5);
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
+  const captions = $derived(s.edits.view?.captions);
+  const shown = (mode: unknown, burn: unknown): Choice => mode === 'off' ? 'off' : burn ? 'on' : 'shorts';
+  const pending = $derived(captions && !captions.lock ? s.feedbackFile().profile : undefined);
+  const subtitles = $derived(shown(pending?.['captions.mode'] ?? captions?.mode, pending?.['captions.burn'] ?? captions?.burn));
+
+  function chooseSubtitles(choice: Choice) {
+    const base = captions;
+    if (!base || base.lock) return;
+    s.edit((fb, changes) => {
+      const rest = changes.filter((c) => !c.profile || !('captions.burn' in c.profile || 'captions.mode' in c.profile));
+      if (choice === shown(base.mode, base.burn)) return { fb, changes: rest };
+      const profile = choice === 'off' ? { 'captions.mode': 'off' }
+        : { 'captions.burn': choice === 'on', ...(base.mode === 'off' ? { 'captions.mode': 'running' } : {}) };
+      return { fb, changes: [...rest, subtitleChange(profile)] };
+    });
+  }
 
   /** Put the caret in the bar (the N key). */
   export async function focus() {
@@ -129,6 +146,9 @@
 
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
+      {#if captions}
+        <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} disabled={s.review?.saving || s.live.waits || !!s.edits.failed} onpick={chooseSubtitles} />
+      {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
         <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />

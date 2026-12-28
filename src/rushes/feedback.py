@@ -74,6 +74,7 @@ from typing import Any, Callable
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
+from .profiles import SUBTITLE_KEYS, take_locks
 from .review_pack import KINDS, canon, digest, ms
 
 SETS = (
@@ -924,6 +925,10 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
     return done
 
 
+def subtitle_lock(locks: Any) -> str:
+    return "Choose another style to change subtitles." if SUBTITLE_KEYS.intersection(take_locks(locks)) else ""
+
+
 def apply(
     pack: dict,
     feedback: dict,
@@ -1054,9 +1059,15 @@ def apply(
         applied.append({**rec, "changes": ch})
         changes += ch
         remember(ch, fp)
-    for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
+    requested = dict(feedback.get("profile") or {})
+    if SUBTITLE_KEYS.intersection(requested) and (why := subtitle_lock(locks)):
+        warnings.append(why)
+        unmapped.append({"id": "subtitles", "reason": why})
+        for k in SUBTITLE_KEYS:
+            requested.pop(k, None)
+    for k in sorted(requested.keys() & locks):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
-    requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+        del requested[k]
     if requested:
         bad = profile_errors(requested)
         if bad:

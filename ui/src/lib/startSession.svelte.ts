@@ -2,15 +2,15 @@
 import { app } from './app.svelte';
 import { ApiError } from './api';
 import { cutAway, lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
-import type { ProfileRow, TakeFile } from './types';
+import type { ProfileRow, SubtitleChoice, TakeFile } from './types';
 
-type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
+type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about' | 'subtitles'>>;
 const TYPING_MS = 400;
 const AGAIN_MS = [2000, 5000, 10_000];
 const local = { // what is typed survives a closed tab, also before it was sent
   key: (take: string) => `rushes.start.${take}`,
   read(take: string): Some { try { return JSON.parse(localStorage.getItem(this.key(take)) ?? '{}') as Some; } catch { return {}; } },
-  write(take: string, some: Some) { try { if (Object.keys(some).length) localStorage.setItem(this.key(take), JSON.stringify(some)); else localStorage.removeItem(this.key(take)); } catch { /* private window: the server has it in a moment */ } },
+  write(take: string, { subtitles: _, ...some }: Some) { try { if (Object.keys(some).length) localStorage.setItem(this.key(take), JSON.stringify(some)); else localStorage.removeItem(this.key(take)); } catch { /* private window: the server has it in a moment */ } },
 };
 
 export class StartSession {
@@ -35,11 +35,21 @@ export class StartSession {
 
   // what stands there: the person's choice, else what their words say, else what the recording looks like
   readonly styleNow = $derived(this.style && (!this.styles || this.styles.some((p) => p.name === this.style)) ? this.style : likelyStyle(this.files, (this.styles ?? []).map((p) => p.name)));
-  private readonly styleShape = $derived(shapeOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
+  readonly styleRow = $derived(this.styles?.find((p) => p.name === this.styleNow));
+  private readonly styleShape = $derived(shapeOf(this.styleRow?.facts));
+  fresh = $state(false);
+  subtitles = $state<SubtitleChoice | null>(null);
+  readonly subtitlesNow = $derived.by((): SubtitleChoice | null => {
+    if (!this.fresh) return null;
+    const off = this.styleRow?.facts?.['captions.mode'] === 'off';
+    if (this.styleRow?.captionLock) return off ? 'off' : this.styleRow.facts?.['captions.burn'] === false ? 'shorts' : 'on';
+    const pick = this.subtitles ?? (off ? 'off' : 'shorts');
+    return pick === 'shorts' && this.shapeNow === 'upright' ? 'on' : pick;
+  });
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   /** The share of the picture (in %) that is lost because an upright recording becomes a wide video. */
-  readonly cutAway = $derived(cutAway(this.files, this.shapeNow, this.styles?.find((p) => p.name === this.styleNow)?.facts));
+  readonly cutAway = $derived(cutAway(this.files, this.shapeNow, this.styleRow?.facts));
   private readonly request = $derived(lengthRequest(this.about));
   readonly lengthSaid = $derived(this.length !== null ? null : this.request.seconds);
   readonly unclearLength = $derived(this.length === null && this.request.unclear);
@@ -69,16 +79,18 @@ export class StartSession {
         await new Promise((go) => setTimeout(go, AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]));
       }
     }
-    const typed = local.read(this.take); // from before a closed tab, or chosen while the answer was on its way
+    const { subtitles: _, ...typed } = local.read(this.take); // Only this page can send its subtitle pick.
     if (Object.keys(typed).length) { this.show(typed); this.put(typed, 0); }
     this.loaded = true;
   }
   private show(all: Partial<StartChoices>): void {
     const c = { ...all };
     for (const k of all.likely ?? []) c[k] = null; // worked out by the page then, and again now
+    if (c.fresh !== undefined) this.fresh = c.fresh;
     if (c.name) this.name = c.name;
     if (c.named) this.named = c.named;
     if ('style' in c) this.style = c.style ?? null;
+    if ('subtitles' in c) this.subtitles = c.subtitles ?? null;
     if ('shape' in c) this.shape = c.shape ?? null;
     if ('length' in c) this.length = c.length ?? null;
     if ('about' in c) this.about = c.about ?? '';

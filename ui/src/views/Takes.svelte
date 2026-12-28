@@ -114,10 +114,10 @@
   }
   async function discard(t: Take, name: string) {
     try {
-      const { name: called, named: by, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
+      const { name: called, named: by, fresh, style, shape, length, about, subtitles, likely } = await app.client.start(t.take); // what Undo puts back
       const files = await uploads.discard(t.take);
       const back = async () => {
-        try { const { take } = by === 'file' ? await app.client.newProject(`${called}.mp4`) : await app.client.newTake(t.take); await app.client.saveStart(take, { ...(by === 'person' ? { name: called } : {}), style, shape, length, about, likely }); if (files.length) uploads.add(take, files); } catch (e) { app.error(e, `Could not bring back ${name}`); }
+        try { const { take } = by === 'file' || fresh ? await app.client.newProject(`${by === 'file' ? called : t.take}.mp4`) : await app.client.newTake(t.take); await app.client.saveStart(take, { ...(by === 'person' ? { name: called } : {}), style, shape, length, about, subtitles, likely }); if (files.length) uploads.add(take, files); } catch (e) { app.error(e, `Could not bring back ${name}`); }
         refresh(); void shell.refresh();
       };
       app.toast('ok', `Deleted ${name}`, undefined, { label: 'Undo', run: () => void back() });

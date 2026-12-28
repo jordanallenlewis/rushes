@@ -1,7 +1,6 @@
 """The local model is asked for one token as a run starts (``rushes.wake``), so that it is loaded when a step needs it."""
 
 import json
-import sys
 import threading
 import time
 
@@ -14,7 +13,6 @@ from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
 from tests.fake_llm import FakeLLM, closed_port_url
 
-REAL_QUIET_S = wake.QUIET_S  # the tests wait a tenth of a second; how long a refusal takes is the system's own
 PLAN = json.dumps(
     {
         "topic": "How stations track temperature anomalies",
@@ -223,10 +221,12 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 
 
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
-    monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
-    t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < (10 if sys.platform == "win32" else 5)  # Windows takes 2 s to say that nobody listens
+    """The refusal ends the wait, however long the system takes to say it (Windows: 2 s), and not a time limit: those are
+    set beyond the end of any test here."""
+    monkeypatch.setattr(wake, "QUIET_S", 3600.0)
+    started = time.monotonic()
+    ctx, plan, events = project(closed_port_url(), **{"llm.timeout": 3600})()
+    assert time.monotonic() - started < 60, "it waited for something other than the refusal"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 

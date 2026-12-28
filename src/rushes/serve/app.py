@@ -1873,7 +1873,9 @@ def build_app(cfg: Config) -> Starlette:
         rows = [r for r in rows if name_problem(r["name"]) is None]  # each one can be asked for
         if request.query_params.get("facts") == "1":
             facts = await anyio.to_thread.run_sync(drawn_from, paths)
-            rows = [r | {"facts": facts.get(r["name"], {}), "length": facts.get(r["name"], {}).pop("length", 0)} for r in rows]
+            for row in rows:
+                card = facts.get(row["name"], {})
+                row.update(length=card.pop("length", 0), captionLock=card.pop("captionLock", ""), facts=card)
         return _ok("profile list", rows)
 
     drawn_kept: dict[str, tuple[int, dict]] = {}  # profile file -> (when it changed, what a card is drawn from)
@@ -1888,11 +1890,15 @@ def build_app(cfg: Config) -> Starlette:
                 changed = path.stat().st_mtime_ns
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
                     values = _load_profile(name).values
-                    kept = drawn_kept[str(path)] = (
-                        changed,
-                        _facts(values, DRAWN)
-                        | {"length": start_mod.own_length(values), "picture.fit": str(values.get("picture.fit") or "pad")},
-                    )
+                    mode, lock = start_mod.subtitles(values)
+                    fit = str(values.get("picture.fit") or "pad")
+                    extra = {
+                        "length": start_mod.own_length(values),
+                        "captionLock": lock,
+                        "captions.mode": mode,
+                        "picture.fit": fit,
+                    }
+                    kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | extra)
                 out[name] = dict(kept[1])
         return out
 

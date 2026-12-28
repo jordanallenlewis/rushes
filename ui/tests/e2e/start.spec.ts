@@ -88,7 +88,11 @@ test('one page holds the recording, the words, shape, length and style, with one
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
-  expect(await page.getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0); // each has a picture
+  for (const name of ['Shape', 'Length', 'Style']) { // each card has a picture; the subtitle choice is words only
+    expect(await page.getByRole('group', { name }).getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0);
+  }
+  await expect(page.getByRole('group', { name: 'Subtitles' }).getByRole('radio')).toHaveCount(3);
+  await expect(page.getByRole('group', { name: 'Subtitles' }).locator('svg, img, i')).toHaveCount(0);
   expect(await white(page)).toBe(1);
   await expect(page.locator('main')).not.toContainText(/--profile|\/_rushes|Step \d/);
   expect(await faint(page.locator('main'))).toEqual([]);
@@ -153,11 +157,14 @@ test('choices are there after a reload, and the storyboard gets them', async ({ 
   await choose(page, TAKE);
   await page.getByRole('radio', { name: /Vlog/ }).check();
   await page.getByRole('radio', { name: /Upright/ }).check();
+  const off = page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off');
+  await off.check();
   await page.getByLabel('What should this video be?').fill('For my family. Keep the harbour.');
   await expect(page.getByTestId('saved')).toHaveText('Saved');
   await page.reload();
   await expect(page.getByRole('radio', { name: /Vlog/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+  await expect(off).toBeChecked();
   await expect(page.getByLabel('What should this video be?')).toHaveValue('For my family. Keep the harbour.');
   await make(page).click();
   await expect(page).toHaveURL(/\/vlog\/storyboard$/);
@@ -259,7 +266,8 @@ test('a name that another project has leads to that one', async ({ page }) => {
   for (const again of [false, true]) {
     if (again) await page.goto('#/new');
     await page.getByRole('button', { name: 'Start without a file' }).click();
-    await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
+    await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
+  await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
     await expect(page.getByTestId('saved')).toHaveText('Saved');
     const first = page.url();
     if (!again) { await expect(page.getByText('You already have a project called Shoot.')).toHaveCount(0); continue; }
@@ -323,6 +331,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await page.getByRole('button', { name: 'Start without a file' }).click();
   await expect(page.getByText('Add a recording first.')).toBeVisible();
   await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
   await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
   await page.getByLabel('What should this video be?').fill('A day at sea');
   await expect(page.getByTestId('saved')).toHaveText('Saved');
@@ -344,6 +353,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await page.getByRole('button', { name: 'Undo' }).click();
   await card.getByRole('heading').click();
   await expect(page.getByLabel('What should this video be?')).toHaveValue('A day at sea');
+  await expect(page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off')).toBeChecked();
 });
 
 test.describe('without the speech model', () => {
@@ -496,10 +506,12 @@ test.describe('a recording that takes long', () => {
     await make(page).click();
     await expect(page.getByText(/It starts by itself when your file is here/)).toBeVisible();
     await page.getByRole('radio', { name: /Vlog/ }).check();
+    await page.getByRole('group', { name: 'Subtitles' }).getByLabel('Off').check();
     await page.getByLabel('What should this video be?').fill('a 30 second upright video');
     const saved = page.waitForRequest((q) => q.url().endsWith('/start') && q.method() === 'POST' && !!q.postDataJSON().likely?.includes('length') && q.postDataJSON().length === 30, { timeout: 20_000 });
     const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
     expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
+    expect((await saved).postDataJSON()).not.toHaveProperty('subtitles');
     expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
     await expect(page).toHaveURL(/\/vlog\/storyboard$/);
   });
@@ -679,4 +691,22 @@ test('two recordings with identical file details both reach the project', async 
   const files = page.getByTestId('take-files').locator('.file');
   await expect(files).toHaveCount(2);
   for (const name of ['Park.mp4', 'Park 2.mp4']) await expect(files.getByText(name, { exact: true })).toBeVisible();
+});
+
+test('an explicit subtitle choice survives a change of style and shape', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  const subs = page.getByRole('group', { name: 'Subtitles' });
+  await expect(subs.getByLabel('Only in Shorts')).toBeChecked();
+  await subs.getByLabel('Off').check();
+  await page.getByRole('radio', { name: /Vlog/ }).check();
+  await expect(subs.getByLabel('Off')).toBeChecked();
+  await page.getByRole('radio', { name: /^Upright/ }).check();
+  await expect(subs.getByLabel('Off')).toBeChecked();
+  await expect(subs.getByLabel('Only in Shorts')).toHaveCount(0);
+  await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
+  await expect(page.getByTestId('saved')).toHaveText('Saved');
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && r.postDataJSON().likely);
+  await make(page).click();
+  expect((await sent).postDataJSON()).not.toHaveProperty('subtitles');
 });

@@ -170,9 +170,10 @@
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
   const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
-  const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
+  const changes = $derived([...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes]);
+  const planNow = $derived(plan && changed(plan, pack, changes, s.fb.votes));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
-  const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
+  const later = $derived(notShown(pack, plan, changes, s.fb.votes));
   const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
   $effect(() => {
     if (!app.caps.live_edit) return;
@@ -548,10 +549,10 @@
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
-      void s.edits.refresh();
     } catch (e) {
       app.error(e, 'Could not apply the feedback');
     } finally {
+      await s.edits.refresh();
       saving = false;
     }
   }

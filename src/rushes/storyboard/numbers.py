@@ -145,24 +145,22 @@ def _words(words: Sequence[Sequence[Any]]) -> list:
     return [Word(float(a), float(b), str(t)) for t, a, b in words]
 
 
-def drawn(
-    take: Path, doc: dict, said: dict, entries: dict[str, Any], entry: str, profile: Any, first: dict, captions: bool
-) -> dict:
+def drawn(take: Path, doc: dict, said: dict, entries: dict[str, Any], entry: str, profile: Any, first: dict) -> dict:
     """The scene of one entry as the storyboard would play it. Refused with the reason when it cannot be drawn."""
     from . import drawn as board  # noqa: PLC0415
 
     why: dict[str, str] = {}
-    got = board.scenes_of(doc, said, entries, profile, first, captions, take=take, why=why)
+    got = board.scenes_of(doc, said, entries, profile, first, take=take, why=why)
     found = next((s for s in got if s.get("entry") == entry), None)
     clash = False
     if why.keys() - {entry}:
         others = {k: v for k, v in entries.items() if k != entry}
-        before = board.scenes_of(doc, said, others, profile, first, captions, take=take)
+        before = board.scenes_of(doc, said, others, profile, first, take=take)
         clash = any(s.get("entry") in why for s in before)
     if found is None and not clash:
         alone = {k: v for k, v in entries.items() if not k.startswith("scenes/") or k == entry}
         if len(alone) < len(entries):
-            single = board.scenes_of(doc, said, alone, profile, first, captions, take=take)
+            single = board.scenes_of(doc, said, alone, profile, first, take=take)
             clash = any(s.get("entry") == entry for s in single)
     if clash:
         raise _no("These pictures overlap or leave too little time to read one of them.", "choose words farther apart")

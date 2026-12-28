@@ -209,6 +209,180 @@ def test_the_outgoing_text_itself_is_checked(ctx_factory):
     assert "outgoing text" in disclosure.refusal("hosted model", ctx, text=f"prompt with {SECRET}")
 
 
+@pytest.fixture
+def sent_prompts(monkeypatch):
+    sent = []
+
+    def send(self, provider, system, user, schema):
+        self.sent = True
+        sent.append(user)
+        return '{"decisions": []}'
+
+    monkeypatch.setattr(llm.Provider, "_send", send)
+    return sent
+
+
+def _review(ctx):
+    from rushes import review_pack
+
+    trim = {"rush": "main", "t0": 0, "t1": 2.8, "reason": "filler", "action": "keep"}
+    pack = review_pack.pack({"fps": 25, "pieces": []}, trims=[trim, trim])
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    return pack
+
+
+@pytest.mark.parametrize("service", ["openai", *llm.TEXT_PROGRAMS])
+def test_only_the_request_check_shortens_known_ids(ctx_factory, sent_prompts, service, monkeypatch):
+    from rushes import detect, feedback
+
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    own, duplicate = "trim:8282771666", "trim:8282771666-2"
+    checked = []
+    monkeypatch.setattr(detect, "gitleaks_scan", lambda text: (checked.append(text) or [], "ran"))
+    note = {"t": 0, "near": [own, duplicate], "text": "shorten this"}
+    with disclosure.bound(ctx):
+        assert feedback.propose(llm.Provider({"provider": service}), pack, {"notes": [note]}) == ([], {}, [])
+    assert f"on screen: {own}, {duplicate}" in sent_prompts[0]
+    assert "on screen: trim:, trim:" in checked[-1] and own not in checked[-1]
+
+
+def test_5000_generated_decision_ids_pass_the_request_check(ctx_factory):
+    from rushes import review_pack
+
+    ctx = _take(ctx_factory, ["clean"])
+    graphic = {"kind": "lower-third", "f0": 0, "f1": 25, "out0": 0, "out1": 1, "anchor": {"t": 1}}
+    trims = [{"rush": "main", "t0": i, "t1": i + 0.5, "reason": "filler", "action": "keep"} for i in range(4000)]
+    pack = review_pack.pack({"fps": 25, "pieces": []}, trims=trims, graphics=[graphic] * 1000)
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    ids = {r["id"] for r in pack["trims"] + pack["graphics"]}
+    assert len(ids) == 5000 and "graphic:lower-third:de0c170837-1000" in ids
+    assert disclosure.refusal(ctx=ctx, text=" ".join(sorted(ids))) is None
+
+
+def test_saved_edit_ids_survive_a_new_pack(ctx_factory, sent_prompts):
+    from rushes import feedback, standing
+
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    profile = {"sound.sfx_mute": ["sfx:6324209223"], "cut.straight_joins": ["split:7637885787"]}
+    write_artifact(ctx.take / "edits.json", "edits", {"keep_trims": ["trim:8295717433"], "profile": profile})
+    context = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, structure_only=True)
+    with disclosure.bound(ctx):
+        request = {"text": "keep trim:8295717433", "structure_only": True}
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, request, standing=context) == ([], {}, [])
+    assert all(ref in sent_prompts[0] for ref in ("trim:8295717433", "sfx:6324209223", "split:7637885787"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "trim:8282771666 202-555-0100",
+        "call:2025550100",
+        "trim:2025550100",
+        "call:trim:8282771666",
+        "longtrim:8282771666",
+        "trim:8282771666more",
+        "trim:8282771666-3",
+        r"C:\clips\trim:2025550100.mov",
+        "/Volumes/clips/trim:2025550100.mov",
+    ],
+)
+def test_unknown_or_partial_ids_and_nearby_phones_are_refused(ctx_factory, sent_prompts, text):
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    with disclosure.bound(ctx), pytest.raises(llm.LLMError, match="phone"):
+        llm.Provider({"provider": "openai"}).complete("edit", text)
+    assert not sent_prompts
+
+
+def test_a_known_id_in_the_transcript_is_still_checked(ctx_factory):
+    ctx = _take(ctx_factory, ["trim:8282771666"])
+    _review(ctx)
+    assert "sentence 0 (phone)" in disclosure.refusal(ctx=ctx, text="trim:8282771666")
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "macos"])
+def test_only_readable_decisions_count_during_a_pack_replacement(ctx_factory, monkeypatch, windows):
+    from rushes import cache
+
+    from .test_atomic_replace import _flaky_read
+
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    monkeypatch.setattr(cache, "_on_windows", lambda: windows)
+    _flaky_read(monkeypatch, ctx.w("draft/review.json"), 1)
+    # Windows retries a sharing violation. Elsewhere the unreadable pack supplies no ids.
+    why = disclosure.refusal(ctx=ctx, text="trim:8282771666")
+    assert (why is None) if windows else ("phone" in why)
+
+
+def test_only_decision_references_in_saved_edits_count(ctx_factory):
+    ctx = _take(ctx_factory, ["clean"])
+    edits = {"profile": {"sound.sfx_mute": ["call:2025550100"]}, "keep_trims": ["trim:main:0-2025550100"]}
+    write_artifact(ctx.take / "edits.json", "edits", edits)
+    for text in ("call:2025550100", "trim:main:0-2025550100"):
+        assert "phone" in disclosure.refusal(ctx=ctx, text=text)
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {"profile": {"sound.sfx_mute": ["sfx:4111111111111111"]}},
+        {"keep_trims": ["trim:202-555-0100"]},
+        {"keep_trims": ["trim:8282771666-2025550100"]},
+    ],
+)
+def test_a_saved_reference_needs_the_exact_form_of_an_id(ctx_factory, edits):
+    ctx = _take(ctx_factory, ["clean"])
+    write_artifact(ctx.take / "edits.json", "edits", edits)
+    ref = (edits.get("keep_trims") or edits["profile"]["sound.sfx_mute"])[0]
+    assert "personal data" in disclosure.refusal(ctx=ctx, text=f"shorten {ref}")
+
+
+def test_an_id_its_row_does_not_make_is_no_id(ctx_factory):
+    wrong = "trim:2025550100"
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    pack["trims"][0]["id"] = wrong
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    assert "phone" in disclosure.refusal(ctx=ctx, text=f"Reach me at {wrong}")
+
+
+@pytest.mark.parametrize("kind,rule", [("202-555-0100", "phone"), ("4111-1111-1111-1111", "card")])
+def test_the_kind_inside_an_id_is_still_checked(ctx_factory, kind, rule):
+    from rushes import review_pack
+
+    ctx = _take(ctx_factory, ["clean"])
+    graphic = {"kind": kind, "f0": 0, "f1": 25, "out0": 0, "out1": 1, "anchor": {"t": 1}}
+    pack = review_pack.pack({"fps": 25, "pieces": []}, graphics=[graphic])
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    assert rule in disclosure.refusal(ctx=ctx, text=pack["graphics"][0]["id"])
+
+
+def test_punctuation_after_an_id_is_not_part_of_it(ctx_factory):
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    assert disclosure.refusal(ctx=ctx, text="trim:8282771666: please shorten, or trim:8282771666-2.") is None
+
+
+def test_copilot_decisions_in_the_ballot_and_program_schema(ctx_factory, monkeypatch):
+    from rushes import copilot
+
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    own = "trim:8282771666"
+    data = {"decisions": [{"id": own, "text": "clean"}]}
+    schema = {"type": "object", "properties": {"id": {"enum": [own]}}}
+    reply = {"id": own}
+    sent = []
+    monkeypatch.setattr(llm.Provider, "_send", lambda self, p, system, user, schema: sent.append(user) or json.dumps(reply))
+    with disclosure.bound(ctx):
+        assert copilot._ask({"provider": next(iter(llm.TEXT_PROGRAMS))}, "Choose", data, schema) == reply
+    assert json.loads(sent[0].splitlines()[0]) == data
+    assert json.loads(sent[0].splitlines()[-1]) == schema
+
+
 def test_pictures_need_complete_ocr_coverage(ctx_factory):
     ctx = _take(ctx_factory, ["a clean line"])
     ctx.w("scan.json").write_text(

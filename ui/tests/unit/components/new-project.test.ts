@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import NewProject from '../../../src/views/NewProject.svelte';
+import Takes from '../../../src/views/Takes.svelte';
 import { app } from '../../../src/lib/app.svelte';
 import { ApiError } from '../../../src/lib/api';
 import { uploads } from '../../../src/lib/uploads.svelte';
@@ -149,4 +150,39 @@ it('leaves the length alone and says why when a clock has no length wording', as
   await fireEvent.input(screen.getByLabelText(/What should this video be/), { target: { value: 'Make it 2:30' } });
   expect(screen.getByText(/could not tell how long/)).toBeVisible();
   expect(screen.getByRole('radio', { name: /As needed/ })).toBeChecked();
+});
+
+it('saves subtitles immediately and keeps them when changing style', async () => {
+  const save = server([cut], { fresh: true });
+  render(NewProject, { take: 'take' });
+  const off = await screen.findByRole('radio', { name: 'Off' });
+  await fireEvent.click(off);
+  await waitFor(() => expect(save).toHaveBeenCalledWith('take', { subtitles: 'off' }));
+  await fireEvent.click(screen.getByRole('radio', { name: /Vlog/ }));
+  expect(off).toBeChecked();
+});
+
+it('restores a saved subtitle choice without saving a default', async () => {
+  const save = server([cut], { fresh: true, subtitles: 'off' });
+  render(NewProject, { take: 'take' });
+  expect(await screen.findByRole('radio', { name: 'Off' })).toBeChecked();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['file', 'person'])('Undo restores subtitles on a fresh project named by %s', async (named) => {
+  app.caps.projects = true;
+  const save = server([], { fresh: true, named, subtitles: 'off' });
+  const project = { take: 'take', path: '', created: true };
+  vi.spyOn(app.client, 'takes').mockResolvedValue([{ ...project, name: 'take', videos: [], profiles: [], runs: [] }]);
+  vi.spyOn(uploads, 'discard').mockResolvedValue([]);
+  vi.spyOn(app.client, 'newTake').mockResolvedValue(project);
+  const create = vi.spyOn(app.client, 'newProject').mockResolvedValue(project);
+  const toast = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  render(Takes);
+  await fireEvent.click(await screen.findByRole('button', { name: /More for/ }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+  toast.mock.calls.at(-1)![3]!.run();
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][1].subtitles).toBe('off');
+  expect(create).toHaveBeenCalled();
 });
