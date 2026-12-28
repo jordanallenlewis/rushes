@@ -642,3 +642,36 @@ def test_a_second_project_starts_with_the_kept_choices_and_nothing_of_the_first_
             continue
         text = (p.name + p.read_text(encoding="utf-8", errors="replace")).lower()
         assert not any(w in text for w in ("seal", "orkney", "harbour", "14 may")), p
+
+
+@pytest.mark.parametrize("actor", ["person", "agent"])
+def test_a_typed_change_belongs_to_whoever_typed_it(world, monkeypatch, actor):
+    from rushes import conversation, directions, edit_log
+
+    ctx = world.take(prof="talking-head", accepted=False)
+    with origin.acting(actor):
+        conversation.turn(ctx, "change", "Move the captions to the top.", None, None, None)
+        read = {"understood": True, "via": "model", "changes": [{"profile": {"captions.bold": False}, "say": "Lighter letters"}]}
+        monkeypatch.setattr(directions, "parse_to_run", lambda *a, **kw: read)
+        conversation.turn(ctx, "change", "Make the letters calmer", None, None, None)
+    sign(ctx.outdir)
+    assert keys(ask(ctx)) == ({"captions.position": 0.2} if actor == "person" else {})
+    history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
+    assert history == {"profile/captions.position": actor, "profile/captions.bold": "model"}
+    authors = fb.authors(ctx.take)
+    assert authors[fb.setting_fp("captions.position", 0.2)] == actor
+    assert authors[fb.setting_fp("captions.bold", False)] == "model"
+
+
+def test_the_history_names_the_author_of_each_saved_setting(world):
+    from rushes import edit_log
+
+    ctx = world.take(prof="talking-head", accepted=False)
+    doc = {"schema": "rushes.feedback/1", "decisions": [], "notes": [], "profile": {"captions.bold": False}}
+    with origin.acting("agent"):
+        fb.save(ctx.take, ctx.outdir, doc, ctx.profile)
+    with origin.acting("person"):
+        fb.save(ctx.take, ctx.outdir, doc | {"profile": {"captions.bold": False, "captions.position": 0.2}}, ctx.profile)
+        fb.apply_to_run(ctx, ctx.profile)
+    history = {c["entry"]: row["by"] for row in edit_log.load(ctx.take)["operations"] for c in row["set"]}
+    assert history == {"profile/captions.bold": "agent", "profile/captions.position": "person"}

@@ -20,6 +20,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextvars
 import threading
 import time
 import uuid
@@ -81,9 +82,10 @@ class PickUp:
 
     def add(self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict]) -> dict:
         """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed)."""
+        context = contextvars.copy_context()  # the person who asked stays its author when a worker applies it
         item: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
-            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply,
+            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": lambda: context.run(apply),
         }  # fmt: skip
         with self._lock:
             rows = self._all.setdefault(run.take, [])

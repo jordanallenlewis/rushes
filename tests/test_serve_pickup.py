@@ -272,6 +272,8 @@ def test_a_message_during_a_run_is_picked_up(root):
     said = box.c.get("/api/takes/take1/thread").json()["data"]
     assert [m["from"] for m in said["messages"]] == ["you", "rushes"] and said["messages"][1]["status"] == "applied"
     assert said["waiting"][0]["state"] == "applied"
+    log = json.loads((box.take / "_rushes/talking-head/feedback_log.json").read_text())
+    assert log["applied"][-1]["by"] == "person"
 
 
 @pytest.mark.parametrize(

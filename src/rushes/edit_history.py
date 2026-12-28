@@ -452,10 +452,17 @@ def needs(entries: dict, changes: list[dict], sentences: list[dict] | None = Non
     return sorted(set(out) - own)
 
 
-def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]], by: str, sentences: list[dict]) -> list[dict]:
+def steps(
+    before: dict,
+    after: dict,
+    decided: list[tuple[list[dict], str, str]],
+    by: str,
+    sentences: list[dict],
+    settings: dict[str, str] | None = None,
+) -> list[dict]:
     """The rows that turn the document ``before`` into ``after``: one for each decision that changed something, in
-    order, and one more for the rest. ``decided``: (its changes as ``feedback.apply`` reports them, what it is called,
-    who made it). Decisions that changed the same entry are one row."""
+    order, then the remaining settings grouped by author. ``decided``: (its changes as ``feedback.apply`` reports them,
+    what it is called, who made it). Decisions that changed the same entry are one row."""
     was, now_ = edit_log._entries(before), edit_log._entries(after)
     left = {c["entry"]: c for c in edit_log._file_changes(was, now_)}
     groups: list[tuple[list[str], list[str], str]] = []  # (entries, names, who)
@@ -471,9 +478,12 @@ def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]],
         groups[home][0].extend(k for k in dict.fromkeys(keys) if k not in owner)
         groups[home][1].append(say)
         owner |= {k: owner.get(k, home) for k in keys}
-    rest = [k for k in left if k not in owner]
-    if rest:
-        groups.append((rest, [_words(left[k]) for k in rest[:3]], by))
+    rest: dict[str, list[str]] = {}
+    for key in left:
+        if key not in owner:
+            rest.setdefault((settings or {}).get(key, by), []).append(key)
+    for who, keys in rest.items():
+        groups.append((keys, [_words(left[k]) for k in keys[:3]], who))
     rows, entries = [], dict(was)
     for keys, names, who in groups:
         changes = [left[k] for k in keys]

@@ -1404,8 +1404,9 @@ def apply_to_run(
         doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
-        # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
-        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
+        # a direction belongs to whoever acts; what the co-pilot or its critic suggested is the model's, whoever applies it
+        model = origin.AGENT if origin.guarded() else origin.MODEL
+        by = dict.fromkeys(_entry_keys(doc), origin.who() if direction is not None else model)
     else:
         by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
@@ -1624,7 +1625,8 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
-    return edit_history.steps(before, after, decided, origin.who(), sentences)
+    settings = {f"profile/{r['key']}": r["by"] for r in res["settings"] if "by" in r}
+    return edit_history.steps(before, after, decided, origin.who(), sentences, settings)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)
