@@ -145,6 +145,7 @@ class Scene:
     checked: bool = True  # False: this edit has no face track, so nobody looked for faces
     place: str = "band"  # captions.place of the edit
     allowed: bool = False  # captions.over_faces of the edit
+    missing_model: bool = False
 
     def lines(self, where: str) -> list[float]:
         """The baselines of a part of the picture, inside the safe margins."""
@@ -200,6 +201,8 @@ def settle(scene: Scene, where: str, targets: dict[str, float], *, exact: bool =
     target = min(targets[where], scene.lowest)
     look_ = scene.look
     unseen = "" if scene.checked else "; Rushes could not look for faces in this video, so check that nobody is covered"
+    if scene.missing_model:
+        unseen = ". The face model was missing. Check that nobody is covered"
     if exact:
         over = look_.over(target)
         return {

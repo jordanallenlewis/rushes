@@ -91,4 +91,7 @@
     .nav-open { display: inline-flex; }
     :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen])) .toolbar { padding-left: 84px; }
   }
+  @media (max-width: 320px) {
+    .crumb[aria-label="Project"] .c.here { display: block; white-space: nowrap; }
+  }
 </style>

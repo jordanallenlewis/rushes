@@ -4,6 +4,8 @@
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
   import { tick, untrack, type Snippet } from 'svelte';
+  import { suggestions } from '../lib/noticeSources.svelte';
+  import { suggestion, type Suggestion } from '../lib/suggest';
   import { app } from '../lib/app.svelte';
   import { autonomy, goesOnAsking, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
@@ -36,6 +38,16 @@
   } = $props();
   const enabled = $derived(!s || !!app.caps.thread);
   let messages = $state<ThreadMessage[]>([]);
+  const missingFace = $derived(messages.filter(m => m.from === 'rushes' && m.text.includes('The face model was missing.')).at(-1));
+  let face = $state<Suggestion | null>(null);
+  $effect(() => {
+    if (!missingFace || !app.caps.readiness || readOnly) return;
+    let current = true;
+    app.client.readiness('local').then(report => {
+      if (current) face = suggestion(report, ['yunet', 'mediapipe-face-detector'], {}, Date.now() / 1000);
+    }).catch(() => {});
+    return () => { current = false; face = null; };
+  });
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let problem = $state('');
   let replyId = $state('');
@@ -347,6 +359,9 @@
               <div class="acts"><button class="btn sm" disabled={readOnly} onclick={() => off ? board?.putBack(m.op!) : s?.undoOnBoard(m.op!)}>{off ? 'Put back' : 'Undo'}</button></div>
             {:else if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
+                {#if m === missingFace && face}
+                  <button class="btn sm" title={face.detail} onclick={() => { if (face) void suggestions.download(face); face = null; }}>Download face model</button>
+                {/if}
                 {#if m.undoable && !readOnly}
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}

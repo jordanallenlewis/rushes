@@ -7,6 +7,7 @@ import type { Part, Readiness } from './types';
 const BRINGS: { id: RegExp; title: string; text: string }[] = [
   { id: /^wav2vec2-base-960h-onnx$/, title: 'Cleaner cuts between words', text: 'Rushes finds where every word starts and ends, so filler words and repeats come out cleanly.' },
   { id: /^birefnet-/, title: 'Cleaner cut-outs of people', text: 'Rushes separates a person from the background, down to the hair.' },
+  { id: /^(yunet|mediapipe-face-detector)$/, title: 'Face detection', text: 'Rushes finds faces so captions can stay clear.' },
   { id: /^mediapipe-/, title: 'Skin smoothing that knows a face', text: 'Rushes finds the face and the skin, and leaves the rest of the picture alone.' },
   { id: /^video-depth-/, title: 'Blur that follows the distance', text: 'Rushes measures how far away things are, so the background blurs like through a lens.' },
   { id: /^ced-/, title: 'Rushes hears more than words', text: 'It recognises laughter, applause and music, so the cut can keep them.' },

@@ -124,6 +124,17 @@ it.each(['claude-code', 'codex'])('offers text and agent sessions for %s', (id) 
 describe('AI services controls', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it('names the kind of service when this computer comes first', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
+      own: false, routing: { mode: 'first', frames: false, services: [], pins: {}, available: ['local', 'cli:claude-code', 'anthropic'], jobs: [] },
+    }));
+    render(AiChoice);
+    expect(await screen.findByRole('checkbox', { name: /Claude Code.*program/i })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: /Anthropic.*online/i })).toBeVisible();
+    expect(document.body).not.toHaveTextContent('cli:');
+  });
+
+
   it('keeps a cold local test pending while the server wakes up', async () => {
     vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
       local: { ...services().local, url: 'http://127.0.0.1:8080', in_use: true },

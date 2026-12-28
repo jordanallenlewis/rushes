@@ -53,6 +53,8 @@ PACKAGES = {
     "nvidia-cuda-libraries": ("NVIDIA support", "", "cuda"),
 }
 LABELS = {
+    "yunet": "Face detection",
+    "mediapipe-face-detector": "Face detection",
     "mediapipe-face-landmarker": "Face landmarks",
     "mediapipe-selfie-multiclass": "Skin detection",
     "video-depth-anything-small-onnx": "Depth",
@@ -62,6 +64,8 @@ LABELS = {
 NVIDIA = "nvidia-cuda-libraries"
 SEPARATES = "Separates you from the background"
 DOES = {  # what a part is good for, to somebody who never heard its name; every other model is one that separates
+    "yunet": "Finds faces so captions can stay clear",
+    "mediapipe-face-detector": "Finds faces so captions can stay clear",
     "onnxruntime": "Runs the models that work on the picture",
     "mediapipe": "Follows a face through the picture",
     "pytorch": "Smooths skin and blurs the background on the graphics card",
@@ -299,6 +303,16 @@ def inventory(local: bool) -> dict:
         state = "missing" if missing else "ready" if ready else "unavailable"
         tasks.append(dict(id=eid, name=name, state=state, missing=missing))
     if local:
+        detectors = [
+            registry[mid]
+            for mid, module in (("yunet", "onnxruntime"), ("mediapipe-face-detector", "mediapipe"))
+            if mid in registry and installed(module)
+        ]
+        if detectors and not any(m["status"] == "fetched" for m in detectors):
+            detector = detectors[0]
+            mid = detector["id"]
+            parts[mid] = model_part(detector)
+            tasks.append(dict(id="face", name="Find faces", state="missing", missing=[mid]))
         missing = [] if installed("onnxruntime") else ["onnxruntime"]
         if missing:
             parts["onnxruntime"] = manual("onnxruntime", method, graphics_mb)

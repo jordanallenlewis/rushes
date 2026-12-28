@@ -186,3 +186,11 @@ def test_a_turn_of_the_camera_inside_a_beat_is_told():
     assert len(units) == 2
     assert "A man by the road" in doc["beats"][0]["seen"]["shows"] and doc["beats"][0]["seen"]["then"] == ["A red shed"]
     assert "then the camera turns: a red shed" in board.show(doc)
+
+
+def test_speech_alone_does_not_identify_the_picture():
+    look = spoken()
+    look["files"][0]["shots"][0]["face"] = None
+    seen = _laid(look)[1]["beats"][0]["seen"]
+    assert seen["kind"] == "scene"
+    assert board.seen_text(seen) == "The picture has not been checked"

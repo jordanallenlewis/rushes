@@ -200,3 +200,23 @@ it('shows only the credit text from the current listing, even if an earlier read
     vi.unstubAllGlobals();
   }
 });
+
+it('the open player reloads the master only when a new render replaces it', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { tick } = await import('svelte');
+  const s = new Session('demo', 'talking-head');
+  s.status = { schema: '', take: s.take, profile: s.profile, stages: { render: { status: 'done', key: 'first' } } };
+  vi.spyOn(app.client, 'get').mockResolvedValue({ files: [f('out/master.mp4', 1000, 'video')] });
+  vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+  try {
+    render(OutputsView, { s, runs: { row: () => null } as never });
+    const first = await screen.findByLabelText('Master', { selector: 'video' });
+    s.status = { ...s.status };
+    await tick();
+    expect(screen.getByLabelText('Master', { selector: 'video' })).toBe(first);
+    s.status.stages.render = { status: 'done', key: 'second' };
+    await tick();
+    const next = screen.getByLabelText('Master', { selector: 'video' });
+    expect(next.getAttribute('src')).not.toBe(first.getAttribute('src'));
+  } finally { cleanup(); vi.restoreAllMocks(); }
+});

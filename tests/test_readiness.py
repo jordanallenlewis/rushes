@@ -978,3 +978,10 @@ def test_stop_holds_with_the_standing_permission_too(parts, shared, monkeypatch)
     assert parts.request([MODEL], "one")["state"] == "downloading"
     parts.cancel()
     until(parts, "failed")
+
+
+def test_face_model_download_with_runtime(parts, monkeypatch):
+    monkeypatch.setattr(readiness, "installed", lambda module: module == "onnxruntime")
+    report = parts.report()
+    assert any(p["id"] == "yunet" and p["download"] for p in report["parts"])
+    assert any(t["missing"] == ["yunet"] for t in report["tasks"])

@@ -229,6 +229,7 @@
     .scene img { max-width: 100%; }
     .where { flex: 1 1 100%; }
     .where .input { flex: 1; min-height: var(--h-touch); }
+    footer { position: sticky; bottom: 0; padding-block: var(--s-2); background: var(--c-surface); }
     .acts { flex: 1 1 100%; }
     .acts .btn { flex: 1; min-height: var(--h-touch); }
   }

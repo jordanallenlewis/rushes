@@ -20,6 +20,8 @@
     { id: 'best', name: 'Best available', about: 'Each job goes to the service that measured best at it, among those you allow. Until you measure them, this computer comes first.' },
   ];
   const outside = $derived(routing.available.filter((s) => s !== 'local'));
+  const label = (id: string) => id.startsWith('cli:') ? `${serviceName(id)} (program)`
+    : id === 'openai-compatible' ? serviceName(id) : `${serviceName(id).replace(/ API$/, '')} (online service)`;
   const offered = (job: { services: string[] }) => job.services.filter((s) => s === 'local' || (mode !== 'local' && services.includes(s)));
 
   async function save() {
@@ -52,7 +54,7 @@
       <div class="set-what"><span id="{uid}-allow">Services you allow</span><small>They receive the text of the jobs below, never sound. Your account limits and charges apply.</small></div>
       <div class="allow" role="group" aria-labelledby="{uid}-allow">
         {#each outside as service (service)}
-          <label><input type="checkbox" bind:group={services} value={service} disabled={saving} /> {serviceName(service)}</label>
+          <label><input type="checkbox" bind:group={services} value={service} disabled={saving} /> {label(service)}</label>
         {:else}<small>None yet. Sign in to a program or choose an API below first.</small>{/each}
       </div>
     </div>

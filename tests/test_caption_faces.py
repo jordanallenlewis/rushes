@@ -244,3 +244,18 @@ def test_qa_measures_the_captions_of_the_run(tmp_path, at, allowed, state):
     r = qa.QARun(ctx=r.ctx, Q={}, master=Path("unused.mp4"), probe={})
     qa.captions_clear_of_faces_family(r)
     assert name not in r.gates and "not checked" in r.info[name]["note"]
+
+
+def test_missing_face_model_explained(tmp_path):
+    from rushes.artifacts import read_artifact, write_artifact
+
+    take, run, _ = _synthetic_run(tmp_path)
+    _with_faces(run, INTERVIEW)
+    path = run / "work" / "analysis.json"
+    doc = read_artifact(path, "analysis")
+    doc["rushes"]["main"].update(face_engine=None, faces=[])
+    doc["rushes"]["main"]["face_reason"] = "face/yunet needs its model: rushes models fetch yunet"
+    write_artifact(path, "analysis", doc)
+    ctx = Ctx(take, run, load("talking-head"))
+    result = D.parse_to_run(ctx, ctx.profile, "captions at the top")
+    assert "face model was missing" in result["changes"][0]["say"]

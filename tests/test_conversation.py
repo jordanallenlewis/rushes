@@ -348,3 +348,13 @@ def test_no_declines_the_whole_video_offer(ctx):
     reply = conversation.turn(ctx, "change", "No", None, None, None)["reply"]
     assert reply["status"] == "unchanged"
     assert not (ctx.take / "feedback.json").exists() and not (ctx.take / "edits.json").exists()
+
+
+def test_typed_setting_is_not_proposed_again(ctx):
+    from rushes import feedback
+
+    feedback.save(ctx.take, ctx.outdir, {"schema": "rushes.feedback/1", "profile": {"sound.music": "none"}}, ctx.profile)
+    for _ in range(2):
+        conversation.turn(ctx, "change", "Move the captions to the top.", None, None, None)
+        assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.position"] == 0.2
+        assert feedback.read_doc(ctx.take)["profile"] == {"sound.music": "none"}

@@ -479,10 +479,6 @@
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
   @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
-  @media (max-width: 1399px) {
-    /* no room beside the view: the inspector opens over it, from the right */
-    .side.open { position: fixed; z-index: 30; top: var(--w-toolbar); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
-  }
   @media (max-width: 1099px) {
     .body { display: block; overflow: auto; }
     .view { min-height: 100%; }

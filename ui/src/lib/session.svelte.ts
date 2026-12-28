@@ -77,6 +77,11 @@ export class Session {
   agent = $state<AgentView>(emptyAgent());
   conn = $state<Conn>('connecting');
   status = $state<Status | null>(null);
+  // A browser can keep the old byte ranges while the file is replaced.
+  get masterUrl(): string {
+    const render = this.status?.stages.render;
+    return app.client.media(this.take, this.profile, 'master', { rev: render?.key ?? render?.at });
+  }
   words = $state<WordsOut | null>(null);
   sources = $state<Source[]>([]);
   edl = $state<Edl | null>(null);
