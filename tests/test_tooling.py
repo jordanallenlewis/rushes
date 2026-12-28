@@ -2,6 +2,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def test_workflow_actions_pinned_to_sha():
 
 
 def test_ci_ignores_label_events():
-    """A label edit must not start ci.yml nor cancel its run in flight (the ci.yml header, "Labels").
+    """A label edit must not start ci.yml nor cancel its run in flight (see the ci.yml header).
 
     A job skipped by `if:` still writes a check run under the required name, and a skipped check counts as passing, so
     a label event must not reach ci.yml at all; `full-ci` goes through ci-full-label.yml under other check names.
@@ -52,16 +53,14 @@ def test_ci_ignores_label_events():
     assert groups.pop("test") == "" and "'pull_request' && github.run_id" in doc["concurrency"]["group"]
     assert len(set(groups.values())) == len(groups)
     for name, group in groups.items():
+        assert doc["jobs"][name]["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
         assert "'pull_request' && github.ref || github.run_id" in group, name
         assert "github.event.action == 'labeled' && '-full-ci'" in group, f"{name}: a called full run needs its own group"
         matrix = doc["jobs"][name].get("strategy", {}).get("matrix", {})
         assert all(f"matrix.{key}" in group for key in matrix if key != "include"), name
-    for name, job in doc["jobs"].items():  # a skipped check counts as passed: a required one is skipped in a called run only
-        if name in ("shard", "coverage", "test"):
-            assert "rest_of" not in str(job.get("if", "")), f"{name}: the rest needs it"
-        else:
-            assert job["if"] == "${{ !inputs.rest_of }}", name
-    assert doc[True]["workflow_call"]["inputs"]["rest_of"]["default"] == ""
+    assert doc["concurrency"]["cancel-in-progress"] is False
+    assert "github.event_name }}" in doc["concurrency"]["group"]  # dispatch and push never contend
+    assert "rest_of" not in ci
     label = (wf / "ci-full-label.yml").read_text()
     assert re.search(r"^    types: \[labeled\]$", label, re.M)
     assert "if: github.event.label.name == 'full-ci'" in label
@@ -74,44 +73,33 @@ def _run(title="full tier: feat: x", status="in_progress", conclusion=None, bran
     return row | {"id": number}
 
 
-FAST = "fast tier: feat: x"
-
-
 @pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
 @pytest.mark.parametrize(
-    ("runs", "kept", "fast", "needed", "rest_of"),
+    ("runs", "needed"),
     [
-        ([_run()], 3, "all", "false", ""),  # opened with the label: ci.yml runs the full tier of this commit already
-        ([_run(status="queued")], 3, "all", "false", ""),
-        ([_run(status="completed", conclusion="success")], 3, "all", "false", ""),
-        ([_run("fast tier: full tier: feat: x", number=7)], 0, "all", "true", "7"),  # a title cannot claim a tier
-        ([_run(status="completed", conclusion="failure")], 3, "all", "true", ""),  # the label again asks for another run
-        ([_run(status="completed", conclusion="cancelled"), _run(FAST, number=8)], 0, "all", "true", "8"),
-        ([_run(FAST, "queued", number=9)], 0, "all", "true", "9"),
-        ([_run(FAST, "completed", "success", number=9)], 3, "all", "true", "9"),
-        ([_run(FAST, "completed", "success", number=9)], 1, "all", "true", ""),  # its coverage data is gone
-        ([_run(FAST, "completed", "success", number=9)], None, "all", "true", ""),  # nobody can say
-        ([_run(FAST, "completed", "failure", number=9)], 3, "all", "true", ""),
-        ([_run(FAST, "completed", "cancelled", number=9)], 3, "all", "true", ""),
-        ([_run(FAST, number=9)], 3, "readers", "true", ""),  # it runs only some of the tests: here all of them do
-        ([_run(FAST, branch="other")], 3, "all", "true", ""),  # another pull request of the same commit
-        ([], 3, "all", "true", ""),
-        (None, None, "all", "true", ""),  # GitHub gives no answer
+        ([_run()], "false"),
+        ([_run(status="queued")], "false"),
+        ([_run(status="completed", conclusion="success")], "false"),
+        ([_run("fast tier: full tier: feat: x")], "true"),  # a title cannot claim a tier
+        ([_run(status="completed", conclusion="failure")], "true"),
+        ([_run(status="completed", conclusion="cancelled")], "true"),
+        ([_run("fast tier: x", "completed", "success")], "true"),  # no partial coverage reuse
+        ([_run(branch="other")], "true"),
+        ([], "true"),
+        (None, "true"),
     ],
 )
-def test_a_labelled_commit_gets_one_full_run(tmp_path, runs, kept, fast, needed, rest_of):
+def test_a_labelled_commit_gets_one_full_run(tmp_path, runs, needed):
     wf = ROOT / ".github" / "workflows"
     label = yaml.safe_load((wf / "ci-full-label.yml").read_text())["jobs"]
     assert label["full-ci"]["if"] == "needs.once.outputs.needed == 'true'" and label["full-ci"]["needs"] == "once"
-    assert label["full-ci"]["with"] == {"rest_of": "${{ needs.once.outputs.rest_of }}"}
+    assert "with" not in label["full-ci"]
     title = yaml.safe_load((wf / "ci.yml").read_text())["run-name"]
     assert "'{0} tier: {1}'" in title and "'full-ci') && 'full' || 'fast'" in title
     fake_program(
         tmp_path / "bin",
         "gh",
         f"""import sys
-if "/artifacts" in sys.argv[2]:
-    print({kept!r}); sys.exit({kept is None:d})
 r = {json.dumps({"workflow_runs": runs})!r}
 sys.exit(1) if {runs is None} else print(r)
 """,
@@ -120,51 +108,87 @@ sys.exit(1) if {runs is None} else print(r)
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "o/r"}
     env |= {"SHA": "0" * 40, "BRANCH": "feat/x", "LOOK_AGAIN_S": "0", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
     script = next(s for s in label["once"]["steps"] if s.get("id") == "look")["run"]
-    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env | {"FAST": fast}, check=True, capture_output=True)
-    assert out.read_text() == f"needed={needed}\n" + (f"rest_of={rest_of}\n" if rest_of else "")
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
+    assert out.read_text() == f"needed={needed}\n"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
-@pytest.mark.parametrize(
-    ("answers", "code"),
-    [
-        (["running success", "success"], 0),  # waits for all slices
-        (["", "success"], 0),  # none has begun
-        (["failure success"], 1),
-        (["running", "cancelled"], 1),
-        (["running"] * 121, 1),  # never forever
-    ],
-)
-def test_the_label_run_counts_coverage_only_with_the_whole_fast_tier(tmp_path, answers, code):
-    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["coverage"]["steps"]
-    script = next(s["run"] for s in steps if s.get("name") == "The fast tier of this commit has ended")
-    for n in (1, 2, 3):
-        (tmp_path / f".coverage.shard{n}").write_text("own")
-    (tmp_path / "answers").write_text("\n".join(answers) + "\n")
-    (tmp_path / "bin").mkdir()
-    gh = tmp_path / "bin" / "gh"
-    gh.write_text("#!/bin/sh\nhead -n 1 answers\nsed -i.bak 1d answers\n")
-    gh.chmod(0o755)
-    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "REST_OF": "5", "LOOK_AGAIN_S": "0"}
-    r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
-    assert r.returncode == code, r.stdout + r.stderr
-    assert sorted(p.name for p in tmp_path.glob(".coverage.*")) == [f".coverage.rest{n}" for n in (1, 2, 3)]
+def test_required_checks_are_real_jobs_in_both_tiers():
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    jobs = ci["jobs"]
+    for name in ("lint", "oldest", "ui", "secrets", "workflow-lint"):
+        assert jobs[name].get("name", name) == name or name == "oldest"
+        assert "if" not in jobs[name] and "needs" not in jobs[name]
+    for name in ("test", "coverage"):
+        job = jobs[name]
+        assert job.get("name", name) == ("test (${{ matrix.python }})" if name == "test" else "coverage")
+        assert "shard" in job["needs"] and job["if"] == "${{ always() }}"
+        gate = job["steps"][0]
+        assert "if" not in gate and gate["env"]["RESULT"] == "${{ needs.shard.result }}"
+        assert '"$RESULT"' in gate["run"] and "success" in gate["run"]
+    fast = "github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci')"
+    assert fast + " && 'test (3.11)' || 'lowest (asr)'" in jobs["oldest"]["name"]
+    for name in ("test", "shard"):
+        assert jobs[name]["strategy"]["fail-fast"] is False
+        matrix = jobs[name]["strategy"]["matrix"]
+        assert fast + """ && '["3.13"]' || '["3.11","3.13"]'""" in matrix["python"]
+    assert set(jobs["test"]["strategy"]["matrix"]) == {"python"}
+    full = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event.action == 'labeled'"
+    assert f"({full}) && 'true' || 'false'" in ci["env"]["FULL_CI"]
+    assert all(job.get("permissions", {}) in ({}, {"contents": "read"}) for job in jobs.values())
 
 
-def test_the_two_tiers_and_the_rest_leave_out_no_test():
-    """The marker expressions of ci.yml: fast and rest and budget share no test and miss none."""
-    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["shard"]["steps"]
-    script = next(s["run"] for s in ci if s.get("name", "").startswith("Which tests"))
-    rest, full, fast = re.findall(r'm="([^"]+)"', script)
-    assert (rest, full, fast) == ("(e2e or smoke) and not budget", "not budget", "not budget and not e2e and not smoke")
-    alone = next(s for s in ci if s.get("name", "").startswith("Time and CPU budgets"))
+@pytest.mark.skipif(os.name == "nt", reason="these gates run on Linux")
+@pytest.mark.parametrize("name", ["test", "coverage"])
+def test_only_passing_slices_can_satisfy_a_required_check(name):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    gate = jobs[name]["steps"][0]
+    for result in ("success", "failure", "cancelled", "skipped", ""):
+        run = subprocess.run(["bash", "-e", "-c", gate["run"]], env=os.environ | {"RESULT": result})
+        assert (run.returncode == 0) == (result == "success")
+
+
+def test_two_tiers_install_and_run_the_intended_tests():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    steps = jobs["oldest"]["steps"]
+    assert steps[1]["with"]["python-version"] == "3.11"
+    fixed = steps[2]
+    assert fixed["if"] == "env.FULL_CI != 'true'"
+    for command in ("uv sync", "torch==", "import_all.py", "pytest -q tests/test_broll.py tests/test_publish.py"):
+        assert command in fixed["run"]
+    assert all(step["if"] == "env.FULL_CI == 'true'" for step in steps[3:])
+    assert "lowest-direct" in steps[-2]["run"] and "test_asr_model_pin.py" in steps[-1]["run"]
+    shard = jobs["shard"]
+    assert shard["needs"] == "lint" and "affected.py tests" in jobs["lint"]["steps"][-1]["run"]
+    assert shard["env"]["TEST_FILES"] == "${{ needs.lint.outputs.files }}"
+    assert "needs.lint.outputs.slices" in shard["env"]["RUSHES_TEST_SHARD"]
+    assert "'[1]' || '[1,2,3]'" in shard["strategy"]["matrix"]["shard"]
+    steps = shard["steps"]
+    script = next(s["run"] for s in steps if s.get("name", "").startswith("Which tests"))
+    assert re.findall(r'm="([^"]+)"', script) == ["not budget", "not budget and not e2e and not smoke"]
+    measured = next(s for s in steps if s.get("name") == "Tests with coverage")
+    assert 'read -ra files <<< "$TEST_FILES"' in measured["run"] and '--cov=rushes "${files[@]}"' in measured["run"]
+    alone = next(s for s in steps if s.get("name", "").startswith("Time and CPU budgets"))
     assert "pytest -q -m budget" in alone["run"] and "env.FULL_CI == 'true' && matrix.shard == 1" in alone["if"]
-    for e2e in (False, True):
-        for smoke in (False, True):
-            for budget in (False, True):
-                names = {"e2e": e2e, "smoke": smoke, "budget": budget}
-                runs = lambda m: eval(m, {}, names)  # noqa: E731, S307, B023 - our own text, three names
-                assert runs(rest) + runs(fast) + budget == 1 and runs(full) == (runs(rest) or runs(fast)), names
+    assert alone["env"]["RUSHES_TEST_SHARD"] == ""
+    gate = jobs["coverage"]["steps"][-1]
+    assert gate["env"]["ENFORCE"] == "${{ env.FULL_CI }}" and "--fail-under 80" in gate["run"]
+
+
+def test_import_check_reaches_nested_modules_and_runs_main_last(tmp_path):
+    package = tmp_path / "rushes"
+    child = package / "nested"
+    child.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (child / "__init__.py").write_text("")
+    (child / "leaf.py").write_text('print("leaf")')
+    (package / "__main__.py").write_text("import sys\nprint(sys.argv[1])\nraise SystemExit(0)")
+    cmd = [sys.executable, str(ROOT / "scripts/ci/import_all.py")]
+    env = os.environ | {"PYTHONPATH": str(tmp_path)}
+    run = subprocess.run(cmd, cwd=tmp_path, env=env, text=True, capture_output=True, check=True)
+    assert run.stdout.splitlines() == ["leaf", "--version"]
+    (child / "broken.py").write_text('raise ImportError("broken module")')
+    run = subprocess.run(cmd, cwd=tmp_path, env=env, text=True, capture_output=True)
+    assert run.returncode != 0 and "broken module" in run.stderr
 
 
 def test_pull_request_code_never_runs_on_our_own_machines():
@@ -182,47 +206,35 @@ def test_pull_request_code_never_runs_on_our_own_machines():
     assert "ci.yml" in seen and "fresh-install.yml" in seen
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
-@pytest.mark.parametrize(("main_did", "code"), [("nothing", 0), ("another file", 0), ("the same file", 1), ("a file is gone", 1)])
-def test_coverage_of_two_runs_is_added_up_only_for_the_same_files(tmp_path, main_did, code):
-    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["coverage"]["steps"]
-    script = next(s["run"] for s in steps if s.get("name") == "Combine the coverage data")
-
-    def git(*args):
-        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-        return subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
-
-    def commit(**files):
-        for name, text in files.items():
-            f = tmp_path / "src" / f"{name}.py"
-            f.write_text(text) if text else f.unlink()
-        git("add", "src")
-        git("commit", "-qm", "x")
-
-    git("init", "-q", "-b", "main")
-    (tmp_path / "src").mkdir()
-    commit(mine="1\n" * 9, other="1\n", gone="1\n")
-    git("checkout", "-qb", "pr")
-    commit(mine="1\n" * 9 + "2\n")
-    git("checkout", "-q", "-B", "merged", "main")
-    git("merge", "-q", "--no-ff", "-m", "m", "pr")
-    fast = git("ls-tree", "-r", "HEAD", "src")
-    git("checkout", "-q", "main")
-    change = {"another file": {"other": "3\n"}, "the same file": {"mine": "0\n" + "1\n" * 9}, "a file is gone": {"gone": ""}}
-    if main_did in change:
-        commit(**change[main_did])
-    git("checkout", "-q", "-B", "merged", "main")
-    git("merge", "-q", "--no-ff", "-m", "m", "pr")
-    rest = git("ls-tree", "-r", "HEAD", "src")
-    for n in (1, 2, 3):
-        for run, files in (("shard", fast), ("rest", rest)):
-            (tmp_path / f".coverage.{run}{n}").write_text("x")
-            (tmp_path / f".coverage.{run}{n}.files").write_text(files)
-    uvx = tmp_path / "bin" / "uvx"
-    uvx.parent.mkdir()
-    uvx.write_text("#!/bin/sh\n")
-    uvx.chmod(0o755)
-    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "REST_OF": "5"}
-    r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
-    assert r.returncode == code, r.stdout + r.stderr
-    assert ("changed on main between the two runs" in r.stdout) == bool(code)
+@pytest.mark.skipif(os.name == "nt", reason="the release step runs on Linux")
+@pytest.mark.parametrize("fault", ["", "missing", "failure", "skipped", "cancelled", "running", "branch", "sha", "event", "api"])
+def test_release_needs_latest_successful_main_push_for_this_commit(tmp_path, fault):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+    assert jobs["build"]["needs"] == "verify" and jobs["pypi"]["needs"] == "build"
+    gate = next(s for s in jobs["verify"]["steps"] if "passed the full CI" in s.get("name", ""))
+    assert gate["if"] == "github.event_name == 'push'"
+    sha = "a" * 40
+    good = dict(id=1, head_branch="main", head_sha=sha, event="push", status="completed", conclusion="success")
+    bad = {"branch": {"head_branch": "other"}, "sha": {"head_sha": "b" * 40}, "event": {"event": "pull_request"}}
+    runs = [good]
+    if fault == "missing":
+        runs = []
+    elif fault in bad:
+        runs = [good | bad[fault]]
+    elif fault == "running":
+        runs.append(good | {"id": 2, "status": "in_progress", "conclusion": None})
+    elif fault and fault != "api":
+        runs.append(good | {"id": 2, "conclusion": fault})
+    fake_program(tmp_path / "bin", "git", f'print("{sha}")')
+    fake_program(
+        tmp_path / "bin",
+        "curl",
+        f"""import sys
+assert sys.argv[-1].endswith("/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=100")
+print({json.dumps({"workflow_runs": runs})!r})
+sys.exit({int(fault == "api")})
+""",
+    )
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GITHUB_API_URL": "api"}
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=tmp_path, env=env, capture_output=True)
+    assert (result.returncode == 0) == (not fault), result.stderr

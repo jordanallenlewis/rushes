@@ -15,10 +15,38 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines.matte import MATTE
 from rushes.engines.matte import fake_engine as fake_matte
 
-from .conftest import has_ffmpeg
+from .conftest import atomic_ffmpeg, has_ffmpeg
 
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 W, H = 1280, 720
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _reuse_inputs(session_clip, tmp_path_factory):
+    """Reuse only synthetic clips and their decoded PNGs. Selection, hashing and drawing run on private copies."""
+    import hashlib
+
+    from rushes import hardware
+    from rushes.stages import thumbnails
+
+    probe = tmp_path_factory.mktemp("encoders") / "probe.json"
+    grab = thumbnails._grab
+    frames = {}
+
+    def frame(src, at, dst, exposure="", work_height=0):
+        key = hashlib.sha256(Path(src).read_bytes()).digest(), at, json.dumps(exposure, sort_keys=True), work_height
+        if key not in frames:
+            grab(src, at, dst, exposure, work_height)
+            frames[key] = dst.read_bytes()
+        else:
+            dst.write_bytes(frames[key])
+        return dst
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(globals(), "atomic_ffmpeg", session_clip)
+        mp.setattr(hardware, "encoder_probe_file", lambda: probe)
+        mp.setattr(thumbnails, "_grab", frame)
+        yield
 
 
 def _analysis(rows: list[dict], offset: float = 0.0) -> dict:
@@ -96,7 +124,7 @@ def _three_scenes(path: Path) -> None:
     ]
     inputs = [part for scene in scenes for part in ("-f", "lavfi", "-t", "4", "-i", scene)]
     joined = ["-filter_complex", "[0:v]setsar=1[a];[1:v]setsar=1[b];[2:v]setsar=1[c];[a][b][c]concat=n=3", "-pix_fmt", "yuv420p"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, *joined, path], check=True)
+    atomic_ffmpeg(path, *inputs, *joined)
 
 
 def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), **values):  # noqa: ANN001, ANN202
@@ -114,12 +142,9 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
     ctx = ctx_factory(**{**defaults, **values})
     main = ctx.take / "take.mp4"
     width, height = size
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=10:duration={runtime}"]
-        + (["-preset", "ultrafast"] if width >= 3840 else [])
-        + ["-pix_fmt", "yuv420p", main],
-        check=True,
-    )
+    src = f"testsrc2=size={width}x{height}:rate=10:duration={runtime}"
+    preset = ["-preset", "ultrafast"] if width >= 3840 else []
+    atomic_ffmpeg(main, "-f", "lavfi", "-i", src, *preset, "-pix_fmt", "yuv420p")
     ingest = {
         "main": str(main),
         "cam": None,
@@ -198,6 +223,13 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
     return ctx
 
 
+def _small_ctx(ctx_factory, tmp_path, face, **values):
+    # Keep the full-sized helper for the panel geometry check and the other modules that use it.
+    return _stage_ctx(
+        ctx_factory, tmp_path, face, size=(480, 270), runtime=8.0, **{"thumbnails.width": 640, "thumbnails.height": 360, **values}
+    )
+
+
 @ffmpeg_only
 def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tmp_path):
     from rushes.pipeline import load_stages, run_stage
@@ -205,7 +237,7 @@ def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tm
     engine = fake_matte("disc", id="matte/fake-direct")
     MATTE.register(engine)
     try:
-        ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-direct"})
+        ctx = _small_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-direct"})
         assert run_stage(ctx, load_stages()["thumbnails"])
     finally:
         MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
@@ -226,7 +258,7 @@ def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tm
 def test_direct_stage_degrades_without_face_or_matte(ctx_factory, tmp_path):
     from rushes.pipeline import load_stages, run_stage
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
+    ctx = _small_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards
@@ -245,7 +277,7 @@ def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkey
         return original(rows, rush, work, 1, minimum, exposure, work_height)
 
     monkeypatch.setattr(thumbnail_stage, "_distinct_frames", one_distinct)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
+    ctx = _small_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert len(cards) == 1
@@ -343,7 +375,7 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     monkeypatch.setattr(util, "QUIET", False)
     monkeypatch.setattr(thumbnail_stage, "generate_image", fake_generate)
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_creative)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True})
+    ctx = _small_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True})
     assert run_stage(ctx, load_stages()["thumbnails"])
     assert prompts == ["orbital control room"]
     assert "thumbnails: plate prompt: orbital control room" in capsys.readouterr().err
@@ -453,7 +485,7 @@ def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, 
         return rendered
 
     monkeypatch.setattr(thumbnail_stage, "render_brief", haloed)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
+    ctx = _small_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
@@ -586,7 +618,7 @@ def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, text=N
     values["thumbnails.creative.provider"] = "auto"
     monkeypatch.setattr(thumbnail_stage, "detect_faces", faces or (lambda image: []))
     try:
-        ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-staged", **values})
+        ctx = _small_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-staged", **values})
         said = "Fallback stays honest. Frames stay real. Layouts stay distinct.".split()  # the words of `_CONCEPTS`
         spoken = [
             *read_artifact(ctx.w("words.json"), "words"),
@@ -744,7 +776,7 @@ def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style
     from rushes.stages import thumbnails
     from rushes.thumbs.concept import ConceptResult
 
-    ctx = _stage_ctx(
+    ctx = _small_ctx(
         ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "thumbnails.style": style, "scan.words": ["private phrase"]}
     )
     edl = read_artifact(ctx.w("edl.json"), "edl")
@@ -784,7 +816,7 @@ def test_edited_headline(ctx_factory, tmp_path, style):
     from rushes.pipeline import cache_key, load_stages
     from rushes.stages import thumbnails
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "thumbnails.style": style})
+    ctx = _small_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "thumbnails.style": style})
     stage = load_stages()["thumbnails"]
     edits = ctx.take / "edits.json"
     write_artifact(edits, "edits", {"thumbnail": {"text": "OLD TITLE"}})
@@ -802,7 +834,7 @@ def test_a_fixed_headline_needs_no_title_and_no_words_on_screen(ctx_factory, tmp
     """#1209: the face style looked for a stand-in line in an empty list and stopped, with the headline given."""
     from rushes.stages import thumbnails
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.count": count, "thumbnails.style": "face"})
+    ctx = _small_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.count": count, "thumbnails.style": "face"})
     ctx.o("meta.json").unlink(missing_ok=True)
     write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"text": "BRIGHT SKIES"}})
     assert thumbnails._title(ctx) == ""  # noqa: SLF001
@@ -854,7 +886,7 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": 2, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.width": 640, "thumbnails.height": 360, **keys})
     _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
@@ -886,7 +918,7 @@ def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: 
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": count, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.width": 640, "thumbnails.height": 360, **keys})
     _three_scenes(ctx.take / "take.mp4")
     return ctx, drawn
 

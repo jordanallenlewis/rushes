@@ -18,7 +18,7 @@ from rushes.contract import RushesError
 from rushes.pipeline import Ctx, run
 from tests.fixtures.share.make_bad_files import setting, style
 
-from .conftest import SAMPLE_SET, has_ffmpeg
+from .conftest import SAMPLE_SET, SMALL_SET, has_ffmpeg
 
 MINE = 'description = "Calm talk"\nextends = "talking-head"\n[captions]\nsize = 0.05\n'
 BUILT_IN = sorted(f.stem for f in P.BUILTIN.glob("*.toml"))
@@ -209,7 +209,8 @@ def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, 
     assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(dest)]) == 0
     capsys.readouterr()
-    prof = P.load(name, [str(dest)], hardware="cpu", overrides=SAMPLE_SET)
+    settings = [s for s in SAMPLE_SET if not s.startswith("render.")] + SMALL_SET
+    prof = P.load(name, [str(dest)], hardware="cpu", overrides=settings)
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
     run(ctx)
     qa = json.loads((ctx.outdir / "out" / "qa.json").read_text(encoding="utf-8"))

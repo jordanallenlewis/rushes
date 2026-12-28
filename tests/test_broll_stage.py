@@ -18,6 +18,39 @@ def _ff(*args) -> None:  # noqa: ANN002
     atomic_ffmpeg(Path(args[-1]), *args[:-1])  # the last argument is the output; written atomically
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _prepared_media(session_clip, tmp_path_factory):
+    """Reuse prepared clips, measurements of identical media and the unchanged source tree."""
+    import functools
+    import hashlib
+
+    from rushes import cache, media
+    from rushes.stages import analyze
+
+    root = tmp_path_factory.mktemp("broll-inputs")
+    out = media.out
+    probes = {}
+
+    def measured(cmd, **kwargs):
+        # One render asks ffprobe about the same file dozens of times. Preserve option and filename
+        # differences and re-probe every changed byte, even when the stage overwrites a file in place.
+        if cmd[0] != "ffprobe" or kwargs or not Path(cmd[-1]).is_file():
+            return out(cmd, **kwargs)
+        key = tuple(map(str, cmd)), hashlib.sha256(Path(cmd[-1]).read_bytes()).digest()
+        if key not in probes:
+            probes[key] = out(cmd)
+        return probes[key]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(media, "out", measured)
+        mp.setitem(globals(), "_ff", lambda *args: session_clip(Path(args[-1]), *args[:-1]))
+        # The role key includes the camera file hash, offset, settings and engine.
+        mp.setattr(analyze, "_checkpoint", lambda ctx, role: root / f"{role}.json")
+        # These tests vary footage and profiles, never the source tree.
+        mp.setattr(cache, "code_fingerprint", functools.cache(cache.code_fingerprint))
+        yield
+
+
 def _aroll(path: Path, seconds: float, size: str = "320x180", colour: str = "blue") -> Path:
     _ff("-f", "lavfi", "-i", f"color=c={colour}:s={size}:r=30:d={seconds}", "-f", "lavfi", "-i",
         f"sine=frequency=300:duration={seconds}", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
@@ -97,21 +130,29 @@ def test_ingest_key_ignores_broll_while_it_is_off():
 W_, H_ = 320, 180
 
 
-def _take(tmp_path: Path, *, overrun: str = "hold", layout: str = "screen", playback: str = "restart", extra: str = "") -> Path:  # noqa: E501
-    """A 10 s blue A-roll with a voice, a 2 s red screen B-roll, words every 0.4 s ("warming" at 3.0 s), a profile."""
+def _take(
+    tmp_path: Path, *, overrun: str = "hold", layout: str = "screen", playback: str = "restart", extra: str = "", short=False
+) -> Path:
+    """A blue A-roll with a voice, a 2 s red screen B-roll, words every 0.4 s ("warming" triggers the insert), a profile."""
     import json
 
     take = tmp_path / "take"
     take.mkdir()
-    _aroll(take / "cam.mp4", 10.0)
+    # Keep the full 3 s insert plus blue frames on both sides. Other modules use the original 10 s take.
+    trigger, count = (2, 12) if short else (7, 24)
+    _aroll(take / "cam.mp4", 5.0 if short else 10.0)
     _screen(take / "screen-map.mp4", 2.0, "640x360", colour="red")
     words = [
-        {"w": "warming" if k == 7 else f"w{k}", "t0": round(0.2 + k * 0.4, 3), "t1": round(0.5 + k * 0.4, 3)} for k in range(24)
+        {"w": "warming" if k == trigger else f"w{k}", "t0": round(0.2 + k * 0.4, 3), "t1": round(0.5 + k * 0.4, 3)}
+        for k in range(count)
     ]
     (take / "transcript.json").write_text(json.dumps({"words": words}))
+    # On tiny variants writing every wait to schedule.json costs more than overlapping the stages saves.
+    # Keep the normal scheduler on the shared baseline, data insert and multi-span renders.
+    schedule = '[hardware]\nschedule = "serial"\n' if short else ""
     (tmp_path / "br.toml").write_text(
         f"""extends = "talking-head"
-[ingest]
+{schedule}[ingest]
 main = "cam*"
 [render]
 width = {W_}
@@ -156,6 +197,24 @@ def _run(tmp_path: Path, take: Path, *sets: str) -> Path:
     return out
 
 
+@pytest.fixture
+def plain_run(tmp_path, share_run, monkeypatch):
+    """One validated hold render, private copies for the frame, review and caption checks."""
+    from .conftest import SampleRun
+
+    base = tmp_path / "plain"
+    base.mkdir()
+    run = SampleRun(base / "take", base / "out", 0, {}, [], base=base)
+
+    def make():
+        with monkeypatch.context() as mp:
+            mp.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
+            _run(base, _take(base))
+
+    share_run("broll-hold", run, make)
+    return run
+
+
 def _frames(path: Path) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True
@@ -169,10 +228,10 @@ def _is(colour: str, f: np.ndarray) -> bool:
 
 
 @ffmpeg_only
-def test_render_places_the_broll_frame_exact_and_holds_the_last_frame(tmp_path):
+def test_render_places_the_broll_frame_exact_and_holds_the_last_frame(plain_run):
     from rushes.artifacts import read_artifact
 
-    out = _run(tmp_path, _take(tmp_path))
+    out = plain_run.out
     doc = read_artifact(out / "work" / "broll.json", "broll")
     assert len(doc["spans"]) == 1
     sp = doc["spans"][0]
@@ -203,7 +262,7 @@ def test_loop_overrun_crossfades_back_to_the_start(tmp_path):
     """A clip red for 1 s then green for 1 s, looped over a 3 s span: green before the seam, red again after it."""
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path, overrun="loop")
+    take = _take(tmp_path, short=True, overrun="loop")
     _ff("-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=640x360:r=30:d=1",
         "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
@@ -222,7 +281,7 @@ def test_slow_overrun_stretches_the_clip_over_the_span_with_no_hold(tmp_path):
     """A clip red for 1 s then green for 1 s, slowed over a 3 s span (2/3 speed): red to 1.5 s, green after."""
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path, overrun="slow")
+    take = _take(tmp_path, short=True, overrun="slow")
     _ff("-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=1", "-f", "lavfi", "-i", "color=c=green:s=640x360:r=30:d=1",
         "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
@@ -265,7 +324,7 @@ def test_broll_off_keeps_every_key_and_writes_no_overlay(tmp_path):
     from rushes.pipeline import Ctx, load_stages
     from rushes.profiles import load
 
-    take = _take(tmp_path)
+    take = _take(tmp_path, short=True)
     out = _run(tmp_path, take, "broll.enabled=false")
     assert not (out / "work" / "overlays" / "broll.json").exists()
     assert not (out / "work" / "broll").exists()
@@ -285,7 +344,7 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
     from rushes.artifacts import read_artifact
 
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
-    take = _take(tmp_path, layout="screen+cam", extra="")
+    take = _take(tmp_path, short=True, layout="screen+cam", extra="")
     out = _run(tmp_path, take, "camoverlay.enabled=true", "camoverlay.style=rounded")
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
@@ -323,7 +382,12 @@ def test_no_card_over_text_the_broll_shows_in_both_corners(tmp_path, monkeypatch
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
     legends = [(0.02, 0.55, 0.3, 0.4), (0.68, 0.55, 0.3, 0.4)]
     monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({str(b["id"]): legends for b in bspans}, "tesseract"))
-    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(
+        tmp_path,
+        _take(tmp_path, short=True, layout="screen+cam", extra=""),
+        "camoverlay.enabled=true",
+        "camoverlay.style=rounded",
+    )
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["overlays"] == [] and co["text_probe"] == "tesseract"
     assert [p["skipped"] for p in co["pieces"].values()] == ["the card would cover text in the B-roll (a legend or a label)"]
@@ -339,7 +403,12 @@ def test_no_card_over_the_marked_line_of_a_page(tmp_path, monkeypatch):
     page = {"page": {"line": [0.02, 0.6, 0.96, 0.3]}}
     monkeypatch.setattr(CO, "load_spans", lambda ctx: [{**b, "picture": {**(b.get("picture") or {}), **page}} for b in real(ctx)])
     monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({}, "none"))
-    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(
+        tmp_path,
+        _take(tmp_path, short=True, layout="screen+cam", extra=""),
+        "camoverlay.enabled=true",
+        "camoverlay.style=rounded",
+    )
     assert read_artifact(out / "work" / "camoverlay.json", "camoverlay")["overlays"] == []
 
 
@@ -347,13 +416,13 @@ def test_no_card_over_the_marked_line_of_a_page(tmp_path, monkeypatch):
 def test_layout_screen_draws_no_card(tmp_path):
     from rushes.artifacts import read_artifact
 
-    out = _run(tmp_path, _take(tmp_path, layout="screen"), "camoverlay.enabled=true")
+    out = _run(tmp_path, _take(tmp_path, short=True, layout="screen"), "camoverlay.enabled=true")
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["overlays"] == [] and "camera rush" in co["reason"]
 
 
 @ffmpeg_only
-def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, monkeypatch):
+def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(plain_run, monkeypatch):
     import json
 
     from rushes import feedback as fb
@@ -364,8 +433,7 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
     from rushes.stages.broll import broll
 
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
-    take = _take(tmp_path)
-    out = _run(tmp_path, take)
+    take, out, tmp_path = plain_run.take, plain_run.out, plain_run.base
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     p = build(out, tmp_path / "pack")
     assert [e["id"] for e in p["broll"]] == [sp["id"]] and p["counts"]["broll"] == 1
@@ -392,14 +460,13 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
 
 
 @ffmpeg_only
-def test_captions_stage_passes_the_opaque_span_as_hidden(tmp_path, monkeypatch):
+def test_captions_stage_passes_the_opaque_span_as_hidden(plain_run, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages import captions as cap
 
-    take = _take(tmp_path)
-    out = _run(tmp_path, take)
+    take, out, tmp_path = plain_run.take, plain_run.out, plain_run.base
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     seen = {}
     real = cap.faces_in_output
@@ -444,7 +511,7 @@ def _broll_qa(tmp_path: Path, out: Path, take: Path):  # noqa: ANN202
 def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path)
+    take = _take(tmp_path, short=True)
     _pillarboxed_still(take / "screen-map.mp4")
     out = _run(tmp_path, take)
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
@@ -464,7 +531,7 @@ def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
 def test_qa_fails_a_contained_pillarbox_held_still(tmp_path):
     """The reviewed render: a still globe pillarboxed on black for 3.5 s. Rendered with the old look (fit = contain,
     no push-in), the master fails both gates once broll.fit is back to auto."""
-    take = _take(tmp_path)
+    take = _take(tmp_path, short=True)
     _pillarboxed_still(take / "screen-map.mp4")
     out = _run(tmp_path, take, "broll.fit=contain", "broll.push_in=1.0")
     r = _broll_qa(tmp_path, out, take)
@@ -511,9 +578,9 @@ def test_material_style_carries_the_aroll_shape_into_the_insert(tmp_path):
     the clip's alpha, and broll.json records both matched seams."""
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path)
-    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=10,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
-        "-f", "lavfi", "-i", "sine=frequency=300:duration=10", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+    take = _take(tmp_path, short=True)
+    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=5,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
+        "-f", "lavfi", "-i", "sine=frequency=300:duration=5", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", "-c:a", "aac", take / "cam.mp4")  # fmt: skip
     _ff("-f", "lavfi", "-i", "color=c=0x202040:s=640x360:r=30:d=2,drawbox=x=400:y=150:w=120:h=88:color=yellow:t=fill",
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
@@ -568,7 +635,7 @@ def _disc(path: Path, background: int, width: int = 180, height: int = 180, radi
 def test_disc_continues_its_background_after_any_bar_crop(tmp_path, background, width, radius):
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path)
+    take = _take(tmp_path, short=True)
     _disc(take / "screen-map.mp4", background, width, radius=radius)
     out = _run(tmp_path, take, "picture.fit=blur")
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
@@ -609,7 +676,7 @@ def test_disc_continues_its_background_after_any_bar_crop(tmp_path, background, 
 def test_blur_softens_only_the_exposed_edges(tmp_path, size, source, reason, edge):
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path)
+    take = _take(tmp_path, short=True)
     path = take / "screen-map.mp4"
     _ff("-f", "lavfi", "-i", source, "-c:v", "libx264", "-pix_fmt", "yuv420p", path)
     out = _run(tmp_path, take, "picture.fit=blur", "broll.push_in=1.0")
@@ -666,7 +733,7 @@ def test_spans_of_one_insert_with_different_pictures_get_their_own_fill_analysis
 def test_house_slide_into_broll_overrides_global_cut(tmp_path):
     from rushes.artifacts import read_artifact
 
-    take = _take(tmp_path, extra='[transitions]\nstyle = "cut"\nbroll_in = { style = "slide", duration_s = 0.2 }')
+    take = _take(tmp_path, short=True, extra='[transitions]\nstyle = "cut"\nbroll_in = { style = "slide", duration_s = 0.2 }')
     out = _run(tmp_path, take)
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     assert sp["fade_in"] == 0.2 and sp["fade_out"] == 0
@@ -680,7 +747,7 @@ def test_house_slide_into_broll_overrides_global_cut(tmp_path):
 def test_unmatched_material_cuts_without_fading(tmp_path):
     from rushes.artifacts import read_artifact
 
-    out = _run(tmp_path, _take(tmp_path), "transitions.style=material")
+    out = _run(tmp_path, _take(tmp_path, short=True), "transitions.style=material")
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     assert not sp.get("seams")
     assert sp["fade_in"] == sp["fade_out"] == sp["fade"] == 0

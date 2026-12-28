@@ -347,6 +347,10 @@ SAMPLE_ARGS = [
     "--set",
     "bokeh.enabled=false",
 ]
+# Keep every stage and the entire recording in integration tests that compare decisions, not delivery resolution.
+SMALL_VIDEO = {"render": (320, 180), "shorts": (180, 320), "thumbnails": (480, 270)}
+SMALL_SET = [f"{part}.{key}={v}" for part, size in SMALL_VIDEO.items() for key, v in zip(("width", "height"), size)]
+
 # SAMPLE_ARGS' --set values, for `load(..., overrides=SAMPLE_SET)`: tests that rebuild the sample run's profile in process
 # (a second, cached run; a draft beside it) must use these, or their stage keys differ from the session run's.
 SAMPLE_SET = [v for k, v in zip(SAMPLE_ARGS, SAMPLE_ARGS[1:]) if k == "--set"]
@@ -536,11 +540,7 @@ def pytest_collection_modifyitems(config, items):
     every = [i.nodeid for i in items]
     result = yield
     known = sharding.times()
-    readers = os.environ.get("RUSHES_TEST_ONLY", "") == "readers"  # all of them, in one slice
-    if readers:
-        config.hook.pytest_deselected(items=[i for i in items if _file(i) not in outside.READERS])
-        items[:] = [i for i in items if _file(i) in outside.READERS]
-    if (spec := os.environ.get("RUSHES_TEST_SHARD", "")) and not readers:
+    if spec := os.environ.get("RUSHES_TEST_SHARD", ""):
         index, count = (int(x) for x in spec.split("/"))
         assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
         extra = float(os.environ.get("RUSHES_TEST_FIRST_SHARD_EXTRA_S") or 0)

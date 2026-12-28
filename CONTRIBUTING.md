@@ -41,7 +41,7 @@ Windows (`winget install Gyan.FFmpeg`).
 git clone https://github.com/<you>/rushes && cd rushes    # your fork
 uv sync --group dev                # about 40 s with an empty uv cache; dev tools are a dependency group, not an extra
 uv run rushes --version            # prints "rushes <version>"
-uv run pytest -q -n auto -m "not budget and not e2e and not smoke"   # the unit tests: what a PR's CI runs
+uv run pytest -q -n auto -m "not budget and not e2e and not smoke"   # all units, including those CI may leave out on a PR
 ```
 
 The unit tests need no GPU, no model downloads and no network: media they need is generated in the test or comes from
@@ -52,7 +52,7 @@ optional tools reported as missing are normal.
 
 **Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
 scrub check, the showcase hub, the documentation check (`scripts/docs_check.py`), the changelog build, the CI-policy
-tests, action pinning, actionlint and zizmor. These are the gates that fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
+tests, action pinning, actionlint and zizmor. These are the gates that fail most pull requests; `--fix` formats first. CI splits broad test selections and the full suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
 runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs). With `-n`
 each worker computes on one processor; a test that measures time belongs under `budget`, which runs alone.
 
@@ -246,20 +246,20 @@ Security problems are never reported in a public issue or pull request: follow [
    so pull requests never conflict over it. A maintainer adds the label `no-changelog` when nothing user-visible changed.
 5. **Fill in the template**: what and why, how you verified it, the checklist.
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
-   A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
-   end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, on `main`
-   after the merge (step 8). A check leaves out what your change cannot reach and says so in its summary
-   ([below](#what-a-pull-request-leaves-out)). To run the full tier on a PR before that, a maintainer adds the label
-   `full-ci`: a PR opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the
-   fast tier it starts the rest at once (the edits, the smoke tests, the budgets and the coverage limit), with checks named
-   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again, unless it failed or was cancelled, ran only some
-   of the Python tests, or its coverage data is gone (kept one day): then everything runs. Other labels start and cancel nothing.
+   The **fast tier** runs affected unit tests on Python 3.13. On 3.11 it installs Rushes, imports every module
+   and runs a fixed compatibility sample. Each required job runs even when a step has no work.
+   [The selection rules](#what-a-pull-request-leaves-out) explain which files run and why.
+   For the **full tier** before merge, ask a maintainer for `full-ci`. A PR opened with it and every later push
+   run the full tier directly. Adding it later starts a complete run under separate `full-ci / <job>` names
+   unless a full run of this commit is already running or passed. Wait for those checks too. Other labels leave CI alone.
 7. **A maintainer reviews it** against [the bar](#the-bar-for-a-contribution) (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
-   title as the subject (the only merge method on `main`; linear history). There is no merge queue. Every push to `main`
-   then runs the **full tier**. If it fails there, the change is fixed or reverted before anything else is merged, so a
-   change to the pipeline, the stages or rendering should run with `full-ci` first.
+   title as the subject (the only merge method on `main`, linear history). There is no merge queue. Every push
+   to `main` requests the **full tier**. A running build finishes. Only the latest waiting push runs next, since
+   it includes the earlier changes. Fix or revert a failure before merging anything else. Ask for `full-ci` first
+   on changes to the pipeline, stages or rendering. Tag a commit only after its own full CI push on `main` passes.
+   Release verification blocks a tag with a missing, pending, cancelled or failed run, even if a later commit passed.
 9. **You are credited in the README** without doing anything: a check names everyone with merged work who is missing
    from the Contributors table, and a maintainer adds them with `python3 scripts/contributors.py --write`.
 
@@ -270,9 +270,9 @@ run again on `main` (full tier). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
-| `lint` | `ruff check` and `ruff format --check` on `src` and `tests`, `uv lock --check`, the changelog build | `scripts/check-fast.sh` |
-| `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
-| `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced only with `full-ci` (with the end-to-end tests counted); on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
+| `lint` | `ruff check` on `src`, `tests` and `scripts`, `ruff format --check` on `src` and `tests`, `uv lock --check`, the changelog build | `scripts/check-fast.sh` |
+| `test (3.11)`, `test (3.13)` | Fast tier as above. Full tier runs both complete suites including end-to-end edits, smoke tests and separate budgets. 3.13 includes the model extras and coverage. | units with `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"` or full with `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
+| `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced on full PRs and merge groups. A fast PR reports coverage of its selection. On main this check verifies that all slices passed | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
 | `workflow-lint` | actionlint and zizmor on `.github/workflows`, every action pinned by commit SHA | `uvx prek run workflow-lint --all-files` |
@@ -283,13 +283,18 @@ not required for a PR, but a maintainer looks at them before a release.
 
 ### What a pull request leaves out
 
-GitHub runs about 20 jobs at once for all pull requests together, so a job nobody needs makes everyone wait.
+Hosted runners are shared across pull requests.
 [`scripts/ci/affected.py`](scripts/ci/affected.py) reads the changed files and leaves out:
 
-- the Python tests, except the files listed in [`tests/outside.py`](tests/outside.py), when only documents, the studio's page, the website
-  or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
-  in C is found by its path in the text of the test or of a helper module it imports: write such a path as `ROOT / "docs/a.png"`, because one put together
-  in another way is not found);
+- Python files outside the affected set. CI builds a fresh reverse import graph from the merge checkout. It runs
+  changed test files and follows imports through source, test helpers and other tests without a depth limit.
+  It includes stage registration, literal dynamic imports and checks that read the source. Shared inputs such as
+  `conftest.py`, workflows, `pyproject.toml`, `uv.lock`, missing files, unknown paths or an unreadable graph run
+  all units. The lint job logs the decision and the file list. Computed imports and indirect subprocess calls can
+  escape static analysis. The full tier tests every file on both Pythons and checks the ASR dependency floors on 3.11.
+  For changes to documents, the studio, website or desktop, CI adds the readers listed in
+  [`tests/outside.py`](tests/outside.py). A test that reads these files without being listed fails.
+  Write paths read by native libraries as `ROOT / "docs/a.png"` so the static check can find them.
 - the studio's own job (`ui`), and its unit tests on Windows, when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
 - the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
@@ -298,8 +303,7 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
 
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
 nothing is left out. A PR that has the label `full-ci` when its CI starts leaves out nothing in `ci.yml`; `Fresh install`,
-the desktop app's checks and the studio's tests on Windows still leave out what the change cannot reach. When the label
-comes later and only the rest runs (step 6), a studio job (`ui`) that the fast tier left out stays left out.
+the desktop app's checks and the studio's tests on Windows still leave out what the change cannot reach.
 
 ### What the PR bot checks
 
