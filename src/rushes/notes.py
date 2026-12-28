@@ -98,7 +98,7 @@ def normal(text: str) -> str:
 def cleanup(text: str) -> str | None:
     """Only whole requests for the entire video. A single “uh” can name a spoken word."""
     t = re.sub(r"^please,? |,? please$", "", normal(text).rstrip(".! "), count=1)
-    fillers = ("remove filler words", "remove the filler words", "remove fillers")
+    fillers = ("remove filler words", "remove the filler words", "remove fillers", "remove the fillers")
     sounds = ("remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums")
     if t in fillers or t in sounds:
         return "remove_fillers"
@@ -198,18 +198,6 @@ def _removed_at(pack: dict, t: float) -> list[dict]:
     return [r for r in said if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
 
 
-def filler_report(pack: dict, base: Callable[[str], Any]) -> str:
-    from .trims import is_filler  # noqa: PLC0415
-
-    words = [w for c in pack.get("cuts") or [] for w in c.get("words") or []]
-    on = "Filler removal is already on. "
-    if not words:
-        return on + "Word timings are unavailable."
-    lang, extra = base("transcribe.language") or "en", base("cut.filler_words") or []
-    count = sum(not w.get("out") and is_filler(w["text"], lang, extra) for w in words)
-    return on + ("1 filler remains." if count == 1 else f"{count} fillers remain.")
-
-
 def resolve(
     note: dict,
     pack: dict,
@@ -230,7 +218,7 @@ def resolve(
     if i in STYLE:
         key, op, amount = STYLE[i]
         if op == "mul" and base(key) is None:
-            return out | {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+            return out | {"status": "no_target", "why": f"Load a profile to change {key}."}
         return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
@@ -306,7 +294,7 @@ def record(
     rate = round(len(repeated) / len(rows), 4) if rows else 0.0
     proposals = []
     for s in dict.fromkeys(r["sig"] for r in repeated):
-        key = STYLE[s][0] if s in STYLE else None
+        key = STYLE[s][0] if s in STYLE and s != "remove_fillers" else None
         mine = [r for r in rows if r["sig"] == s]
         if key is None or key in locks or len(seen[s]) < PROPOSE_AFTER or all(r["scope"] == "always" for r in mine):
             continue

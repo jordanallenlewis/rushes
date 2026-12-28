@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
-from . import notes
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -645,17 +644,6 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    if style := notes.cleanup(text):
-        key, op, amount = notes.STYLE[style]
-        answer = {"understood": True, "via": "rules", "text": text, "changes": []}
-        if style == "remove_fillers" and ctx.p(key) == "remove":
-            return {**answer, "message": notes.filler_report(pack, ctx.p)}
-        if key in (base_profile.get("locks") or []):
-            return {**answer, "message": f"The profile locks {key}. Nothing changed."}
-        value = notes.style_value(key, op, amount, base_profile.get(key), fb._bounds(key))
-        say = "Turn on filler removal" if style == "remove_fillers" else f"Limit long pauses to {value:g} seconds"
-        change = {"profile": {key: value}, "say": say, "stage": "cut", "t": None}
-        return {**answer, "message": say, "changes": [change]}
     r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
@@ -694,11 +682,6 @@ def parse_to_run(
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}
         sec = fb._section(str(entry["id"])) or ""
-        # A chat turn applies its changes immediately. Keep model-only cuts in the preview.
-        cuts_speech = entry["action"] == "reject" or "edges" in entry or entry.get("words", {}).get("out")
-        if messages is not None and sec == "cuts" and cuts_speech:
-            msg = f"{NOT_APPLIED}. The model proposed “{describe(entry, pack)}”."
-            return {"understood": True, "changes": [], "message": msg, "via": "model", "text": text}
         e = _index(pack).get(entry["id"], ("", {}))[1]
         say = describe(entry, pack) + f" (proposed by the language model{': ' + p['why'] if p.get('why') else ''})"
         span = _span(sec, e)

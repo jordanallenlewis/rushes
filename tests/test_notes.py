@@ -416,76 +416,86 @@ def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
 
 
 @pytest.mark.parametrize(
-    ("text", "want"),
+    ("text", "setting"),
     [
-        ("Please remove its background noise.", None),
-        ("Get rid of its watermark.", None),
-        ("Drop its volume by 3 dB.", "cut_this"),
-        ("Cut its length in half.", "cut_this"),
-        ("Delete its captions.", "cut_this"),
-        ("Get rid of", None),
-        ("Remove the background", "cut_this"),
-        ("Remove this here", "cut_this"),
-        ("Get rid of that right now", None),
-        ("Remove it, it’s too bright", "cut_this"),
-        ("Remove the music because it’s distracting.", "no_music"),
-        ("Remove this caption because it’s wrong.", "hide_caption"),
-        ("I want you to delete this sentence.", "cut_this"),
-        ("Please remove the uh", None),
-        ("Remove the dead air and filler words", "cut_this"),
-        ("Remove the ums then cut this sentence", "cut_this"),
-        ("Cut this part, it’s repetitive and remove the music", "no_music"),
-        ("Remove filler words here", "cut_this"),
-        ("Cut the dead air after the intro", "cut_this"),
-        ("Please remove filler words because it’s distracting.", None),
-        ("I want you to remove filler words.", None),
-        ("No more uh", None),
-        ("Please remove filler words, please.", None),
+        ("remove filler words", {"cut.fillers": "remove"}),
+        ("remove the filler words", {"cut.fillers": "remove"}),
+        ("remove fillers", {"cut.fillers": "remove"}),
+        ("remove the fillers", {"cut.fillers": "remove"}),
+        ("remove the ums", {"cut.fillers": "remove"}),
+        ("remove the uhs", {"cut.fillers": "remove"}),
+        ("cut the ums", {"cut.fillers": "remove"}),
+        ("take out the uhs and ums", {"cut.fillers": "remove"}),
+        ("cut the dead air", {"cut.max_pause": 0.48}),
+        ("remove the dead air", {"cut.max_pause": 0.48}),
+        ("remove pauses", {"cut.max_pause": 0.48}),
+        ("remove the pauses", {"cut.max_pause": 0.48}),
+        ("remove silences", {"cut.max_pause": 0.48}),
     ],
 )
-def test_unlisted_notes_keep_the_original_phrasebook(text, want):
-    assert notes.intent(text) == want
+def test_cleanup_changes_only_the_setting_even_over_a_sentence(text, setting):
+    pack = {"cuts": [{"id": "cut:a", "out0": 0, "out1": 2, "sids": [4]}]}
+    assert _apply(pack, {}, _n("cut this"))["edits"] == {"cut": [4]}
+    got = _apply(pack, {}, _n(text))
+    assert got["edits"] == {"profile": setting}
+    assert got["notes"][0]["why"] == (
+        "Rushes will trim filler words where timing allows."
+        if "cut.fillers" in setting
+        else "Rushes will use a 0.48-second pause limit."
+    )
 
 
-@pytest.mark.parametrize(
-    ("text", "pauses"),
-    [
-        ("Remove filler words.", "Cut the dead air, please!"),
-        ("Please remove the ums", "Remove pauses"),
-        ("take out the uhs and ums", "remove the pauses"),
-        ("cut the ums", "remove silences"),
-    ],
-)
-def test_cleanup_notes_set_only_the_requested_style(text, pauses):
-    filler, pause = _n(text), _n(pauses)
-    got = _apply({}, {}, filler, pause)
-    assert got["edits"] == {"profile": {"cut.fillers": "remove", "cut.max_pause": 0.48}}
-    locked = _apply({}, {}, filler, pause, locks={"cut.fillers", "cut.max_pause"})
-    assert [r["status"] for r in locked["notes"]] == ["blocked", "blocked"]
-    always = _apply({}, {}, {**filler, "scope": "always"})
-    assert always["always"][0]["key"] == "cut.fillers" and not always["edits"]
+def test_cleanup_matches_only_whole_requests():
+    assert notes.intent("Please, remove the ums!") == "remove_fillers"
+    assert notes.intent("Cut the dead air, please.") == "tighter"
+    assert notes.intent("Please remove the uh") is None
+    assert notes.intent("Please remove filler words here") is None
 
 
-def test_filler_report_counts_only_kept_words():
-    words = [{"text": "um", "src0": 5.5}, {"text": "uh", "src0": 6, "out": "hand"}, {"text": "yes", "src0": 7}]
-    pack = {"cuts": [{"id": "cut:1", "src0": 5, "out0": 2, "words": words}]}
-    note = _n("remove filler words")
-    got = _apply(pack, {}, note, edits={"profile": {"cut.fillers": "remove"}})
-    row = got["notes"][0]
-    assert row["status"] == "already" and not got["changes"]
-    assert row["why"] == "Filler removal is already on. 1 filler remains."
-    words[0]["out"] = "trim"
-    again = _apply(pack, {}, note, edits=got["edits"], log={"applied": [{"entry": row["entry"]}]})
-    assert again["notes"][0]["why"].endswith("0 fillers remain.")
+@pytest.mark.parametrize("logged", [False, True])
+def test_filler_lock_beats_an_old_override(logged):
+    note = _n("Remove filler words")
+    edits = {"profile": {"cut.fillers": "remove"}}
+    log = {"applied": [{"entry": fb.note_fp(note)}]} if logged else None
+    got = fb.apply({}, _doc(notes=[note]), edits, base=profiles.load("vlog").get, locks={"cut.fillers"}, log=log)
+    assert got["notes"][0]["status"] == "blocked" and got["notes"][0]["lock"] == "cut.fillers"
+    assert not got["changes"] and got["edits"] == edits
 
 
-@pytest.mark.parametrize("payload", [None, r"Z:\sample\clip", "/Volumes/sample/clip", "x" * 5000])
-def test_missing_word_times_never_report_stale_trim_text(payload):
-    trims = [{"id": "trim:1", "text": payload, "src0": 99, "reason": "filler", "action": "keep"}] if payload else []
-    pack = {"cuts": [{"id": "cut:1", "src0": 0, "src1": 1}], "trims": trims}
-    got = _apply(pack, {}, _n("Remove filler words"), edits={"profile": {"cut.fillers": "remove"}})
-    assert got["notes"][0]["why"] == "Filler removal is already on. Word timings are unavailable."
+def test_filler_note_uses_the_effective_setting():
+    doc = _doc(notes=[_n("Remove filler words")])
+    edits = {"profile": {"cut.fillers": "remove"}}
+    got = fb.apply({}, doc, edits, base=profiles.load("vlog").get)
+    assert not got["changes"] and got["notes"][0]["status"] == "already"
+    assert got["notes"][0]["why"] == "Filler removal is already on."
+    keep = {"profile": {"cut.fillers": "keep"}}
+    assert fb.apply({}, doc, keep, base=profiles.load("talking-head").get)["edits"] == edits
 
 
-def test_fillers_are_a_phrasebook_setting_only():
+def test_filler_note_is_for_this_video_only():
+    got = _apply({}, {}, _n("Remove filler words", scope="always"))
+    assert not got["always"] and not got["edits"] and "cut.fillers" in got["notes"][0]["why"]
+    log = {}
+    for video in ("a", "b", "c"):
+        log, report = notes.record(log, video, [_n("remove fillers")], "now")
+    assert not report["proposals"]
+
+
+def test_filler_setting_is_not_a_shared_override():
+    from rushes.agent import tools
+    from rushes.contract import RushesError
+    from rushes.setkeys import is_safe_set_key
+
+    assert not is_safe_set_key("cut.fillers")
+    assert fb.profile_errors({"cut.fillers": "remove"})
     assert "cut.fillers" not in fb.model_keys(profiles.load("vlog"))
+    with pytest.raises(RushesError):
+        tools._check_set(['cut.fillers="remove"'])
+
+
+def test_pause_note_reports_the_clamped_limit_or_names_the_missing_setting():
+    doc = _doc(notes=[_n("Remove pauses")])
+    row = fb.apply({}, doc, {}, base={"cut.max_pause": 0.1}.get, bounds=fb._bounds)["notes"][0]
+    assert row["why"] == "Rushes will use a 0.1-second pause limit."
+    missing = fb.apply({}, doc, {})["notes"][0]
+    assert missing["status"] == "no_target" and "cut.max_pause" in missing["why"]

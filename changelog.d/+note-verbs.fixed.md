@@ -1,1 +1,1 @@
-“Remove filler words” turns on filler removal. “Cut the dead air” lowers the pause limit. Each request leaves older notes waiting.
+“Remove filler words” and “Cut the dead air” now change this video’s settings without cutting the sentence at the playhead.

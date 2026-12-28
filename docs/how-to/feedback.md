@@ -108,8 +108,6 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
-| "remove filler words", "remove the ums", "take out the uhs and ums" | Set `cut.fillers` to `"remove"` for this take. |
-| "cut the dead air", "remove the pauses", "remove silences" | Set `cut.max_pause` to 80% of the profile limit, within its allowed range. |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -118,8 +116,7 @@ these without a language model:
 | "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position`: the nearest line there that stays clear of faces |
 | "put the captions exactly at the top" | the usual height there, whatever it covers (`captions.over_faces`) |
 
-Send a filler or pause request on its own. You can add "please". A request for one word follows the usual word rules.
-For other directions, the whole direction must match a supported form. One word
+The whole direction must be one of these forms; only "please" or "thanks" and end punctuation may be added. One word
 more means it is not understood: "do not remove this", "why did you remove this?", "remove the background noise",
 "make this shorter than 3 seconds", "hold this 2 to 3 seconds longer" and "I like the captions at the bottom" propose
 nothing. A name ("the map", "the lower third", "piece 2") must be a decision of the review pack; one that is not ("the
@@ -144,8 +141,7 @@ understood.
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
-studio can still apply a matching note below. For example, a note starting with "remove" can cut the sentence at the playhead.
-Studio and `rushes thread say` leave older notes waiting. A speech cut proposed only by a model stays a suggestion.
+studio can still apply the words as a [note](#notes-in-plain-words).
 
 ## Batch notes to a v2 proxy in one pass
 
@@ -183,17 +179,21 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 | Note | What it does |
 |---|---|
 | "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
-| "remove filler words", "cut the ums" | turns on filler removal or gives the remaining count if word timings are available |
+| "remove filler words", "remove the filler words", "remove fillers", "remove the fillers", "remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums" | sets `cut.fillers` to `"remove"` for this video only |
+| "cut the dead air", "remove the dead air", "remove pauses", "remove the pauses", "remove silences" | sets `cut.max_pause` to 80% of the profile limit, with a minimum of 0.1 seconds |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
 | "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
 | "hold this two seconds longer", "show it a little shorter" | the b-roll insert or graphic on screen stays that much longer or shorter (no number: 1 s; never under 0.5 s) |
 | "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
 | "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
-| "cut the dead air", "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
+| "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
 | "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
 
+Send each filler or pause request on its own. Extra words after "cut" or "remove" can turn it into a sentence cut.
+For filler removal across videos, set `cut.fillers = "remove"` in your profile.
+
 A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
-`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your profile file and
+`video` it sets a per-take value in `edits.json`. For settings that support `always`, that scope writes the key into your profile file and
 locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
 note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
 key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
@@ -202,7 +202,7 @@ change.
 Every apply records the take's notes in the profile's notes log (`<user data>/notes/<profile>.json`, user data being
 `RUSHES_DATA` or `~/.local/share/rushes`). Two notes are the same when the phrasebook gives them the same meaning
 ("captions too big" and "the captions are too big here"), or, for notes it does not understand, the same words. The
-log keeps each video's repeat-note rate. The second time a style note repeats (a third video), the report proposes
+log keeps each video's repeat-note rate. The second time a style note that supports `always` repeats, the report proposes
 writing it with scope `always`. A dry run reports the same but writes nothing; delete the file to start counting
 again.
 

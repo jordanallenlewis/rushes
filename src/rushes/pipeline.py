@@ -460,14 +460,12 @@ class Ctx:
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
     own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
-    base_profile: Profile = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
         layered over the profile here, so every command on this take (run, status, signoff, review-pack) sees the same
         values and the stage keys follow them through the normal cache. The render size is then capped at the source's
         (``rushes.canvas``) the same way."""
-        self.base_profile = self.profile
         if not self.apply_take_profile:
             return
         f = Path(self.take) / "edits.json"
