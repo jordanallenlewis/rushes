@@ -76,7 +76,7 @@ def method() -> str:
     if Path(sys.prefix) == Path(IMAGE_PREFIX) and (Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()):
         return "docker"  # our own image; in another container it is installed like anywhere else
     parts = Path(sys.prefix).parts
-    if "pipx" in parts and "venvs" in parts:
+    if ("pipx" in parts and "venvs" in parts) or (Path(sys.prefix) / "pipx_metadata.json").is_file():  # with PIPX_HOME
         return "pipx"
     if ("uv" in parts and "tools" in parts) or (Path(sys.prefix) / "uv-receipt.toml").is_file():  # with UV_TOOL_DIR
         return "uv"

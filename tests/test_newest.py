@@ -186,15 +186,16 @@ def test_only_the_image_of_rushes_counts_as_the_container(prefix, how, monkeypat
     assert f"VIRTUAL_ENV={newest.IMAGE_PREFIX} " in (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
 
-def test_uv_is_known_in_a_folder_of_any_name(tmp_path, monkeypatch):
-    """UV_TOOL_DIR may be anywhere; uv leaves its receipt in every tool."""
+@pytest.mark.parametrize(("left", "how"), [("uv-receipt.toml", "uv"), ("pipx_metadata.json", "pipx")])
+def test_uv_and_pipx_are_known_in_a_folder_of_any_name(left, how, tmp_path, monkeypatch):
+    """UV_TOOL_DIR and PIPX_HOME may be anywhere; both leave a file of their own in every tool."""
     monkeypatch.setattr(newest, "update_method", lambda: "python")
     monkeypatch.setattr(newest, "_checkout", lambda: None)
     monkeypatch.setattr(newest, "_direct", dict)
     monkeypatch.setattr(newest.sys, "prefix", str(tmp_path))
     assert newest.method() == "pip"
-    (tmp_path / "uv-receipt.toml").touch()
-    assert newest.method() == "uv"
+    (tmp_path / left).touch()
+    assert newest.method() == how
 
 
 def test_every_method_says_what_to_do(monkeypatch):

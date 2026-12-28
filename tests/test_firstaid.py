@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -791,6 +792,78 @@ def test_uvx_without_a_kept_build_stays_so(installed, monkeypatch):
     monkeypatch.setattr(firstaid.sys, "prefix", "/tmp/.tmpAb12Cd/archive-v0/xyz")
     assert 'uvx --no-cache --from "rushes[asr] @ git+' in firstaid.fit(ASR)
     assert firstaid.studio_step().count("--no-cache") == 1
+
+
+def test_a_source_checkout_gets_its_studio_from_any_folder(installed, monkeypatch, tmp_path):
+    """The page says to open a new terminal, which is not in the checkout."""
+    installed("source")
+    root = tmp_path / "Jane's code" / "rushes"
+    monkeypatch.setattr(firstaid, "__file__", str(root / "src" / "rushes" / "firstaid.py"))
+    step = firstaid.studio_step()
+    assert step == f'cd "{root}"; npm --prefix ui ci; npm --prefix ui run build'
+    if sys.platform != "win32":
+        (root / "ui").mkdir(parents=True)
+        (tmp_path / "npm").write_text('#!/bin/sh\ntest -d ui && echo "$@" >> asked\n', encoding="utf-8")
+        (tmp_path / "npm").chmod(0o755)
+        env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+        subprocess.run(["sh", "-c", step], cwd=tmp_path, env=env, check=True)
+        assert (root / "asked").read_text(encoding="utf-8") == "--prefix ui ci\n--prefix ui run build\n"
+
+
+ODD = [
+    "O'Brien",
+    "Jane Doe",
+    "a$HOME",
+    "a`b",
+    'say "hi"',
+    "one;two",
+    "wow!",
+    "back\\slash",
+    "(x86)",
+    "ünïcode",
+    "it's $5",
+    "a*b",
+    "a#b",
+]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for python")
+@pytest.mark.parametrize("name", ODD)
+def test_a_command_works_from_every_folder(name, installed, monkeypatch, tmp_path):
+    """The printed command, run by a real shell."""
+    exe = tmp_path / name / "bin" / "python"
+    exe.parent.mkdir(parents=True)
+    exe.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+    exe.chmod(0o755)
+    installed("pip")
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(firstaid.sys, "executable", str(exe))
+    command = firstaid.fit(BOTH)
+    for shell in ["sh", *(["bash"] if shutil.which("bash") else [])]:
+        said = subprocess.run([shell, "-c", command], capture_output=True, text=True, encoding="utf-8", cwd=tmp_path)
+        assert said.stdout == "-m pip install rushes[cards]\n-m playwright install chromium\n", said.stderr
+    assert firstaid.fit(command) == command
+
+
+@pytest.mark.parametrize(
+    ("folder", "written"),
+    [
+        ("C:\\env", "C:\\env\\python.exe"),
+        ("C:\\Users\\JANEDO~1\\env", "C:\\Users\\JANEDO~1\\env\\python.exe"),
+        ("C:\\Users\\O'Brien\\env", '& "C:\\Users\\O\'Brien\\env\\python.exe"'),
+        ("C:\\a;b\\env", '& "C:\\a;b\\env\\python.exe"'),
+        ("C:\\it's $5\\env", "& 'C:\\it''s $5\\env\\python.exe'"),  # "..." would put a variable in
+    ],
+)
+def test_powershell_starts_a_python_in_every_folder(folder, written, installed, monkeypatch):
+    installed("pip")
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(firstaid.sys, "platform", "win32")
+    monkeypatch.setattr(firstaid.sys, "executable", f"{folder}\\python.exe")
+    assert firstaid.fit('pip install "rushes[asr]"') == f'{written} -m pip install "rushes[asr]"'
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: None)
+    want = f'uv pip install --python {written.removeprefix("& ")} "rushes[asr]"'
+    assert firstaid.fit('pip install "rushes[asr]"') == want
 
 
 def test_pipx_with_a_suffix_is_named_by_its_folder(installed, monkeypatch):

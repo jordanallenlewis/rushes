@@ -1,0 +1,1 @@
+The commands that Rushes prints work in more places: from a source checkout they go to its folder first, a copy made by pipx is known also with a `PIPX_HOME` of your own, and an install folder with an apostrophe or another special character in its name is quoted.

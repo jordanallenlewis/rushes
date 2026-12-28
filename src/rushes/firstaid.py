@@ -308,12 +308,20 @@ _LINE_MAX = 4000  # characters: no line that Rushes writes is as long, so a long
 _COMMANDS_MAX = 50  # different ones in one text, for the same reason
 
 
+def _word(path: str) -> str:
+    """``path`` as one word of a command, for sh or for PowerShell. In "..." both would put a variable in for ``$``."""
+    windows = sys.platform == "win32"
+    if re.fullmatch(r"[\w:.\\/~+-]+" if windows else r"[\w:./+-]+", path):
+        return path
+    if not re.search(r"[$`\"“”„]" if windows else r"[$`\"\\!]", path):
+        return f'"{path}"'
+    return "'" + (re.sub(r"(['‘’‚‛])", r"\1\1", path) if windows else path.replace("'", "'\"'\"'")) + "'"
+
+
 def _python() -> str:
     """This environment's python as a terminal starts it. PowerShell needs ``&`` before a program in quotes."""
-    exe = sys.executable
-    if not re.search(r"[\s()&]", exe):
-        return exe
-    return f'& "{exe}"' if sys.platform == "win32" else f'"{exe}"'
+    exe = _word(sys.executable)
+    return f"& {exe}" if sys.platform == "win32" and exe != sys.executable else exe
 
 
 def _uv_receipt() -> list[dict[str, Any]]:
@@ -493,7 +501,8 @@ def studio_step() -> str:
     nothing but Rushes: `uv tool upgrade` and `pipx reinstall` would remove the parts that were added since."""
     how, here = method(), _from()
     if how == "source":
-        return "npm --prefix ui ci; npm --prefix ui run build"
+        root = Path(__file__).resolve().parents[2]
+        return f"cd {_word(str(root))}; npm --prefix ui ci; npm --prefix ui run build"
     # without the caches: they keep the wheel that was built without Node.js. uv never builds a commit again, not even with
     # --refresh-package or after `uv cache clean rushes`.
     if how == "uvx":
