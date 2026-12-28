@@ -2938,7 +2938,6 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
         live=lambda owner: live(ctx, owner),
         subtitles=subtitles.said(ctx.profile),
         legacy_captions=subtitles.legacy(ctx.profile),
-        has_subtitle_parts=bool(subtitles.parts(ctx.profile)),
     )
     if missing:
         p["profile_missing"] = missing

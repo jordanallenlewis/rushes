@@ -413,7 +413,6 @@ logo_hold = 3.0
 
 [captions]
 subtitles = "auto"   # in the picture: auto = upright videos and Shorts, on, off
-subtitle_parts = []  # parts of one video with a choice of their own
 mode = "running"
 burn = true          # follows subtitles, unless a style sets it itself
 clean_repeats = false

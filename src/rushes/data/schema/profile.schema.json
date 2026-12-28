@@ -3128,33 +3128,6 @@
       "as_set"
      ]
     },
-    "subtitle_parts": {
-     "type": "array",
-     "description": "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; the last matching part wins. In chat, use finished video times, e.g. subtitles off from 0:10 to 0:20.",
-     "maxItems": 200,
-     "items": {
-      "type": "object",
-      "required": [
-       "from",
-       "to",
-       "show"
-      ],
-      "additionalProperties": false,
-      "properties": {
-       "from": {
-        "type": "number",
-        "minimum": 0
-       },
-       "to": {
-        "type": "number",
-        "minimum": 0
-       },
-       "show": {
-        "type": "boolean"
-       }
-      }
-     }
-    },
     "mode": {
      "type": "string",
      "description": "running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions and no subtitle files. Whether they are in the picture is captions.subtitles.",

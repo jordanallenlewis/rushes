@@ -596,3 +596,21 @@ def test_an_ambiguous_transcript_is_not_promised(beach, monkeypatch):
             assert "which recording" in got["transcript_problem"]
             put = beach.c.put(f"{beach.url}/upload/transcript.vtt", content=SRT.encode(), headers=AUTH)
             assert put.status_code == 400 and (beach.take / "transcript.srt").read_text() == SRT
+
+
+@pytest.mark.parametrize("lock", ["captions", "captions.subtitles", "captions.mode", "captions.burn"])
+def test_start_refuses_locked_subtitles_before_saving(beach, lock):
+    folder = beach.root / "profiles"
+    folder.mkdir()
+    (folder / "fixed.toml").write_text(f'extends = "vlog"\nlocks = ["{lock}"]\n[captions]\nsubtitles = "on"')
+    url = f"{beach.url}/start"
+    assert post(beach.c, url, style="fixed").status_code == 200
+    before = start.read(beach.take)
+    reply = post(beach.c, url, subtitles="off")
+    assert reply.status_code == 400 and lock in reply.json()["error"]["message"]
+    assert start.read(beach.take) == before
+    start.save(beach.take, {"style": "vlog", "subtitles": "off"})
+    with pytest.raises(RushesError, match=lock):
+        start.apply(beach.take, profiles.load("fixed", [str(folder)]))
+    assert "applied" not in start.read(beach.take)
+    assert not (beach.take / edit_log.LOG).exists() and not (beach.take / "edits.json").exists()

@@ -1584,7 +1584,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         if body.get("style") is not None:
             profile_of(body["style"] if isinstance(body["style"], str) else "?")
-        return _ok("serve start", await anyio.to_thread.run_sync(start_mod.save, t, body))
+        return _ok("serve start", await anyio.to_thread.run_sync(start_mod.save, t, body, profile_dirs()))
 
     @handle("serve start")
     async def discard_ep(request: Request) -> Response:

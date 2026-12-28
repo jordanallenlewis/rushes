@@ -85,7 +85,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
 | `history`, `effect`, `dry_run` | the ids of the new rows in `rushes edits list`; with `--dry-run`, what the next run would make again |
-| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
+| `rerun_from` | The first stage that reads the changed section or key, or `null` if nothing changed. Earlier stages may also run if a setting they use changes indirectly. For example, turning subtitles on can change the room needed for extra footage. `next` runs `rushes run` without `--from` so it picks up all stale stages. |
 
 ## Typed directions
 
@@ -100,7 +100,7 @@ rushes feedback parse my-take --profile talking-head --text "remove this" --at 2
 ```
 
 For [subtitle choices](captions.md#turn-the-subtitles-on-or-off), send one command on its own,
-such as “subtitles off” or “captions on from 0:10 to 0:25”. The times include the intro.
+such as “subtitles off” or “captions on”.
 
 "This" is the decision named by `--id`, or what is on screen at `--at` (output seconds) when there is none. A
 decision picked with `--id` that cannot change that way is refused, not swapped for what is on screen. Rushes reads
@@ -139,7 +139,7 @@ says so ("you asked for 10 s, but the city insert starts at 0:09.0"); a change t
 understood.
 
 `data` holds `understood`, `via` (`rules`, `model`, or `null` when it was not understood), `message`, and `changes`: each with the `decision` entry (or a
-`profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
+`profile` value), `say` (what it does, in plain words), `stage` (the step that reads the change) and `t`.
 
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
@@ -266,7 +266,8 @@ optional `edits.json` fields (schema `rushes.edits/2`). You can write them by ha
   out; `hold` and `time` set its length and its start (`time` in take seconds: `rushes feedback apply` converts the
   output time it is given).
 - `profile: {"camoverlay.style": "circle"}`: per-take profile values, layered after `--set` for every command on the
-  take (overriding a `--set` key logs a warning). A whole-video `--set captions.subtitles` choice takes precedence for that run.
+  take (overriding a `--set` key logs a warning). The subtitle controls are an exception.
+  A `--set` choice for `captions.subtitles`, `captions.mode` or `captions.burn` wins for that run.
   edits.json may come from an agent or someone else, so only the
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve
   clients use): never `llm.*`, `hardware.*`, `publish.*`, `plugins.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`) or a key whose

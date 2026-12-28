@@ -1,6 +1,7 @@
 // The style of a profile as a few sliders. Each slider has named stops, and each stop stands for exact profile keys:
 // either through the profile builder's own answers (what `rushes profile new --ask` writes), or as reviewed keys set
 // beside them (what `--set key=value` takes). Pure, so the keys of every stop are unit tested against the builder.
+import { replaces } from './subtitles';
 import type { ExplainRow, KeyValue, ProfileQuestion } from './types';
 
 export type Answers = Record<string, unknown>;
@@ -119,6 +120,7 @@ export function wordOf(macro: Macro, draft: ProfileDraft): string {
 /** The draft with one reviewed key typed in (null: no longer written). */
 export function setKey(draft: ProfileDraft, key: string, value: KeyValue | null): ProfileDraft {
   const rest = Object.fromEntries(Object.entries(draft.set).filter(([k]) => k !== key));
+  if (value !== null) for (const gone of replaces(key)) delete rest[gone];
   return { answers: draft.answers, set: value === null ? rest : { ...rest, [key]: value } };
 }
 

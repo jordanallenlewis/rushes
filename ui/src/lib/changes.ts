@@ -12,6 +12,7 @@
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
+import { replaces } from './subtitles';
 import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
@@ -87,8 +88,12 @@ export function withChanges(f: Feedback, changes: Change[]): Feedback {
   const text: string[] = f.text ? [f.text] : [];
   const profile: Record<string, unknown> = { ...(f.profile ?? {}) };
   for (const c of changes) {
-    if (c.profile && Object.keys(c.profile).length) Object.assign(profile, c.profile);
-    else if (c.action === 'reject' && DECISION_ID.test(c.id)) {
+    if (c.profile && Object.keys(c.profile).length) {
+      for (const [key, value] of Object.entries(c.profile)) {
+        for (const gone of replaces(key)) delete profile[gone];
+        profile[key] = value;
+      }
+    } else if (c.action === 'reject' && DECISION_ID.test(c.id)) {
       const d: FeedbackDecision = { id: c.id, ...(c.rev ? { rev: c.rev } : {}), action: 'reject', note: PROPOSED + c.label };
       const i = decisions.findIndex((x) => x.id === c.id);
       if (i >= 0) decisions[i] = d;
@@ -123,7 +128,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
-  const says = (k: string, v: unknown) => (k === 'captions.subtitles' ? `Subtitles ${v === 'auto' ? 'automatic' : String(v)}` : k === 'captions.subtitle_parts' ? 'Subtitles of some parts' : `${k} ${String(v)}`);
+  const says = (k: string, v: unknown) => (k === 'captions.subtitles' ? `Subtitles ${v === 'auto' ? 'automatic' : String(v)}` : `${k} ${String(v)}`);
   for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: says(k, v), profile: { [k]: v }, stage: stageOfKey(k) });
   (f.notes ?? []).forEach((n, i) => {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });

@@ -258,7 +258,7 @@ def _told(take: Path) -> str:
     return str(edit_log.snapshot(take).get("brief") or "") if (take / edit_log.LOG).is_file() else ""
 
 
-def save(take: Path, body: dict) -> dict:
+def save(take: Path, body: dict, dirs: list[str] | None = None) -> dict:
     """Take over the fields that were sent; the others stay. Two pages at once: the later one wins, field by field, but
     what a page only worked out (``likely``) never replaces what the person picked."""
     if unknown := sorted(set(body) - {*FIELDS, "likely"}):
@@ -275,8 +275,12 @@ def save(take: Path, body: dict) -> dict:
         new = {k: [f for f in v if f not in held] if k == "likely" else v for k, v in new.items() if k not in held}
         if _handed_on(doc):  # the words may have been changed on the storyboard since
             doc["about"] = doc["applied"]["chosen"]["about"] = _told(take) or None
+        if "style" in new or "subtitles" in new:
+            selected = doc | new
+            if selected.get("style") and selected.get("subtitles"):
+                _check_lock(profiles.load(_checked("style", selected["style"]), dirs))
         if new.get("subtitles") and doc.get("applied"):
-            doc["applied"]["values"].pop(subtitles.KEY, None)  # picking the same value again clears later parts
+            doc["applied"]["values"].pop(subtitles.KEY, None)  # picked again after another edit
         for key, value in new.items():
             doc.pop(key, None) if value is None else doc.__setitem__(key, value)
         if "likely" not in new and doc.get("likely"):
@@ -322,6 +326,11 @@ def own_length(values: dict[str, Any]) -> int:
     return round(float(values.get("cut.selector_target_s") or 0)) if values.get("cut.selector", "off") != "off" else 0
 
 
+def _check_lock(prof: Any) -> None:
+    if why := subtitles.lock_reason(prof):
+        raise _bad(why, "Choose a different profile or remove the lock.")
+
+
 def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     """This video's own settings for the shape and the length that were chosen; nothing for a shape the style has anyway."""
     shape, length = doc.get("shape"), doc.get("length")
@@ -333,6 +342,7 @@ def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     if length:
         out |= {"cut.selector": "earned-value", "cut.selector_target_s": float(length), "cut.target_s": float(length)}
     if shown := _checked("subtitles", doc.get("subtitles")):
+        _check_lock(prof)
         out[subtitles.KEY] = shown
     return out
 
@@ -347,7 +357,7 @@ def apply(take: Path, prof: Any) -> None:
     put = {f"profile/{k}": v for k, v in values.items() if before["values"].get(k) != v}
     gone = [f"profile/{k}" for k in before["values"] if k not in values]
     if f"profile/{subtitles.KEY}" in put:
-        gone.append(f"profile/{subtitles.PARTS}")
+        gone.extend(f"profile/{k}" for k in sorted(subtitles.replaces(values)))
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
     if about != told:
         if about:

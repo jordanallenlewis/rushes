@@ -77,3 +77,15 @@ it('shows the free name returned by the server', async () => {
   await vi.advanceTimersByTimeAsync(50);
   expect(s.name).toBe('Sunset 2');
 });
+
+it('shows the profile choice again when Start refuses an override', async () => {
+  vi.spyOn(app.client, 'start').mockResolvedValue({ ...none, subtitles: null });
+  vi.spyOn(app.client, 'saveStart').mockRejectedValue(new ApiError(400, null));
+  const said = vi.spyOn(app, 'error').mockImplementation(() => undefined as never);
+  const s = new StartSession('a');
+  await s.load();
+  s.choose({ subtitles: 'off' });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(said).toHaveBeenCalledOnce();
+  expect(s.subtitles).toBeNull();
+});

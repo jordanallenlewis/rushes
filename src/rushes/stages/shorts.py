@@ -30,7 +30,6 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
-- Running captions use the midpoint of the displayed cue. Test: tests/test_shorts_captions_fit.py::test_visibility_uses_displayed_cue_midpoint
 - The picker and the upload see only the edited words. Test: tests/test_shorts_choice.py::test_only_kept_words_reach_the_picker_and_the_upload
 - Turning Shorts off keeps the choices but makes no clips. Test: tests/test_shorts_choice.py::test_off_makes_no_shorts_and_keeps_the_choices
 - On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
@@ -92,11 +91,8 @@ from .captions import (
     build_subs,
     caption_cfg,
     chunk_words,
-    cue_frames,
     display_case,
     faces_in_output,
-    frame_times,
-    parts_off,
     reading_rules,
     row_width,
 )
@@ -311,18 +307,12 @@ def _credited(ctx: Ctx) -> bool:
     return bool(doc.get("sources")) or any((v or {}).get("credit") for v in (doc.get("inserts") or {}).values())
 
 
-def caption_values(ctx: Ctx, values: dict) -> dict:
-    """The same caption settings for the cache and the publish check."""
+def _key_values(ctx: Ctx, values: dict) -> dict:
     values.pop("captions.burn", None)  # only the master uses this
     if values.get("captions.mode") != "off" and not subtitles.in_shorts(ctx.profile):
-        values["captions.subtitles"] = "off"  # captions.burn says it for the wide video only
-    return {**values, "vertical_captions": vertical_captions(ctx)}
-
-
-def _key_values(ctx: Ctx, values: dict) -> dict:
-    if _credited(ctx):
-        values["graphics.credit"] = ctx.p("graphics.credit")
-    return caption_values(ctx, values)
+        values["captions.subtitles"] = "off"
+    more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
+    return {**values, "vertical_captions": vertical_captions(ctx), **more}
 
 
 @stage(
@@ -677,23 +667,15 @@ def short_caption_subs(
 ) -> pysubs2.SSAFile:
     """Caption events for one Short, respecting the long-form caption mode and using Short-local times."""
     mode = str(ctx.p("captions.mode", "running"))
-    own, usual = subtitles.parts(ctx.profile), subtitles.in_shorts(ctx.profile)
-    if mode == "off" or not (usual or any(p["show"] for p in own)):
+    if not subtitles.in_shorts(ctx.profile):
         return pysubs2.SSAFile()
-
-    def hidden(times: list) -> set[int]:
-        if not own:
-            return set()
-        edl = read_artifact(ctx.w("edl.json"), "edl")
-        return set(parts_off(times, from_dicts(edl["pieces"], output_fps(edl)), usual, own, T0))
-
     C, B = cfg["captions"], cfg["brand"]
     x0, _, x1, _ = safe_box(W, H, vertical_platforms(ctx))
     mid = W // 2 if cx is None else cx
     safe_w = 2 * min(mid - x0, x1 - mid)  # the lines are centred: as far as the nearer side of the safe box allows
     if mode == "emphasis":
         report = read_artifact(ctx.w("captions.json"), "captions") if ctx.w("captions.json").exists() else {}
-        cards: list[dict] = []
+        cards = []
         for cue in report.get("cues") or []:
             if float(cue["t0"]) >= T1 or float(cue["t1"]) <= T0 or not cue.get("words"):
                 continue
@@ -707,8 +689,6 @@ def short_caption_subs(
                     "accent_i": int(cue.get("accent_i", 0)),
                 }
             )
-        gone = hidden([(c["t0"], c["t1"]) for c in cards])
-        cards = [c for i, c in enumerate(cards) if i not in gone]
         local_cfg = {**cfg, "captions": {**cfg["captions"], "emphasis_position": cfg["captions"]["position"]}}
         full = build_emphasis_subs(cards, local_cfg, W, H, cx=cx)
         fs = int(full.styles["Emphasis"].fontsize)
@@ -726,11 +706,9 @@ def short_caption_subs(
     if C.get("animate") == "bounce":  # it grows past its size on the way in
         room /= BOUNCE_PEAK
     chunks = fit_chunks(words, cfg, room, fs, rules, joins, runtime)
-    frames = cue_frames(chunks, rules, runtime)
-    gone = hidden(frame_times(frames, rules.fps))
     # the row is settled here: no later step may wrap it again
     one = {**cfg, "captions": {**C, "lines": 1, "max_chars": max((len(" ".join(w[2] for w in c)) for c in chunks), default=1)}}
-    return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room, frames=frames, hidden=gone)
+    return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room)
 
 
 def _check(dst: Path, frames: int, fps: float) -> None:

@@ -2,7 +2,7 @@
   // Subtitles in the picture: automatic, on or off. One line under it says what the choice means.
   import { SUBTITLES } from '../lib/subtitles';
   import type { LegacyCaptions, Subtitles } from '../lib/types';
-  let { value, onpick, legacy, hasParts = false, heading = false }: { value: Subtitles; legacy?: LegacyCaptions; hasParts?: boolean; onpick: (v: Subtitles) => void; /** The start page: the name in the size of the other questions. */ heading?: boolean } = $props();
+  let { value, onpick, legacy, heading = false }: { value: Subtitles; legacy?: LegacyCaptions; onpick: (v: Subtitles) => void; /** The start page: the name in the size of the other questions. */ heading?: boolean } = $props();
   const uid = $props.id();
   const old = { on: 'Subtitles in the video and its Shorts.', shorts: 'Subtitles in Shorts only.', off: 'No subtitles or subtitle files.' };
   const says = $derived(legacy ? old[legacy] : SUBTITLES.find((c) => c.id === value)?.says ?? '');
@@ -23,7 +23,7 @@
   <div class="seg" role="radiogroup" aria-labelledby="{uid}-name" aria-describedby="{uid}-says" onkeydown={keys}>
     {#each SUBTITLES as c (c.id)}<button type="button" role="radio" aria-checked={!legacy && value === c.id} tabindex={value === c.id ? 0 : -1} onclick={() => onpick(c.id)}>{c.label}</button>{/each}
   </div>
-  <p id="{uid}-says" aria-live="polite">{hasParts ? 'Some parts have their own setting.' : says}</p>
+  <p id="{uid}-says" aria-live="polite">{says}</p>
 </div>
 
 <style>

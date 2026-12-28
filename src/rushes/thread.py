@@ -5,9 +5,7 @@ A message is never a second way to edit. ``say`` reads it like ``rushes feedback
 with ``llm`` the profile's language model, ADR 0002), turns it into normal ``feedback.json`` entries (a decision entry
 or a per-take profile value) or, when nothing reads it, a note at the playhead (the phrasebook of ``rushes.notes`` may
 still apply it; the rest stays listed for whoever drives Rushes), then applies the feedback file like ``rushes
-feedback apply``. The answer says in the past tense what changed, the decision ids it touched and the earliest stage
-that reads them (``rerun_from``): a plain ``rushes run`` afterwards re-runs that stage and what depends on it, and the
-cache keeps every stage before it.
+feedback apply``. The answer says what changed and which decisions it touched.
 
 Invariants:
 
@@ -54,7 +52,7 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
         if "decision" in c:
             decisions = [d for d in decisions if d["id"] != c["decision"]["id"]] + [c["decision"]]
         else:
-            profile = subtitles.beside(profile, c["profile"])
+            profile = subtitles.merge(profile, c["profile"])
     doc["decisions"] = decisions
     if profile:
         doc["profile"] = profile
@@ -77,7 +75,7 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         said = [f"Applied the note: {what}" if what else "Applied the note"]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
-        tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""
+        tail = f" This affects {stage}." if stage else ""
         return "applied", "Changed: " + "; ".join(s.rstrip(".") for s in said) + "." + tail, said
     if parsed.get("understood"):
         return "unchanged", "Nothing changed: the edit already does that.", said

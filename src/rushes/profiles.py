@@ -364,6 +364,8 @@ def _read(p: Path) -> dict[str, Any]:
         raise ProfileError(f"{p}: invalid TOML: {e}") from e
     except UnicodeDecodeError as e:
         raise ProfileError(f"{p} is not a text file in UTF-8 ({e.reason} at byte {e.start})") from e
+    if isinstance(data.get("captions"), dict):
+        subtitles.discard_beta(data["captions"], "subtitle_parts")
     if look and text is None:
         look.read[p] = data
     return data
@@ -405,6 +407,7 @@ _DICT_KEYS = {
 # list so a stage that reads a whole section cannot accidentally put a worker count into its cache key.
 NON_OUTPUT_KEYS = frozenset(
     {
+        subtitles.KEY,  # burn and mode carry the result. Shorts add their own visibility.
         "hardware.max_memory_gb",
         "hardware.schedule",
         "hardware.parallel",
@@ -451,13 +454,11 @@ class Profile:
         return {k[n:]: v for k, v in self.values.items() if k.startswith(sec + ".")}
 
     def subset(self, prefixes: list[str]) -> dict[str, Any]:
-        """The values a stage reads: its cache key depends on exactly these. The subtitle choice is in them only where
-        ``captions.burn`` does not say it all, so choosing what a video shows already makes nothing again."""
-        quiet = {subtitles.PARTS, subtitles.KEY} if not subtitles.parts(self) else set()
+        """The values a stage reads: its cache key depends on exactly these."""
         return {
             k: v
             for k, v in sorted(self.values.items())
-            if k not in NON_OUTPUT_KEYS and k not in quiet and any(k == p or k.startswith(p + ".") for p in prefixes)
+            if k not in NON_OUTPUT_KEYS and any(k == p or k.startswith(p + ".") for p in prefixes)
         }
 
     def tree(self) -> dict[str, Any]:
@@ -634,7 +635,7 @@ def load(
             whole = cli_values.get(table, flat.get(table))
             cli_values[table] = {**(whole if isinstance(whole, dict) else {}), k[len(table) + 1 :]: val}
         else:
-            cli_values[k] = val
+            cli_values = subtitles.merge(cli_values, {k: val})
     if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent that asks for what the style asks for anyway takes no credit
         same = [k for k in ("review.storyboard", "review.signoff") if k in cli_values and cli_values[k] == flat.get(k)]
         cli_values = {k: v for k, v in cli_values.items() if k not in same}
@@ -761,7 +762,7 @@ def _find_in(name: str, dirs: list[Path]) -> Path:
 def validate(prof: Profile) -> list[str]:
     """Clear, actionable errors: file, key, problem, and a did-you-mean for typos."""
     tree = prof.tree()
-    errs = subtitles.part_errors(prof.values)
+    errs = []
     schema = json_schema()
     sections = list(schema["properties"])
     v = jsonschema.Draft202012Validator(schema)
@@ -964,12 +965,7 @@ def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
 def _changed_locks(before: Profile, after: Profile) -> list[str]:
     """Include changes caused by the shape, a switch to legacy mode or a whole-video choice."""
     locks = before.get("locks") or []
-    return [
-        k
-        for k in (subtitles.BURN, subtitles.MODE, subtitles.PARTS, subtitles.KEY)
-        if (k in locks or "captions" in locks)
-        and (before.get(k) != after.get(k) or k == subtitles.PARTS and subtitles.parts(before) != subtitles.parts(after))
-    ]
+    return [k for k in sorted(subtitles.CONTROLS) if (k in locks or "captions" in locks) and before.get(k) != after.get(k)]
 
 
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
@@ -1003,10 +999,9 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
                 "creative and quality keys: rushes.setkeys.SAFE_SET_KEYS)",
                 file=where,
             )
-    chosen = where == "edits.json" and prof.source.get(subtitles.KEY) == "--set" and prof.get(subtitles.KEY) != subtitles.AS_SET
+    if where == "edits.json" and prof.source.get(subtitles.KEY) == "--set":
+        values = {k: v for k, v in values.items() if k not in subtitles.CONTROLS}
     for k in values:
-        if chosen and k in (subtitles.KEY, subtitles.PARTS):
-            continue
         if prof.source.get(k) == "--set":
             from .util import log  # noqa: PLC0415
 
@@ -1024,12 +1019,9 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
             fix=f"fix the value(s) in {where} profile (keys and types: docs/profile-reference.md)",
             file=where,
         )
-    if chosen:  # keep the saved edits intact for the next plain run
-        for k in (subtitles.KEY, subtitles.PARTS):
-            flat[k], source[k] = prof.values[k], prof.source[k]
     out.provenance = {k: v for k, v in prof.provenance.items() if source.get(k) == prof.source.get(k)}
     subtitles.settle(out)
     if respect_locks and _changed_locks(prof, out):
-        causes = {subtitles.KEY, subtitles.PARTS, subtitles.BURN, subtitles.MODE, "render.width", "render.height"}
+        causes = subtitles.CONTROLS | {"render.width", "render.height"}
         return with_take_values(prof, {k: v for k, v in values.items() if k not in causes}, where, respect_locks=False)
     return out

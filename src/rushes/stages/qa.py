@@ -1968,13 +1968,9 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
 
 def captions_render_gate(r: QARun, captions: dict) -> None:
     """Sample every emphasis card's opaque hold: measured contrast always; intended OCR when an extra is available."""
-    burned = r.master_json.get("captions_burned") is not False
-    if captions.get("mode") != "emphasis" or not captions.get("cues") or not burned:
+    if captions.get("mode") != "emphasis" or not captions.get("cues") or r.master_json.get("captions_burned") is False:
         return
-    hidden = set(captions.get("hidden") or [])
-    cues = [c for i, c in enumerate(captions["cues"]) if i not in hidden]
-    if not cues:
-        return
+    cues = captions.get("cues") or []
     placed = (captions.get("placement") or {}).get("cues") or []
     offset = master_offset_s(r.edl, r.master_json)
     minimum = float(r.Q.get("caption_min_contrast", 4.5))

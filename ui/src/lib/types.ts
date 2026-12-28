@@ -795,7 +795,6 @@ export interface ReviewPack {
   /** The subtitles in effect for this video. Absent from an older Rushes: then there is no control for them. */
   subtitles?: Subtitles;
   legacy_captions?: LegacyCaptions;
-  has_subtitle_parts?: boolean;
   warnings: string[];
   links: { draft: string | null; review: string | null };
   path?: string;

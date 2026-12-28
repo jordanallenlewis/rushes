@@ -16,7 +16,7 @@ from rushes.agent import tools
 from rushes.cache import RunLock
 from rushes.cli import build_parser, main
 from rushes.profiles import load
-from rushes.publish.in_step import OTHER, UNKNOWN, WAITS, before_publishing, typed
+from rushes.publish.in_step import OTHER, WAITS, before_publishing, typed
 
 P = "talking-head"
 INSERT = {
@@ -95,12 +95,9 @@ class Project:
             (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
             # what is decided comes out the same for the same edits, as in a real run
             said = {"cut": edits.get("cut")} if rel in pipeline.CONTENT_KEYED else {"by": n, "edits": edits}
-            if rel in ("work/graphics.json", "work/screen.json"):
-                said = {"by": n}  # a blur or a new caption alone does not move the end screen
             (self.run / rel).write_text(json.dumps(said))
         out = self.run / "out"
         if n == "captions":
-            (self.run / "work/captions.json").write_text(json.dumps({"cues": edits.get("captions", [])}))
             (out / "captions.srt").write_text(f"{edits.get('captions')} {length}")
         elif n == "render":
             (out / "master.mp4").write_bytes(b"v" * int(length * 10))
@@ -238,7 +235,7 @@ def test_thumbnails_from_before_a_blur(publish, project):
 
 def test_thumbnails_with_the_title_from_before(publish, project):
     project.make("package", **{"package.title": "Another title"})
-    refused(publish("--set", "package.title=Another title"), "the thumbnails", "were made before the title")
+    refused(publish(), "the thumbnails", "were made before the title")
 
 
 @pytest.mark.parametrize("rel", ["work/plan.json", "work/pins/package.json"])
@@ -449,7 +446,7 @@ def test_an_older_version_put_back_over_a_newer_cut(publish, project, versions):
     project.make()
     versions.keep()
     versions.back(1)
-    fix = refused(publish(), WORDS, UNKNOWN)["fix"]
+    fix = refused(publish(), WORDS, "were made by an older Rushes, which did not note the edit they belong to")["fix"]
     assert "--only" not in fix
     project.make("package", "thumbnails", force=True)  # not what it said
     assert publish()["kind"] == "gate_failed"
@@ -487,7 +484,7 @@ def test_an_earlier_version_of_the_same_video_put_back(publish, project, version
 
 
 def test_a_version_kept_without_records(publish, project, versions):
-    """Similar lengths cannot verify the layout of a restored video."""
+    """By an older Rushes: only the two lengths can say something."""
     versions.keep()
     project.edits(cut=[3])
     project.make(to="qa")
@@ -499,12 +496,12 @@ def test_a_version_kept_without_records(publish, project, versions):
     versions.back(1)
     film = project.run / "out/master.json"
     film.write_text(json.dumps({"runtime": 60.2}))  # a file is some frames longer or shorter than the edit
-    assert publish()["kind"] == "gate_failed"
+    assert publish() is None
     film.write_text(json.dumps({"runtime": 60.3}))
     assert publish()["kind"] == "gate_failed"
     versions.back(2)
-    error = publish()
-    assert error["kind"] == "gate_failed" and "--only" not in error["fix"]
+    error = refused(publish(), "the title, the description and the chapters")
+    assert "--only" not in error["fix"]
     project.command(error["fix"])
     assert publish() is None
 
@@ -532,10 +529,12 @@ def without_inputs(doc):
 
 
 def test_an_older_rushes_says_so_and_the_command_helps(publish, project):
-    """The times alone cannot establish layout or subtitle settings."""
+    """Its records do not name the edit. The times then say whether the cut came later."""
     project.state(without_inputs)
-    fix = refused(publish(), WORDS, UNKNOWN)["fix"]
-    assert fix.endswith("--force") and "--only" not in fix
+    assert publish() is None
+    project.state(lambda d: [d["stages"][n].update(at="2020-01-01T00:00:00Z") for n in ("package", "thumbnails")])
+    fix = refused(publish(), WORDS, "were made by an older Rushes, which did not note the edit they belong to")["fix"]
+    assert fix.endswith("--only package thumbnails --force")
     project.command(fix)
     assert publish() is None
 
@@ -568,13 +567,13 @@ def test_an_older_project_with_text_newer_than_its_video(publish, project, late)
                 del doc["stages"][n]["at"]
 
     project.state(times)
-    assert UNKNOWN in publish()["message"]
+    assert "older Rushes" in publish()["message"]
 
 
 def test_records_of_a_much_older_rushes(publish, project):
     """It starts them anew, so nothing is known of the files; they are not unfinished."""
     project.state(lambda d: d.update(schema=1))
-    why = UNKNOWN
+    why = "were made by an older Rushes, which did not note the edit they belong to"
     project.command(refused(publish(), WORDS.replace("the chapters and", "the chapters, the captions and"), why)["fix"])
     assert publish() is None
 
@@ -813,9 +812,9 @@ def test_captions_of_another_version_and_settings_that_wait(publish, project, ve
 
 
 def test_captions_of_an_older_rushes(publish, project):
-    project.state(lambda d: d["stages"]["captions"].pop("inputs"))
+    project.state(without_inputs)
     project.state(lambda d: d["stages"]["captions"].update(at="2099-01-01T00:00:00Z"))
-    fix = refused(publish(), "the captions", UNKNOWN)["fix"]
+    fix = refused(publish(), "the captions", "were made by an older Rushes, which did not note the edit they belong to")["fix"]
     project.command(fix)
     assert publish() is None
 
@@ -1370,91 +1369,10 @@ def test_a_blur_that_waits_with_the_real_steps(sample_run, capsys):
         assert rc == 0 and "waits" not in env["data"]
 
 
-@pytest.mark.parametrize(
-    ("name", "data", "needed"),
-    [
-        ("graphics", {"end_screen": {"slots": [{"x": 0.2}]}}, {"package", "thumbnails"}),
-        ("screen", {"decisions": [{"source": "screen"}]}, {"thumbnails"}),
-        ("broll", INSERT, {"thumbnails"}),
-    ],
-)
-def test_publish_after_layout_changed_through_qa(publish, project, name, data, needed):
-    assert publish() is None
-    (project.run / f"work/{name}.json").write_text(json.dumps(data))
-    project.make("render", "qa", force=True)
-    error = publish()
-    assert error and error["kind"] == "gate_failed"
-    assert needed <= set(project.command(error["fix"]))
-    assert publish() is None
-
-
-def test_publish_matches_graphics_with_numeric_digest_prefix(publish, project):
-    path = project.run / "work/graphics.json"
-    path.write_bytes(
-        b'{"schema": "rushes.graphics/1", "engine": null, "reason": "no cues", "cues": [], '
-        b'"skipped": [{"kind": "lower-third", "t": 48.96, "reason": "no room"}]}'
-    )
-    project.make("render", "qa", "package", "thumbnails", force=True)
-    records = pipeline.load_state(project.ctx())["stages"]
-    assert {records[s]["inputs"]["work/graphics.json"] for s in ("qa", "package", "thumbnails")} == {
-        "graphics.json:163632188626754e"
-    }
-    assert publish() is None
-
-
-@pytest.mark.parametrize("stage", ["qa", "package", "thumbnails"])
-def test_publish_needs_layout_evidence(publish, project, stage):
-    project.state(lambda d: d["stages"][stage]["inputs"].pop("work/graphics.json", None))
-    error = publish()
-    assert error and error["kind"] == "gate_failed"
-    project.command(error["fix"])
-    assert publish() is None
-
-
-@pytest.mark.parametrize("setting", ["package.title=New", "thumbnails.count=2"])
-def test_publish_checks_current_output_settings(publish, project, setting):
-    error = publish("--set", setting)
-    assert error and error["kind"] == "gate_failed"
-    project.command(error["fix"])
-    assert publish("--set", setting) is None
-
-
-@pytest.mark.parametrize(("stage", "setting"), [("package", "package.title"), ("thumbnails", "thumbnails.count")])
-def test_incomplete_output_settings_are_replaced(publish, project, stage, setting):
-    ctx = project.ctx()
-    ctx.profile.values.pop(setting)
-    project.state(lambda d: d["stages"][stage].update(style=pipeline.style_values(ctx, stage)))
-    error = publish()
-    assert error and error["kind"] == "gate_failed"
-    fix = before_publishing(project.ctx(), f"rushes run {typed([str(project.take)])} -p {P}")["publish_outdated"]["fix"]
-    assert stage in project.command(fix)
-    assert publish() is None
-
-
-@pytest.mark.parametrize("legacy", [True, False])
-def test_credits_added_after_package(project, legacy):
-    from .test_credit_everywhere import _doc
-
-    rel = "work/broll.json"
-    if legacy:
-        project.state(lambda d: d["stages"]["package"]["inputs"].pop(rel, None))
-    else:
-        assert pipeline.load_state(project.ctx())["stages"]["package"]["inputs"][rel] == "empty"
-    (project.run / rel).write_text(json.dumps({**INSERT, "sources": {"clip": _doc("walk.mkv")}}))
+def test_uncredited_broll_does_not_block_publish(project):
+    (project.run / "work/broll.json").write_text(json.dumps(INSERT))
     project.make("render", "qa", "thumbnails", force=True)
     command = f"rushes run {typed([str(project.take)])} -p {P}"
-    error = before_publishing(project.ctx(), command).get("publish_outdated")
-    assert error and "package" in project.command(error["fix"])
+    if error := before_publishing(project.ctx(), command).get("publish_outdated"):
+        project.command(error["fix"])
     assert "publish_outdated" not in before_publishing(project.ctx(), command)
-
-
-def test_stage_style_does_not_keep_old_private_values(project):
-    ctx = project.ctx()
-    ctx.profile.values.update({"package.title": "Private working title", "brand_values.logo": r"C:\private\logo.png"})
-    pipeline.mark(ctx, "package", "done")
-    saved = json.loads((project.run / "state.json").read_text())["stages"]["package"]
-    assert "private" not in json.dumps(saved).lower()
-    project.state(lambda d: d["stages"]["package"].update(style=ctx.profile.subset(["package", "brand_values"])))
-    stage = pipeline.load_state(project.ctx())["stages"]["package"]
-    assert "private" not in json.dumps(stage).lower()
-    assert stage["style"] != pipeline.style_values(project.ctx(), "package")

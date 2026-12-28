@@ -53,8 +53,7 @@ BURNED = "work/captions.ass"
 OTHER = "are from a different edit than the finished video"
 MAYBE = "may be from a different edit than the finished video"
 AGAIN = "were made again after the finished video"
-UNKNOWN = "cannot be matched to the finished video"
-SETTINGS = "were made with other settings"
+UNKNOWN = "were made by an older Rushes, which did not note the edit they belong to"
 UNFINISHED = "are not finished"
 UNREADABLE = "cannot be read"
 WISH = "were made before your last change to them"
@@ -126,8 +125,10 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     master = _report(out / "out/master.json") or {}
     text_s, film_s = _runtime(meta or {}), _runtime(master)
     same_length = text_s is None or film_s is None or abs(text_s - film_s) <= SAME_S
-    if not film_known:
-        return _answer(ctx, {"package": UNKNOWN}, command, only=False, force=True)
+    if not film_known:  # a version that was kept without its records: the lengths say it
+        if not same_length:
+            faults["package"] = OTHER
+        return _answer(ctx, faults, command, only=False, force=_stands(ctx)) if faults else None
     video = {**_inputs(film["stages"].get("qa")), **_inputs(film["stages"].get("render"))}
     if (
         EDL not in video and film is now and _cut_at(now) <= _at(now, "render")
@@ -157,13 +158,9 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             left = left or (state is not now and kept.finished(ctx, pipeline.load_stages()[name]))
     if not faults:
         return None
-    if UNKNOWN in faults.values():
-        return _answer(ctx, faults, command, only=False, force=True)
     if whole := moved or "captions" in faults:
         force = left or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
-    return _answer(
-        ctx, {n: faults[n] for n in PARTS if n in faults}, command, only=not whole, force=force or SETTINGS in faults.values()
-    )
+    return _answer(ctx, {n: faults[n] for n in PARTS if n in faults}, command, only=not whole, force=force)
 
 
 def _waits(ctx: Ctx) -> dict | None:
@@ -349,8 +346,6 @@ def _inputs(record: dict | None) -> dict[str, str]:
 
 def _now(run: Path, state: dict, rel: str) -> str | None:
     p = run / rel
-    if rel == "work/broll.json":
-        return pipeline.layout_fp(p)
     return pipeline.run_file_fp(run, state.get("files") or {}, p) if p.is_file() else None
 
 
@@ -391,13 +386,10 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     if record.get("status") not in ("done", "skipped"):  # skipped: an earlier run made it, and it can still be right
         return UNFINISHED
     made = _inputs(record)
-    for rel in pipeline.LAYOUT.get(name, ()):
-        if not made.get(rel) or not video.get(rel):
-            return UNKNOWN
-        if made[rel] != video[rel]:
-            return OTHER
-    if EDL not in made:
-        one = name == "captions" and state is film and _cut_at(state) <= _at(state, name) <= _at(state, "render")
+    if EDL not in made:  # an older Rushes: then only the times can say it, where all is of one run folder at one time
+        one = state is film and _cut_at(state) <= min(_at(state, "render"), _at(state, name))
+        if name == "captions":  # a run makes them before the video
+            one = one and _at(state, name) <= _at(state, "render")
         return "" if one else UNKNOWN
     if EDL not in video:
         return UNKNOWN
@@ -413,8 +405,6 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
             return "were made before the title"
     if why := _wish(ctx, name, record):
         return why
-    if name in pipeline.LAYOUT and record.get("style") != pipeline.style_values(ctx, name):
-        return SETTINGS
     if state is not now:
         return ""
     # what the video does not read itself: the topic, and what the storyboard asks of the step

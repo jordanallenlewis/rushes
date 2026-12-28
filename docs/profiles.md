@@ -19,7 +19,7 @@ brand.toml fills [brand_values]: fonts, colours, logo, links, credits (shared by
 platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe zones and packaging
 ```
 
-A whole-video `--set captions.subtitles` choice takes precedence over saved subtitle choices for that run.
+A `--set` choice for `captions.subtitles`, `captions.burn` or `captions.mode` overrides saved subtitle choices for that run.
 
 Only write what differs. `rushes profile explain <name>` prints every effective value and the file it came from.
 

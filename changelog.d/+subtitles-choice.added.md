@@ -1,1 +1,1 @@
-New edits show subtitles by default in upright videos and Shorts. Choose **Automatic**, **On** or **Off** at the start or under **Look** in Review. Chat can change one part at a time. A whole-video choice clears earlier parts. [How subtitles work](docs/how-to/captions.md#turn-the-subtitles-on-or-off).
+Choose **Automatic**, **On** or **Off** for each video and its Shorts at Start, under **Look** in Review or in chat. Automatic shows subtitles in upright videos and Shorts. [How subtitles work](docs/how-to/captions.md#turn-the-subtitles-on-or-off).

@@ -206,6 +206,10 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
     if name == "edits":
         _edits_unknown_fields(doc, path.name)
     _check(name, doc, path.name)
+    if name in ("edits", "feedback") and doc.get("profile"):
+        from .subtitles import discard_beta  # noqa: PLC0415
+
+        discard_beta(doc["profile"])
     if name == "edits":
         _edits_ranges(doc, path.name)
     return doc[WRAP[name]] if unwrap and name in WRAP else doc

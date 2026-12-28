@@ -497,7 +497,7 @@ def pack(
         else:
             snapped = an.at_out(float(c["t0"]))
             at = snapped[1] if snapped else None
-        pl = {k: placed[i][k] for k in ("baseline", "style", "box") if k in placed[i]} if placed and placed[i] else None
+        pl = {k: placed[i][k] for k in ("baseline", "style", "box") if k in placed[i]} if placed else None
         key = [at] if at is not None else ["out", ms(float(c["t0"]))]
         reason = str(c.get("reason") or "")
         e = entry(
@@ -965,7 +965,6 @@ def build(
     draft: bool = False,
     subtitles: str = "",
     legacy_captions: str = "",
-    has_subtitle_parts: bool = False,
 ) -> dict:
     """Read a run folder's work files, write ``<dest>/review.json`` and ``<dest>/review.md`` (``dest`` defaults to
     ``<run>/work/draft``) and return the pack with ``path`` and ``summary``. ``take`` is the take folder (its
@@ -1099,9 +1098,6 @@ def build(
     if lay and lay.get("appearances"):
         check("work/layout.json", "layout", "face beats")
     placement = ((cap or {}).get("placement") or {}).get("cues") or None
-    if placement and (hidden := set((cap or {}).get("hidden") or [])):  # a cue that is not in the picture has no place there
-        shown = iter(placement)
-        placement = [{} if i in hidden else next(shown, {}) for i in range(len(placement) + len(hidden))]
     ovs = []
     odir = work / "overlays"
     overlays = {f.name: f for f in odir.glob("*.json")}
@@ -1180,8 +1176,6 @@ def build(
         p["subtitles"] = subtitles
         if legacy_captions:
             p["legacy_captions"] = legacy_captions
-        if has_subtitle_parts:
-            p["has_subtitle_parts"] = True
     p["links"] = {
         "draft": videos[0].relative_to(run).as_posix() if videos else None,
         "review": review_md.relative_to(run).as_posix() if review_md.exists() else None,

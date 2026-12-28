@@ -449,3 +449,30 @@ def test_save_profile_refuses_without_a_no_replace_primitive(tmp_path, monkeypat
     assert renamed == []
     assert not (profiles_dir / "my-channel.toml").exists()
     assert list(profiles_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "macos"])
+def test_replace_older_studio_draft(tmp_path, monkeypatch, windows):
+    from rushes import profile_builder as builder
+
+    monkeypatch.setattr("rushes.cache._on_windows", lambda: windows)
+    monkeypatch.setattr(builder, "_supports_profile_dir_fd", lambda: not windows and os.rename in os.supports_dir_fd)
+    draft = {"answers": answers(caption_position="top"), "set": {}}
+    path = tmp_path / "my-channel.toml"
+    # The previous builder wrote the same answers without a subtitle choice.
+    path.write_text(builder.build_profile(draft["answers"]).replace('subtitles = "auto"\n', ""))
+    assert profiles.load(str(path)).get("captions.burn")
+    draft["answers"]["pacing"] = "tight"
+    saved = builder.save_profile(draft["answers"], keys=draft["set"], overwrite=True, directory=tmp_path)
+    assert saved == path
+    after = profiles.load(str(saved))
+    assert after.get("captions.burn") and after.get("captions.position") == 0.16
+    assert after.get("cut.max_pause") < 0.75
+
+
+@pytest.mark.parametrize(("given", "keys"), [([], {}), (answers(), 1)])
+def test_replacement_checks_the_draft_before_reading_the_profile(tmp_path, given, keys):
+    from rushes import profile_builder as builder
+
+    with pytest.raises(builder.ProfileBuilderError):
+        builder.save_profile(given, keys=keys, overwrite=True, directory=tmp_path)

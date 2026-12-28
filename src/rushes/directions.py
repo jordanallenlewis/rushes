@@ -73,10 +73,9 @@ _CAPTION = re.compile(
     re.I,
 )
 _NOUN = r"(?:the )?(?:subtitles|captions)"
-_CLOCK = r"(?:\d{1,9}:[0-5]\d|\d{1,9})(?:\.\d+)?"
 _SUBTITLES = re.compile(
     rf"(?:(?P<prefix>no|automatic) (?:subtitles|captions)|turn {_NOUN} (?P<turn>on|off)|turn (?P<turned>on|off) {_NOUN}"
-    rf"|{_NOUN} (?P<show>on|off)(?: from (?P<a>{_CLOCK}) to (?P<b>{_CLOCK}))?)[.!]?"
+    rf"|{_NOUN} (?P<show>on|off))[.!]?"
 )
 CAMERA = ("camera", "webcam", "facecam")
 
@@ -254,9 +253,11 @@ def parse(
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     # Subtitle choices are complete sentences only, before politeness removal or splitting at "and".
     if match := _SUBTITLES.fullmatch(" ".join(text.lower().split())):
-        change = _subtitle_choice(match, pack, shows)
-        if isinstance(change, str):
-            return no(change) | {"refused": True}
+        if shows is not None and (why := subtitles.lock_reason(shows)):
+            return no(why) | {"refused": True}
+        choice = {"automatic": "auto", "no": "off"}.get(match["prefix"]) or match["turn"] or match["turned"] or match["show"]
+        say = {"on": "Put subtitles on", "off": "Turn subtitles off", "auto": "Automatic subtitles"}[choice]
+        change = {"profile": {subtitles.KEY: choice}, "say": say, "stage": "captions", "t": None}
         return {"understood": True, "changes": [change], "message": change["say"]}
     s, question = _words(text)
     if question:
@@ -435,74 +436,6 @@ def _captions(m: re.Match, *_: Any) -> list[dict]:
     say = f"Put the captions {_at(where)} the {where}"
     change = {"profile": {"captions.position": CAPTION_PLACES[where]}, "say": say, "stage": stage, "t": None}
     return [change | {"where": where, "exact": bool(m["exact"])}]
-
-
-def _clock(said: str) -> float:
-    mins, _, secs = said.rpartition(":")
-    return int(mins or 0) * 60 + float(secs)
-
-
-def _subtitle_time(t: float) -> str:
-    minutes, ms = divmod(round(t * 1000), 60000)
-    return f"{minutes}:{ms / 1000:06.3f}" if ms % 100 else f"{minutes}:{ms / 1000:04.1f}"
-
-
-def _recorded(pack: dict, a: float, b: float) -> list[tuple[float, float]] | None:
-    """The seconds of the recording that play from ``a`` to ``b`` of the video. What the cut left out in between belongs to
-    them too, unless another part of the video shows it: words put back later are then treated like those around them."""
-    cuts = sorted(pack.get("cuts") or [], key=lambda c: float(c["out0"]))
-    got: list[list[float]] = []
-    rest: list[tuple[float, float]] = []
-    for c in cuts:
-        o0, o1, s0, s1 = (float(c[k]) for k in ("out0", "out1", "src0", "src1"))
-        x, y = max(a, o0), min(b, o1)
-        if y - x > 1e-6:
-            got.append([s0 + x - o0, s0 + y - o0])
-            rest += [(s0, s0 + x - o0), (s0 + y - o0, s1)]
-        else:
-            rest.append((s0, s1))
-    if any(min(y, q) - max(x, p) > 1e-6 for x, y in got for p, q in rest):
-        return None
-    out: list[list[float]] = []
-    for s0, s1 in sorted(got):
-        if out and not any(p < s0 - 1e-6 and out[-1][1] + 1e-6 < q for p, q in rest if q - p > 1e-6):
-            out[-1][1] = max(out[-1][1], s1)
-        else:
-            out.append([s0, s1])
-    return [(round(x, 3), round(y, 3)) for x, y in out]
-
-
-def _subtitle_choice(m: re.Match, pack: dict, shows: Any) -> dict | str:
-    """One whole-video choice or a range on the finished clock. Feedback and playhead times stay in edit seconds."""
-    locks = shows.get("locks") if shows is not None else None
-    for lock in locks or ():
-        if subtitles.KEY in subtitles.with_locks([lock]):
-            return f"Subtitles are locked by the profile ({lock})"
-    choice = {"automatic": "auto", "no": "off"}.get(m["prefix"]) or m["turn"] or m["turned"] or m["show"]
-    say = {"on": "Put subtitles on", "off": "Turn subtitles off", "auto": "Automatic subtitles"}[choice]
-    if not m["a"]:
-        values = {subtitles.KEY: choice}
-        if shows is not None and shows.get(subtitles.PARTS):
-            values[subtitles.PARTS] = []
-        return {"profile": values, "say": say, "stage": "captions", "t": None}
-
-    offset = float(pack.get("master_offset_s") or 0)
-    end = offset + max([float(pack.get("runtime") or 0), *(float(c["out1"]) for c in pack.get("cuts") or [])])
-    a, b = max(offset, _clock(m["a"])), min(end, _clock(m["b"]))
-    if b <= a:
-        return "Choose a range that includes part of the edit"
-    spans = _recorded(pack, a - offset, b - offset)
-    if spans is None:
-        return "This passage repeats elsewhere. I can only change subtitles for both copies together"
-    if not spans or any(x >= y for x, y in spans):
-        return "Choose a part of the recording at least a millisecond long"
-    values = {subtitles.PARTS: [{"from": x, "to": y, "show": choice == "on"} for x, y in spans]}
-    if shows is not None and (legacy := subtitles.legacy(shows)):
-        if legacy == "off" or (legacy == "shorts" and subtitles.upright(shows)):
-            return "Choose subtitles for the whole video before changing one part"
-        values[subtitles.KEY] = subtitles.said(shows)
-    say += f" from {_subtitle_time(a)} to {_subtitle_time(b)}"
-    return {"profile": values, "say": say, "stage": "captions", "t": a - offset}
 
 
 def _settled(c: dict, scene: Any, moves_camera: bool) -> dict | str:

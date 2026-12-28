@@ -7,7 +7,7 @@ export const SUBTITLES: { id: Subtitles; label: string; says: string }[] = [
   { id: 'on', label: 'On', says: 'In the video and in its Shorts.' },
   { id: 'off', label: 'Off', says: 'Hidden in the video and its Shorts. File settings stay the same.' },
 ];
-const KEY = 'captions.subtitles', PARTS = 'captions.subtitle_parts';
+const KEY = 'captions.subtitles', MODE = 'captions.mode', BURN = 'captions.burn';
 export const SUBTITLES_ID = `profile:${KEY}`;
 
 const upright = (f: StyleFacts) => Number(f['render.height'] ?? 0) > Number(f['render.width'] ?? 0);
@@ -30,29 +30,25 @@ export function withSubtitles(f: StyleFacts, choice: Subtitles): StyleFacts {
   return { ...f, 'captions.subtitles': choice, 'captions.burn': choice === 'auto' ? upright(f) : choice === 'on', ...(f['captions.mode'] === 'off' ? { 'captions.mode': 'running' } : {}) };
 }
 
-/** The changes that wait for Apply, with this choice in them; none when the video has it already. */
-export function choose(changes: Change[], now: Subtitles, next: Subtitles, hasParts = false): Change[] {
-  const rest = changes.filter((c) => !c.profile || !(KEY in c.profile || PARTS in c.profile));
+/** The older controls displaced by a new setting, as in rushes.subtitles.replaces. */
+export function replaces(key: string): string[] {
+  return key === KEY ? [MODE, BURN] : key === MODE || key === BURN ? [KEY] : [];
+}
+
+export function besideWaiting(old: Change[], got: Change[]): { old: Change[]; got: Change[] } {
+  const gone = new Set(got.flatMap((c) => Object.keys(c.profile ?? {}).flatMap((k) => [k, ...replaces(k)])));
+  const kept = old.flatMap((c) => {
+    if (!c.profile || !Object.keys(c.profile).some((k) => gone.has(k))) return [c];
+    const profile = Object.fromEntries(Object.entries(c.profile).filter(([k]) => !gone.has(k)));
+    const [first] = Object.keys(profile);
+    return first ? [{ ...c, id: `profile:${first}`, profile }] : [];
+  });
+  return { old: kept, got };
+}
+
+export function choose(changes: Change[], now: Subtitles, next: Subtitles, legacy = false): Change[] {
   const label = `Subtitles ${next === 'auto' ? 'automatic' : next}`;
-  return next === now && !hasParts ? rest : [...rest, { id: SUBTITLES_ID, profile: { [KEY]: next }, stage: 'captions', label }];
+  const { old, got } = besideWaiting(changes, [{ id: SUBTITLES_ID, profile: { [KEY]: next }, stage: 'captions', label }]);
+  return next === now && !legacy ? old : [...old, ...got];
 }
 export const waiting = (changes: Change[]): Subtitles | undefined => changes.map((c) => c.profile?.[KEY]).filter(Boolean).pop() as Subtitles | undefined;
-
-/** What the chat proposes about them beside what waits already (`rushes.subtitles.beside`): a part does not take back
- *  another part or the choice for the rest; a choice for the whole video takes back the parts. */
-export function besideWaiting(old: Change[], got: Change[]): { old: Change[]; got: Change[] } {
-  for (const c of got) {
-    const parts = c.profile?.[PARTS] as unknown[] | undefined;
-    if (parts?.length) {
-      const had = old.flatMap((o) => (o.profile?.[PARTS] as unknown[] | undefined) ?? []);
-      const same = (a: unknown) => parts.some((b) => JSON.stringify(a) === JSON.stringify(b));
-      const before = old.find((o) => o.profile && PARTS in o.profile);
-      const choice = waiting(old);
-      c.profile = { ...c.profile, [PARTS]: [...had.filter((a) => !same(a)), ...parts], ...(choice ? { [KEY]: choice } : {}) };
-      if (before && had.length) c.label = `${before.label}; ${c.label}`;
-      old = old.filter((o) => !(o.profile && (PARTS in o.profile || KEY in o.profile)) );
-      if (choice && !before) c.label = `Subtitles ${choice === 'auto' ? 'automatic' : choice}; ${c.label}`;
-    } else if (c.profile && KEY in c.profile) old = old.filter((o) => !(o.profile && (PARTS in o.profile || KEY in o.profile)));
-  }
-  return { old, got };
-}

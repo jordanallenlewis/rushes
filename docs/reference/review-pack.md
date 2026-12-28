@@ -66,7 +66,7 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 
 Top level: `id_scheme` (`rushes.decision-id/1`), `out_fps`, `runtime`, `source_duration`, `counts` per key,
 `warnings`, `inputs` (the run files it read), `missing` (optional files that were absent and what that leaves out),
-`subtitles` (`auto`, `on` or `off`), `has_subtitle_parts` (true when parts have their own setting)
+`subtitles` (`auto`, `on` or `off`)
 and, for older settings, `legacy_captions` (overrides the approximation in `subtitles`, with `on` for both pictures,
 `shorts` for Shorts only or `off` for no captions or files)
 and `links` (`draft`: the draft video under `work/draft/` if there is one; `review`: `out/review/review.md`).

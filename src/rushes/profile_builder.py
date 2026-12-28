@@ -293,7 +293,7 @@ def _reviewed(keys: object) -> dict[str, Any]:
 
 def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> tuple[profiles.Profile, dict, dict]:
     """The validated profile, normalized answers and differences from the base, without saving."""
-    extra = _reviewed(keys)
+    extra = subtitles.merge({}, _reviewed(keys))
     answer = _normalise(given)
     try:
         base = profiles.load(
@@ -305,11 +305,9 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
     # An appearance-only [captions] table would reload as an older style. Keep explicit legacy controls too,
     # even when their value happens to match today's automatic result.
-    legacy = extra.keys() & {subtitles.BURN, subtitles.MODE}
-    if legacy and extra.get(subtitles.KEY, subtitles.AS_SET) == subtitles.AS_SET:
-        changed.update({k: extra[k] for k in sorted(legacy)})
-    elif any(k.startswith("captions.") for k in changed):
-        changed[subtitles.KEY] = extra.get(subtitles.KEY, "auto")
+    changed.update({k: v for k, v in extra.items() if k in subtitles.CONTROLS})
+    if not subtitles.replaces(extra) and any(k.startswith("captions.") for k in changed):
+        changed[subtitles.KEY] = "auto"
     description = answer["description"] or f"Profile for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
@@ -536,6 +534,19 @@ def save_profile(
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
     text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    path = (directory or user_profiles_dir()).expanduser() / f"{slug}.toml"
+    if (
+        overwrite
+        and not subtitles.replaces(keys or {})
+        and not path.is_symlink()
+        and path.is_file()
+        and path.stat().st_nlink == 1
+    ):
+        # Older Studio drafts have no choice. Keep what the profile does on disk.
+        old = profiles.load(str(path), [str(path.parent), *(search or [])])
+        if old.get(subtitles.KEY) != "auto":
+            keep = (subtitles.MODE, subtitles.BURN) if old.get(subtitles.KEY) == subtitles.AS_SET else (subtitles.KEY,)
+            text = build_profile(given, {**(keys or {}), **{k: old.get(k) for k in keep}})
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
 
 

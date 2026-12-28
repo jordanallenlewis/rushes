@@ -25,11 +25,8 @@ still faint. These are source pixels.
 
 Maps the transcript words onto output time, groups them into readable caption chunks, and writes three things: a styled ASS file that `render` burns in when the video has subtitles in the picture, and SRT and VTT tracks for platforms that take separate captions. It also runs a lint pass (line length, lines per cue, reading speed) and reports the results for `qa`.
 
-`captions.subtitles` says whether they are in the picture. `auto`, the default: in upright videos and in Shorts; a wide
-or square video gets the files only. `on`: also in a wide video. `off`: in none, also not in the Shorts.
-`captions.subtitle_parts` turns them on or off for parts, in seconds of the recording. Both set `captions.burn`, which the
-other stages read. A profile outside Rushes that sets `[captions]` but not `subtitles`, and a run made before this
-setting, keep what `captions.mode` and `captions.burn` say (`as_set`).
+`captions.subtitles` controls visibility in the video and its Shorts. Rushes sets `captions.burn` for the main
+video. Older styles with caption settings use `as_set`, which keeps their `mode` and `burn` settings.
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
 
@@ -232,7 +229,6 @@ Alternatives:
 |---|---|---|
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
 | `captions.subtitles` | `"auto"` | Subtitles in the picture. `auto`: in upright videos and Shorts; `on`; `off`; `as_set`: `mode` and `burn` decide (never needs to be picked). |
-| `captions.subtitle_parts` | `[]` | Parts with another choice: `{from, to, show}`, in seconds of the recording. |
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). Follows from `captions.subtitles`; on its own it decides only where that is not set. |
 | `captions.clean_repeats` | `false` | `true`: a repeated short word (English), a restart or a broken-off word that is still heard is written once. |
 | `captions.style` | `"clean"` | Both styles use spoken highlighting by default. |

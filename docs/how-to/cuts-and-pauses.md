@@ -106,7 +106,7 @@ rushes thread say my-take --profile talking-head --text "take out the raw at 0:0
 ```
 
 ```text
-rushes: Changed: Take out “raw” at 0:05.1. The re-run starts at cut; the stages before it are kept.
+rushes: Changed: Take out “raw” at 0:05.1. This affects cut.
 ```
 
 The time is the time in the edited video. When the word runs into the one beside it, the next run says "listen to it

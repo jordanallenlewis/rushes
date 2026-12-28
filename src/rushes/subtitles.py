@@ -10,14 +10,10 @@ check and cache key goes on seeing a plain true or false:
   layer means that sets one of the two without saying ``subtitles``, a style of the person's own that sets anything under
   ``[captions]``, and a project that was made before the choice existed.
 
-``captions.subtitle_parts`` turns them on or off for parts of one video, in seconds of the recording; the last part that
-holds a moment counts.
-
 Invariants:
 - A wide video has no subtitles in the picture and an upright one has them, with nothing set. Test: tests/test_subtitles.py::test_automatic_follows_the_shape
 - A person's own style that sets captions keeps what it had. Test: tests/test_subtitles.py::test_a_style_of_ones_own_keeps_its_captions
 - So does a project from before the choice. Test: tests/test_subtitles.py::test_a_project_from_before_keeps_its_subtitles
-- A whole-video choice clears earlier parts. Test: tests/test_subtitles.py::test_apply_replaces_parts_even_when_the_choice_is_unchanged
 - A temporary setting leaves the project default alone. Test: tests/test_subtitles.py::test_one_run_does_not_change_the_project_default
 - A locked choice holds burn and mode. Test: tests/test_subtitles.py::test_a_locked_choice_holds_burn_and_mode
 - A locked ``captions.burn`` or ``captions.mode`` also locks the choice. Test: tests/test_subtitles.py::test_a_lock_on_the_captions_holds_the_choice_too
@@ -25,19 +21,20 @@ Invariants:
 
 from __future__ import annotations
 
+import functools
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import read_text_shared
-from .contract import RushesError
 
 if TYPE_CHECKING:
     from .profiles import Profile
 
-KEY, PARTS = "captions.subtitles", "captions.subtitle_parts"
+KEY = "captions.subtitles"
 MODE, BURN = "captions.mode", "captions.burn"
+CONTROLS = {KEY, MODE, BURN}
 AS_SET = "as_set"
 PRESERVED = "as this profile had it"
 DERIVED = "captions.subtitles = "  # how the source of a value reads that came from the choice
@@ -48,7 +45,7 @@ def upright(prof: Any) -> bool:
 
 
 def whole(prof: Any) -> bool:
-    """Whether the video shows subtitles, parts of it aside."""
+    """Whether the video shows subtitles."""
     choice = str(prof.get(KEY) or AS_SET)
     if choice == "auto":
         return upright(prof)
@@ -78,29 +75,37 @@ def legacy(prof: Any) -> str:
     return "on" if whole(prof) else "shorts" if in_shorts(prof) else "off"
 
 
-def parts(prof: Any) -> list[dict]:
-    """The parts with a choice of their own; none where ``captions.burn`` decides."""
-    return [] if str(prof.get(KEY) or AS_SET) == AS_SET else list(prof.get(PARTS) or [])
+@functools.cache
+def _warn_beta() -> None:
+    from .util import log  # noqa: PLC0415
+
+    log("Ignoring captions.subtitle_parts. Subtitles now apply to the whole video.")
 
 
-def part_errors(values: dict) -> list[str]:
-    """Check before merging feedback as well as before deriving burn. Compare before any float conversion."""
-    from jsonschema import Draft202012Validator  # noqa: PLC0415
-
-    from .schema import SPEC  # noqa: PLC0415
-
-    rows = values.get(PARTS, [])
-    typ, _, rules = SPEC["captions"]["subtitle_parts"]
-    if rows != [] and not Draft202012Validator({"type": typ, **rules}).is_valid(rows):
-        return [f"{PARTS} needs a list of parts with from, to and true/false show"]
-    if any(not 0 <= p["from"] < p["to"] < 1_000_000_000 for p in rows):
-        return [f"{PARTS} needs 0 <= from < to < 1000000000 seconds"]
-    return []
+def discard_beta(values: dict, key: str = "captions.subtitle_parts") -> None:
+    if key in values:
+        del values[key]
+        _warn_beta()
 
 
-def shown_at(t: float, usual: bool, own: Sequence[dict]) -> bool:
-    """Whether the words at ``t`` seconds of the recording are shown."""
-    return next((bool(p["show"]) for p in reversed(own) if p["from"] <= t < p["to"]), usual)
+def replaces(new: Iterable[str]) -> set[str]:
+    """A picture choice replaces the old controls. Either old control returns to mode and burn together."""
+    for key in reversed(tuple(new)):
+        if key == KEY:
+            return {MODE, BURN}
+        if key in (MODE, BURN):
+            return {KEY}
+    return set()
+
+
+def merge(old: dict, new: dict) -> dict:
+    """Merge edits in the order they were made, keeping unrelated settings."""
+    out = old.copy()
+    for key, value in new.items():
+        for gone in replaces([key]):
+            out.pop(gone, None)
+        out[key] = value
+    return out
 
 
 def layer(
@@ -108,14 +113,11 @@ def layer(
 ) -> bool:
     """What a layer that was just laid over ``flat`` says about the choice; whether somebody has chosen by now. ``style``:
     a style of the person's own, where any caption setting means "captions as I set them"."""
-    own = {k for k in keys if k.startswith("captions.")}
-    if KEY in own:
-        if PARTS not in own and flat.get(PARTS):
-            flat[PARTS], source[PARTS] = [], label
-        return True
-    if own & {MODE, BURN} or (style and own - {PARTS} and not chosen):
+    own = [k for k in keys if k.startswith("captions.")]
+    gone = replaces(own)
+    if KEY in gone or (style and own and not chosen and not gone):
         flat[KEY], source[KEY] = AS_SET, label
-    return chosen
+    return chosen or KEY in own
 
 
 def settle(prof: "Profile") -> "Profile":
@@ -126,7 +128,7 @@ def settle(prof: "Profile") -> "Profile":
             values[BURN], prof.source[BURN] = True, prof.source.get(KEY, "")
         return prof
     shape = f" ({'upright' if upright(prof) else 'wide'} video)" if choice == "auto" else ""
-    values[BURN] = whole(prof) or any(p["show"] for p in parts(prof))
+    values[BURN] = whole(prof)
     prof.source[BURN] = f"{DERIVED}{choice}{shape}"
     if values.get(MODE) == "off":
         values[MODE], prof.source[MODE] = "running", prof.source[BURN]
@@ -139,7 +141,7 @@ def to_keep(path: Path, keys: Iterable[str]) -> str:
     from .profiles import BUILTIN, ProfileError, load  # noqa: PLC0415
 
     new = {k for k in keys if k.startswith("captions.")}
-    if not new or new & {KEY, MODE, BURN}:
+    if not new or replaces(new):
         return ""
     try:
         prof = load(str(path), [str(path.parent)])
@@ -152,35 +154,18 @@ def to_keep(path: Path, keys: Iterable[str]) -> str:
 def with_locks(locks: Iterable[str]) -> set[str]:
     """The locked keys and what they hold besides: the choice decides what a locked ``burn`` or ``mode`` is."""
     got = set(locks)
-    if got & {KEY, PARTS, "captions"}:
+    if got & {KEY, "captions"}:
         got |= {BURN, MODE}
-    if got & {BURN, MODE, PARTS}:
-        got |= {KEY, PARTS}
+    if got & {BURN, MODE}:
+        got.add(KEY)
     return got
 
 
-def drop_older_choice(values: dict[str, Any], new: dict[str, Any]) -> None:
-    """Clear saved parts with a whole choice, or drop the choice for a new mode or burn setting."""
-    if KEY in new and not new.get(PARTS) and values.get(PARTS):
-        new[PARTS] = []
-    if new.keys() & {MODE, BURN} and KEY not in new:
-        values.pop(KEY, None)
-
-
-def beside(waiting: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """A video's values that wait to be applied, with ``new`` ones: a choice for the whole video takes back the parts before
-    it, and a part goes beside the parts and the choice that already wait."""
-    out = {**waiting, **new}
-    if PARTS in new and new[PARTS]:
-        if errors := part_errors(waiting) + part_errors(new):
-            raise RushesError("usage", errors[0], fix="correct the subtitle parts before merging")
-        old = waiting.get(PARTS) or []
-        out[PARTS] = [*(p for p in old if p not in new[PARTS]), *new[PARTS]]
-        out |= {k: waiting[k] for k in (KEY,) if k in waiting}
-    elif KEY in new and not new.get(PARTS):
-        out.pop(PARTS, None)
-        out |= {PARTS: []} if PARTS in new else {}
-    return out
+def lock_reason(prof: Any) -> str:
+    for lock in prof.get("locks") or ():
+        if KEY in with_locks([lock]):
+            return f"Subtitles are locked by the profile ({lock})"
+    return ""
 
 
 def made_before(state: dict) -> bool:

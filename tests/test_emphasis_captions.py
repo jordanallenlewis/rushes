@@ -344,25 +344,6 @@ def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path):
     ass = ctx.w("captions.ass").read_text()
     assert "42" not in ass and "BIGGEST" in ass and "THINK" in ass
 
-    tracks = [ctx.o("captions.srt"), ctx.o("captions.vtt")]
-    before = [p.read_bytes() for p in tracks]
-    ctx.profile.values["captions.subtitles"] = "on"
-    ctx.profile.values["captions.subtitle_parts"] = [{"from": 0, "to": 60, "show": False}]
-    captions(ctx)
-    assert "Dialogue:" not in ctx.w("captions.ass").read_text()
-    assert [p.read_bytes() for p in tracks] == before
-
-    from rushes.stages.shorts import short_caption_subs
-
-    ctx.profile.values.update({"captions.subtitles": "auto", "captions.burn": False})
-    ctx.profile.values["captions.subtitle_parts"] = [{"from": 1, "to": 2, "show": False}]
-    captions(ctx)
-    cfg = {"captions": ctx.profile.section("captions"), "brand": {}}
-    events = short_caption_subs(ctx, 20, 60, cfg, 540, 960, [], 40)
-    assert any("BIGGEST" in event.text for event in events)
-    assert "Dialogue:" not in ctx.w("captions.ass").read_text()
-    assert [p.read_bytes() for p in tracks] == before
-
 
 @pytest.mark.parametrize("place", ["auto", "band"])
 def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path, place):

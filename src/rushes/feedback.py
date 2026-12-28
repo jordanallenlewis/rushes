@@ -307,7 +307,7 @@ def profile_errors(values: object) -> list[str]:
 
     if not isinstance(values, dict):
         return ["profile must be an object of profile keys"]
-    return subtitles.part_errors(values) + [
+    return [
         f"profile: {k}: not a profile key a take may set (rushes.setkeys.SAFE_SET_KEYS)" for k in values if not is_safe_set_key(k)
     ]
 
@@ -1062,19 +1062,12 @@ def apply(
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
         prof = ed.setdefault("profile", {})
-        if requested.get(subtitles.PARTS) and subtitles.KEY not in requested:
-            saved = prof.get(subtitles.PARTS, base(subtitles.PARTS) if base and subtitles.KEY not in prof else [])
-            requested = subtitles.beside({subtitles.PARTS: saved}, requested)
-        subtitles.drop_older_choice(prof, requested)
+        merged = subtitles.merge(prof, requested)
         for k, v in sorted(requested.items()):
-            # Studio retires every accepted part of the operation, including an unchanged whole choice.
-            changed = k not in prof or prof[k] != v
-            if changed or k in (subtitles.KEY, subtitles.PARTS):
+            if k in merged and (k not in prof or prof[k] != v):
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
-            if changed:
-                prof[k] = v
                 remember(changes[-1:], setting_fp(k, v))
-        ed["profile"] = dict(sorted(prof.items()))
+        ed["profile"] = dict(sorted(merged.items()))
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
@@ -1102,7 +1095,7 @@ def apply(
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
-                    prof[r["key"]] = r["value"]
+                    prof = subtitles.merge(prof, {r["key"]: r["value"]})
                     ed["profile"] = dict(sorted(prof.items()))
                     changes.append(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
@@ -1200,7 +1193,7 @@ def model_keys(profile: Any) -> list[str]:
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
     if not (profile.get("audio.music") or profile.get("audio.music_generate")):
         choose -= {"audio.music_start_s", "audio.music_end"}  # a place in a track of one's own: there is none
-    choose -= {subtitles.KEY, subtitles.PARTS}  # only explicit subtitle choices, never inferred by a model
+    choose.discard(subtitles.KEY)  # only explicit subtitle choices, never inferred by a model
     return sorted((choose & set(SAFE_SET_KEYS)) - subtitles.with_locks(profile.get("locks") or []))
 
 
@@ -1334,7 +1327,7 @@ def propose(
         merged = {p["id"]: p for r in reversed(got) for p in r["decisions"]}  # the first note about a decision wins
         wished: dict = {}
         for r in reversed(got):
-            wished |= r.get("profile") or {}
+            wished = subtitles.merge(wished, r.get("profile") or {})
         return {"decisions": list(merged.values()), "profile": wished}
 
     try:
@@ -1801,6 +1794,7 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key; a take may set only SAFE_SET_KEYS", where=where)
         with_take_values(base_profile, doc["profile"], where)  # a value the schema refuses is a usage error now
+        doc["profile"] = subtitles.merge({}, doc["profile"])
     with _SAVING:
         if since is not None and since != rev(take):
             raise Changed(where)

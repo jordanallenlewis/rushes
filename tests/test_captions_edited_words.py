@@ -649,20 +649,3 @@ def test_a_word_left_out_of_a_caption_leaves_the_times_of_the_others():
     chunk = [[w["t0"], w["t1"], w["w"]] for w in words]
     (got,), _ = apply_overrides([chunk], [0, 1, 2, 3, 4], words, [{"t": 0.0, "text": "The weather is calm."}])
     assert got == [[0.0, 0.3, "The"], [0.5, 0.8, "weather"], [1.0, 1.3, "is"], [2.0, 2.3, "calm."]]
-
-
-@pytest.mark.parametrize("highlight", ["none", "spoken"])
-def test_hidden_cue_has_no_picture_tail(caption_take, monkeypatch, highlight):
-    from rushes.artifacts import write_artifact
-    from rushes.stages import captions
-
-    ctx = caption_take
-    ctx.profile.values.update({"captions.subtitles": "on", "captions.highlight": highlight, "captions.max_late": 0.25})
-    write_artifact(ctx.w("words.json"), "words", [{"i": 0, "w": "Look.", "t0": 0, "t1": 1.1}])
-    monkeypatch.setattr(captions, "picture_changes", lambda spans: [1.0])
-    captions.captions(ctx)
-    assert any(e.start >= 990 for e in pysubs2.load(str(ctx.w("captions.ass"))))
-    ctx.profile.values["captions.subtitle_parts"] = [{"from": 0, "to": 2, "show": False}]
-    captions.captions(ctx)
-    assert not list(pysubs2.load(str(ctx.w("captions.ass"))))
-    assert "Look" in ctx.o("captions.srt").read_text() and "Look" in ctx.o("captions.vtt").read_text()

@@ -1960,24 +1960,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Older styles use as_set, where mode and burn decide.",
             {"enum": ["auto", "on", "off", "as_set"]},
         ),
-        "subtitle_parts": (
-            L,
-            "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; "
-            "the last matching part wins. In chat, use finished video times, e.g. subtitles off from 0:10 to 0:20.",
-            {
-                "maxItems": 200,
-                "items": {
-                    "type": "object",
-                    "required": ["from", "to", "show"],
-                    "additionalProperties": False,
-                    "properties": {
-                        "from": {"type": "number", "minimum": 0},
-                        "to": {"type": "number", "minimum": 0},
-                        "show": {"type": "boolean"},
-                    },
-                },
-            },
-        ),
         "mode": (
             S,
             "running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions and "

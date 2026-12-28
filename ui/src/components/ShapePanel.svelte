@@ -7,7 +7,6 @@
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
   import SubtitleChoice from './SubtitleChoice.svelte';
-  import { proposeDirection } from '../lib/direct';
   import { choose, waiting } from '../lib/subtitles';
   import type { NoteMark, ReviewPack } from '../lib/types';
   import { applies } from '../lib/changes';
@@ -31,9 +30,7 @@
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
     selected?: string | null;
     at?: number;
-    pack?: (Pick<ReviewPack, 'subtitles' | 'legacy_captions' | 'has_subtitle_parts' | 'master_offset_s'> & {
-      cuts: { out0: number; out1: number }[];
-    }) | null;
+    pack?: Pick<ReviewPack, 'subtitles' | 'legacy_captions'> | null;
     ondraft?: () => void;
     onseek?: (t: number) => void;
     /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
@@ -52,8 +49,6 @@
   let skin = $state(0.5);
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
-
-  const finished = (t: number) => Math.round((t + (pack?.master_offset_s ?? 0)) * 1000) / 1000;
 
   /** Put the caret in the bar (the N key). */
   export async function focus() {
@@ -139,20 +134,9 @@
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       {#if pack?.subtitles}
-        {@const { subtitles, legacy_captions: legacy, has_subtitle_parts: hasParts } = pack}
+        {@const { subtitles, legacy_captions: legacy } = pack}
         {@const pending = waiting(s.changes)}
-        {@const part = pack.cuts.find((c) => c.out0 <= at && at < c.out1)}
-        <div class="subs">
-          <SubtitleChoice legacy={pending ? undefined : legacy} hasParts={hasParts && !pending} value={pending ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next, hasParts || !!legacy) }))} />
-          {#if part && app.caps.feedback && s.fbAvailable !== false}
-            {@const a = finished(part.out0)}
-            {@const b = finished(part.out1)}
-            <span class="num">{fmtTime(a, true)} – {fmtTime(b, true)}</span>
-            {#each ['On', 'Off'] as choice}
-              <button class="btn sm" onclick={() => proposeDirection(s, `subtitles ${choice.toLowerCase()} from ${a} to ${b}`, at, null)}>{choice} for this part</button>
-            {/each}
-          {/if}
-        </div>
+        <SubtitleChoice legacy={pending ? undefined : legacy} value={pending ?? subtitles} onpick={(next) => s.edit((fb, changes) => ({ fb, changes: choose(changes, subtitles, next, !!legacy) }))} />
       {/if}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
@@ -205,7 +189,6 @@
   .bar input:focus-visible { outline: none; }
   .bar:focus-within { box-shadow: inset 0 -1px 0 var(--c-accent); }
   .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
-  .subs { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }

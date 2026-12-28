@@ -15,7 +15,6 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
-- A hidden cue draws no events, even over a picture change. Test: tests/test_captions_edited_words.py::test_hidden_cue_has_no_picture_tail
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
@@ -44,7 +43,7 @@ import numpy as np
 import pysubs2
 
 from .. import caption_scrim as scrim_mod
-from .. import edges, subtitles
+from .. import edges
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
@@ -1304,11 +1303,7 @@ def cue_times(
     pictures: Sequence[float] = (),
 ) -> list[tuple[float, float, list[str]]]:
     """``(t0, t1, flags)`` per chunk in output seconds (millisecond-rounded frame edges of ``cue_frames``)."""
-    return frame_times(cue_frames(chunks, r, runtime, pictures), r.fps)
-
-
-def frame_times(frames: list, fps: float) -> list[tuple[float, float, list[str]]]:
-    return [(round(a / fps, 3), round(b / fps, 3), flags) for a, b, flags in frames]
+    return [(round(f0 / r.fps, 3), round(f1 / r.fps, 3), fl) for f0, f1, fl in cue_frames(chunks, r, runtime, pictures)]
 
 
 PICTURE_SLIVER_S = 0.35  # a cue showing this little of its time over another picture is moved off it
@@ -2054,8 +2049,6 @@ def build_subs(
     cx: int | None = None,
     pictures: Sequence[float] = (),
     text_w: float | None = None,
-    frames: list | None = None,
-    hidden: Collection[int] = (),
 ) -> pysubs2.SSAFile:
     """ASS for the chunks. ``placed`` (one dict per chunk from ``captions_place.place_cues``) gives each cue its own
     baseline and style (``halo`` = wide soft dark glow); without it every cue sits at ``captions.position``. Cue times
@@ -2067,11 +2060,9 @@ def build_subs(
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     chunks = display_case(chunks, C)
     rules = rules or reading_rules(C)
-    frs = frames if frames is not None else cue_frames(chunks, rules, runtime, pictures)
+    frs = cue_frames(chunks, rules, runtime, pictures)
     tails = picture_tails(chunks, rules, runtime, pictures, frs)
-    touch = [
-        k not in hidden and k + 1 not in hidden and b[0] - a[1] <= rules.gap_frames for k, (a, b) in enumerate(zip(frs, frs[1:]))
-    ]
+    touch = [frs[k + 1][0] - frs[k][1] <= rules.gap_frames for k in range(len(frs) - 1)]
     ms = lambda f: frame_ms(f, rules.fps)  # noqa: E731
     subs = pysubs2.SSAFile()
     subs.info.update({"PlayResX": str(W), "PlayResY": str(H), "WrapStyle": "2", "ScaledBorderAndShadow": "yes"})
@@ -2151,8 +2142,6 @@ def build_subs(
     whole = lambda k: scrim(k) > 0 and placed[k].get("scrim_t0") is None  # noqa: E731  (a scrim that spans its whole cue)
     scrim_ass = (B.get("outline_color") or "#101010").lstrip("#")
     for ci, c in enumerate(chunks):
-        if ci in hidden:
-            continue
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
@@ -2400,18 +2389,6 @@ def step_aside(
             if x > at:
                 gone.append([at / 1000, x / 1000])
             at = y
-    return gone
-
-
-def parts_off(times: Sequence[Sequence], pieces: list, usual: bool, own: Sequence[dict], offset: float = 0) -> list[int]:
-    """Take the burned-in lines off in the parts of the video whose subtitles are off (``captions.subtitle_parts``); the
-    caption files keep every cue. A line belongs to the part its middle lies in. Returns the numbers of those cues."""
-    gone = []
-    for k, (t0, t1, *_) in enumerate(times):
-        at = to_take(pieces, offset + (float(t0) + float(t1)) / 2)
-        if usual if at is None else subtitles.shown_at(at, usual, own):
-            continue
-        gone.append(k)
     return gone
 
 
@@ -2787,13 +2764,6 @@ def _emphasis_captions(
         allow_cards=bool(C.get("emphasis_overlays", False)),
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
-    _plain_tracks(ctx, cards, C)
-    selected, gone = cards, []
-    if own := subtitles.parts(ctx.profile):
-        seen = [to_take(pieces, (float(c["t0"]) + float(c["t1"])) / 2) for c in cards]
-        usual = subtitles.whole(ctx.profile)
-        gone = [i for i, t in enumerate(seen) if not (usual if t is None else subtitles.shown_at(t, usual, own))]
-        cards = [c for i, c in enumerate(selected) if i not in gone]
 
     box_cfg = emphasis_cfg(C, H)
     brand = cfg["brand"]
@@ -2875,8 +2845,9 @@ def _emphasis_captions(
             "w1": c.get("w1"),
             "reason": str(c["reason"]),
         }
-        for c in selected
+        for c in cards
     ]
+    _plain_tracks(ctx, cues, C)
     probs = lint_captions(
         [(c["t0"], c["t1"], c["text"]) for c in cues],
         int(C["max_chars"]),
@@ -2889,8 +2860,7 @@ def _emphasis_captions(
         "captions",
         {
             "mode": "emphasis",
-            "chunks": len(selected),
-            **({"hidden": gone} if gone else {}),
+            "chunks": len(cards),
             "lint": probs,
             "ends_on_function_word": 0,
             "max_line": max((len(str(c["text"])) for c in cues), default=0),
@@ -2921,7 +2891,7 @@ def _emphasis_captions(
             },
             "emphasis": {
                 "candidate_count": len(candidates),
-                "selected_count": len(selected),
+                "selected_count": len(cards),
                 "max_per_min": float(C.get("emphasis_max_per_min", 2.0)),
                 "min_gap_s": float(C.get("emphasis_min_gap", 20.0)),
                 "build": bool(C.get("emphasis_build", False)),
@@ -3069,7 +3039,7 @@ def captions(ctx: Ctx) -> None:
     )
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
-    times = frame_times(frs, fps)
+    times = cue_times(chunks, rules, runtime, pictures)
     shown = display_case(chunks, C)  # placement measures the text as it is burned in (captions.case)
     cue_list = [
         {
@@ -3132,11 +3102,8 @@ def captions(ctx: Ctx) -> None:
             p["highlight"], p["highlight_why"] = "plain", fault
     if n_plain := sum(p.get("highlight") == "plain" for p in placed or []):
         log(f"captions: {n_plain} cues keep the plain colour, their highlight is too close to the picture under it")
-    own = subtitles.parts(ctx.profile)
-    gone = parts_off(times, pieces, subtitles.whole(ctx.profile), own) if own else []
-    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures, frames=frs, hidden=set(gone))
+    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
     aside = step_aside(subs, spans, frs, groups, fps)
-    aside = sorted([*aside, *([float(times[k][0]), float(times[k][1])] for k in gone)])
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -3184,7 +3151,6 @@ def captions(ctx: Ctx) -> None:
             "chunks": len(chunks),
             **({"display_words": [w for c in shown for w in c]} if ov else {}),
             **({"aside": aside} if aside else {}),
-            **({"hidden": gone} if gone else {}),
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
@@ -3231,8 +3197,7 @@ def captions(ctx: Ctx) -> None:
                     | ({"highlight": "plain", "highlight_why": p["highlight_why"]} if p.get("highlight") else {})
                     | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
-                    for k, p in enumerate(placed or [])
-                    if k not in gone
+                    for p in placed or []
                 ],
             },
         },

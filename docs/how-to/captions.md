@@ -9,8 +9,7 @@ Try a setting with `--set` for one run. Keep it by putting it in
 A `[captions]` setting on this page does not repeat the transcript, the cut or the voice. These steps can run again:
 
 - the captions, the last render, the check and the Shorts;
-- when their size, their place or the room they need changes, or you turn them off, also everything that keeps clear of
-  them: extra footage, source cards, the camera in the corner, cards, the chapter strip and drawn scenes;
+- when you turn them on or off, resize them or move them, everything that keeps clear of them, including extra footage, source cards, the camera in the corner, cards, the chapter strip and drawn scenes;
 - then also what is built on those, as far as your profile uses it: the layout, the camera moves, the cut-out of the
   person, the skin, the background blur, large words, the sound effects, the title text and the thumbnails.
 
@@ -27,21 +26,15 @@ the cards, the drawn scenes, the title text and the thumbnails, so they are made
 | Off | no | no | yes |
 
 The table assumes the default settings for subtitle files. Rushes writes SRT and VTT when there are cues.
-Changing the whole video in the studio or chat clears earlier choices for individual parts.
 
-**In the studio**, choose **Subtitles** when you start an edit or under **Look** in Review.
-For a single piece, pause there, check the times under **Look** and choose **On for this part** or
-**Off for this part**. Press **Apply** to save your changes.
+**In the studio**, choose **Subtitles** at Start or under **Look** in Review. In Review, press **Apply**.
+If the profile locks subtitles, Start names the lock.
 
 **In chat**, send one of these commands on its own. You can use “captions” in place of “subtitles”.
 
 - “subtitles on” or “subtitles off”
 - “turn subtitles on” or “turn subtitles off”, also “turn off the subtitles”
 - “no subtitles” or “automatic subtitles”
-- “subtitles on from 0:10 to 0:25” or “subtitles off from 0:10 to 0:25”
-
-Use seconds or minutes and seconds on the finished video’s clock, including any intro.
-Each cue follows the setting at its midpoint. The setting stays with the recording if a later cut moves the words.
 
 **In the terminal.**
 
@@ -49,7 +42,7 @@ Each cue follows the setting at its midpoint. The setting stays with the recordi
 rushes run my-take --profile talking-head --set captions.subtitles=on
 ```
 
-Use `auto`, `on` or `off`. A whole-video choice with `--set` overrides saved subtitle choices for that run.
+Use `auto`, `on` or `off`. A subtitle choice with `--set` overrides the saved choice for that run.
 In a profile, use the same setting.
 
 ```toml
@@ -61,8 +54,7 @@ subtitles = "off"
 A custom profile with caption settings and no `subtitles` choice still uses `burn` and `mode`.
 To follow the video shape, set `subtitles = "auto"` or choose **Automatic** in the studio.
 
-If Rushes cannot keep the old setting outside a part, choose a whole-video setting first.
-These older settings apply when `subtitles` is unset:
+Changing `captions.mode` or `captions.burn` returns to the older controls. Choosing Automatic, On or Off replaces them.
 
 - `captions.burn=false` hides subtitles in the main video. Shorts still show them unless the mode is off.
 - `captions.mode=off` disables captions and subtitle files. Choosing **Off** instead hides subtitles in both pictures
@@ -71,8 +63,7 @@ These older settings apply when `subtitles` is unset:
 
 ## Change the size and the look
 
-This is about the subtitles in the picture. A wide video has none until you turn them on; with `--set`, add
-`--set captions.subtitles=on` to the commands below.
+To see subtitles on a wide video, add `--set captions.subtitles=on` to the commands below.
 
 ```bash
 rushes run my-take --profile talking-head --set captions.size=0.06 --set captions.lines=2

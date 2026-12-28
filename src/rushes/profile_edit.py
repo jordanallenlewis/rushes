@@ -128,11 +128,14 @@ def set_keys(
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
     text = read_text_shared(path)
-    keys = {key for key, _, _ in changes}
+    keys = [k for k, _, _ in changes]
+    gone = subtitles.replaces(keys)
     said = subtitles.to_keep(path, keys) if keep_choice else ""
-    if subtitles.KEY in keys and subtitles.PARTS not in keys and _flat(tomllib.loads(text)).get(subtitles.PARTS):
-        text = _edit(path, text, subtitles.PARTS, [], "whole video", False, ())
+    if removed := gone & _flat(tomllib.loads(text)).keys():
+        text = _without(path, text, sorted(removed))
     for key, value, provenance in changes:
+        if key in gone:
+            continue
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     if said:  # not locked: nobody asked for it
         text = _edit(path, text, subtitles.KEY, said, subtitles.PRESERVED, False, ())
@@ -148,7 +151,13 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
+    new = _without(path, read_text_shared(path), keys)
+    snapshot(path, f"{reason}: {', '.join(keys)}")
+    with atomic_write(path) as tmp:
+        Path(tmp).write_text(new, encoding="utf-8")
+
+
+def _without(path: Path, text: str, keys: list[str]) -> str:
     before, lines, table = tomllib.loads(text), [], ""
     gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
     for line in text.splitlines():
@@ -167,9 +176,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
         raise RushesError(
             "usage", f"{path.name}: cannot take {', '.join(keys)} out by line edits", fix="take them out by hand", file=str(path)
         )
-    snapshot(path, f"{reason}: {', '.join(keys)}")
-    with atomic_write(path) as tmp:
-        Path(tmp).write_text(new, encoding="utf-8")
+    return new
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:

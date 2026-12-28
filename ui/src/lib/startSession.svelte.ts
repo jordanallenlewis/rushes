@@ -28,6 +28,7 @@ export class StartSession {
   files = $state.raw<TakeFile[]>([]);
   styles = $state.raw<ProfileRow[] | null>(null);
   saving = $state<'' | 'Saving' | 'Saved' | 'Not saved, trying again' | 'Reading your choices, trying again'>('');
+  private savedSubtitles: Subtitles | null = null;
   private unsent: Some = {};
   private timer: ReturnType<typeof setTimeout> | undefined;
   private sending: Promise<void> | null = null;
@@ -66,6 +67,7 @@ export class StartSession {
       if (this.closed && !this.wanted) throw new Error('This page was closed.');
       try {
         const there = await app.client.start(this.take);
+        this.savedSubtitles = there.subtitles ?? null;
         this.show(Object.fromEntries(Object.entries(there).filter(([k]) => !this.touched.has(k === 'named' ? 'name' : k))));
         this.saving = '';
         break;
@@ -125,6 +127,8 @@ export class StartSession {
   }
   /** These are with the server; what was typed meanwhile is still to be sent. */
   private sent(now: Some, saved?: StartChoices): void {
+    if (saved) this.savedSubtitles = saved.subtitles ?? null;
+    else if (now.subtitles === this.subtitles) this.subtitles = this.savedSubtitles;
     if (now.name && now.name === this.name && saved?.name) this.name = saved.name;
     this.unsent = Object.fromEntries(Object.entries(this.unsent).filter(([k, v]) => now[k as keyof Some] !== v));
     local.write(this.take, this.unsent);

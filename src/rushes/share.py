@@ -614,7 +614,6 @@ _shared(
     emphasis_min_gap=(0, 600),
 )
 _local("captions", "phrases of one video", "accent_words")
-_local("captions", "times in one video", "subtitle_parts")
 _local("captions", "a style cannot loosen a check", "over_faces")
 
 # ---- the sound
