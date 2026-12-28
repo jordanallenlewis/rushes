@@ -139,7 +139,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
 | `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `failed`, `cancelled` |
-| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run, which ends its own programs (SIGKILL to its process group after 5 s); SIGSTOP and SIGCONT to the group |
+| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. Windows supports only cancel, which ends the whole job. |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
@@ -244,10 +244,9 @@ machine, or inside your LAN when you ask for it.
   (only `true`; it sets `review.signoff=true`), and `"no_signoff": true` renders without it.
 - **Processes.** Runs are `rushes run` with an argument list built from validated fields: stage names from the
   stage list, `--set=KEY=VALUE` and `--note=<text>` as single arguments (a value starting with `-` stays a value).
-  No shell is ever used. Each run has its own lock: pause, resume and cancel check under it that the process has
-  not exited (the exit is seen before the process is reaped), so a signal never reaches a reused process group.
-  When a cancelled run's leader exits, the rest of its process group is killed before the leader is reaped
-  (children that ignore SIGTERM do not outlive the run). Ended runs past the last 50 are dropped and their logs closed
+  No shell is ever used. Pause, resume and cancel check for exit under the run's lock.
+  On POSIX systems with `waitid`, the studio keeps the group ID reserved until it signals the cancelled run's
+  remaining processes. Without `waitid`, it collects the leader first. Ended runs past the last 50 are dropped and their logs closed
   (the stderr tail is kept). The open-folder endpoint runs `xdg-open`, `open`
   or `explorer` with the path as one argument, and only for a client on the same machine (loopback).
 - **Load.** Work that runs ffmpeg on a GET (before / after frames, the first waveform) runs at most two at a time.

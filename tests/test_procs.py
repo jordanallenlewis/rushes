@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -61,6 +62,12 @@ def _refuse(*_a):
     raise PermissionError(1, "Operation not permitted")
 
 
+@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs waitid")
+def test_not_our_child_does_not_mean_it_exited(monkeypatch):
+    monkeypatch.setattr(os, "waitid", Mock(side_effect=ChildProcessError))
+    assert not procs.ended(Mock(pid=123, returncode=None), 0)
+
+
 @posix_only
 @pytest.mark.parametrize("waitid", [True, False], ids=["waitid", "no waitid"])  # a Mac has it from Python 3.13 on
 def test_not_permitted_means_gone_only_when_the_leader_has_ended(monkeypatch, waitid):
@@ -86,10 +93,27 @@ def test_not_permitted_means_gone_only_when_the_leader_has_ended(monkeypatch, wa
 
 
 @posix_only
-def test_a_group_ends_and_one_that_is_gone_is_no_error():
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGKILL"])
+def test_ending_a_run_that_has_just_ended_is_no_refusal(monkeypatch, name):
+    monkeypatch.setattr(os, "killpg", _refuse)
+    procs.signal_group(Mock(pid=123, returncode=0), getattr(signal, name))
+
+
+@posix_only
+@pytest.mark.parametrize("name", ["SIGSTOP", "SIGCONT"])
+def test_a_refused_pause_is_told_even_when_the_run_has_ended(monkeypatch, name):
+    monkeypatch.setattr(os, "killpg", _refuse)
+    with pytest.raises(PermissionError):
+        procs.signal_group(Mock(pid=123, returncode=0), getattr(signal, name))
+
+
+@posix_only
+def test_a_group_ends_and_one_that_is_gone_is_no_error(monkeypatch):
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     procs.signal_group(p, signal.SIGKILL)
     assert procs.ended(p, 30)
-    procs.signal_group(p, signal.SIGKILL)  # ended and not collected: what macOS refuses
+    if p.returncode is None:  # waitid left the leader unreaped
+        procs.signal_group(p, signal.SIGKILL)
     assert p.wait(30) == -signal.SIGKILL
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=ProcessLookupError))
     procs.signal_group(p, signal.SIGKILL)

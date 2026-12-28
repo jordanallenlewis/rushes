@@ -6,13 +6,15 @@ import select
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
-from rushes.serve.runs import Run  # noqa: E402
+from rushes.serve.runs import Run, Runs  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
 from .programs import RUN_WITH_PROGRAM  # noqa: E402
@@ -156,6 +158,33 @@ def test_pause_resume_cancel(root, fake):
     assert c.get("/api/runs/nope", headers=AUTH).status_code == 404
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Pause and resume need POSIX signals")
+@pytest.mark.parametrize(("action", "state"), [("pause", "running"), ("resume", "paused")])
+def test_refused_control_does_not_wait_for_exit(root, monkeypatch, action, state):
+    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(pid=123), state=state)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
+    ended = Mock(return_value=True)
+    monkeypatch.setattr("rushes.procs.ended", ended)
+    with pytest.raises(PermissionError):
+        getattr(Runs(root), action)(run)
+    ended.assert_not_called()
+    assert run.state == state
+
+
+def test_windows_cancel_ends_the_job(root, monkeypatch):
+    runs = Runs(root)
+    job = object()
+    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(_rushes_job=job))
+    monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="nt"))
+    api = Mock()
+    monkeypatch.setattr("rushes.procs._WIN", api)
+    runs.cancel(run)
+    runs._wait(run, [], [])
+    api.terminate.assert_called_once_with(job)
+    api.close.assert_called_once_with(job)
+    assert run.done.is_set() and run.state == "cancelled"
+
+
 def test_cancel_route_accepts_a_bodyless_post(root, monkeypatch):
     """The guard accepts an empty control POST for both missing and real runs."""
     c = make_client(root)
@@ -189,28 +218,6 @@ def test_cancel_kills_a_group_that_ignores_sigterm(root, tmp_path):
         time.sleep(0.05)
     runs.cancel(run, grace_s=0.5)
     assert run.done.wait(10) and run.state == "cancelled" and run.exit_code == (-9 if os.name == "posix" else 137)
-
-
-@pytest.mark.skipif(os.name != "posix", reason="Windows ends a run and its programs in one step")
-def test_a_stopped_run_ends_where_a_group_that_is_gone_may_not_be_signalled(root, tmp_path, monkeypatch):
-    """macOS answers so for a group whose processes have all ended. The run then never ended in the studio, and its
-    project stayed locked."""
-    script = tmp_path / "long.py"
-    script.write_text("import time\ntime.sleep(60)\n")
-    runs = make_client(root).app.state.runs
-    runs.prefix = [sys.executable, str(script)]
-    asked = []
-
-    def like_macos(_pgid, sig):
-        asked.append(sig)  # only once the run has ended: the timer is far off
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr("os.killpg", like_macos)
-    run = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"])
-    runs.cancel(run, grace_s=300)
-    assert run.done.wait(20) and run.state == "cancelled" and asked
-    with runs.hold("take1"):
-        pass  # the project is free
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

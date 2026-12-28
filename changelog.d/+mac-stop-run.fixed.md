@@ -1,1 +1,1 @@
-On a Mac, Stop in the studio ends the edit and frees the project. With Python 3.13 or newer, which the desktop app uses, the edit never counted as ended: its project stayed locked, and a change made while it ran waited until the studio was started again.
+On macOS, the studio now records when a stopped run ends so queued changes can go ahead.
