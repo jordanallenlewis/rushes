@@ -3153,6 +3153,7 @@ def build_app(cfg: Config) -> Starlette:
         return sum(p.snapshot().get("state") == "downloading" for p in there)
 
     going.sources += [
+        ("feedback", pickup.count_going),  # before edits so a handoff cannot fall between the two counts
         ("edit", lambda: sum(not r.done.is_set() for r in runs.list())),
         ("storyboard", makers.count_going),
         ("download", downloads),
@@ -3208,6 +3209,9 @@ def build_app(cfg: Config) -> Starlette:
         makers.shutdown()
         speech.stop()
         finder.shutdown()
+        while pickup.count_going():
+            runs.shutdown()  # free the take so queued changes can be saved
+            await anyio.sleep(pickup_mod.LOOK_S)
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
         looks.shutdown()
 

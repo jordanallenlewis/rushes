@@ -44,6 +44,12 @@ const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => 
 });
 
 describe('run phases', () => {
+  it('shows checking while the pause or resume answer is late', () => {
+    const r = fold([start(['render']), begin('render')]);
+    const summary = summarize({ ...baseInput(r), active: true, checking: true });
+    expect(summary).toMatchObject({ headline: 'Checking', pill: { label: 'Checking' } });
+  });
+
   it('counts all 28 stages and omits empty phases in a partial run', () => {
     seq = 0;
     const order = PHASES.flatMap((phase) => phase.stages);

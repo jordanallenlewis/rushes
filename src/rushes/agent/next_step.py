@@ -201,7 +201,7 @@ class Guide:
     def _running(self, args: dict) -> dict | None:
         """The background run of this connection that works on the project now."""
         folder = self._folder(args)
-        mine = [j for j in self.jobs() if j["state"] in ("running", "paused") and j.get("take")]
+        mine = [j for j in self.jobs() if j["state"] in ("running", "paused", "checking") and j.get("take")]
         return next((j for j in reversed(mine) if folder and (self.root / j["take"]).resolve() == folder), None)
 
     def _run(self, args: dict, why: str, **more: Any) -> dict:
@@ -799,10 +799,10 @@ class Guide:
     def progress(self, args: dict, d: dict, started: Callable[[str], tuple[str, dict]]) -> list[dict]:
         """After ``rushes_progress`` and ``rushes_job``. ``started``: the tool and the arguments of a job."""
         if "jobs" in d:
-            going = [j for j in d["jobs"] if j["state"] in ("running", "paused")]
+            going = [j for j in d["jobs"] if j["state"] in ("running", "paused", "checking")]
             last = going or d["jobs"][-1:]
             return self._job(last[-1]) if last else self._somewhere()
-        if d["state"] in ("running", "paused"):
+        if d["state"] in ("running", "paused", "checking"):
             return self._job(d)
         tool, own = started(d["job"])
         if d["state"] == "stopped":

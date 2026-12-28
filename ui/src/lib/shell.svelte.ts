@@ -125,7 +125,7 @@ class Shell {
     if (takes.status === 'fulfilled') this.takes = takes.value;
     if (runs.status === 'fulfilled') {
       this.runs = runs.value;
-      this.running = runs.value.filter((r) => r.state === 'running' || r.state === 'paused');
+      this.running = runs.value.filter((r) => ['running', 'paused', 'checking'].includes(r.state));
     }
   }
   watch(every = 5000): () => void {

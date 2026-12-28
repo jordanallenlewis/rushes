@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from .. import paused
 from ..contract import RushesError
 from . import procs, studio_tools, tools
 
@@ -39,7 +40,7 @@ class Job:
     events: Path
     started: float = field(default_factory=time.monotonic)
     ended: float | None = None
-    state: str = "running"  # running | paused | done | waits for sign-off | failed | stopped
+    state: str = "running"  # running | paused | checking | done | waits for sign-off | failed | stopped
     proc: Any = None
     result: tuple[dict, str] | None = None  # the envelope and the text beside it
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -117,6 +118,7 @@ class Jobs:
                 job.state = "done" if env.get("ok") else "waits for sign-off" if held else "failed"
 
     def view(self, job: Job) -> dict:
+        paused.check(job)
         return {
             "job": job.id, "tool": job.tool, "take": job.args.get("take"), "state": job.state,
             "seconds": round((job.ended or time.monotonic()) - job.started, 1), **_steps(job.events),
@@ -147,6 +149,7 @@ class Jobs:
         job, until = self._get(job_id), time.monotonic() + wait
         first = job.state
         while job.ended is None and time.monotonic() < until and job.state == first:
+            paused.check(job)
             time.sleep(0.25)
         out = self.view(job)
         if job.ended is None:
@@ -169,11 +172,10 @@ class Jobs:
                     raise RushesError("usage", f"{job_id} has ended", fix="read its result with rushes_progress") from None
                 except TimeoutError:
                     if do != "stop":  # a stop is done as soon as the supervisor goes on
-                        raise RushesError("internal", f"{job_id} does not answer", fix="try again, or stop it") from None
+                        job.state = "checking"
+                        raise RushesError("internal", f"{job_id} does not answer", fix="check with rushes_progress") from None
                 except PermissionError:
-                    raise RushesError(
-                        "internal", f"the system refused to {do} {job_id}; it goes on as it was", fix="try again"
-                    ) from None
+                    raise RushesError("internal", f"could not {do} {job_id}", fix="try again") from None
                 except NotImplementedError:
                     raise RushesError(
                         "usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept"

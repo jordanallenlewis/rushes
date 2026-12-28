@@ -11,7 +11,8 @@ Invariants:
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
 - A refused signal is an error unless nothing is left to end. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
-- A pause that is told has stopped the whole edit. Test: tests/test_paused.py::test_a_pause_that_got_lost_is_sent_again
+- macOS must show the group stopped before Pause succeeds. Test: tests/test_paused.py::test_mac_pause_needs_evidence_before_the_deadline
+- A late reply updates the next view. Test: tests/test_paused.py::test_a_late_answer_shows_up_without_another_command
 - The edit's exit code is always collected. Test: tests/test_paused.py::test_the_exit_code_is_collected_when_the_last_signal_is_refused
 """
 
@@ -67,18 +68,17 @@ def _exit(pid: int):
             os.close(fd)
 
 
-def _states(group: int) -> set[str] | None:
+def _states(group: int, until: float) -> set[str] | None:
     """How the processes of a group are doing, a letter each: T stopped, Z ended. None when ``ps`` cannot tell."""
     try:
-        rows = subprocess.run(["/bin/ps", "-A", "-o", "pgid=,state="], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+        left = until - time.monotonic()
+        if left <= 0:
+            return None
+        cmd = ["/bin/ps", "-A", "-o", "pgid=,state="]
+        rows = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=left).stdout
+    except (OSError, subprocess.SubprocessError):
         return None
     return {r[1][0] for r in map(str.split, rows.splitlines()) if len(r) == 2 and r[0] == str(group)}
-
-
-def nobody_left(group: int) -> bool:
-    """Whether that is why the system refused to signal the group: macOS does for one of ended processes only."""
-    return MAC and (states := _states(group)) is not None and states <= {"Z"}
 
 
 def _pause(pid: int) -> None:
@@ -87,7 +87,7 @@ def _pause(pid: int) -> None:
     until = time.monotonic() + PAUSE_S
     while True:
         os.killpg(pid, signal.SIGSTOP)
-        if not MAC or (states := _states(pid)) is None or states <= {"T", "Z"}:
+        if not MAC or _states(pid, until) in ({"T"}, {"T", "Z"}):
             return
         if time.monotonic() >= until:
             os.killpg(pid, signal.SIGCONT)
@@ -105,7 +105,7 @@ def _end(pid: int, sig: int) -> None:
             return None
         except PermissionError:
             with _exit(pid) as exited:
-                if exited([], 0) and nobody_left(pid):
+                if MAC and exited([], 0) and (states := _states(pid, until)) is not None and states <= {"Z"}:
                     return None
             if time.monotonic() >= until:
                 raise
@@ -195,7 +195,8 @@ class Watch:
     def __init__(self, argv: list[str], *, agent: bool = False, lock_fd: int | None = None, pass_fds=(), **kw: Any):
         self._lock = threading.Lock()
         self._channel, child = socket.socketpair()
-        self._owed = 0  # answers still to come
+        self._owed: list[str] = []
+        self._state, self._line = "running", b""
         with child:
             args = [str(child.fileno()), "agent" if agent else "studio", str(lock_fd or ""), " ".join(map(str, pass_fds))]
             cmd = [executable, "-I", "-S", os.path.abspath(__file__), *args, *argv]
@@ -220,13 +221,18 @@ class Watch:
 
     def _answer(self, seconds: float) -> bytes:
         """The next line of the supervisor, nothing when it has ended. TimeoutError after ``seconds``."""
-        line, until = b"", time.monotonic() + seconds
-        while not line.endswith(b"\n"):
-            self._channel.settimeout(max(0.001, until - time.monotonic()))
+        until = time.monotonic() + seconds
+        while not self._line.endswith(b"\n"):
+            self._channel.settimeout(max(0.001, until - time.monotonic()) if seconds else 0)
             got = self._channel.recv(1)
             if not got:
                 return b""
-            line += got
+            self._line += got
+        line, self._line = self._line, b""
+        if self._owed:
+            command = self._owed.pop(0)
+            if line == b"ok\n":
+                self._state = "paused" if command == "pause" else "running"
         return line
 
     def control(self, command: str) -> None:
@@ -235,10 +241,11 @@ class Watch:
             try:
                 self._channel.settimeout(ANSWER_S)
                 self._channel.sendall(f"{command}\n".encode())
-                self._owed += 1
+                self._owed.append(command)
                 while self._owed:  # answers that came too late for earlier commands go first
                     said = self._answer(ANSWER_S)
-                    self._owed -= 1
+                    if not said:
+                        break
             except TimeoutError:
                 raise
             except OSError:
@@ -252,6 +259,21 @@ class Watch:
     def close(self) -> None:
         with self._lock:
             self._channel.close()
+
+
+def check(edit: Any) -> None:
+    """Pick up late replies without waiting for a control or overwriting a final state."""
+    if edit.state == "checking" and edit.lock.acquire(blocking=False):
+        try:
+            if edit.state == "checking":
+                watch = edit.proc
+                with watch._lock, contextlib.suppress(OSError):
+                    while watch._owed and watch._answer(0):
+                        pass
+                    if not watch._owed:
+                        edit.state = watch._state
+        finally:
+            edit.lock.release()
 
 
 if __name__ == "__main__":

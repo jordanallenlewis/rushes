@@ -70,7 +70,8 @@ To use the studio without a terminal, install the [desktop app](../desktop.md): 
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video
 names the current step and gives an estimate when one is available. On Linux and macOS, **Pause** stops
-the edit. Use **Resume** or **Cancel** in the same session. If Studio crashes during a pause, a helper
+the edit, but separate programs such as media generators may keep running.
+Use **Resume** or **Cancel** in the same session. If Studio crashes during a pause, a helper
 cancels the edit. A running edit can continue. If the helper dies, a paused edit may resume.
 If the project stays locked and the session is gone, save your work and restart your computer.
 To pause just the preview, press Space. Scrub the timeline under the video and press L to follow the

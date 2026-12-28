@@ -7,6 +7,7 @@ not touch is found finished (`rushes.cache`), so the video is never made twice, 
 with the change is never thrown away.
 
 Invariants:
+- A paused edit keeps its changes queued. Test: tests/test_serve_pickup.py::test_pickup_rechecks_after_waiting_for_pause
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
@@ -21,6 +22,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from .. import paused
 from ..contract import RushesError
 from ..util import log
 from .runs import LIVE, Run, Runs
@@ -64,6 +66,10 @@ class PickUp:
         self._working: set[str] = set()
         self._lock = threading.Lock()
 
+    def count_going(self) -> int:
+        with self._lock:
+            return len(self._working)
+
     def view(self, take: str, profile: str) -> list[dict]:
         with self._lock:
             rows = [c for c in self._all.get(take, []) if c["profile"] == profile]
@@ -102,13 +108,15 @@ class PickUp:
             stopped = False
             while run.state in LIVE and not run.done.is_set():
                 rows = self._waiting(take)
-                if rows and self._stops_now(run, rows):
-                    try:
-                        self.runs.cancel(run)
-                        stopped = True
-                    except RushesError:
-                        pass  # it ended by itself
-                    break
+                paused.check(run)
+                with run.lock:
+                    if rows and self._stops_now(run, rows):
+                        try:
+                            self.runs.cancel(run)
+                            stopped = True
+                        except RushesError:
+                            pass  # it ended by itself
+                        break
                 run.done.wait(LOOK_S)
             run.done.wait()
             by_hand = run.cancelled and not stopped

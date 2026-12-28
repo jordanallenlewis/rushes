@@ -292,7 +292,7 @@ def test_windows_cannot_pause_so_nothing_changes(tmp_path, monkeypatch):
     run = Run("r", "take", "talking-head", tmp_path, [])
     with pytest.raises(NotImplementedError):
         Runs(tmp_path).pause(run)
-    assert run.state == "running"
+    assert run.view()["state"] == "running"
 
 
 @posix
@@ -714,7 +714,7 @@ def test_a_helper_that_hangs_holds_up_nothing_else(tmp_path, monkeypatch):
         try:
             with pytest.raises(RushesError, match="does not answer"):
                 runs.pause(hangs)
-            assert hangs.state == "running"
+            assert hangs.view()["state"] == "checking"
             begun = time.monotonic()
             runs.shutdown()
             assert time.monotonic() - begun < 10 and other.done.wait(10)
@@ -722,6 +722,39 @@ def test_a_helper_that_hangs_holds_up_nothing_else(tmp_path, monkeypatch):
         finally:
             os.kill(hangs.proc.proc.pid, signal.SIGCONT)
         assert hangs.done.wait(10) and hangs.state == "cancelled"  # it reads the stop as soon as it goes on
+
+
+@posix
+@pytest.mark.parametrize("agent", [False, True], ids=["studio", "agent"])
+def test_a_late_answer_shows_up_without_another_command(tmp_path, monkeypatch, agent):
+    from rushes.agent.jobs import Job, Jobs
+    from rushes.serve.runs import Run, Runs
+
+    watch = procs.popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    if agent:
+        jobs = Jobs(tmp_path, lambda *args: "")
+        jobs._jobs["j"] = Job("j", "rushes_run", {}, tmp_path / "events", proc=watch)
+        control = lambda action: jobs.control("j", action)
+        view = lambda: jobs.progress("j")[0]
+    else:
+        runs = Runs(tmp_path)
+        run = Run("r", "take", "p", tmp_path, [], proc=watch)
+        control = lambda action: getattr(runs, action)(run)
+        view = run.view
+    monkeypatch.setattr(paused, "ANSWER_S", 0.1)
+    try:
+        for command, expected in (("pause", "paused"), ("resume", "running")):
+            os.kill(watch.proc.pid, signal.SIGSTOP)
+            until(lambda: stopped(watch.proc.pid))
+            with pytest.raises(RushesError, match="does not answer"):
+                control(command)
+            assert view()["state"] == "checking"
+            os.kill(watch.proc.pid, signal.SIGCONT)
+            until(lambda held=command == "pause": stopped(watch.pid) == held)
+            until(lambda state=expected: view()["state"] == state)
+    finally:
+        os.kill(watch.proc.pid, signal.SIGCONT)
+        procs.stop_group(watch)
 
 
 @posix
@@ -824,8 +857,37 @@ def test_a_run_whose_helper_somebody_else_collected_ends_too(tmp_path):
         runs.prefix = [sys.executable, "-c", "raise SystemExit(3)"]
         run = runs.start("take", "p", tmp_path, [], events=False)
         assert run.done.wait(20) and run.ended and free(tmp_path)
+        assert run.state == "failed" and run.exit_code is None
+        assert run.proc.wait() != 0
+        run.proc.stdout.close()
+        run.log.close()
     finally:
         signal.signal(signal.SIGCHLD, was)
+
+
+@pytest.mark.parametrize("answer", ["error", "timeout", "other group", "ended"])
+def test_mac_pause_needs_evidence_before_the_deadline(monkeypatch, answer):
+    sent, limits = [], []
+
+    def ps(*args, **kwargs):
+        limits.append(kwargs.get("timeout"))
+        if answer == "error":
+            raise subprocess.CalledProcessError(1, "ps")
+        if answer == "timeout":
+            raise subprocess.TimeoutExpired("ps", 1)
+        return Mock(stdout="43 T\n" if answer == "other group" else "42 Z\n")
+
+    monkeypatch.setattr(paused, "MAC", True)
+    clock = Mock(monotonic=Mock(side_effect=range(12)))
+    monkeypatch.setattr(paused, "time", clock)
+    monkeypatch.setattr(paused, "PAUSE_S", 6)
+    monkeypatch.setattr(paused, "signal", Mock(SIGSTOP=1, SIGCONT=2))
+    monkeypatch.setattr(paused, "os", Mock(killpg=lambda pid, sig: sent.append((pid, sig))))
+    monkeypatch.setattr(subprocess, "run", ps)
+    with pytest.raises(PermissionError):
+        paused._pause(42)
+    assert sent[0] == (42, 1) and sent[-1] == (42, 2)
+    assert len(limits) > 1 and 0 < limits[-1] < limits[0] <= paused.PAUSE_S
 
 
 @posix
@@ -858,7 +920,7 @@ def test_a_pause_that_got_lost_is_sent_again(group, monkeypatch, tmp_path, lost)
         assert sent[-1] == signal.SIGCONT  # what may stand still goes on: the pause was refused
     else:
         paused._pause(child.pid)
-        assert paused._states(child.pid) == {"T"} and len(sent) >= 2
+        assert paused._states(child.pid, time.monotonic() + 3) == {"T"} and len(sent) >= 2
 
 
 @posix

@@ -38,7 +38,7 @@ except ImportError:  # Windows
 
 KILL_GRACE_S = 5.0
 KEEP_ENDED = 50  # ended runs kept for GET /api/runs; older ones are dropped and their logs closed
-LIVE = ("running", "paused")
+LIVE = ("running", "paused", "checking")
 
 
 @dataclass
@@ -60,7 +60,7 @@ class Run:
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
     done: threading.Event = field(default_factory=threading.Event)
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)
     exited: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
     left: TimeLeft | None = None
@@ -80,6 +80,7 @@ class Run:
         return self.left.seconds()
 
     def view(self) -> dict:
+        paused.check(self)
         return {
             "run_id": self.run_id,
             "state": self.state,
@@ -350,7 +351,15 @@ class Runs:
                     run.last_event = None
 
     def _wait(self, run: Run, readers: list[threading.Thread], out: list[bytes]) -> None:
-        rc = run.proc.wait()
+        if os.name == "posix":
+            helper = run.proc.proc
+            try:
+                helper.returncode = rc = os.waitstatus_to_exitcode(os.waitpid(helper.pid, 0)[1])
+            except ChildProcessError:  # Popen.wait() would report success for an unknown status
+                helper.returncode = 1  # mark the helper as reaped and failed
+                rc = None
+        else:
+            rc = run.proc.wait()
         with run.lock:
             run.exited = True
             if os.name == "posix":
@@ -375,12 +384,11 @@ class Runs:
             raise RushesError("locked", "the edit has ended", fix="start a new run") from None
         except TimeoutError:
             if not command.startswith("cancel"):  # a stop is done as soon as the supervisor goes on
-                raise RushesError("internal", "the edit does not answer", fix="try again, or cancel it") from None
+                run.state = "checking"
+                raise RushesError("internal", "the edit does not answer", fix="check its status again") from None
         except PermissionError:
             what = command.split()[0]
-            raise RushesError(
-                "internal", f"the system refused to {what} the edit; it goes on as it was", fix="try again"
-            ) from None
+            raise RushesError("internal", f"could not {what} the edit", fix="try again") from None
 
     def _need_live(self, run: Run, action: str) -> None:
         if run.state not in LIVE or run.exited:

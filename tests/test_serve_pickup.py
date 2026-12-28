@@ -4,7 +4,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -143,6 +145,28 @@ def test_a_change_stops_only_the_step_that_would_be_made_again(root):
     assert "--force" not in box.starts()[1] and "--from" not in box.starts()[1]
 
 
+def test_pickup_rechecks_after_waiting_for_pause(root):
+    box = Box(root, [["render"], []])
+    run = box.start()
+    runs = box.c.app.state.runs
+    waiting = threading.Event()
+    lock, run.lock = run.lock, MagicMock()
+    run.lock.__enter__.side_effect = lambda: (waiting.set(), lock.acquire())
+    run.lock.__exit__.side_effect = lambda *_: lock.release()
+    with lock:
+        assert box.remove_the_graphic().status_code == 202
+        assert waiting.wait(5)
+        run.state = "paused"  # pause succeeded while pickup waited for the lock
+    try:
+        assert not run.done.wait(3 * pickup.LOOK_S)
+        assert not run.cancelled and box.waiting()[0]["state"] == "waiting"
+    finally:
+        if not run.cancelled:
+            runs.cancel(run)
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert len(box.starts()) == 1
+
+
 def test_a_stopped_run_goes_on_when_the_video_is_free_again(root):
     """The page asks what a change would make again just as the run goes on: that holds the video for a moment."""
     box = Box(root, [["render"], []])
@@ -159,9 +183,12 @@ def test_a_stopped_run_goes_on_when_the_video_is_free_again(root):
     state.pickup._apply = held
     assert box.remove_the_graphic().status_code == 202
     box.until(lambda: box.waiting()[0]["state"] == "applied")
-    time.sleep(3 * pickup.LOOK_S)
-    assert len(box.starts()) == 1
-    asked.__exit__(None, None, None)
+    try:
+        time.sleep(3 * pickup.LOOK_S)
+        assert len(box.starts()) == 1
+        assert state.going.close()["busy"]
+    finally:
+        asked.__exit__(None, None, None)
     box.until(lambda: len(box.starts()) == 2)
 
 

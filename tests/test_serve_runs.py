@@ -166,7 +166,7 @@ def test_a_refused_control_is_told_and_changes_nothing(root, action, state):
     proc = Mock(pid=123)
     proc.control.side_effect = PermissionError
     run = Run("stub", "take1", "talking-head", root, [], proc=proc, state=state)
-    with pytest.raises(RushesError, match=f"refused to {action}"):
+    with pytest.raises(RushesError, match=f"could not {action}"):
         getattr(Runs(root), action)(run)
     assert run.state == state and not run.done.is_set()
 

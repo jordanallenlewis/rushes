@@ -311,4 +311,5 @@ README presents it as a supported way to use a consumer plan.
 - `rushes agent` runs one-shot sessions only (`claude -p`, `codex exec`). For a conversation, add the server to your
   agent program.
 - Job controls work only in the connection that started the job. Windows cannot pause a job.
+  If a pause or resume reply is late, `rushes_progress` shows `checking` until it arrives.
 - A wish in plain words works for the finished cut (`rushes_say`). On the storyboard an agent sends exact changes.

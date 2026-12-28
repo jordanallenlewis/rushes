@@ -126,6 +126,57 @@ def test_feedback_that_is_applied(c):
     assert work(c) == {}
 
 
+def test_feedback_counts_until_saved_after_cancel(c, tmp_path):
+    from rushes.serve.runs import Run
+
+    applying, save = threading.Event(), threading.Event()
+
+    def apply():
+        applying.set()
+        save.wait(10)
+        return {"next": True}
+
+    run = Run("r", "take1", "p", tmp_path, [])
+    state = c.app.state
+    state.pickup.add(run, "review", "1", {"render"}, apply)
+    run.cancelled, run.state = True, "cancelled"
+    run.done.set()
+    try:
+        assert applying.wait(5)
+        assert close(c)["work"] == [{"kind": "feedback", "count": 1}]
+    finally:
+        save.set()
+    for _ in range(100):
+        if not work(c):
+            break
+        time.sleep(0.01)
+    assert not work(c) and state.pickup.view("take1", "p")[0]["state"] == "applied"
+
+
+def test_shutdown_waits_for_accepted_feedback(c, tmp_path, monkeypatch):
+    from rushes.serve.runs import Run
+
+    run = Run("r", "take1", "p", tmp_path, [], state="cancelled", cancelled=True)
+    run.done.set()
+    closing, save, closed = threading.Event(), threading.Event(), threading.Event()
+    monkeypatch.setattr(c.app.state.runs, "shutdown", closing.set)
+
+    def serve():
+        with c:
+            c.app.state.pickup.add(run, "review", "1", set(), lambda: save.wait(10) and {})
+        closed.set()
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        assert closing.wait(10)
+        assert not closed.wait(0.5)
+    finally:
+        save.set()
+        thread.join(10)
+    assert closed.is_set() and c.app.state.pickup.view("take1", "p")[0]["state"] == "applied"
+
+
 def test_a_download(c, monkeypatch):
     let = threading.Event()
     part = {"id": "x", "name": "X", "licence": "MIT", "size": 1, "download": True}
