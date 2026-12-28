@@ -88,7 +88,10 @@ test('one page holds the recording, the words, shape, length and style, with one
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
-  expect(await page.getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0); // each has a picture
+  for (const name of ['Shape', 'Length', 'Style']) { // each card has a picture; the subtitle choice is words only
+    expect(await page.getByRole('group', { name }).getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0);
+  }
+  await expect(page.getByRole('group', { name: 'Subtitles' }).getByRole('radio')).toHaveCount(3);
   expect(await white(page)).toBe(1);
   await expect(page.locator('main')).not.toContainText(/--profile|\/_rushes|Step \d/);
   expect(await faint(page.locator('main'))).toEqual([]);

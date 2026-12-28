@@ -25,7 +25,8 @@
   fieldset { padding: 0; margin: 0; border: 0; min-width: 0; font-size: var(--fs-sm); }
   legend, p { padding: 0; margin: 0 0 var(--s-2); color: var(--c-muted); }
   .heading legend { font-size: var(--fs-lg); font-weight: 600; color: var(--c-text); }
-  .heading label { min-height: 36px; padding: 0 var(--s-4); }
+  .heading .seg { height: 36px; }
+  .heading label { padding: 0 var(--s-4); }
   label { position: relative; padding: 0 var(--s-3); border-radius: var(--r-xs); display: flex; gap: var(--s-2); align-items: center; height: 100%; }
   .on { box-shadow: inset 0 0 0 1px var(--c-text); }
   input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
