@@ -1,1 +1,1 @@
-Short, uncertain words over loud noise can stay in the transcript without hiding a launch or a roar. When black footage splits a loud moment, the cut and storyboard favour the loudest visible second. They skip the moment if no full second remains.
+Wordless storyboard parts now stay clear of uncertain words. Short quiet replies are less likely to make ordinary speech sound like a loud moment. A full visible second between black stretches can now stay in the cut.

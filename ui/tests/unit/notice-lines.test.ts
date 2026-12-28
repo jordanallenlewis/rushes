@@ -13,6 +13,7 @@ describe('the notices the stages can write', () => {
     for (const [, , say] of rows) if (say) expect(say.replace(/“[^”]*”/g, '')).not.toMatch(/worth checking|[a-z]_[a-z]|\w\.\w+ = |\.json|\bGPU|\bCPU|matte|encode|worker|fp16|undefined|null/);
   });
   it('keeps the wordings of older runs', () => {
+    expect(noticeLine('Left out because nobody was heard speaking there: "Thank you for watching." at 1:15.')).toBe('Speech was unclear at 1:15. Check the words left out of the transcript.');
     expect(noticeLine('no face track on piece 4: the camera moves leave it static')).toBe('I lost track of your face, so the camera stays still here.');
     expect(noticeLine('no headroom for punch-ins (scale cap 1.010)')).toMatch(/top of your head/);
     expect(noticeLine('no camera moves: 3 candidate(s) refused')).toBe('I kept the framing still.');

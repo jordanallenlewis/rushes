@@ -11,7 +11,9 @@ Invariants:
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
 - A picture that is black for ``BLACK_S`` or longer is never kept, even when nothing else remains. A short fade may stay.
   Test: tests/test_loud_moments.py::test_black_alone_or_with_only_a_flash_is_never_kept
+- Measure visible time before snapping to frames. Test: tests/test_loud_moments.py::test_a_visible_second_between_black_runs_survives
 - Rank usable parts before limiting their length. Test: tests/test_loud_moments.py::test_rank_the_whole_visible_part_before_limiting_it
+- Short quiet replies do not set the speech level. Test: tests/test_loud_moments.py::test_quiet_replies_do_not_make_ordinary_speech_a_loud_moment
 - A few lines heard into the noise do not raise the level of the voice.
   Test: tests/test_loud_moments.py::test_words_heard_into_the_noise_do_not_raise_the_level_of_the_voice
 - Doubtful fragments can lie inside a loud moment without changing the transcript.
@@ -42,7 +44,6 @@ WHY = "something much louder than the voice happens here"
 AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
 MORE = "the rest of the loud moment"
 BLACK = "the picture is black while the loud moment goes on"
-DAMAGED = "the picture is damaged"
 
 Span = tuple[float, float]
 
@@ -73,10 +74,6 @@ def _edge(level: np.ndarray, k: int, stop: int, step: int) -> int:
     return k
 
 
-def _in(spoken: np.ndarray, line: Sequence[dict]) -> np.ndarray:
-    return spoken[int(line[0]["t0"] / HOP) : int(line[-1]["t1"] / HOP) + 1]
-
-
 def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Span]]:
     """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in."""
     level = _levels(y, rate)
@@ -85,11 +82,18 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
         spoken[int(w["t0"] / HOP) : int(w["t1"] / HOP) + 1] = True
     if not len(level):
         return []
-    # Each line counts once: words that nobody said, heard into the noise and seconds long, must not raise the voice's level.
-    said = [level[int(ln[0]["t0"] / HOP) : int(ln[-1]["t1"] / HOP) + 1][_in(spoken, ln)] for ln in lines(words)]
-    said = [float(np.median(x)) for x in said if len(x)]
-    over = float(np.median(said or level)) + OVER_DB  # nobody speaks: louder than the rest of it
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
+    # Weight lines by spoken time. A line surrounded by equally loud sound may be part of a roar, so count it once.
+    said = []
+    for line in lines(words):
+        part = slice(int(line[0]["t0"] / HOP), int(line[-1]["t1"] / HOP) + 1)
+        voice = level[part][spoken[part]]
+        if len(voice):
+            mid = float(np.median(voice))
+            around = np.concatenate((level[max(0, part.start - win) : part.start], level[part.stop : part.stop + win]))
+            ongoing = len(around) >= win and np.percentile(around, 20) >= mid - RISE_DB
+            said.extend([mid] * (1 if ongoing else len(voice)))
+    over = float(np.median(said or level)) + OVER_DB  # nobody speaks: louder than the rest of it
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):
         gaps.append((ends, float(w["t0"])))
@@ -183,11 +187,10 @@ def chosen(
     y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = (), avoid: Sequence[Span] = ()
 ) -> Span | None:
     """Rank whole usable parts by their loudest sustained second. Keep the earlier one on a tie."""
-    dark = [(a - HOP, b + HOP) for a, b in black]
     n = round(LEAST_S / HOP)
     best = -np.inf
     kept = None
-    for a, b in minus([span], [*dark, *avoid]):
+    for a, b in minus([span], [*black, *avoid]):
         level = _levels(y[round(a * rate) : round(b * rate)], rate)
         if len(level) < n:
             continue
@@ -231,6 +234,5 @@ def moments(
             continue
         rest = [(a, b, MORE) for a, b in minus([span], [kept, *dark, *damaged])]
         rest += [(a, b, BLACK) for a, b in minus(dark, damaged)]
-        rest += [(a, b, DAMAGED) for a, b in damaged]
         out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] + 1e-6 >= LEAST_S)))
     return out

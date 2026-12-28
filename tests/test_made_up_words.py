@@ -337,6 +337,35 @@ def test_the_launch_cannot_restore_a_cut_sentence(launch):
     assert all(p["src1"] <= 3.6 for p in _edit(ctx)["pieces"])
 
 
+@pytest.mark.parametrize("start,end", [(4, 4.6), (5.6, 6.15)])
+def test_approved_loud_parts_never_restore_a_word(launch, start, end):
+    from rushes.storyboard import approve, bind, edits, pins
+
+    ctx, source, invented = launch
+    invented[:] = [("look", start, end)]
+    _edit(ctx)
+    words = read_artifact(ctx.w("words.json"), "words")
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    source["words"] = read.hear_words(source, ctx.for_stage("storyboard"), 1)["words"]
+    clip = row("burst.mkv", "talk", words, [shot(0, 14)], 14, kind="video", loud=read.loud_parts(source, 8))
+    look, prof = {"files": [clip], "library": []}, profile()
+    units = board.units_of(look, prof)
+    plan = propose.rules_plan(look, units, prof)
+    plan.fixed, plan.starts = True, set(plan.order)
+    doc = board.lay_out(look, units, plan, prof)
+    files = {clip["name"]: words}
+    said = edits.words_of(doc, files)
+    drop = {f"beats/{b['id']}/keep": {"keep": False} for b in doc["beats"] if "look" in b["heard"]["text"].lower()}
+    approved = approve._frozen((doc, "test", drop, said, files), None, "talking-head", "person")
+    rows = bind.fit(approved, words, ing)
+    pins.write(ctx.work, bind.pins_of(approved, rows))
+    pieces = build_edl(ctx.for_stage("cut"))["pieces"]
+    assert all(2 not in r["words"] for r in rows)
+    assert all(p["src1"] <= start or end <= p["src0"] for p in pieces)
+    assert any(not p["sids"] for p in pieces)
+    assert all(not said[b["id"]]["words"] for b in [*doc["beats"], *doc["left_out"]] if not b["heard"]["text"])
+
+
 def test_supplied_or_audible_words_still_split_a_moment(launch, monkeypatch):
     ctx, row, _ = launch
     row["words"] = read.hear_words(row, ctx.for_stage("storyboard"), 1)["words"]
@@ -363,8 +392,7 @@ def test_words_in_noise_cannot_move_the_loud_moment_into_black(launch, late):
     assert all(a["src1"] == b["src0"] for a, b in zip(played, played[1:]))
     assert all(not black_runs(row["path"], p["src0"], p["src1"]) for p in edl["pieces"] if p.get("loud"))
     assert any("picture is black" in r["why"] for r in edl["left_out"])
-    (moment,) = read.loud_parts(row, 8.0)
-    assert moment["kept"] == pytest.approx((3.2, 5.95), abs=0.1)
+    assert not read.loud_parts(row, 8.0)  # no full second of the roar between transcript words
 
 
 def test_an_edit_plays_writes_and_names_none_of_them(take):

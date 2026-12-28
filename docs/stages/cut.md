@@ -259,23 +259,24 @@ exported timelines and the last check go by it. An edit without `split` is heard
 
 ### Loud moments without words
 
-An engine starting or a crowd roaring can be worth keeping. Rushes looks for at least 1 s of sound that averages
-8 dB or more above the median speech level. It can include up to 0.3 s before the rise. One or two isolated words
-over that sound need not split the moment if neither voice check nor alignment confirms them. The words stay in
-the transcript for editing and privacy checks. The cut adds only footage the speech pieces do not already play.
+Rushes looks for at least 1 s of sound averaging 8 dB or more above the speech level. It weights each
+line’s median level by speaking time. A line surrounded by equally loud sound counts only once.
+The cut can include up to 0.3 s before the sound rises.
 
-For a long moment, Rushes normally keeps the start. A second rise of at least 6 dB in the second half of the
-allowed time can move the cut to centre that rise. The sound usually ends at a quiet point near the limit
-(`cut.loud_max_s`). If the video ends while the sound is still loud, the picture does not fade.
+One or two isolated words can stay in the transcript without splitting a loud moment in the automatic cut
+if neither voice check nor alignment confirms them. The storyboard looks for wordless parts between
+transcript words, including uncertain ones.
 
-The cut and storyboard skip black stretches of 1 s or more. Short fades can stay. The cut also excludes damaged
-footage it cannot cover with a still. When these exclusions split a moment, Rushes compares the remaining parts
-before shortening them. It keeps the loudest full second and the footage around it. An exact tie goes to the earlier
-part. If no full second remains, Rushes adds nothing.
+Rushes excludes detected black stretches of at least 1 s. Short fades can stay. The cut also excludes
+damage it cannot cover with a still. When this splits a moment, Rushes compares the loudest full second
+in each remaining part before shortening it. The earlier part wins a tie. If no full second remains,
+Rushes skips the moment. The cut rounds the chosen interval inward to whole frames.
+
+For a long moment, Rushes usually keeps the start. A second rise of at least 6 dB can move the cut to
+centre that rise. The sound usually ends at a quiet point near the limit (`cut.loud_max_s`).
 
 The cut skips a moment within 1 s of a sentence dropped by the privacy scan or between two cut sentences.
-Review lists the parts kept and the longer stretches left out. You can shorten, extend or remove a part there.
-Privacy and damage restrictions still apply to an approved storyboard.
+Review lets you shorten, extend or remove a part. Privacy and damage restrictions still apply after approval.
 
 ### Pauses the edit keeps on purpose
 

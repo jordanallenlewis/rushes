@@ -383,18 +383,21 @@ def add_loud_moments(
             continue
         before = max((w for w in words if w["t1"] <= g0 + 1e-6), key=lambda w: w["t1"], default=None)
         after = min((w for w in words if w["t0"] >= g1 - 1e-6), key=lambda w: w["t0"], default=None)
+        if damage.hits(avoid, a, b):
+            notes.append(f"Left out damaged footage from the loud moment at {mmss(a)}.")
         if not any(w is not None and kept_word(w) for w in (before, after)):
-            rows.append({"src0": round(a, 3), "src1": round(b, 3), "why": loud_moments.AROUND_OUT})
+            for x, z in spanlib.minus([(a, b)], avoid):
+                rows.append({"src0": round(x, 3), "src1": round(z, 3), "why": loud_moments.AROUND_OUT})
             continue
         taken = sorted((round(p["src0"] * fps), round(p["src1"] * fps)) for p in out)
-        for f0, f1 in spanlib.minus([(lo_f(start), min(last, hi_f(end)))], [*taken, *shut]):
+        for f0, f1 in spanlib.minus([(hi_f(start), min(last, lo_f(end)))], [*taken, *shut]):
             ends, starts = (
                 max((t for _, t in taken if t <= f0), default=None),
                 min((s for s, _ in taken if s >= f1), default=None),
             )
-            if ends is not None and f0 - ends < near and spanlib.minus([(ends, f0)], shut) == [(ends, f0)]:
+            if start == a and ends is not None and f0 - ends < near and spanlib.minus([(ends, f0)], shut) == [(ends, f0)]:
                 f0 = ends
-            if starts is not None and starts - f1 < near and spanlib.minus([(f1, starts)], shut) == [(f1, starts)]:
+            if end == b and starts is not None and starts - f1 < near and spanlib.minus([(f1, starts)], shut) == [(f1, starts)]:
                 f1 = starts
             if f1 - f0 >= near:
                 new = {"src0": round(f0 / fps, 4), "src1": round(f1 / fps, 4), "sids": [], "loud": True}

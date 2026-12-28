@@ -71,7 +71,7 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-The storyboard and the cut listen to the same sound in the same way. Even a short countdown counts as talking.
+The storyboard and the cut can both recognise a short countdown as speech.
 A recogniser can make up words over an engine or music. Rushes can check a line again when it hears no voice or the
 voice lasts less time than the words. One or two words that continue a sentence can stay even across a pause.
 
