@@ -7,8 +7,13 @@ not touch is found finished (`rushes.cache`), so the video is never made twice, 
 with the change is never thrown away.
 
 Invariants:
+- A paused edit keeps its changes queued. Test: tests/test_serve_pickup.py::test_pickup_rechecks_after_waiting_for_pause
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
-- A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
+- Shutdown leaves saved feedback in the project. Test: tests/test_serve_pickup.py::test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls
+- A failed restart frees the worker. Test: tests/test_serve_pickup.py::test_restart_failure_releases_the_worker
+- A change whose worker could not start never runs. Test: tests/test_serve_pickup.py::test_failed_thread_start_releases_the_worker
+- No change starts after the shutdown deadline. Test: tests/test_serve_pickup.py::test_pickup_does_not_write_after_the_deadline
+- During the session a waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
@@ -21,9 +26,10 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from .. import paused
 from ..contract import RushesError
 from ..util import log
-from .runs import LIVE, Run, Runs
+from .runs import Run, Runs
 
 LOOK_S = 0.2
 HELD_S = 120  # how long a run that goes on waits for whoever holds the video
@@ -64,6 +70,10 @@ class PickUp:
         self._working: set[str] = set()
         self._lock = threading.Lock()
 
+    def count_going(self) -> int:
+        with self._lock:
+            return len(self._working)
+
     def view(self, take: str, profile: str) -> list[dict]:
         with self._lock:
             rows = [c for c in self._all.get(take, []) if c["profile"] == profile]
@@ -80,11 +90,10 @@ class PickUp:
             settled = [c for c in rows if c["state"] != "waiting"]
             for c in settled[:-KEEP]:
                 rows.remove(c)
+            if run.take not in self._working:
+                threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
+                self._working.add(run.take)
             rows.append(item)
-            start = run.take not in self._working
-            self._working.add(run.take)
-        if start:
-            threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
         return {k: item[k] for k in ("id", "kind", "say", "state")}
 
     def _waiting(self, take: str) -> list[dict]:
@@ -98,19 +107,32 @@ class PickUp:
         return going <= set.union(*(c["touches"] for c in rows))
 
     def _work(self, take: str, run: Run) -> None:
+        try:
+            self._drain(take, run)
+        except BaseException:
+            with self._lock:
+                self._working.discard(take)
+            raise
+
+    def _drain(self, take: str, run: Run) -> None:
+        stopped = False
         while True:
-            stopped = False
-            while run.state in LIVE and not run.done.is_set():
+            if self.runs.deadline is not None and time.monotonic() >= self.runs.deadline:
+                with self._lock:
+                    self._working.discard(take)
+                return
+            if not run.done.is_set():
                 rows = self._waiting(take)
-                if rows and self._stops_now(run, rows):
-                    try:
-                        self.runs.cancel(run)
-                        stopped = True
-                    except RushesError:
-                        pass  # it ended by itself
-                    break
+                paused.check(run)
+                with run.lock:
+                    if self.runs.deadline is None and rows and self._stops_now(run, rows):
+                        try:
+                            self.runs.cancel(run)
+                            stopped = True
+                        except RushesError:
+                            pass  # it ended by itself
                 run.done.wait(LOOK_S)
-            run.done.wait()
+                continue
             by_hand = run.cancelled and not stopped
             try:
                 with self.runs.hold(take):
@@ -120,10 +142,11 @@ class PickUp:
                 if newer is None:
                     time.sleep(LOOK_S)
                 else:
-                    run = newer
+                    run, stopped = newer, False
                 continue
             if stopped or (any(changed) and not by_hand):
                 run = self._go_on(run)
+            stopped = False
             with self._lock:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
@@ -133,9 +156,12 @@ class PickUp:
         """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
         while it is typed, which holds the video for a moment: that is waited for."""
         end = time.monotonic() + HELD_S
-        while True:
+        while self.runs.deadline is None:
             try:
                 return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
+            except OSError:
+                log("serve: could not restart the edit after a change")
+                return run
             except RushesError as e:
                 if newer := self.runs.live_for_take(run.take):
                     return newer
@@ -143,8 +169,11 @@ class PickUp:
                     log(f"serve: {run.take} did not go on after a change: {e.message}")
                     return run
             time.sleep(LOOK_S)
+        return run
 
     def _apply(self, c: dict) -> bool:
+        if self.runs.deadline is not None and time.monotonic() >= self.runs.deadline:
+            return False
         try:
             result = c["apply"]()
         except RushesError as e:

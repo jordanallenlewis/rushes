@@ -6,6 +6,28 @@ const failed = (kind: string, message: string, fix = '', status = 409) =>
   new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: {}, warnings: [], error: { kind, message, fix } } as never);
 
 describe('plainError', () => {
+  it('helps when the session is gone', () => {
+    const issue = plainError(failed('locked', 'the project is locked and Rushes cannot tell who holds it'));
+    expect(issue.fix).toContain('restart your computer');
+  });
+
+  it('does not call an ended edit a running one', () => {
+    const ended = failed('locked', 'run stopped');
+    ended.envelope!.data = { code: 'run_ended' };
+    expect(plainError(ended).text).toBe('this edit has ended');
+  });
+
+  it('ignores words in a busy project name', () => {
+    expect(plainError(failed('locked', 'run abc of this server holds Summer has ended')).text).toBe('a run is using this project');
+  });
+
+  it.each(['holiday', 'my run'])('explains a paused edit without showing the folder or command for %s', (folder) => {
+    const error = failed('locked', `a paused edit (pid 4242) holds /takes/${folder}/_rushes/p`, 'kill -9 -- -4242');
+    expect(plainError(error)).toEqual({
+      text: 'a paused edit is using this project', fix: 'Resume or cancel the edit where you paused it, then try again.',
+    });
+  });
+
   it.each([
     ['run 20261223T101112Z-7b16629f of this server holds D:\\takes\\a\\_rushes\\p', 'wait, or POST /api/runs/20261223T101112Z-7b16629f/cancel'],
     ['another rushes run (pid 4242) holds /takes/a/_rushes/p', 'wait for that run to finish; the lock frees itself when the process exits'],
