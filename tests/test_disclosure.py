@@ -209,6 +209,70 @@ def test_the_outgoing_text_itself_is_checked(ctx_factory):
     assert "outgoing text" in disclosure.refusal("hosted model", ctx, text=f"prompt with {SECRET}")
 
 
+@pytest.fixture
+def sent_prompts(monkeypatch):
+    sent = []
+
+    def send(self, provider, system, user, schema):
+        sent.append(user)
+        return '{"decisions": []}'
+
+    monkeypatch.setattr(llm.Provider, "_send", send)
+    return sent
+
+
+@pytest.mark.parametrize("service", ["openai", *llm.TEXT_PROGRAMS])
+def test_only_the_current_packs_decisions_are_excluded_from_the_scan(ctx_factory, sent_prompts, service):
+    from rushes import feedback
+
+    ctx = _take(ctx_factory, ["a clean line"])
+    provider = llm.Provider({"provider": service, "job": "notes"})
+    own = "trim:8295717433"
+    pack = {"trims": [{"id": own}]}
+    note = {"t": 0, "near": [own], "text": "shorten this"}
+    with disclosure.bound(ctx):
+        assert feedback.propose(provider, pack, {"structure_only": True, "notes": [note]}) == ([], {}, [])
+        assert sent_prompts[0].count(own) == 2
+        for text in (
+            "call:8295717433",
+            "trim:2025550100",
+            f"{own}1",
+            f"{own}@example.invalid",
+            "mail:box@example.invalid",
+            f"key:{SECRET}",
+        ):
+            assert feedback.propose(provider, pack, {"text": text})[2], text
+        assert feedback.propose(provider, {}, {"text": own})[2]
+    assert len(sent_prompts) == 1
+
+
+def test_copilot_decisions_in_the_ballot_and_program_schema(ctx_factory, monkeypatch):
+    from rushes import copilot
+
+    own = "cut:8295717433"
+    data = {"decisions": [{"id": own, "text": "clean"}]}
+    schema = {"type": "object", "properties": {"id": {"enum": [own]}}}
+    reply = {"id": own}
+    monkeypatch.setattr(llm.Provider, "_send", lambda *args: json.dumps(reply))
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        assert copilot._ask({"provider": next(iter(llm.TEXT_PROGRAMS))}, "Choose", data, schema) == reply
+
+
+def test_generated_decisions_pass_all_text_patterns(ctx_factory, sent_prompts):
+    from rushes import detect, feedback
+    from rushes.agent import gate
+    from rushes.decision_id import assign_ids
+
+    rows = [{"key": ["main", i, i + 1], "rev": ""} for i in range(5000)]
+    assign_ids(rows, lambda row: "trim" if row["key"][1] % 2 else "graphic:link-card")
+    assert sum(bool(detect.scan_text(row["id"])) for row in rows) > 0  # includes hashes made of digits only
+    pack = {"trims": rows[1::2], "graphics": rows[::2]}
+    with disclosure.bound(_take(ctx_factory, ["clean"])):
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": "shorten"}) == ([], {}, [])
+    assert sent_prompts[0].count(" [") == len(rows)
+    assert not detect.scan_text(gate.outgoing_text({"data": pack}))
+
+
 def test_pictures_need_complete_ocr_coverage(ctx_factory):
     ctx = _take(ctx_factory, ["a clean line"])
     ctx.w("scan.json").write_text(

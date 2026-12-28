@@ -37,8 +37,9 @@ def _ask(
     deadline = time.monotonic() + float(cfg.get("timeout", 300))
 
     def ask(request: tuple[dict, list[str]], splits: bool) -> llm.TierAnswer:
+        ids = [row["id"] for row in request[0].get("decisions", [])]
         return llm.ask_tiers(
-            roles.for_job({**cfg, "images": request[1]}, "copilot"),
+            roles.for_job({**cfg, "images": request[1], "decision_ids": ids}, "copilot"),
             prompt + DATA,
             json.dumps(request[0]),
             schema(request[0]) if callable(schema) else schema,

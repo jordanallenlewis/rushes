@@ -83,11 +83,8 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
 # phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
-# A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
-# A clash makes one longer, equal decisions are numbered, and an option of a part puts its verb first ("drop:beat:...").
-_DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
-# The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
-_ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
+# The fields that hold decision ids, or the digests that name an entry of the history.
+_ID_FIELDS = frozenset({"id", "ref", "source", "decision", "decision_id", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history", "op", "undo", "redo"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
 _PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen|fit|type@[0-9]{1,8}))?")
@@ -147,9 +144,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
     elif isinstance(value, (list, tuple)):
         for v in value:
             # A list of names keeps the name of its field; the digests of a list under "inputs" are not that.
-            yield from _strings(v, field if isinstance(v, str) and field in _ID_FIELDS | _ENTRY_FIELDS else "")
-    elif isinstance(value, str) and field in _ID_FIELDS and (made := _DECISION_ID.fullmatch(value)):
-        yield made.group(1)
+            yield from _strings(v, field if isinstance(v, str) and field in _ENTRY_FIELDS else "")
     elif isinstance(value, str) and field in _ENTRY_FIELDS and _DIGEST.fullmatch(value):
         return
     elif isinstance(value, str) and not _RUN_ID.fullmatch(value) and not _PART_ENTRY.fullmatch(value):
@@ -164,17 +159,20 @@ def _named_ids(value: Any, field: str = "") -> Iterator[str]:
     elif isinstance(value, (list, tuple)):
         for v in value:
             yield from _named_ids(v, field if isinstance(v, str) else "")
-    elif isinstance(value, str) and field in _ID_FIELDS and _DECISION_ID.fullmatch(value):
+    elif isinstance(value, str) and field in _ID_FIELDS:
         yield value
 
 
-def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
+def outgoing_text(env: dict, paths: tuple[str, ...] = (), sent_ids: Iterable[str] = ()) -> str:
     """Every string of the envelope (numbers are sizes, times and scores), without digests and without ``paths`` (the folders the agent itself named). The
     separator keeps a pattern from matching across two unrelated strings."""
+    from ..disclosure import mask_decision_ids  # noqa: PLC0415
+
     text = "\n|\n".join(_strings(env))
-    for p in (*paths, *_named_ids(env)):  # a sentence may name a decision that stands beside it under its id
+    for p in paths:
         text = text.replace(p, "")
-    return text
+    # A sentence may name a decision that stands beside it under its id.
+    return mask_decision_ids(text, (*sent_ids, *_named_ids(env)))
 
 
 def _own(tool: str, env: dict) -> dict:
@@ -370,7 +368,7 @@ def _sent_ids(args: dict) -> list[str]:
         said = None
     rows = [args, *(d for d in [*(args.get("decisions") or []), *(saved or [])] if isinstance(d, dict))]
     rows += [{"id": m.get("decision")} for m in said or [] if isinstance(m, dict)]
-    return [r["id"] for r in rows if isinstance(r.get("id"), str) and _DECISION_ID.fullmatch(r["id"])]
+    return [r["id"] for r in rows if isinstance(r.get("id"), str)]
 
 
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
@@ -384,7 +382,7 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    text = outgoing_text(_own(tool, env), (str(ctx.outdir), str(ctx.take), *_sent_ids(args)))
+    text = outgoing_text(_own(tool, env), (str(ctx.outdir), str(ctx.take)), _sent_ids(args))
     if (env.get("error") or {}).get("kind") == "locked" and not env.get("data"):
         rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
         if not rules and state != "failed":

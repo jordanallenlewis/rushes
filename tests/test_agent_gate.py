@@ -528,6 +528,19 @@ def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
 
 
+def test_tool_result_excludes_whole_decision_ids_only(tmp_path, monkeypatch):
+    _take(tmp_path, "clean")
+    own = "graphic:link-card:8295717433-2"
+    _answers(monkeypatch, {"id": own, "message": f"{own}: changed"})
+    assert _call(tmp_path, "rushes_review_pack")["ok"]
+    for text in ("call:2025550100", "trim:2025550100", "mail:box@example.invalid", f"key:{SECRET}"):
+        _answers(monkeypatch, {"id": own, "text": text})
+        assert _withheld(_call(tmp_path, "rushes_review_pack"))
+    for field, text in (("source", "call:2025550100"), ("text", "trim:82957174330"), ("text", "trim:8295717433@example.invalid")):
+        _answers(monkeypatch, {"id": "trim:8295717433", field: text})
+        assert _withheld(_call(tmp_path, "rushes_review_pack"))
+
+
 def test_a_busy_project_is_said_while_its_words_are_unchecked(tmp_path, monkeypatch):
     work = _take(tmp_path) / "_rushes" / "talking-head" / "work"
     work.mkdir(parents=True)
