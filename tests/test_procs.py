@@ -67,6 +67,8 @@ def test_not_permitted_means_gone_only_when_the_leader_has_ended(monkeypatch, wa
     """macOS answers "not permitted" for a group of ended processes. From a living one it is a refusal, and is told."""
     if not waitid:
         monkeypatch.delattr(os, "waitid", raising=False)
+    elif not hasattr(os, "waitid"):
+        pytest.skip("macOS has os.waitid from Python 3.13 on")
     monkeypatch.setattr(os, "killpg", _refuse)
     over = subprocess.Popen([sys.executable, "-c", ""], start_new_session=True)
     lives = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
