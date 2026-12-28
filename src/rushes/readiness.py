@@ -348,11 +348,10 @@ def summary(tasks: list[dict], parts: list[dict]) -> dict:
 
 
 def available() -> int:
-    from .worker import disk_room  # noqa: PLC0415
+    from .copies import download_room  # noqa: PLC0415
 
     path = models.models_dir()
-    free, keep = disk_room(next(p for p in (path, *path.parents) if p.exists()))
-    return max(0, free - keep)
+    return download_room(next(p for p in (path, *path.parents) if p.exists()))
 
 
 def validate(ids: Any) -> None:

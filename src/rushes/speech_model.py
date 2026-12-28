@@ -240,11 +240,10 @@ def _mb(n: float) -> str:
 
 def _room() -> int:
     """Bytes a download may fill, with the room left for the owner that every download leaves."""
-    from .copies import disk_room  # noqa: PLC0415
+    from .copies import download_room  # noqa: PLC0415
 
     root = _root()
-    free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
-    return max(0, free - keep)
+    return download_room(next(p for p in (root, *root.parents) if p.exists()))
 
 
 def _no_room(need: int | None) -> str:

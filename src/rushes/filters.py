@@ -222,13 +222,10 @@ def need() -> int:
 
 def room() -> int:
     """Free bytes on the app's disk, less what stays free for its owner."""
-    from .copies import disk_room  # noqa: PLC0415
+    from .copies import download_room  # noqa: PLC0415
 
     base = home()
-    if base is None:
-        return 0
-    free, keep = disk_room(base)
-    return max(0, free - keep)
+    return 0 if base is None else download_room(base)
 
 
 def install(progress: Callable[[str, str, int, int], None]) -> None:

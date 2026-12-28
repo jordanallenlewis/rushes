@@ -49,7 +49,7 @@ KEEP_DAYS = 3
 MAX_BYTES = 20_000_000_000  # never more than this by default, however large the disk
 DISK_SHARE = 4  # by default at most one part in this many of the space that is free without the copies
 KEEP_FREE = 10_000_000_000  # bytes of the disk that copies leave free (5% of a disk under 200 GB)
-UNKNOWN_ROOM = 1 << 50  # more than anything here asks for
+UNKNOWN_ROOM = 1 << 50  # more than any download asks for
 IN_USE_S = 1800.0  # as long as a run waits for a busy device by default (``hardware.remote_wait_max``) before it asks
 UPLOAD_S = 3600.0  # a part of a file that grew within this time is an upload in progress
 JOB_S = 3600.0  # a job's folder goes this long after its end when nobody fetched the result
@@ -82,10 +82,18 @@ def share_root() -> Path:
 
 
 def disk_room(path: Path) -> tuple[int, int]:
-    """Free bytes on the disk of ``path``, and how many of them stay free for its owner and a job's own files. Some network
-    disks report a size of 0: how much they hold is not known, and only writing tells."""
+    """Free bytes on the disk of ``path``, and how many of them stay free for its owner and a job's own files."""
     disk = shutil.disk_usage(path)
-    return disk.free if disk.total else UNKNOWN_ROOM, min(KEEP_FREE, disk.total // 20)
+    return disk.free, min(KEEP_FREE, disk.total // 20)
+
+
+def download_room(path: Path) -> int:
+    """Bytes a download may fill on the disk of ``path``. Some network disks report a size of 0: how much they hold is not
+    known, and only writing tells."""
+    if not shutil.disk_usage(path).total:
+        return UNKNOWN_ROOM
+    free, keep = disk_room(path)
+    return max(0, free - keep)
 
 
 def size(n: float) -> str:
