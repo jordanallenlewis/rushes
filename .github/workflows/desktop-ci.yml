@@ -90,6 +90,10 @@ jobs:
           if [ -f Cargo.lock ]; then locked=(--locked)
           else echo "::warning title=No Cargo.lock::Commit the one in this run's artifact desktop-cargo-lock; a release needs it."; fi
           node node_modules/@tauri-apps/cli/tauri.js build --bundles appimage,deb -- "${locked[@]}"
+      - name: The AppImage finds what plays video
+        run: |
+          sudo apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          desktop/scripts/check-appimage-video.sh desktop/target/release/bundle/appimage/*.AppImage
       - name: It starts, installs its engine and shows the studio
         # state.json gets "good" only when the studio's page has drawn itself in the window (desktop/core/src/drawn.rs)
         run: |

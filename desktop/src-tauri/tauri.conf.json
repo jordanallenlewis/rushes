@@ -40,7 +40,13 @@
       }
     },
     "linux": {
-      "deb": { "section": "video", "recommends": ["ffmpeg"] }
+      "appimage": {
+        "files": { "/apprun-hooks/rushes-system-libraries.sh": "linux/system-libraries.sh" }
+      },
+      "deb": {
+        "section": "video",
+        "recommends": ["ffmpeg", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"]
+      }
     }
   },
   "plugins": {

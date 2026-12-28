@@ -41,6 +41,8 @@ You need no terminal on any system.
     ([DisableMSI](https://learn.microsoft.com/windows/win32/msi/disablemsi)).
 - **Ubuntu, Debian:** double-click the `.deb` and press Install.
 - **AppImage:** open the file's Properties, allow it to run as a program, then double-click it.
+  Video plays through GStreamer, which most desktops have. If the preview stays black, install its plugins "good",
+  "bad" and "libav", on Ubuntu and Debian `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`.
 
 You can [check that a file is the one this project built](#what-is-signed-and-how-to-check-it) first.
 
