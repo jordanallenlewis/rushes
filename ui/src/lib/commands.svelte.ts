@@ -309,7 +309,9 @@ class Registry {
   dispatch(e: KeyboardEvent): boolean {
     const name = keyName(e);
     if (!name) return false;
-    const inField = typing(e);
+    // Nothing is typed into a radio button or checkbox: arrows and Space stay its own, Mod+Z undoes the choice just made.
+    const picks = ['radio', 'checkbox'].includes((e.target as HTMLInputElement | null)?.type ?? '');
+    const inField = typing(e) && !(picks && name.startsWith('Mod+'));
     for (const c of this.all) {
       if (!c.keys || !c.keys.split(' / ').includes(name)) continue;
       if (inField && !c.inFields) continue;

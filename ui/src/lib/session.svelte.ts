@@ -462,6 +462,10 @@ export class Session {
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
   async written(r: FeedbackApplied): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
+    // Enabling subtitles can set two keys together. Apply reports only the ones that changed.
+    if (!r.warnings?.length && r.changes?.some((c) => c.source === 'profile' && c.path === 'profile.captions.mode')) {
+      for (const c of this.sent ?? []) if (c.profile?.['captions.mode'] === 'running' && 'captions.burn' in c.profile) ids.push(c.id);
+    }
     const before = this.changes;
     await this.dropApplied(ids, r.changes ?? []);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));

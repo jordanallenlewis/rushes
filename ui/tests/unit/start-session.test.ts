@@ -77,3 +77,57 @@ it('shows the free name returned by the server', async () => {
   await vi.advanceTimersByTimeAsync(50);
   expect(s.name).toBe('Sunset 2');
 });
+
+async function project(fresh = true, mode = 'running', captionLock = '') {
+  vi.spyOn(app.client, 'start').mockResolvedValue({ ...none, fresh });
+  const save = vi.spyOn(app.client, 'saveStart').mockResolvedValue(none);
+  const s = new StartSession('a');
+  s.styles = [{ name: 'talking-head', description: '', facts: { 'captions.mode': mode }, captionLock }];
+  await s.load();
+  return { s, save };
+}
+
+it('does not write the wide default until Start', async () => {
+  const { s, save } = await project();
+  expect(s.subtitlesNow).toBe('shorts');
+  expect(save).not.toHaveBeenCalled();
+  await s.settle();
+  expect(save).toHaveBeenCalledWith('a', expect.objectContaining({ subtitles: 'shorts' }));
+});
+
+it('follows shape, preserves an explicit On or Off, and never sends Shorts for upright', async () => {
+  const { s, save } = await project();
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('on');
+  s.subtitles = 'on';
+  s.choose({ shape: 'wide' });
+  expect(s.subtitlesNow).toBe('on');
+  s.subtitles = 'off';
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('off');
+  s.choose({ shape: 'wide' });
+  s.subtitles = 'shorts';
+  s.choose({ shape: 'upright' });
+  expect(s.subtitlesNow).toBe('on');
+  await s.settle();
+  expect(save).toHaveBeenLastCalledWith('a', expect.objectContaining({ subtitles: 'on' }));
+});
+
+it.each([[false, 'running', ''], [true, 'off', ''], [true, 'running', 'captions.burn is locked in the profile (locks)']] as const)(
+  'skips the default on existing projects and styles that opt out or lock it (%s %s %s)', async (fresh, mode, lock) => {
+    const { s, save } = await project(fresh, mode, lock);
+    expect(s.subtitlesNow).toBeNull();
+    await s.settle();
+    expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+  });
+
+it('can opt in on an off style and switch to a locked style without sending that pick', async () => {
+  const { s, save } = await project(true, 'off');
+  s.subtitles = 'on';
+  expect(s.subtitlesNow).toBe('on');
+  s.styles = [...s.styles!, { name: 'locked', description: '', captionLock: 'captions.mode is locked in the profile (locks)' }];
+  s.choose({ style: 'locked' });
+  await s.settle();
+  expect(s.subtitlesNow).toBeNull();
+  expect(save.mock.calls.at(-1)![1]).not.toHaveProperty('subtitles');
+});

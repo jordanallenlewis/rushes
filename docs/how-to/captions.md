@@ -111,16 +111,25 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 
 `hide` takes one caption away. Then run again. The sound does not change.
 
-## Turn them off, or keep only the files
+## Turn the subtitles on or off
+
+Choose **Subtitles** beside the shape in Start, or open **Look** in Review and press **Apply** after choosing.
+The choice is for this video only. New wide videos start with **Only in Shorts** and upright videos with **On**.
+A style that turns subtitles off or locks either setting keeps its own settings.
+
+- **On** shows subtitles in the video and its Shorts.
+- **Only in Shorts** leaves the main picture clear and keeps the subtitle files. Available for wide and square videos.
+- **Off** removes subtitles from both and skips the subtitle files.
+
+For one run, pick the matching command below (On, Only in Shorts, Off). Saved video settings take precedence over `--set`.
 
 ```bash
-rushes run my-take --profile talking-head --set captions.burn=false
+rushes run my-take --profile talking-head --set captions.burn=true --set captions.mode=running
+rushes run my-take --profile talking-head --set captions.burn=false --set captions.mode=running
 rushes run my-take --profile talking-head --set captions.mode=off
 ```
 
-- `burn=false`: nothing in the picture, but the caption files are written. Good for platforms with their own captions.
-- `mode=off`: no captions and no files.
-- `mode=emphasis`: no running text, only a card with two or three words now and then.
+Omit `--set captions.mode=running` if the mode is already on. This keeps a style's `emphasis` captions.
 
 ## Find the caption files
 

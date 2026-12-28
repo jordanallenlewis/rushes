@@ -2,7 +2,7 @@
 import { app } from './app.svelte';
 import { ApiError } from './api';
 import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
-import type { ProfileRow, TakeFile } from './types';
+import type { ProfileRow, SubtitleChoice, TakeFile } from './types';
 
 type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
 const TYPING_MS = 400;
@@ -35,7 +35,17 @@ export class StartSession {
 
   // what stands there: the person's choice, else what their words say, else what the recording looks like
   readonly styleNow = $derived(this.style && (!this.styles || this.styles.some((p) => p.name === this.style)) ? this.style : likelyStyle(this.files, (this.styles ?? []).map((p) => p.name)));
-  private readonly styleShape = $derived(shapeOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
+  readonly styleRow = $derived(this.styles?.find((p) => p.name === this.styleNow));
+  private readonly styleShape = $derived(shapeOf(this.styleRow?.facts));
+  fresh = $state(false);
+  subtitles = $state<SubtitleChoice | null>(null);
+  readonly subtitlesNow = $derived.by((): SubtitleChoice | null => {
+    if (!this.fresh || this.styleRow?.captionLock) return null;
+    const upright = this.shapeNow === 'upright';
+    if (this.subtitles) return upright && this.subtitles === 'shorts' ? 'on' : this.subtitles;
+    if (this.styleRow?.facts?.['captions.mode'] === 'off') return null;
+    return upright ? 'on' : 'shorts';
+  });
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   private readonly request = $derived(lengthRequest(this.about));
@@ -74,6 +84,7 @@ export class StartSession {
   private show(all: Partial<StartChoices>): void {
     const c = { ...all };
     for (const k of all.likely ?? []) c[k] = null; // worked out by the page then, and again now
+    if (c.fresh !== undefined) this.fresh = c.fresh;
     if (c.name) this.name = c.name;
     if (c.named) this.named = c.named;
     if ('style' in c) this.style = c.style ?? null;
@@ -131,10 +142,15 @@ export class StartSession {
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
     const mine = { ...this.unsent };
-    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid }; // a style's own length comes with the style
-    const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
+    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid, subtitles: this.subtitlesNow }; // a style's own length comes with the style
+    const likely: NonNullable<StartChoices['likely']> = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
+    const guesses: Partial<StartChoices> = Object.fromEntries(likely.map((k) => [k, now[k]]));
+    if (this.subtitlesNow) {
+      guesses.subtitles = this.subtitlesNow;
+      if (!this.subtitles) likely.push('subtitles');
+    }
     try {
-      const there = await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
+      const there = await app.client.saveStart(this.take, { ...mine, likely, ...guesses });
       this.sent(mine, there);
       if (there?.likely) this.show(Object.fromEntries(likely.filter((k) => !there.likely!.includes(k) && there[k] !== null).map((k) => [k, there[k]]))); // picked on another page meanwhile: that holds
     } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }

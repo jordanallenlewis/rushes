@@ -1083,24 +1083,35 @@ def apply(
         r["entry"] = fp
         src = f"note@{float(n['t']):g}"
         if r["status"] == "applied":
-            if "key" in r and r["key"] in locks and r["scope"] != "always":
+            if "choice" in r and (why := notes.subtitle_lock(locks)):
+                r |= {"status": "blocked", "why": why}
+            elif "key" in r and r["key"] in locks and r["scope"] != "always":
                 r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
             elif "key" in r and base is None:
                 r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
             elif "key" in r and r["scope"] == "always":
                 always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
-            elif "key" in r:
-                bad = profile_errors({r["key"]: r["value"]})
+            elif "key" in r or "choice" in r:
+                if "choice" in r:
+                    mode = (ed.get("profile") or {}).get("captions.mode") or (base and base("captions.mode"))
+                    values = notes.subtitle_values(r["choice"], mode)
+                else:
+                    values = {r["key"]: r["value"]}
+                bad = profile_errors(values)
                 if bad:
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
-                    prof[r["key"]] = r["value"]
+                    prof.update(values)
                     ed["profile"] = dict(sorted(prof.items()))
-                    changes.append(
-                        {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
-                    )
-                    remember(changes[-1:], fp)
+                    ch = [
+                        {"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": src}
+                        for k, v in values.items()
+                    ]
+                    changes += ch
+                    remember(ch, fp)
+                    if "choice" in r:
+                        r["changes"] = ch
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]

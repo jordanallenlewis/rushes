@@ -60,7 +60,7 @@ const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
  * is its owner, which its id does not name. */
 const SECTION_STAGE: Record<string, string> = { caption: 'captions', chapter: 'plan', graphic: 'graphics', move: 'moves', cut: 'cut', broll: 'broll' };
 /** The stage a profile key belongs to (what re-runs when it changes). */
-export const stageOfKey = (k: string) => k.split('.', 1)[0];
+export const stageOfKey = (k: string) => ['captions.mode', 'captions.burn'].includes(k) ? 'broll' : k.split('.', 1)[0];
 
 /** True when the change can be a `change` decision the apply step understands. */
 export function isDecisionChange(c: Change): boolean {

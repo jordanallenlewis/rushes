@@ -1,9 +1,13 @@
 // The start page as plain functions: what is likely wanted, read from the recording and from the person's own words.
 // Whatever is found here is only ever shown as the choice that is already made; a choice of the person's own wins.
-import type { StyleFacts, TakeFile } from './types';
+import type { StyleFacts, SubtitleChoice, TakeFile } from './types';
 
 export type Shape = 'wide' | 'upright';
-export interface StartChoices { name: string; named: 'person' | 'file' | 'folder'; style: string | null; shape: Shape | null; length: number | null; about: string; /** Which of these the page worked out, not the person. */ likely?: ('style' | 'shape' | 'length')[] }
+export interface StartChoices {
+  fresh?: boolean;
+  subtitles?: SubtitleChoice | null;
+  name: string; named: 'person' | 'file' | 'folder'; style: string | null; shape: Shape | null; length: number | null; about: string; /** Which of these the page worked out, not the person. */ likely?: ('style' | 'shape' | 'length' | 'subtitles')[];
+}
 
 export const SHAPES: { id: Shape; label: string; says: string }[] = [
   { id: 'wide', label: 'Wide', says: 'For big screens' },

@@ -98,7 +98,7 @@ def test_choices_are_there_after_a_restart(beach):
         "length": 30,
         "about": "Our day\nat the beach",
     }
-    assert again == {"take": "Beach day", "likely": [], **want}
+    assert again == {"take": "Beach day", "likely": [], "fresh": True, **want}
     assert (listed(beach)["name"], listed(beach)["name_source"]) == ("Summer", "manual")
 
 
@@ -579,3 +579,13 @@ def test_an_ambiguous_transcript_is_not_promised(beach, monkeypatch):
             assert "which recording" in got["transcript_problem"]
             put = beach.c.put(f"{beach.url}/upload/transcript.vtt", content=SRT.encode(), headers=AUTH)
             assert put.status_code == 400 and (beach.take / "transcript.srt").read_text() == SRT
+
+
+def test_styles_for_start_include_the_caption_lock_and_mode(beach):
+    folder = beach.root / "profiles"
+    folder.mkdir()
+    (folder / "quiet.toml").write_text('extends = "vlog"\nlocks = ["captions.burn"]\n[captions]\nmode = "off"\n')
+    rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    row = next(r for r in rows if r["name"] == "quiet")
+    assert row["facts"]["captions.mode"] == "off"
+    assert "captions.burn is locked" in row["captionLock"]

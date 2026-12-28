@@ -29,6 +29,7 @@
   import DropZone from '../components/start/DropZone.svelte';
   import ShapeLength from '../components/start/ShapeLength.svelte';
   import SpeechLine from '../components/start/SpeechLine.svelte';
+  import SubtitleChoice from '../components/SubtitleChoice.svelte';
   import StylePick from '../components/start/StylePick.svelte';
   import UploadRow from '../components/start/UploadRow.svelte';
 
@@ -205,8 +206,11 @@
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
             {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
             <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
+            {#if s.fresh}
+              <SubtitleChoice heading upright={s.shapeNow === 'upright'} value={s.subtitlesNow} lock={s.styleRow?.captionLock} onpick={(v) => s.subtitles = v} />
+            {/if}
           {/if}
-          <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
+          <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => { s.subtitles = null; s.choose({ style }); }} onagain={loadStyles} />
           {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
           <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">

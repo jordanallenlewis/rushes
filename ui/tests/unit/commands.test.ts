@@ -162,6 +162,19 @@ describe('registry', () => {
     expect(plain).not.toHaveBeenCalled();
     expect(field).toHaveBeenCalledTimes(1);
   });
+  it('undo works right after a radio button was picked, and Space stays with the button', () => {
+    const undo = vi.fn();
+    const play = vi.fn();
+    register([cmd('undo', { keys: 'Mod+Z', run: undo }), cmd('play', { keys: 'P', run: play })]);
+    const radio = Object.assign(document.createElement('input'), { type: 'radio' });
+    document.body.append(radio);
+    expect(press('z', { ctrlKey: true }, radio).handled).toBe(true);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(press('p', {}, radio).handled).toBe(false);
+    const text = document.createElement('input');
+    document.body.append(text);
+    expect(press('z', { ctrlKey: true }, text).handled).toBe(false);
+  });
   it('while the palette is open only its own keys act', () => {
     const other = vi.fn();
     register([cmd('palette.toggle', { keys: 'Mod+K', inFields: true, palette: true, run: () => commands.toggle() }), cmd('settings', { keys: 'Mod+,', inFields: true, run: other })]);

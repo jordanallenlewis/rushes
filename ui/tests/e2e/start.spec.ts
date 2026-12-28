@@ -113,7 +113,7 @@ test('the likely choice follows the recording and the words, and a choice of the
   // and that is what the storyboard is made from
   const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
   await make(page).click();
-  expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length'], style: 'talking-head', length: 20 });
+  expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length', 'subtitles'], style: 'talking-head', length: 20, subtitles: 'on' });
   await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
   expect(await page.locator('.screen').evaluate((e) => e.clientHeight > e.clientWidth)).toBe(true);
 });
@@ -649,4 +649,19 @@ test('two recordings with identical file details both reach the project', async 
   const files = page.getByTestId('take-files').locator('.file');
   await expect(files).toHaveCount(2);
   for (const name of ['Park.mp4', 'Park 2.mp4']) await expect(files.getByText(name, { exact: true })).toBeVisible();
+});
+
+test('subtitles follow the shape until picked and only go with Start', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  const subs = page.getByRole('group', { name: 'Subtitles' });
+  await expect(subs.getByLabel('Only in Shorts')).toBeChecked();
+  await subs.getByLabel('Off').check();
+  await page.getByRole('radio', { name: /^Upright/ }).check();
+  await expect(subs.getByLabel('Off')).toBeChecked();
+  await expect(subs.getByLabel('Only in Shorts')).toHaveCount(0);
+  await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && r.postDataJSON().subtitles);
+  await make(page).click();
+  expect((await sent).postDataJSON().subtitles).toBe('off');
 });

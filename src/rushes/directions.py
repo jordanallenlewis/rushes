@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
+from . import notes
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -235,7 +236,9 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
+def parse(
+    text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None, profile: Any = None
+) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
@@ -243,6 +246,17 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
     nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
+    intent = notes.intent(text) or ""
+    if intent.startswith("subtitles_"):
+        get = profile.get if profile is not None else {}.get
+        if why := notes.subtitle_lock(get("locks")):
+            return no(why) | {"refused": True}
+        choice = intent.removeprefix("subtitles_")
+        values = notes.subtitle_values(choice, get("captions.mode"))
+        say = {"on": "Turn subtitles on", "off": "Turn subtitles off", "shorts": "Show subtitles only in Shorts"}[choice]
+        stage = fb.rerun_from([{"path": f"profile.{k}"} for k in values])
+        change = {"profile": values, "say": say, "stage": stage, "t": None}
+        return {"understood": True, "changes": [change], "message": say}
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
@@ -644,7 +658,14 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
+    r = parse(
+        text,
+        pack,
+        at=at,
+        selected=selected,
+        profile=ctx.profile,
+        scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera),
+    )
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":

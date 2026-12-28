@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import edit_log, origin, profiles, projects
+from .. import edit_log, notes, origin, profiles, projects
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..storyboard.edits import BRIEF_MOST
@@ -38,8 +38,8 @@ from . import home
 
 FILE = "start.json"
 SCHEMA = "rushes.start/1"
-FIELDS = ("name", "style", "shape", "length", "about")
-PICKED = ("style", "shape", "length")  # what the page works out until the person picks it
+FIELDS = ("name", "style", "shape", "length", "about", "subtitles")
+PICKED = ("style", "shape", "length", "subtitles")  # what the page works out until the person picks it
 SHAPES = ("wide", "upright")
 TRANSCRIPTS = ("transcript.srt", "transcript.vtt")  # what the transcribe step reads instead of listening
 TRANSCRIPT_MOST = 5 << 20
@@ -180,7 +180,7 @@ def create(root: Path, file: str) -> dict:
             continue
         with _names:
             shown = _free_name(root / folder, name or folder)
-            _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file"})
+            _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file", "fresh": True})
         return {"take": folder, "path": str(root / folder), "created": True, "name": shown}
     raise RushesError("locked", "There are too many projects with this name.", fix="Rename the recording and add it again.")
 
@@ -225,6 +225,8 @@ def _checked(field: str, value: Any) -> Any:
         return value
     if field == "shape" and value in SHAPES:
         return value
+    if field == "subtitles" and value in ("on", "shorts", "off"):
+        return value
     if field == "length" and type(value) is int and (value == 0 or LENGTH_LEAST <= value <= LENGTH_MOST):
         return value
     if field == "likely" and isinstance(value, list) and all(k in PICKED for k in value):
@@ -237,11 +239,18 @@ def _checked(field: str, value: Any) -> Any:
     raise _bad(f"{field} cannot be {value!r}", "Reload the page and choose again.")
 
 
+def _fresh(take: Path, doc: dict) -> bool:
+    if not doc.get("fresh") or doc.get("applied") or (take / "edits.json").exists() or (take / edit_log.LOG).exists():
+        return False
+    return not any((take / "_rushes").glob("*/state.json"))
+
+
 def view(take: Path) -> dict:
     """What the start page shows. The words come from the edit log once a storyboard was made with them."""
     doc = read(take)
     about = _told(take) if _handed_on(doc) else doc.get("about") or ""
     return {
+        "fresh": _fresh(take, doc),
         "take": take.name, "name": doc.get("name") or take.name, "named": doc.get("named") or "folder",
         "style": doc.get("style"), "shape": doc.get("shape"), "length": doc.get("length"), "about": about, "likely": doc.get("likely") or [],
     }  # fmt: skip
@@ -333,6 +342,17 @@ def apply(take: Path, prof: Any) -> None:
         return
     values, before = settings_of(doc, prof), doc.get("applied") or {"chosen": {}, "values": {}}
     put = {f"profile/{k}": v for k, v in values.items() if before["values"].get(k) != v}
+    # Only the first handoff from Start. Later runs must never undo a choice made in Review.
+    choice = doc.get("subtitles")
+    if choice in ("on", "shorts", "off") and _fresh(take, doc) and not notes.subtitle_lock(prof.get("locks")):
+        mode = prof.get("captions.mode")
+        upright = shape_of(values if "render.width" in values else prof) == "upright"
+        if "subtitles" in (doc.get("likely") or ()):
+            choice = None if mode == "off" else "on" if upright else "shorts"
+        if choice:
+            patch = notes.subtitle_values("on" if upright and choice == "shorts" else choice, mode)
+            profiles.with_take_values(prof, patch, "Start")
+            put.update({f"profile/{k}": v for k, v in patch.items()})
     gone = [f"profile/{k}" for k in before["values"] if k not in values]
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
     if about != told:
