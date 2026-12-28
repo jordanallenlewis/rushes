@@ -72,9 +72,9 @@
     result = reason = '';
     try {
       let job = await app.client.installBest();
-      while (!closed && (job.state === 'running' || job.state === 'paused')) {
+      while (!closed && ['running', 'paused', 'checking'].includes(job.state)) {
         job = await app.client.runInfo(job.run_id);
-        if (job.state === 'running' || job.state === 'paused') await new Promise(resolve => setTimeout(resolve, 1000));
+        if (['running', 'paused', 'checking'].includes(job.state)) await new Promise(resolve => setTimeout(resolve, 1000));
       }
       if (closed) return;
       result = job.state === 'done' ? 'Installation complete.' : 'The installation did not finish. Check the internet connection and the free space on the disk, then try again.';

@@ -74,6 +74,26 @@ def test_an_edit_also_when_it_is_paused(c):
         assert work(c) == {"edit": 1}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends an edit at once")
+def test_a_cancelled_edit_counts_until_it_has_ended(c, tmp_path):
+    """An update replaces the program: it waits for this too."""
+    ready = tmp_path / "ready"
+    ignores = (
+        f"import pathlib, signal, time; signal.signal(15, signal.SIG_IGN); pathlib.Path({str(ready)!r}).touch(); time.sleep(60)"
+    )
+    runs = c.app.state.runs
+    runs.prefix = [sys.executable, "-c", ignores]
+    r = c.post("/api/takes/take1/run", json={"profile": "talking-head"}, headers=AUTH)
+    run = runs.get(r.json()["data"]["run_id"])
+    for _ in range(400):
+        if ready.exists():
+            break
+        time.sleep(0.05)
+    runs.cancel(run, grace_s=1.5)
+    assert run.state == "cancelled" and work(c) == {"edit": 1}
+    assert run.done.wait(20) and work(c) == {}
+
+
 def test_a_storyboard_that_is_made(c):
     c.app.state.makers.prefix = [sys.executable, "-c", SLEEP]
     r = c.post("/api/takes/take1/storyboard/make", json={"profile": "talking-head"}, headers=AUTH)
@@ -104,6 +124,57 @@ def test_feedback_that_is_applied(c):
     assert work(c) == {"feedback": 1}
     g.leave("feedback")
     assert work(c) == {}
+
+
+def test_feedback_counts_until_saved_after_cancel(c, tmp_path):
+    from rushes.serve.runs import Run
+
+    applying, save = threading.Event(), threading.Event()
+
+    def apply():
+        applying.set()
+        save.wait(10)
+        return {"next": True}
+
+    run = Run("r", "take1", "p", tmp_path, [])
+    state = c.app.state
+    state.pickup.add(run, "review", "1", {"render"}, apply)
+    run.cancelled, run.state = True, "cancelled"
+    run.done.set()
+    try:
+        assert applying.wait(5)
+        assert close(c)["work"] == [{"kind": "feedback", "count": 1}]
+    finally:
+        save.set()
+    for _ in range(100):
+        if not work(c):
+            break
+        time.sleep(0.01)
+    assert not work(c) and state.pickup.view("take1", "p")[0]["state"] == "applied"
+
+
+def test_shutdown_waits_for_accepted_feedback(c, tmp_path, monkeypatch):
+    from rushes.serve.runs import Run
+
+    run = Run("r", "take1", "p", tmp_path, [], state="cancelled", cancelled=True)
+    run.done.set()
+    closing, save, closed = threading.Event(), threading.Event(), threading.Event()
+    monkeypatch.setattr(c.app.state.makers, "shutdown", closing.set)
+
+    def serve():
+        with c:
+            c.app.state.pickup.add(run, "review", "1", set(), lambda: save.wait(10) and {})
+        closed.set()
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        assert closing.wait(10)
+        assert not closed.wait(0.5)
+    finally:
+        save.set()
+        thread.join(10)
+    assert closed.is_set() and c.app.state.pickup.view("take1", "p")[0]["state"] == "applied"
 
 
 def test_a_download(c, monkeypatch):
@@ -187,3 +258,24 @@ def test_what_answers_a_paired_device_past_the_gate_counts_and_is_refused_too(c)
     with pytest.raises(KeyError), g.taking("POST", "/api/takes/take1/run"):
         raise KeyError  # a handler that fails is counted out as well
     assert "other" not in work(c)
+
+
+@pytest.mark.parametrize("slow_work", ["storyboard", "lease", "tidier"])
+def test_shutdown_uses_the_same_deadline_for_other_work(c, monkeypatch, slow_work):
+    from rushes import copies, lease, paused
+
+    monkeypatch.setattr(paused, "ANSWER_S", 0.05)
+    slow = threading.Event()
+    if slow_work == "storyboard":
+        monkeypatch.setattr(c.app.state.makers, "shutdown", lambda: slow.wait(2))
+    elif slow_work == "lease":
+        monkeypatch.setattr(lease, "release_all_of", lambda device: slow.wait(2))
+    else:
+        stop = copies.Tidier.stop
+        monkeypatch.setattr(copies.Tidier, "stop", lambda tidier: stop(tidier) or slow.wait(2))
+    try:
+        with c:
+            start = time.monotonic()
+        assert time.monotonic() - start < 1
+    finally:
+        slow.set()

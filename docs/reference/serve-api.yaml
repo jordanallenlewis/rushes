@@ -11,7 +11,7 @@
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$; a profile holds no dot). Anything else is 404 (confinement; nothing is
 #     revealed), for a profile name 400.
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
-#     Run state is running | paused | done | failed | cancelled (sketch: running | done | failed).
+#     Run state is running | paused | checking | done | failed | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with the run (run_id, state, pid and the rest of the Run schema).
 #  5. GET /qa reads out/qa.json: there is no `rushes qa` command (`rushes review` writes files), so it is serve-only.
 #  6. New read-only data for the waveform, words and cut points: /api/takes/{take}/data/{words|edl|peaks}.
@@ -3062,7 +3062,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, done, failed, cancelled]}
+        state: {enum: [running, paused, checking, done, failed, cancelled]}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

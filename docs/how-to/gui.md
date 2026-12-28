@@ -69,8 +69,13 @@ To use the studio without a terminal, install the [desktop app](../desktop.md): 
 ## Follow the edit
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video
-names the current step and gives an estimate when one is available. **Pause** stops the edit. To pause just
-the preview, press Space. Scrub the timeline under the video and press L to follow the newest frame again.
+names the current step and gives an estimate when one is available. On Linux and macOS, **Pause** stops
+the edit, but separate programs such as media generators may keep running.
+Use **Resume** or **Cancel** in the same session. If Studio crashes during a pause, a helper
+cancels the edit. A running edit can continue. If the helper dies, a paused edit may resume.
+If the project stays locked and the session is gone, save your work and restart your computer.
+To pause just the preview, press Space. Scrub the timeline under the video and press L to follow the
+newest frame again.
 
 Open a phase to see its steps and times, or press G to toggle details. Only work needed for this edit counts
 toward progress. For example, a highlights edit can choose moments without transcribing speech. If the editor
@@ -192,6 +197,9 @@ The rows under the picture hold the cuts, camera, type, scenes, pictures and sou
 A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
+
+If Studio closes before it applies your review changes, reopen the project. Check the saved
+choices in **Review** and press **Apply** if they are still pending.
 
 ## Arrange the picture by hand
 

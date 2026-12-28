@@ -197,7 +197,7 @@ def test_a_search_takes_twenty_seconds_at_most(take, run, prof, monkeypatch):  #
     monkeypatch.setattr(find, "SEARCH_S", 0.3)
     begun = time.monotonic()
     got = find.find(take, run, prof, "glacier")
-    assert time.monotonic() - begun < 3 and max(given) <= 0.3 and min(given) < 0.2
+    assert time.monotonic() - begun < 3 and max(given) <= 0.3 + 1e-6 and min(given) < 0.2
     assert any(r["library"] == "Wikimedia Commons" for r in got["results"])
 
 
