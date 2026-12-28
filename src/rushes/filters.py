@@ -235,7 +235,6 @@ def install(progress: Callable[[str, str, int, int], None]) -> None:
     """Download, unpack and check the filters. ``progress`` (as `rushes.models.fetch`) may raise to stop: then call
     `discard`. After any other error the finished files stay, and the next call goes on from them."""
     from . import models  # noqa: PLC0415
-    from .util import retry_download  # noqa: PLC0415
 
     root, done = folder(), _done()
     if not done and _read(root).get("state") != "partial":
@@ -247,8 +246,7 @@ def install(progress: Callable[[str, str, int, int], None]) -> None:
         wheel = root / file["name"]
         if w["name"] not in done:
             if not models._intact(wheel, file, deep=True):  # noqa: SLF001
-                once = functools.partial(models._download, file, wheel, ID, progress, resume=True)  # noqa: SLF001
-                retry_download(once, f"{ID}: {w['name']}")
+                models.download(file, wheel, ID, progress)
             _unpack(wheel, root, lambda n=file["name"], s=w["size"]: progress(ID, n, s, s))
             done.append(w["name"])
             _write(root, "partial", done)

@@ -112,8 +112,10 @@ def test_highlight_line_width_identical_across_states(tmp_path):
             check=True,
         ).stdout
         g = np.frombuffer(raw, np.uint8).reshape(360, 640)
-        cols = np.where((g > 40).any(axis=0))[0]
-        rows = np.where((g > 40).any(axis=1))[0]
+        # every lit pixel counts: at a higher limit the soft edge of a yellow letter is out where that of a white one,
+        # in the same place, is still in
+        cols = np.where((g > 4).any(axis=0))[0]
+        rows = np.where((g > 4).any(axis=1))[0]
         assert cols.size and rows.size
         boxes.append((int(cols[0]), int(cols[-1]), int(rows[0]), int(rows[-1])))
     assert len(set(boxes)) == 1, boxes

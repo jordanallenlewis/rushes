@@ -1,6 +1,11 @@
 """scripts/nightly.py: the nightly build's version, version patch, CI gate, release notes and image pruning."""
 
 import importlib.util
+import io
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -128,3 +133,98 @@ def test_a_cancelled_job_is_reported_and_a_cancelled_run_is_not():
     job = JOBS["report-failure"]
     assert job["if"] == "${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}"
     assert set(job["needs"]) == {"check", "test", "build", "image", "release"}
+
+
+# --------------------------------------------------------------------------------- Fresh install (#51), and what it costs
+FRESH = yaml.safe_load((ROOT / ".github" / "workflows" / "fresh-install.yml").read_text(encoding="utf-8"))
+
+
+def _walk_wanted(tmp_path, changed, event="pull_request", ref="refs/pull/1/merge"):
+    """What the step of the build job says, for a change of these files."""
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    for n, files in enumerate((["README.md"], changed)):
+        for f in files:
+            (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / f).write_text(str(n))
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", str(n)], check=True)
+    (script,) = [s["run"] for s in FRESH["jobs"]["build"]["steps"] if s.get("id") == "scope"]
+    out = tmp_path / "out.txt"
+    env = os.environ | {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_OUTPUT": str(out)}
+    subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=True)
+    return out.read_text().strip()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
+@pytest.mark.parametrize(
+    ("changed", "event", "ref", "walk"),
+    [
+        (["src/rushes/audio/chain.py"], "pull_request", "refs/pull/1/merge", "false"),
+        (["src/rushes/audio/chain.py", "uv.lock"], "pull_request", "refs/pull/1/merge", "true"),
+        (["scripts/ci/install_walk.py"], "pull_request", "refs/pull/1/merge", "true"),
+        (["src/rushes/stages/qa.py"], "push", "refs/heads/main", "false"),
+        (["pyproject.toml"], "push", "refs/heads/main", "true"),
+        (["src/rushes/stages/qa.py"], "push", "refs/tags/v1.0.0", "true"),
+        (["src/rushes/stages/qa.py"], "schedule", "refs/heads/main", "true"),
+        (["src/rushes/stages/qa.py"], "workflow_dispatch", "refs/heads/main", "true"),
+    ],
+)
+def test_only_a_change_of_the_installation_takes_the_long_walk(changed, event, ref, walk, tmp_path):
+    assert _walk_wanted(tmp_path, changed, event, ref) == f"walk={walk}"
+
+
+def test_the_walk_belongs_to_the_paths_of_the_installation():
+    on = FRESH[True]  # YAML 1.1 reads the key "on" so
+    (script,) = [s["run"] for s in FRESH["jobs"]["build"]["steps"] if s.get("id") == "scope"]
+    paths = set(on["pull_request"]["paths"])
+    sound = {p for p in paths if p.startswith(("src/rushes/audio", "src/rushes/stages/", "examples/"))}
+    assert paths == set(on["push"]["paths"])
+    assert set(re.findall(r"[\w./-]+", script.split(" -- ")[1].split("; then")[0])) == paths - sound
+    walks = [s for j in FRESH["jobs"].values() for s in j["steps"] if "install_walk.py" in s.get("run", "") and "id" not in s]
+    assert len(walks) == 2 and all(s["if"].startswith("needs.build.outputs.walk == 'true' && ") for s in walks)
+
+
+def test_the_walk_goes_every_way_from_git_too(tmp_path, monkeypatch):
+    """With the arguments that CI gives it, and no ``--only``."""
+    walks = [s["run"] for j in FRESH["jobs"].values() for s in j["steps"] if "install_walk.py --python" in s.get("run", "")]
+    assert len(walks) == 2 and all('--git "$GIT_REF"' in run and "--only" not in run for run in walks)
+    spec = importlib.util.spec_from_file_location("install_walk", ROOT / "scripts/ci/install_walk.py")
+    walk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(walk)
+    went = []
+    for name in ("pip", "pipx", "uv", "uvx", "git", "git_pipx", "git_uv", "git_uvx"):
+        monkeypatch.setattr(walk, f"by_{name}", lambda *a, name=name: went.append(name))
+    for name in ("trouble", "edit"):
+        monkeypatch.setattr(walk, name, lambda *a, name=name: went.append(name))
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--wheel", "rushes-1-py3-none-any.whl", "--git", "git+x", "--work", str(tmp_path / "w")]
+    )
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO()))
+    assert walk.main() == 0
+    assert went == ["pip", "pipx", "uv", "uvx", "git", "git_pipx", "git_uv", "git_uvx", "trouble", "edit"]
+
+
+def test_published_installs_supply_their_own_sample():
+    runs = [s["run"] for s in FRESH["jobs"]["published"]["steps"] if "out/master.mp4" in s.get("run", "")]
+    assert len(runs) == 3
+    for run in runs:
+        assert "examples/sample-take" not in run
+        assert run.index("project example") < run.index("--profile talking-head")
+
+
+def test_a_fresh_install_run_has_two_jobs_on_macos_at_most():
+    """Nightly the matrix goes two by two and `published` comes after it; else it has two cells for macOS and no `published`."""
+    jobs = FRESH["jobs"]
+    matrix = jobs["wheel-macos-windows"]["strategy"]
+    often = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')"
+    assert matrix["max-parallel"] == f"${{{{ ({often}) && 2 || 4 }}}}"
+    assert matrix["matrix"]["python"].startswith(f"${{{{ fromJSON(({often}) && ")
+    assert matrix["matrix"]["python"].endswith(""" || '["3.11", "3.15"]') }}""")
+    assert jobs["published"]["needs"] == "wheel-macos-windows"
+    assert (
+        jobs["published"]["if"]
+        == "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    )
+    on_macos = [n for n, j in jobs.items() if "macos-latest" in str(j)]
+    assert on_macos == ["wheel-macos-windows", "published"]

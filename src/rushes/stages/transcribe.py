@@ -31,7 +31,7 @@ from .. import hearing, signs, voice_activity
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
-from ..media import holds_nothing
+from ..media import holds_nothing, write_sound
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..timeline import video_offset_s
@@ -813,7 +813,7 @@ def _check_transcript(
             at = int(max(0.0, start - around[0]) * 16000 / HOP) * HOP  # on the aligner's grid
             first, last = at / 16000, min(duration, end + around[1])
             samples, rate = sf.read(wav, start=at, stop=round(last * 16000), dtype="int16")
-            sf.write(clip, samples, rate)
+            write_sound(clip, samples, rate)
             try:
                 if engine == "faster-whisper":
                     new = join_words(faster_whisper(ctx, clip, context=context, **here))
@@ -952,7 +952,7 @@ def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end
     with tempfile.TemporaryDirectory(dir=wav16.parent) as tmp:
         clip = Path(tmp) / "voice16.wav"
         x, rate = sf.read(str(wav16), start=round(start * 16000), stop=None if end is None else round(end * 16000), dtype="int16")
-        sf.write(clip, x, rate)
+        write_sound(clip, x, rate)
         got = hear(ctx, clip, engine, amode)
     return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps", "left")}
 

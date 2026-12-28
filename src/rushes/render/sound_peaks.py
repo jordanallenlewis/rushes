@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from ..audio.dsp import peak_blocks
+from ..media import sound_writer
 from ..util import log
 from . import ff
 
@@ -57,11 +58,11 @@ def _turned_down(src: Path, dst: Path, over: np.ndarray, gains: np.ndarray, n: i
     """The first ``n`` samples of ``src`` (silence where it is shorter) with the dips of `_dips`, block by block."""
     import soundfile as sf  # noqa: PLC0415
 
-    with sf.SoundFile(src) as f, sf.SoundFile(dst, "w", f.samplerate, f.channels, "FLOAT", format="RF64") as out:
+    with sf.SoundFile(src) as f, sound_writer(dst, f.samplerate, f.channels, "FLOAT", format="RF64") as write:
         for at in range(0, n, size := f.samplerate * _CHUNK_S):
             m = min(size, n - at)
             x = f.read(m, dtype="float32", always_2d=True, fill_value=0.0)
-            out.write(x * _dips(over, gains, m, f.samplerate, at)[:, None])
+            write(x * _dips(over, gains, m, f.samplerate, at)[:, None])
 
 
 def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:

@@ -17,10 +17,10 @@ import json
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 from scipy import signal
 
 from ..folders import make_folder
+from ..media import write_sound
 from ..util import user_cache_dir
 
 PACK_VERSION = "1"
@@ -268,7 +268,7 @@ def materialise(root: Path | None = None) -> Path:
     def build(folder: Path) -> None:
         for rid in RECIPES:
             f = folder / f"{rid}.flac"
-            sf.write(str(f), render(rid), SR, subtype="PCM_24")
+            write_sound(f, render(rid), SR, subtype="PCM_24")
             (folder / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
 
     return make_folder(pack_dir(root), whole, build)

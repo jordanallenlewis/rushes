@@ -94,6 +94,9 @@ def find_deep_filter() -> str | None:
 
 def log(*a: Any) -> None:
     if not QUIET:
+        from .firstaid import in_log  # noqa: PLC0415 - it needs this module
+
+        a = tuple(in_log(x) if isinstance(x, str) else x for x in a)
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
 
 
@@ -162,6 +165,14 @@ def ffmpeg_major(version_line: str) -> int | None:
     """Major version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
     m = re.match(r"\s*ffmpeg version n?(\d+)\.", version_line)
     return int(m.group(1)) if m else None
+
+
+def last_words(code: int, said: bytes) -> bytes:
+    """What ffmpeg ``said`` as it ended with ``code``. Its messages go to a file, and where the disk is full they found no
+    room either: its exit code (-ENOSPC, in a byte or in Windows' 32 bits) still tells."""
+    if code in (228, 2**32 - 28) and b"No space left on device" not in said:
+        return said + b"No space left on device"
+    return said
 
 
 def ffmpeg_version() -> str:

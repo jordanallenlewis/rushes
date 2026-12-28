@@ -44,7 +44,8 @@ SPONSORS='https://github\.com/sponsors/'"${HANDLE}"'([^[:alnum:]_-]|$)'
 own() { sed -E "s,${SPONSORS},https://github.com/sponsors/<owner>\\1,Ig; s,${OWN},<repo>\\3,Ig"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
-mapfile -t files < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')
+files=()  # no mapfile: macOS comes with bash 3.2
+while IFS= read -r f; do files+=("$f"); done < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')
 fail=0
 for f in "${files[@]}"; do
   [[ -f "$f" ]] || continue

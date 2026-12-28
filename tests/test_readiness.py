@@ -261,8 +261,12 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
     entry["files"][0].update(size=len(content), sha256=hashlib.sha256(content).hexdigest())
     monkeypatch.setattr(models, "load", lambda: reg)
     monkeypatch.setattr(readiness, "installed", lambda module: module == "onnxruntime")
+
+    class Response(io.BytesIO):
+        status, headers = 200, {"content-length": str(len(content))}
+
     monkeypatch.setattr(
-        models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: io.BytesIO(content))
+        models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: Response(content))
     )
     parts.request([MODEL])
     assert finish(parts)["state"] == "done"
@@ -272,6 +276,15 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
     assert MODEL not in {p["id"] for p in report["parts"]}
     with pytest.raises(ValueError, match="missing"):
         parts.request([MODEL])
+
+
+def test_no_room_for_a_download_is_said_as_such(parts, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    parts.request([MODEL])
+    job = finish(parts)
+    assert job["state"] == "paused" and "the disk is full" in job["message"]
+    parts.cancel()
+    assert until(parts, "failed")["message"] == "Download cancelled."
 
 
 def test_expiry_and_poll_limit(parts):
@@ -511,15 +524,15 @@ def until(parts, *states):
 def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
     room = [10**10]
     monkeypatch.setattr(readiness, "available", lambda: room[0])
-    write = models._partial
+    write = models._written
 
     @contextlib.contextmanager
-    def fills(part):  # another program takes the space while the file arrives
+    def fills(part, **kw):  # another program takes the space while the file arrives
         room[0] = len(CONTENT) // 3
-        with write(part) as p:
-            yield p
+        with write(part, **kw) as out:
+            yield out
 
-    monkeypatch.setattr(models, "_partial", fills)
+    monkeypatch.setattr(models, "_written", fills)
     parts.request([MODEL])
     job = until(parts, "paused").copy()
     held = models.remaining(MODEL)
@@ -529,10 +542,23 @@ def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
         parts.remove()
     assert parts.report()["job"]["done"] > 0
     room[0] = 10**10  # its owner frees some space
-    monkeypatch.setattr(models, "_partial", write)
+    monkeypatch.setattr(models, "_written", write)
     assert until(parts, "done", "failed")["state"] == "done"
     assert upstream[0] is None and upstream[-1] == f"bytes={len(CONTENT) - held}-", "it began again instead of going on"
     assert models.model_path(MODEL).read_bytes() == CONTENT and not list(models.models_dir().rglob("*.part"))
+
+
+def test_an_old_model_that_is_replaced_on_a_full_disk_says_so(parts, upstream, monkeypatch):
+    """A file of the right size with other content counts as there, until it is read."""
+    old = models._files(models._entry(MODEL, None))[0]
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * len(CONTENT))
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    monkeypatch.setattr(readiness, "available", lambda: 0)
+    parts.request([MODEL])
+    assert "the disk is full" in until(parts, "paused", "failed")["message"]
+    parts.cancel()
+    until(parts, "failed")
 
 
 def test_disk_fills_at_the_end_of_the_first_model(parts, monkeypatch):

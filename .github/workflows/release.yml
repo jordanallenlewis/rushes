@@ -62,6 +62,7 @@ jobs:
         with: {node-version: "22.24.0", package-manager-cache: false}
       # The build backend (hatchling + the readme plugin and their dependencies) is hash-pinned.
       - name: Build the sdist, then the wheel from it (the wheel's build hook builds and ships the web UI)
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: |
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
