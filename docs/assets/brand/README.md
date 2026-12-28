@@ -41,8 +41,7 @@ one no longer matches.
 - **Minimum size.** The full mark at 24 px or larger. At 16 px use `rushes-mark-16.svg`, never the full mark scaled
   down; do not use the mark below 16 px. The cloud mark at 32 px or larger, `rushes-cloud-mark-16.svg` below that,
   never below 16 px. The wordmark at 64 px wide or larger.
-- **Colour.** Black (`#000000`) or white (`#ffffff`) only, whichever contrasts with the background. In a UI that has
-  its own text colour, the mark may take that colour (`currentColor`) as long as it stays a single solid colour.
+- **Colour.** Keep the logo white on dark backgrounds and dark ink on light backgrounds. Use one solid colour.
 - **Do not** rotate, skew, stretch, recolour with other colours or gradients, outline, or add shadows, glows or other
   effects. Do not set the name as a logo in another typeface.
 
@@ -56,30 +55,27 @@ never carries a maintainer's or contributor's personal brand (their logo, intro 
 | --- | --- | --- |
 | Ground | `#0b0b0c` | Backgrounds, video plates |
 | Surface | `#141416` | Panels, cards |
+| Paper | `#f4f4f2` | Light ground for config and code panels |
 | Line | `#2e2e33` | Borders, rules |
 | Ink | `#ededef` | Text, the main button (emphasis by weight or underline, not hue) |
 | Muted | `#8b8b95` | Secondary text |
 | Graphics palette | `#ededef`, `#a9a9b2`, `#6b6b75` | Default stroke colours for motion graphics (`graphics/cinetic`) |
 | Type | Inter; JetBrains Mono for code and figures | Both under the SIL Open Font License |
 
-### The one accent: green
+### Gold and soft blue
 
-Rushes is black, white and neutral grey with one accent, green. Official material uses no other
-hue: no gradients, colour fields or glows in other colours, in the program, on the site or in films.
+Gold leads. It draws the eye to the playhead or shows where to go. Soft blue comes second.
+It marks the person's own choices, edits and keyboard focus. Keep both small. Never tint a surface.
+Backgrounds, panels, text and primary buttons stay black, white or grey.
 
-| Token | Value | Meaning |
-|---|---|---|
-| Green | `#4dff4d` | You: what the person picked, did or changed (Undo, Keep, a dragged cut, Star) |
-| Green on light | `#0a7a1f` | Lines, fills and words on a light ground, where `#4dff4d` is too pale to read |
-| Paper | `#f4f4f2` | Light ground for config and code panels |
+| Accent | On dark | On light | Use |
+|---|---|---|---|
+| Gold | `#ffc300` | `#a07a00` | Playhead, last arrow on the Mac disk image |
+| Soft blue | `#6cc5ff` | `#0066a8` | Focus ring, selected clip, dragged cut and its time label |
 
-What Rushes built and keeps is white (solid, in the text colour); what it cut out is dim grey and hatched, struck
-through, hollow or lower. Green is rare: one or two places in a frame, or it says nothing. It never means "done": that
-is a tick in the text colour. The full grammar, with the measured contrast, is in `docs/design/DESIGN.md` 8.10. The
-mark itself stays one solid black or white as described above: never green.
-
-A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
-Rushes'.
+Done is a tick in the text colour. Red marks failure or deletion. See `docs/design/DESIGN.md` 8.10
+for contrast measurements. A video's colours come from its profile, including `[brand]` and
+`[graphics.params] palette`.
 
 ## Licence
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, ownServer, submitChange, resetFeedback, seekOverview } from './util';
+import { THEMES } from '../../src/lib/tokens';
+import { applyButton, detailX, direct, ownServer, submitChange, resetFeedback, rgb, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -400,26 +401,30 @@ test('pieces without words are listed with their reason, and can be rejected and
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
 });
 
-// A dragged edge stays where it was dragged, in green, the colour of what a person did, until it is applied, dropped or undone.
+// A dragged edge stays blue until the change is applied, dropped or undone.
 test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
   await resetFeedback(page);
   await page.reload();
-  const yours = 'rgb(77, 255, 77)';
+  const yours = rgb(THEMES.dark.you);
   const band = page.locator('.lane.wave [data-changed="2-in"]');
   const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
   await dragStart(page, 3, 5.1);
   await expect(band).toBeVisible();
   await expect(handle).toHaveCSS('background-color', yours);
+  await expect(page.getByTestId('playhead')).toHaveCSS('background-color', rgb(THEMES.dark.here));
   expect((await band.boundingBox())!.width).toBeGreaterThan(50); // still open, not back at the join
   await page.reload();
   await seekOverview(page, 5.1);
   await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
   await expect(band).toHaveCSS('border-left-color', yours);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(band).toHaveCSS('border-left-color', rgb(THEMES.light.you));
+  await expect(page.getByTestId('playhead')).toHaveCSS('background-color', rgb(THEMES.light.here));
   await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveAccessibleName('Save feedback (unsaved)');
   await page.keyboard.press('Control+z');
   await expect(band).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit cuts' }).click();
-  await expect(handle).not.toHaveCSS('background-color', yours);
+  await expect(handle).not.toHaveCSS('background-color', rgb(THEMES.light.you));
 });
 
 // #849: what the finished video did with the storyboard that was approved, each difference with its reason

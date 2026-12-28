@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { openMode, waitIdle } from './util';
+import { THEMES } from '../../src/lib/tokens';
+import { openMode, rgb, waitIdle } from './util';
 
 async function startExistingRun(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
@@ -155,9 +156,9 @@ test('live scrub: scrub back through rendered frames, then go live with the phas
   await expect(edge).toHaveCount(0);
   const box = (await slider.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
-  const head = await slider.locator('.head').evaluate((el) => { const s = getComputedStyle(el); return { width: s.width, colour: s.backgroundColor }; });
-  const ink = await page.evaluate(() => { const i = document.createElement('i'); i.style.color = 'var(--c-playhead)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; });
-  expect(head).toEqual({ width: '1px', colour: ink });
+  const head = slider.locator('.head');
+  await expect(head).toHaveCSS('width', '1px');
+  await expect(head).toHaveCSS('background-color', rgb(THEMES.dark.here)); // gold playhead
 
   // Drag to the start: the frame pins to the earliest rendered frame.
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);

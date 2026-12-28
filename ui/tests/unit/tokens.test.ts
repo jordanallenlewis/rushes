@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRAST_PAIRS, CONTRASTS, MODES, THEMES, TYPE, YOU, YOU_ON_LIGHT, contrast, cssVars, mix, oklch, palette, scale, tokensCss } from '../../src/lib/tokens';
+import { CONTRAST_PAIRS, CONTRASTS, HERE, HERE_ON_LIGHT, MODES, THEMES, TYPE, YOU, YOU_ON_LIGHT, contrast, cssVars, mix, oklch, palette, scale, tokensCss } from '../../src/lib/tokens';
 
-// The one Rushes palette (studio, desktop app, website, marketing). tokens.ts computes it; these are the published
-// values it must come out as, so a change to the generator that moves a colour fails here.
+// Pin the published studio and desktop colours, including the neutral scale computed by tokens.ts.
 const PUBLISHED = {
-  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', you: '#4dff4d', youText: '#4dff4d', danger: '#f2716a' },
-  light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', you: '#0a7a1f', youText: '#0a7a1f', danger: '#b63132' },
+  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', here: '#ffc300', you: '#6cc5ff', youText: '#6cc5ff', danger: '#f2716a' },
+  light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', here: '#a07a00', you: '#0066a8', youText: '#0066a8', danger: '#b63132' },
 } as const;
 
 describe('design tokens', () => {
@@ -23,7 +22,7 @@ describe('design tokens', () => {
         expect(failures).toEqual([]);
       });
     }
-    it(`${mode}: the accent is the text colour and tints are derived, not picked`, () => {
+    it(`${mode}: the primary button uses the text colour and status tints stay close to the surface`, () => {
       const p = THEMES[mode];
       expect(p.accent).toBe(p.text);
       for (const tint of [p.successTint, p.warningTint, p.dangerTint]) expect(contrast(tint, p.surface)).toBeLessThan(1.35);
@@ -57,25 +56,28 @@ describe('design tokens', () => {
     expect(new Set(names).size).toBe(1);
   });
 
-  it('has no blue "running" and no purple "info": the only hues are green for you and red for what failed', () => {
+  it('reserves colour for the playhead, personal choices and danger', () => {
     const names = Object.keys(cssVars('dark'));
     expect(names.filter((n) => /running|info|changed/.test(n))).toEqual([]);
-    expect(cssVars('dark')['--c-playhead']).toBe('var(--c-text)');
-    expect(cssVars('dark')['--c-focus']).toBe('var(--c-you)');
     for (const mode of MODES) {
+      expect(cssVars(mode)['--c-playhead']).toBe('var(--c-here)');
+      expect(cssVars(mode)['--c-focus']).toBe('var(--c-you)');
       const p = THEMES[mode];
       expect([p.success, p.warning]).toEqual([p.text, p.text]);
       const grey = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return Math.max(r, g, b) - Math.min(r, g, b) <= 8; };
       const hued = Object.entries(p).filter(([, hex]) => !grey(hex)).map(([name]) => name).sort();
-      expect(hued).toEqual(['danger', 'dangerFill', 'dangerTint', 'you', 'youText']);
+      expect(hued).toEqual(['danger', 'dangerFill', 'dangerTint', 'here', 'you', 'youText']);
     }
   });
 
-  it('the accent is one green on dark, and a darker green on light', () => {
-    expect(THEMES.dark.you).toBe(YOU);
-    expect(THEMES.light.you).toBe(YOU_ON_LIGHT);
-    expect(contrast(THEMES.light.you, THEMES.light.surface)).toBeGreaterThan(3);
-    expect(contrast(YOU, THEMES.light.surface)).toBeLessThan(3); // why the light theme has its own
+  it('uses darker blue and amber on light and checks every pane and hovered row', () => {
+    expect(THEMES.dark).toMatchObject({ here: HERE, you: YOU, youText: YOU });
+    expect(THEMES.light).toMatchObject({ here: HERE_ON_LIGHT, you: YOU_ON_LIGHT, youText: YOU_ON_LIGHT });
+    for (const bg of ['bg', 'surface', 'raised', 'hover']) {
+      expect(CONTRAST_PAIRS).toContainEqual(['youText', bg, 4.5]);
+      expect(CONTRAST_PAIRS).toContainEqual(['you', bg, 3]);
+      expect(CONTRAST_PAIRS).toContainEqual(['here', bg, 3]);
+    }
   });
 
   it('exports the type ramp, one spacing scale, four heights and four radii', () => {

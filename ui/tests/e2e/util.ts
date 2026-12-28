@@ -1,6 +1,8 @@
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { startMock } from './mock';
 
+export const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
 // How often to ask is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
 export async function openMode(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();

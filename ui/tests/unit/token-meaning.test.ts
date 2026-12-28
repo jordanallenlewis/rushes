@@ -9,7 +9,7 @@ const statusClasses = {
   danger: new Set(['bad', 'fail', 'failed', 'err', 'error', 'danger']),
   warning: new Set(['warn', 'warning', 'stale', 'unsure']),
 } as const;
-// Running and "needs you" are neutral: there is no blue and no purple. Their selectors may use no status colour.
+// Running and "needs you" are neutral: they have no hue of their own. Their selectors may use no status colour.
 const neutralClasses = new Set(['running', 'live', 'active', 'needs', 'waiting']);
 const statusNames = Object.keys(statusClasses) as (keyof typeof statusClasses)[];
 const retired = /--c-(?:ok|warn|bad|source|words|safety|picture|gate|derived|running|info)(?:-tint)?\b/g;

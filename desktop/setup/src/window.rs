@@ -872,7 +872,7 @@ impl Inside {
     }
 
     /// The timeline. `share` of it is filled; when nothing is going a few clips say what Rushes does: one kept (full,
-    /// in the text colour), one cut out (dim, half as high), one the person picked (a green outline).
+    /// in the text colour), one cut out (dim, half as high), one the person picked (a blue outline).
     fn strip(&self, p: &Canvas, share: f32, top: f32) {
         let c = self.colours.get();
         let (page, job) = (
@@ -926,7 +926,7 @@ impl Inside {
         }
         if working && end > 0.0 {
             // the playhead
-            p.fill(Box4(end - 1.0, top, 2.0, STRIP.3), 0.0, c.ink, 1.0);
+            p.fill(Box4(end - 1.0, top, 2.0, STRIP.3), 0.0, c.here, 1.0);
         }
     }
 
@@ -970,7 +970,7 @@ impl Inside {
                 let label = Box4(RING + 28.0, 0.0, all.2 - RING - 28.0, all.3);
                 p.line(&text, label, SMALL, c.ink, false);
                 if focus {
-                    p.outline(edge.inset(-RING), 8.0, c.ink, 2.0);
+                    p.outline(edge.inset(-RING), 8.0, c.you, 2.0);
                 }
             }
             _ => {
@@ -1017,7 +1017,7 @@ impl Inside {
                 };
                 p.line(&text, pill, BUTTON, words, true);
                 if focus {
-                    p.outline(all, 13.0, if c.high_contrast { c.main } else { c.ink }, 2.0);
+                    p.outline(all, 13.0, c.you, 2.0);
                 }
             }
         });

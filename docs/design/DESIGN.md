@@ -529,45 +529,27 @@ v0.1's `rushes.llm` stays the only path to a model. Additions:
 
 ### 8.10 Web UI look and components
 
-The studio (`rushes serve`, ADR 0019), the desktop window and its setup speak one design language: black, white,
-neutral greys and one accent, green (`#4dff4d`). The accent of a button is the text colour, so the
-one primary action of a screen is an inverse fill: white on black in the dark theme, black on white in the light one.
-`ui/src/lib/tokens.ts` is the single source (computed in OKLCH; the website and the marketing pictures use the same
-palette); unit tests check every contrast pair (WCAG AA, also with higher contrast on), that components use token
-variables only, and that no other file names the green (`ui/tests/unit/one-accent.test.ts`). The theme is System, Dark
-or Light; System follows the OS while the page is open.
+The studio (`rushes serve`, ADR 0019), desktop window and setup use black, white and grey.
+Gold draws the eye to the playhead. Soft blue marks your choices. Keep both small. Never tint a pane, a control or the window; only a changed span on the voice track carries a light tint.
+The main button uses the text colour for its fill. Tabs and selected rows use weight and shades of grey.
 
-**What a mark means.** Nothing is told by hue, so it reads the same in greyscale and with any colour vision:
+`ui/src/lib/tokens.ts` defines the palette. Components use its CSS variables. `ui/tests/unit/accents.test.ts`
+checks the desktop copies. The theme is System, Dark or Light. System follows the OS while the page is open.
 
-| It is | Drawn as | Where |
-|---|---|---|
-| built by Rushes and kept | solid, in the text colour (white on dark) | kept pieces and decisions, a finished step, a filled progress bar |
-| cut out, rejected or off | dim grey, and one of: hatched, struck through, hollow, half as high | removed spans, a rejected decision, a long pause |
-| yours, now | green | the keyboard focus ring (a clicked text field takes a grey one), the one piece you picked on the timeline or the storyboard (a green ring), an edge you dragged and what it brings back (a light green tint with a dashed edge) or takes away (a green hatch) until it is applied |
-| needs a look | the text colour with a broken (dashed or open) outline, an icon and a word | an unsure decision, a stale sign-off, a warning |
-| failed, or destroys | red, always with an icon and a word | a failed step or check, an error, the confirm button of a delete |
+**What each mark means**
 
-Rules that keep it readable:
+Shape and words carry the same meaning in greyscale.
 
-- **Green is rare.** It is only ever the person: where they are, what they picked, what they changed. A screen at rest
-  shows it at most once or twice; a list's current row, a tab or the current page in the sidebar is a tonal step and
-  weight, not green. It is a neon green, so it stays small: a ring, an edge, a thin line, never a large area. Green
-  never decorates, never marks a brand element and is never the primary button.
-- **Shape before shade.** Two states never differ by lightness alone: solid or hollow, whole or hatched, plain or
-  struck through, unbroken or dashed carries the difference, and lightness supports it.
-- **Done and warning have no colour.** `success` and `warning` stay as token names, so a component says what it
-  means, but both are the text colour: a tick or a warning icon, the word and the weight tell them apart.
-- **Red is the one exception**, kept because missing it costs work: something failed, or a button destroys something.
-  It is never the only signal, and nothing else is red (the playhead is the text colour, with its head).
-- **Green and red never do the same job.** To many colour-blind people they look alike, so where each is drawn tells
-  them apart. Green is an outline round the thing you picked, or an edge, tint or hatch on the timeline; its only
-  words are the seconds of a cut you dragged (`+0.4 s`). Red is a sentence, a mark next to a word such as "Failed", the
-  side of the message about a failure, or the button that deletes, and it always says what is wrong or what goes.
-  Green is never a button, a tick or a status, and red is never a ring or a mark on the timeline.
-- **Green is not "done".** Done is a tick in the text colour. A green tick would say that the person did it.
-- **Green on light.** `#4dff4d` on a white pane is 1.3:1, too pale for a line or words. The light theme uses one darker
-  green, `#0a7a1f`, for rings, edges and fills (`you`, at least 3:1 on every pane and on a hovered row) and for words
-  (`youText`, at least 4.5:1 on the three panes).
+| Meaning | Mark |
+|---|---|
+| Where you are | A gold line with a head. Windows setup uses it on the progress strip. On the Mac disk image, the last gold arrow points to Applications. |
+| What you picked | A blue ring around the selected piece or the control with keyboard focus |
+| What you changed | A blue edge and time label on a dragged cut. A dashed outline shows what comes back. Hatching shows what goes. |
+| Kept | Solid, in the text colour |
+| Cut out or rejected | Dim grey, hatched, struck through, hollow or half height |
+| Done | A tick in the text colour |
+| Needs a look | A warning icon and words in the text colour, or a broken outline |
+| Failure or deletion | Red with an icon and words that say what failed or what will go |
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
@@ -575,13 +557,21 @@ Rules that keep it readable:
 | `line` / `lineStrong` | `#26282b` / `#67696c` | `#dedfe4` / `#85868a` | hairlines between panes, borders that carry meaning |
 | `text` / `muted` / `faint` | `#ecedef` / `#afb1b5` / `#919296` | `#151619` / `#515256` / `#626367` | text by importance |
 | `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action |
-| `you` / `youText` | `#4dff4d` / `#4dff4d` | `#0a7a1f` / `#0a7a1f` | the person: focus ring (`focus`), the picked piece, a change that is not applied yet; as words |
+| `here` | `#ffc300` | `#a07a00` | playhead (`--c-playhead`) |
+| `you` / `youText` | `#6cc5ff` | `#0066a8` | keyboard focus (`--c-focus`), choices and pending edits |
 | `success` / `warning` | `#ecedef` | `#151619` | done, needs a look: the text colour, told apart by icon, word and shape |
-| `playhead` | `#ecedef` | `#151619` | where the video is: a line with a head |
 | `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | what failed, errors, destructive buttons |
 
-Measured (WCAG 2): green on the dark panes 14.7 (`bg`), 13.9, 13.2 and 11.9 (`hover`); on the light panes 5.3 (`bg`),
-5.5, 5.0 and 4.5 (`hover`).
+**Measured contrast (WCAG 2)**
+
+Lines need 3:1 and words need 4.5:1. Both contrast settings give the same ratios on these backgrounds.
+
+| Theme and mark | `bg` | `surface` | `raised` | `hover` |
+|---|---|---|---|---|
+| Dark, gold line | 12.16:1 | 11.56:1 | 10.93:1 | 9.92:1 |
+| Dark, blue lines and words | 10.31:1 | 9.80:1 | 9.26:1 | 8.40:1 |
+| Light, amber line | 3.81:1 | 3.98:1 | 3.65:1 | 3.28:1 |
+| Light, blue lines and words | 5.80:1 | 6.06:1 | 5.55:1 | 5.00:1 |
 
 Scales, also from `tokens.ts`: text 11, 12, 13 (body), 15, 18, 22 and 28 px; spacing 2 to 64 px in twelve steps; four
 control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 120 ms (fast, exit), 180 ms (enter),
@@ -589,10 +579,9 @@ control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 
 (`ui/tests/e2e/census.facelift.spec.ts`) checks on every screen, in both themes, that sizes, radii, control heights
 and colours are the scale's and that a screen has one primary action.
 
-Hierarchy comes from contrast, weight, size and spacing, never from hue. Panes are separated by hairlines and one
-tonal step, not by cards. Focus is a 2 px green ring; a text field reached with the pointer shows it in the
-strong line grey instead, until Tab is pressed. The video area keeps its colours in both themes, and so do the
-videos people make: caption styles, graphics palettes and brands belong to the profile, not to the program.
+Contrast, weight, size and spacing show what matters. Hairlines and one step in shade separate panes.
+Keyboard focus has a 2 px blue ring. A clicked text field shows a grey ring until you press Tab.
+The preview keeps its colours in both themes. The profile sets the colours of captions and graphics in the video.
 App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
 stay selectable.
 

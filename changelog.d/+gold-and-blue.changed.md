@@ -1,0 +1,1 @@
+A gold line shows where you are in the video. Soft blue marks keyboard focus, the clip you picked and cuts you moved. Windows setup uses the same colours. On Mac, a gold arrow points to Applications. Done still has a tick, and red marks errors and deletion. Your videos keep their colours.

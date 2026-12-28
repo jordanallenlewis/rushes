@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { THEMES } from '../../src/lib/tokens';
+import { rgb } from './util';
 
 // The facelift's acceptance checks that need a browser: the theme, the command palette and the motion of popovers (each
 // later step of the facelift adds its own checks here).
 
-const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const BG = { dark: rgb(THEMES.dark.bg), light: rgb(THEMES.light.bg) };
 const pageBg = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 
@@ -669,7 +669,7 @@ test.describe('review', () => {
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
     const notes = (await tl.locator('.lane.pins').boundingBox())!;
-    expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
+    expect(head.width).toBe(2); // heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
     expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
     // a click on the overview moves the playhead there and the detail window with it
@@ -769,7 +769,7 @@ test.describe('run', () => {
     await expect(steps).toBeHidden();
   });
 
-  test('dark mode: nothing on the run screen is blue or purple; colour is only the accent and danger', async ({ page }) => {
+  test('dark mode: the run screen reserves colour for the playhead, choices and danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
     await page.locator('.phases button').first().click(); // the steps and the lanes too
@@ -794,29 +794,26 @@ test.describe('run', () => {
       };
       // the hues that are allowed to carry colour, read from the tokens themselves
       const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
-      const allowed = ['--c-you', '--c-danger'].map((name) => {
+      const allowed = ['--c-here', '--c-you', '--c-danger'].map((name) => {
         probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
         return lch(r, g, b).h;
       });
       const apart = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
-      let coloured = 0; let stray = 0; let cool = 0; let example = '';
+      let stray = 0; let example = '';
       for (let y = 0; y < height; y += 2) {
         for (let x = 0; x < width; x += 2) {
           if (skip && x >= skip.x && x < skip.x + skip.width && y >= skip.y && y < skip.y + skip.height) continue;
           const i = (y * width + x) * 4;
           const { c, h } = lch(data[i], data[i + 1], data[i + 2]);
           if (c <= 0.03) continue;
-          coloured++;
-          if (h > 200 && h < 340) cool++;
           if (!allowed.some((hue) => apart(hue, h) <= 30)) { stray++; example ||= `${x},${y} rgb(${data[i]}, ${data[i + 1]}, ${data[i + 2]}) hue ${Math.round(h)}`; }
         }
       }
-      return { coloured, stray, cool, example };
+      return { stray, example };
     }, { png: shot, skip: media });
     expect(found.example).toBe('');
-    expect(found.cool).toBe(0);
     expect(found.stray).toBe(0);
   });
 });

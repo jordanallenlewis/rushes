@@ -1,23 +1,21 @@
-// Design tokens: the single source of colour, type, spacing, size, radius, elevation and motion for the studio, the
-// desktop shell and anything else that shows Rushes. Nothing here is typed in as a finished colour: both themes are
-// computed from three inputs (base hue, accent, contrast) in OKLCH, so equal lightness looks equally light in dark
-// and light. `tokensCss()` is the stylesheet (vite-tokens.ts serves it as `virtual:tokens.css`), so the page is
-// themed by CSS alone before any script runs; `theme.svelte.ts` only sets attributes on <html>.
+// Design tokens for the studio and desktop shell. OKLCH sets the neutral scale in both themes.
+// tokensCss() themes the page before any script runs. theme.svelte.ts only sets attributes on <html>.
 
 export type Mode = 'dark' | 'light';
 export type Contrast = 'normal' | 'more';
 
-/** The three inputs. The accent is the text colour: Rushes is black, white and grey, so the main button is an inverse fill. */
+/** The primary button uses the text colour as its fill. */
 export const INPUTS = { hue: 270, chroma: 0.006, accent: 'text' } as const;
+
 /**
- * The one colour: green. It means you: where the keyboard is, the piece you picked on the timeline, a change of yours
- * that is not applied yet. It never means done: that is the text colour with a tick. Everything else is black, white or
- * grey, and red is kept for what failed or destroys (docs/design/DESIGN.md 8.10). No other file names it
- * (tests/unit/one-accent.test.ts).
+ * Gold marks the playhead. Soft blue marks keyboard focus, a choice or a pending edit.
+ * Keep both small and off surfaces. Done uses a tick in the text colour. Red marks failure or deletion.
+ * See docs/design/DESIGN.md 8.10 and tests/unit/accents.test.ts.
  */
-export const YOU = '#4dff4d';
-/** That green is too pale to see on a light pane: there it is this darker one, for lines and fills (3:1) and words (4.5:1). */
-export const YOU_ON_LIGHT = '#0a7a1f';
+export const HERE = '#ffc300';
+export const HERE_ON_LIGHT = '#a07a00';
+export const YOU = '#6cc5ff';
+export const YOU_ON_LIGHT = '#0066a8';
 
 export interface Palette {
   bg: string;
@@ -32,6 +30,7 @@ export interface Palette {
   accent: string;
   accentText: string;
   accentSoft: string;
+  here: string;
   you: string;
   youText: string;
   success: string;
@@ -92,6 +91,7 @@ export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
     n.line = [n.line[0] + (mode === 'dark' ? CONTRAST_SHIFT : -CONTRAST_SHIFT), n.line[1]];
     n.faint = n.muted;
   }
+  const you = mode === 'dark' ? YOU : YOU_ON_LIGHT;
   const s = { success: n.text, warning: n.text, danger: DANGER[mode] };
   const hex = (x: Lch) => oklch(x[0], x[1], x[2]);
   const tint = (x: Lch) => hex(mix(n.surface, x, TINT));
@@ -99,7 +99,7 @@ export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
     bg: hex(n.bg), surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
     faint: hex(n.faint), muted: hex(n.muted), text: hex(n.text),
     accent: hex(n.text), accentText: hex(mode === 'dark' ? n.bg : n.surface), accentSoft: hex(n.hover),
-    you: mode === 'dark' ? YOU : YOU_ON_LIGHT, youText: mode === 'dark' ? YOU : YOU_ON_LIGHT,
+    here: mode === 'dark' ? HERE : HERE_ON_LIGHT, you, youText: you,
     success: hex(s.success), warning: hex(s.warning), danger: hex(s.danger), dangerFill: hex(DANGER_FILL),
     successTint: hex(n.hover), warningTint: hex(n.hover), dangerTint: tint(s.danger),
   };
@@ -145,8 +145,7 @@ const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<string, string> {
   const v: Record<string, string> = {};
   for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
-  // where the video is: a line with a head, in the text colour
-  v['--c-playhead'] = 'var(--c-text)';
+  v['--c-playhead'] = 'var(--c-here)';
   v['--c-focus'] = 'var(--c-you)';
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
@@ -206,17 +205,15 @@ export function tokensCss(): string {
 }
 
 const surfaces = ['bg', 'surface', 'raised'] as const;
+const panesAndHover = [...surfaces, 'hover'] as const;
 const statuses = ['success', 'warning', 'danger'] as const;
 const tints = ['successTint', 'warningTint', 'dangerTint'] as const;
 
 type Pair = [keyof Palette | '#ffffff', keyof Palette, number];
-/**
- * Every foreground / background pair the UI may draw, with its WCAG minimum. Text on `hover` (a selected row) is
- * `text`, `muted` or `faint`; a status colour is text only on the three pane colours, and a graphic (an icon, a 2 px
- * bar: 3:1) on its own tint, where the words are in `text`.
- */
+/** WCAG minimum contrast for text (4.5:1) and lines or icons (3:1), including on hovered rows. */
 export const CONTRAST_PAIRS: Pair[] = [
-  ...(['text', 'muted', 'faint'] as const).flatMap((fg) => [...surfaces, 'hover' as const].map((bg) => [fg, bg, 4.5] as Pair)),
+  ...(['text', 'muted', 'faint', 'youText'] as const).flatMap((fg) => panesAndHover.map((bg) => [fg, bg, 4.5] as Pair)),
+  ...(['you', 'here'] as const).flatMap((fg) => panesAndHover.map((bg) => [fg, bg, 3] as Pair)),
   ['accent', 'bg', 4.5],
   ['accent', 'surface', 4.5],
   ['accentText', 'accent', 4.5],
@@ -225,9 +222,6 @@ export const CONTRAST_PAIRS: Pair[] = [
   ...tints.map((bg) => ['text', bg, 7] as Pair),
   ['#ffffff', 'dangerFill', 4.5],
   ['lineStrong', 'surface', 3],
-  // the accent: a ring, an edge or a fill on every pane and on a hovered or selected row; as words on the three panes
-  ...([...surfaces, 'hover'] as const).map((bg) => ['you', bg, 3] as Pair),
-  ...surfaces.map((bg) => ['youText', bg, 4.5] as Pair),
 ];
 
 function channel(c: number): number {
