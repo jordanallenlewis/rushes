@@ -1,0 +1,42 @@
+name: Try supervisor 2
+# Only on this throw-away branch: the supervisor and the Mac stop repair together. It reads the repository and publishes nothing.
+on:
+  push: {branches: [try/supervisor-2]}
+permissions: {}
+concurrency: {group: try-supervisor-2, cancel-in-progress: true}
+defaults: {run: {shell: bash}}
+env: {T: tests/test_paused.py tests/test_agent_jobs.py tests/test_cache.py tests/test_serve_runs.py tests/test_serve_pickup.py tests/test_procs.py tests/test_serve_going.py tests/test_contract.py tests/test_cards.py tests/test_agent.py}
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python }}, 1/8
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.11"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Linux) sudo apt-get update -q && sudo apt-get install -qy ffmpeg ;;
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: uv sync --group dev --extra serve
+      - name: repaired
+        run: uv run pytest $T -v -n auto --dist worksteal -m "not budget" -rfEs --tb=long
+      - name: the job of a tool without its repair must fail
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          git show 9a56135c0:src/rushes/agent/procs.py > src/rushes/agent/procs.py
+          ! uv run pytest tests/test_paused.py -k leaves_behind --tb=line
