@@ -73,6 +73,28 @@ def test_saved_builder_profile_inherits_builtin_when_cwd_shadows_it(tmp_path, mo
     assert profile.get("cut.max_pause") == 0.75
 
 
+@pytest.mark.parametrize(
+    ("keys", "choice", "burn"),
+    [
+        ({}, "auto", False),
+        ({"captions.subtitles": "on"}, "on", True),
+        ({"captions.burn": False}, "as_set", False),
+        ({"captions.subtitles": "as_set", "captions.burn": False}, "as_set", False),
+        ({"captions.mode": "emphasis"}, "as_set", True),
+    ],
+)
+def test_builder_keeps_subtitles_after_saving(tmp_path, keys, choice, burn):
+    from rushes.profile_builder import draft_profile, save_profile
+
+    given = answers(caption_position="top")
+    draft, _, _ = draft_profile(given, keys)
+    saved = profiles.load(str(save_profile(given, keys=keys, directory=tmp_path)))
+    for profile in (draft, saved):
+        assert profile.get("captions.position") == 0.16
+        assert profile.get("captions.subtitles") == choice
+        assert profile.get("captions.burn") is burn
+
+
 def test_builder_rejects_multiline_audio_title_without_toml_injection():
     from rushes.profile_builder import ProfileBuilderError, build_profile
 
@@ -89,7 +111,9 @@ def test_builder_rejects_multiline_audio_title_without_toml_injection():
     pacing=st.sampled_from(["calm", "natural", "tight"]),
     ambience=st.booleans(),
 )
-def test_builder_property_emits_only_values_different_from_its_base(caption_position, caption_style, corner, pacing, ambience):
+def test_builder_writes_only_differences_and_the_required_subtitle_choice(
+    caption_position, caption_style, corner, pacing, ambience
+):
     from rushes.profile_builder import build_profile
 
     text = build_profile(
@@ -105,6 +129,9 @@ def test_builder_property_emits_only_values_different_from_its_base(caption_posi
     flat = profiles.flatten(doc)
     base = profiles.load(doc["extends"])
     metadata = {"name", "description", "extends"}
+    choice = flat.pop("captions.subtitles", None)
+    assert choice == ("auto" if "captions" in doc else None)
+    assert not doc.get("captions") or any(k.startswith("captions.") for k in flat)
     assert all(key in metadata or base.values.get(key) != value for key, value in flat.items())
 
 

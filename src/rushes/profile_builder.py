@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import profiles
+from . import profiles, subtitles
 from .cache import read_text_shared, rename_shared, replace_shared
 
 
@@ -215,7 +215,6 @@ def _normalise(given: dict[str, Any]) -> dict[str, Any]:
 
 def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "captions.subtitles": "auto",  # the questions are about how they look, not whether a wide video shows them
         "captions.position": 0.708
         if answer["base_profile"] == "short-vertical" and answer["caption_position"] == "bottom"
         else _POSITION[answer["caption_position"]],
@@ -304,6 +303,13 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     except profiles.ProfileError as e:
         raise ProfileBuilderError(f"Base profile: {e}") from e
     changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
+    # An appearance-only [captions] table would reload as an older style. Keep explicit legacy controls too,
+    # even when their value happens to match today's automatic result.
+    legacy = extra.keys() & {subtitles.BURN, subtitles.MODE}
+    if legacy and extra.get(subtitles.KEY, subtitles.AS_SET) == subtitles.AS_SET:
+        changed.update({k: extra[k] for k in sorted(legacy)})
+    elif any(k.startswith("captions.") for k in changed):
+        changed[subtitles.KEY] = extra.get(subtitles.KEY, "auto")
     description = answer["description"] or f"Profile for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
@@ -312,20 +318,21 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
         "name": "profile builder",
         "description": "profile builder",
     }
+    subtitles.layer(flat, source, changed, "profile builder", chosen=False, style=True)
     candidate = profiles.Profile(answer["name"], Path(f"{profile_slug(answer['name'])}.toml"), flat, source)
     errors = profiles.validate(candidate)
     if errors:
         raise ProfileBuilderError("The answers do not make a valid profile: " + "; ".join(errors))
 
-    return candidate, answer, changed
+    return subtitles.settle(candidate), answer, changed
 
 
 def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
-    """Build a validated TOML layer, containing only settings that differ from its selected base. ``keys`` are
+    """Build a validated TOML layer with the differences from its base and any required subtitle choice. ``keys`` are
     reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
     candidate, answer, changed = draft_profile(given, keys)
     description = candidate.get("description")
-    lines = ["# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written."]
+    lines = ["# Built by `rushes profile new --ask`."]
     lines.extend(f"# Answer: {q.label} = {_shown(answer[q.id])}" for q in _QUESTIONS)
     builtin_base = f"builtin:{answer['base_profile']}"
     lines += [

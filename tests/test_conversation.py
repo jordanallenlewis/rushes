@@ -80,14 +80,12 @@ def test_answer_respects_disclosure(ctx, monkeypatch):
     assert "privacy" in result["reply"]["text"]
 
 
-@pytest.mark.parametrize(("value", "mode"), [("key lines only", "emphasis"), ("every sentence", "running"), ("off", None)])
+@pytest.mark.parametrize(("value", "mode"), [("key lines only", "emphasis"), ("every sentence", "running"), ("off", "off")])
 def test_caption_choices_change_the_edit_and_undo(ctx, value, mode):
     reply = conversation.turn(ctx, "change", f"Captions: {value}", None, None, None, value)
     assert reply["message"]["text"] == value
     assert reply["reply"]["undoable"] and reply["next"]
-    # off: only the picture is without them, so the mode stays
-    want = {"captions.mode": mode, "captions.subtitles": "on"} if mode else {"captions.subtitles": "off"}
-    assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == want
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.mode"] == mode
     conversation.turn(ctx, "undo", "Undo", None, None, reply["reply"]["id"])
     assert not read_artifact(ctx.take / "edits.json", "edits").get("profile")
 
@@ -277,22 +275,3 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     feedback.propose(provider, {"captions": captions}, {"structure_only": True, "notes": [note]})
     ordered = [c["id"] for c in reversed(captions)]
     assert requests == [ordered, ordered[: feedback.NEAR_LEAST]]
-
-
-def test_studio_lists_fillers_before_asking_a_model_about_an_unknown_object(ctx, monkeypatch):
-    from rushes import feedback
-
-    seen = []
-
-    def propose(provider, pack, for_agent, profile, standing):
-        seen.append(for_agent["notes"][0]["text"])
-        return [{"id": pack["cuts"][0]["id"], "action": "reject"}], {}, []
-
-    monkeypatch.setattr(feedback, "propose", propose)
-    monkeypatch.setattr("rushes.llm.Provider.enabled", True)
-    reply = conversation.turn(ctx, "change", "Remove filler words.", 0.5, None, None)["reply"]
-    assert reply["status"] == "unchanged" and "already on" in reply["text"] and "filler" in reply["text"].lower()
-    result = conversation.turn(ctx, "change", "remove the background", 0.5, None, None)
-    assert seen == ["remove the background"]
-    assert result["reply"]["status"] == "noted" and "cut this" in result["reply"]["text"]
-    assert not result["next"] and not (ctx.take / "edits.json").exists()

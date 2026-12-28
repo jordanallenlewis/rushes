@@ -1,1 +1,0 @@
-Caption requests leave speech and other edits alone. Subtitle exceptions survive Apply and reload, respect locked settings and follow the displayed cues in the video and Shorts. Publishing checks for newly required footage credits.

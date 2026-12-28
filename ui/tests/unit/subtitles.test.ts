@@ -21,23 +21,24 @@ describe('subtitles', () => {
     expect(sayWhat(legacy).find((r) => r.key === 'captions.burn')?.value).toBe('in Shorts only');
     expect(sayFacts(legacy)).not.toContain('no captions');
   });
-  it('keeps the subtitle choice after Apply and reload', async () => {
+  it('proposes just the current piece with the intro included in its clock', async () => {
     const { app } = await import('../../src/lib/app.svelte');
-    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+    const feedback = app.caps.feedback;
+    app.caps.feedback = true;
+    const profile = { 'captions.subtitle_parts': [{ from: 5, to: 7, show: false }] };
+    const parse = vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ understood: true, via: 'rules', message: 'Off', changes: [{ profile, say: 'Off', t: 1, stage: 'captions' }] });
     const s = new Session('take', 'talking-head');
-    const panel = render(ShapePanel, { s, subtitles: 'auto' });
+    const pack = { subtitles: 'on' as const, master_offset_s: 2, cuts: [{ out0: 0, out1: 1 }, { out0: 1, out1: 3 }] };
+    const panel = render(ShapePanel, { s, at: 1.5, pack });
     try {
       await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
-      await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
-      const value = s.feedbackFile().profile!['captions.subtitles'];
-      expect(value).toBe('off');
-      await s.dropApplied([], [{ source: 'profile', path: 'profile.captions.subtitles', op: 'set', value }]);
-      expect(s.feedbackFile().profile).toBeUndefined();
-      await panel.rerender({ s, subtitles: 'off' });
-      expect(panel.getByRole('radio', { name: 'Off' })).toBeChecked();
+      await fireEvent.click(panel.getByRole('button', { name: 'Off for this part' }));
+      expect(parse.mock.calls[0][2]).toMatchObject({ text: 'subtitles off from 3 to 5', at: 1.5 });
+      expect(s.feedbackFile().profile).toEqual(profile);
     } finally {
       panel.unmount();
-      save.mockRestore();
+      parse.mockRestore();
+      app.caps.feedback = feedback;
     }
   });
   it('retires the unchanged Off with its part and keeps a rejected setting across reload', async () => {
@@ -80,7 +81,7 @@ describe('subtitles', () => {
   it.each(['shorts', 'off'] as const)('can replace legacy %s with an explicit Off', async (legacy) => {
     const s = new Session('take', 'talking-head');
     expect(legacyCaptions({ ...tall, 'captions.burn': false, 'captions.mode': legacy === 'off' ? 'off' : 'running' })).toBe(legacy);
-    const panel = render(ShapePanel, { s, subtitles: 'off', legacy });
+    const panel = render(ShapePanel, { s, pack: { subtitles: 'off', legacy_captions: legacy, cuts: [] } });
     await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
     expect(panel.getByText(legacy === 'shorts' ? 'Subtitles in Shorts only.' : 'No subtitles or subtitle files.')).toBeVisible();
     await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));
@@ -89,7 +90,7 @@ describe('subtitles', () => {
   });
   it('lets Off clear saved parts even when the rest is already off', async () => {
     const s = new Session('take', 'talking-head');
-    const panel = render(ShapePanel, { s, subtitles: 'off', hasParts: true });
+    const panel = render(ShapePanel, { s, pack: { subtitles: 'off', has_subtitle_parts: true, cuts: [] } });
     await fireEvent.click(panel.getByRole('button', { name: 'Look' }));
     expect(panel.getByText('Some parts have their own setting.')).toBeVisible();
     await fireEvent.click(panel.getByRole('radio', { name: 'Off' }));

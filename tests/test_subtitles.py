@@ -295,57 +295,60 @@ def _said(text: str, prof=None, **kw) -> dict:
     return c
 
 
+@pytest.mark.parametrize("noun", ["subtitles", "captions"])
 @pytest.mark.parametrize(
     ("text", "choice"),
     [
-        ("Turn the subtitles off", "off"),
-        ("hide the captions", "off"),
-        ("disable subtitles", "off"),
-        ("I want subtitles", "on"),
-        ("can you turn the subtitles off", "off"),
-        ("turn off the captions, please", "off"),
-        ("no subtitles", "off"),
-        ("I don't want subtitles.", "off"),
-        ("remove the subtitles from the whole video", "off"),
-        ("subtitles off", "off"),
-        ("captions: off", "off"),
-        ("Put subtitles on", "on"),
-        ("turn the subtitles back on", "on"),
-        ("show the subtitles", "on"),
-        ("add captions to the end", None),
-        ("set the subtitles to automatic", "auto"),
+        ("{} on", "on"),
+        ("{} off", "off"),
+        ("Turn {} on.", "on"),
+        ("turn {} off", "off"),
+        ("no {}", "off"),
+        ("automatic {}", "auto"),
     ],
 )
-def test_subtitles_by_words_for_the_whole_video(text, choice):
-    if choice is None:
-        assert not D.parse(text, _pack())["understood"]
-    else:
-        assert _said(text)["profile"] == {"captions.subtitles": choice}
+def test_subtitles_by_words_for_the_whole_video(noun, text, choice):
+    assert _said(text.format(noun))["profile"] == {subtitles.KEY: choice}
 
 
-def test_subtitles_by_words_for_one_part():
-    cuts = _pack()["cuts"]
-    first = cuts[0]
-    a, b = first["out0"] + 0.5, first["out0"] + 1.5
-    want = {"from": round(first["src0"] + 0.5, 3), "to": round(first["src0"] + 1.5, 3), "show": False}
-    for text in (
-        f"turn the subtitles off from {a} to {b}",
-        f"no captions between {a}s and {b}s",
-        f"hide the subtitles from 0:00.5 to {b}",
-    ):
-        assert _said(text)["profile"] == {"captions.subtitle_parts": [want]}, text
-    on = _said("put subtitles on for the first 1 second")["profile"]["captions.subtitle_parts"]
-    assert on == [{"from": first["src0"], "to": first["src0"] + 1, "show": True}]
-    here = _said("turn the subtitles off here", at=a)["profile"]["captions.subtitle_parts"]
-    assert here == [{"from": first["src0"], "to": first["src1"], "show": False}]
+@pytest.mark.parametrize(("a", "b", "expected"), [(2, 4, (0, 2)), (1, 3, (0, 1)), (11, 13, (9, 10))])
+def test_subtitle_times_include_the_intro(a, b, expected):
+    pack = {"runtime": 10, "master_offset_s": 2, "cuts": [{"out0": 0, "out1": 10, "src0": 0, "src1": 10}]}
+    result = D.parse(f"subtitles off from 0:{a:02d} to 0:{b:02d}", pack, at=7)
+    (change,) = result["changes"]
+    assert change["profile"] == {subtitles.PARTS: [{"from": expected[0], "to": expected[1], "show": False}]}
+    assert change["t"] == expected[0]
+    assert f"0:{min(b, 12):02d}.0" in change["say"]
+    assert D.parse("subtitles on from 0 to 2", pack).get("refused")
 
 
-@pytest.mark.parametrize(
-    "text", ["turn the subtitles off from 0:20 to 0:10", "subtitles off after 9:00", "subtitles automatic from 0:01 to 0:02", "should I turn the subtitles off?", "don't turn the subtitles off"]
-)  # fmt: skip
-def test_what_cannot_be_done_with_subtitles_is_said(text):
-    r = D.parse(text, _pack())
-    assert not r["understood"] and r["message"] and r["changes"] == []
+@pytest.mark.parametrize("lock", [subtitles.KEY, subtitles.PARTS, subtitles.BURN, subtitles.MODE, "captions"])
+@pytest.mark.parametrize("where", ["thread", "conversation"])
+def test_locked_subtitles_explain_why_nothing_changed(tmp_path, lock, where):
+    from rushes import conversation
+
+    take, run, _ = _synthetic_run(tmp_path)
+    prof = load("short-vertical")
+    prof.values["locks"] = [lock]
+    ctx = Ctx(take, run, prof)
+    assert ctx.p(subtitles.BURN)
+    for text in ("subtitles off", "captions off from 0 to 1"):
+        if where == "thread":
+            result = thread.say(ctx, prof, text)
+        else:
+            result = conversation.turn(ctx, "change", text, None, None, None)
+        reply = result["reply"]
+        assert reply["status"] == "unchanged" and not result["next"]
+        assert "locked" in reply["text"].lower() and lock in reply["text"]
+        assert not (take / "feedback.json").exists() and not (take / "edits.json").exists()
+
+
+@pytest.mark.parametrize("noun", ["subtitles", "captions"])
+@pytest.mark.parametrize("choice", ["on", "off"])
+def test_subtitles_by_words_for_one_part(noun, choice):
+    first = _pack()["cuts"][0]
+    want = {"from": round(first["src0"] + 0.5, 3), "to": round(first["src0"] + 1.5, 3), "show": choice == "on"}
+    assert _said(f"{noun} {choice} from 0:00.5 to 1.5")["profile"] == {subtitles.PARTS: [want]}
 
 
 def test_a_part_goes_beside_the_parts_there_are_and_a_choice_for_all_takes_them_back():
@@ -358,10 +361,35 @@ def test_a_part_goes_beside_the_parts_there_are_and_a_choice_for_all_takes_them_
     assert len(got[subtitles.PARTS]) == 1
     applied = feedback.apply(_pack(), {"profile": got}, {}, base=prof.get)
     assert applied["edits"]["profile"][subtitles.PARTS] == [old, *got[subtitles.PARTS]]
-    assert _said("turn the subtitles off", prof)["profile"] == {"captions.subtitles": "off", "captions.subtitle_parts": []}
+    assert _said("turn subtitles off", prof)["profile"] == {"captions.subtitles": "off", "captions.subtitle_parts": []}
     # a style that decides by burn and mode: the rest stays as this video has it
     as_set = load("talking-head", overrides=["captions.burn=true"])
     assert _said("subtitles off from 0:00 to 0:01", as_set)["profile"]["captions.subtitles"] == "on"
+
+
+def test_a_choice_is_a_whole_sentence_and_nothing_else():
+    prof = load("talking-head")
+    said = {
+        "off": [
+            "Subtitles off",
+            "turn off subtitles",
+            "Turn the captions off.",
+            "turn off the subtitles",
+            "turn the subtitles off",
+            "no captions",
+        ]
+    }
+    said |= {"on": ["the subtitles on", "turn on subtitles", "turn captions on"], "auto": ["automatic subtitles"]}
+    for want, texts in said.items():
+        for text in texts:
+            assert _said(text, prof)["profile"]["captions.subtitles"] == want, text
+    for text in (
+        "never turn off subtitles",
+        "turn off subtitles in the intro",
+        "turn off the lights",
+        "turn the subtitles off and on",
+    ):
+        assert not D.parse(text, _pack(), shows=prof)["understood"], text
 
 
 def test_changes_that_wait_do_not_take_each_other_back():
@@ -375,10 +403,10 @@ def test_changes_that_wait_do_not_take_each_other_back():
 
 def test_the_chat_writes_it_for_this_video_without_any_ai(tmp_path, capsys):
     take, run, _ = _synthetic_run(tmp_path)
-    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "turn the subtitles off")
+    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "turn subtitles off")
     assert rc == 0 and env["data"]["reply"]["status"] == "applied", env
     assert json.loads((take / "edits.json").read_text())["profile"] == {"captions.subtitles": "off"}
-    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "put subtitles on from 0:00 to 0:01")
+    rc, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "subtitles on from 0:00 to 0:01")
     profile = json.loads((take / "edits.json").read_text())["profile"]
     assert rc == 0 and profile["captions.subtitles"] == "off" and profile["captions.subtitle_parts"][0]["show"] is True
     assert thread.load(take)["messages"][-1]["changes"] == ["Put subtitles on from 0:00.0 to 0:01.0"]
@@ -410,17 +438,8 @@ def test_apply_replaces_parts_even_when_the_choice_is_unchanged(tmp_path, capsys
     assert env["data"]["profile_changes"][subtitles.KEY] == choice  # Review can retire the pending choice
     assert ctx.p(subtitles.BURN) is (choice == "on")
     assert subtitles.in_shorts(ctx.profile) is (choice != "off")
-
-
-def test_a_whole_choice_from_a_note_clears_saved_parts(monkeypatch):
-    from rushes import feedback, notes
-
-    note = {"t": 0.0, "text": "subtitles off"}
-    resolved = note | {"scope": "video", "status": "applied", "key": subtitles.KEY, "value": "off"}
-    monkeypatch.setattr(notes, "resolve", lambda *args: resolved)
-    edits = {"profile": {subtitles.PARTS: [PART]}}
-    result = feedback.apply(_pack(), {"notes": [note]}, edits, base=load("talking-head").get)
-    assert not result["edits"]["profile"].get(subtitles.PARTS)
+    rc, env = _cli(capsys, "review-pack", str(take), "--out", str(run))
+    assert rc == 0 and env["data"]["subtitles"] == choice and not env["data"].get("has_subtitle_parts")
 
 
 def test_command_line_off_hides_saved_parts_for_one_run(tmp_path):
@@ -574,7 +593,7 @@ def test_turned_off_later_and_on_for_one_part(sample_run, capsys):
     whole = (out / "out/captions.srt").read_text()
     end = cues[0]["t1"]
     ctx = Ctx(take=take, outdir=out, profile=load("talking-head", overrides=["captions.subtitles=off"]))
-    parsed = D.parse_to_run(ctx, ctx.profile, f"put subtitles on from 0:00 to {end:.2f}")
+    parsed = D.parse_to_run(ctx, ctx.profile, f"subtitles on from 0:00 to {end:.2f}")
     assert parsed["via"] == "rules"
     values = {subtitles.KEY: "off", **parsed["changes"][0]["profile"]}
     (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": values}))
@@ -595,23 +614,9 @@ def test_turned_off_later_and_on_for_one_part(sample_run, capsys):
     assert not _differ(master, without, first)
 
 
-@pytest.mark.parametrize(
-    "text", ["remove subtitles from 20 to 10", "delete captions from here to later", "please remove this subtitle from 5 to 1"]
-)
-def test_invalid_subtitle_request_never_cuts_speech(tmp_path, text):
-    from rushes import notes
-
-    take, run, pack = _synthetic_run(tmp_path)
-    prof = load("talking-head")
-    result = thread.say(Ctx(take, run, prof), prof, text, at=pack["cuts"][0]["out0"] + 0.2)
-    assert not result["apply"]["changes"] and not result["apply"]["notes"]
-    assert result["reply"]["status"] == "unchanged"
-    assert notes.intent(text) != "cut_this"
-
-
-@pytest.mark.parametrize("when", ["after " + "9" * 400 + ":00", "for the first " + "9" * 400 + " seconds", "from 0 to 0.0001"])
+@pytest.mark.parametrize("when", ["from 2 to 1", "from 0 to 0.0001", "from 100 to 110"])
 def test_subtitle_times_must_fit(when):
-    result = D.parse("remove subtitles " + when, _pack())
+    result = D.parse("subtitles off " + when, _pack())
     assert result.get("refused") and not result["changes"]
 
 
@@ -745,8 +750,8 @@ def test_apply_acknowledges_the_whole_operation_on_reload(tmp_path):
 
 def test_repeated_source_interval_is_refused():
     pack = {"cuts": [{"out0": 0, "out1": 2, "src0": 10, "src1": 12}, {"out0": 2, "out1": 22, "src0": 0, "src1": 20}]}
-    for part in ("for the first 2 seconds", "from 12 to 13"):
-        result = D.parse(f"no subtitles {part}", pack)
+    for part in ("from 0 to 2", "from 12 to 13"):
+        result = D.parse(f"subtitles off {part}", pack)
         assert result.get("refused") and "repeat" in result["message"] and not result["changes"]
     assert D.parse("subtitles on from 0 to 14", pack)["understood"]
 
@@ -775,8 +780,8 @@ def test_damaged_waiting_parts_cannot_be_merged():
 
 
 def test_clock_components_and_precision():
-    assert D.parse("no captions from 0:60 to 1:90", _pack()).get("refused")
-    assert "0:00.005" in _said("no captions from 0 to 0.005")["say"]
+    assert not D.parse("captions off from 0:60 to 1:90", _pack())["understood"]
+    assert "0:00.005" in _said("captions off from 0 to 0.005")["say"]
 
 
 def test_damaged_start_choice_cannot_clear_parts(tmp_path):

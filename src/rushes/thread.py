@@ -4,7 +4,7 @@ what Rushes did with each message.
 A message is never a second way to edit. ``say`` reads it like ``rushes feedback parse`` (the direction grammar, and
 with ``llm`` the profile's language model, ADR 0002), turns it into normal ``feedback.json`` entries (a decision entry
 or a per-take profile value) or, when nothing reads it, a note at the playhead (the phrasebook of ``rushes.notes`` may
-still apply it; the rest stays listed for whoever drives Rushes), then applies only that message like ``rushes
+still apply it; the rest stays listed for whoever drives Rushes), then applies the feedback file like ``rushes
 feedback apply``. The answer says in the past tense what changed, the decision ids it touched and the earliest stage
 that reads them (``rerun_from``): a plain ``rushes run`` afterwards re-runs that stage and what depends on it, and the
 cache keeps every stage before it.
@@ -73,18 +73,14 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in res["notes"] if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        what = ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
-        said = [mine.get("why") or (f"Applied the note: {what}" if what else "Applied the note")]
+        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in mine.get("changes") or [])
+        said = [f"Applied the note: {what}" if what else "Applied the note"]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""
         return "applied", "Changed: " + "; ".join(s.rstrip(".") for s in said) + "." + tail, said
     if parsed.get("understood"):
-        if not said and parsed.get("message"):
-            return "unchanged", parsed["message"], []
         return "unchanged", "Nothing changed: the edit already does that.", said
-    if mine and mine["status"] == "not_understood":
-        return "noted", f"{directions.NOT_APPLIED}. {mine['why']} Saved as a note.", []
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
     if why and why not in msg:
@@ -121,15 +117,15 @@ def say(
             if parsed.get("understood") or parsed.get("refused")
             else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         )
-        # what a language model read into the message is the model's choice, not the person's
         if parsed.get("refused"):
             res: dict = dict(
                 applied=[], changes=[], notes=[], conflicts=[], warnings=[], edits_changed=False, rerun_from=None, next=None
             )
         else:
+            # what a language model read into the message is the model's choice, not the person's
             with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
                 fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
-                res = fb.apply_to_run(ctx, base_profile, direction=_merge({}, parsed, note))
+            res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0

@@ -466,6 +466,23 @@ def test_broken_text_makes_nothing(beach):
     assert {p.name for p in beach.root.iterdir()} == before
 
 
+@pytest.mark.parametrize("bad", [42, r"C:\private\clip.mov", "/private/clip.mov"])
+def test_damaged_subtitles_allow_listing_and_replacement(beach, bad):
+    start._write(beach.take, start.read(beach.take) | {"subtitles": bad})
+    assert listed(beach)["name"] == "Beach day"
+    assert start.view(beach.take)["subtitles"] is None
+    with pytest.raises(RushesError, match="subtitles") as error:
+        start.apply(beach.take, prof())
+    assert "private" not in str(error.value)
+    assert not (beach.take / "edits.json").exists()
+    response = post(beach.c, f"{beach.url}/start", subtitles=bad)
+    assert response.status_code == 400 and "private" not in response.text
+    assert post(beach.c, f"{beach.url}/start", subtitles="on").status_code == 200
+    assert start.view(beach.take)["subtitles"] == "on"
+    start.apply(beach.take, prof())
+    assert edit_log.snapshot(beach.take)["profile/captions.subtitles"] == "on"
+
+
 def test_a_damaged_record_is_no_error(beach):
     p = beach.take / "_rushes" / "start.json"
     p.write_text(json.dumps({**json.loads(p.read_text()), "applied": [1]}))

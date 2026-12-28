@@ -1388,6 +1388,20 @@ def test_publish_after_layout_changed_through_qa(publish, project, name, data, n
     assert publish() is None
 
 
+def test_publish_matches_graphics_with_numeric_digest_prefix(publish, project):
+    path = project.run / "work/graphics.json"
+    path.write_bytes(
+        b'{"schema": "rushes.graphics/1", "engine": null, "reason": "no cues", "cues": [], '
+        b'"skipped": [{"kind": "lower-third", "t": 48.96, "reason": "no room"}]}'
+    )
+    project.make("render", "qa", "package", "thumbnails", force=True)
+    records = pipeline.load_state(project.ctx())["stages"]
+    assert {records[s]["inputs"]["work/graphics.json"] for s in ("qa", "package", "thumbnails")} == {
+        "graphics.json:163632188626754e"
+    }
+    assert publish() is None
+
+
 @pytest.mark.parametrize("stage", ["qa", "package", "thumbnails"])
 def test_publish_needs_layout_evidence(publish, project, stage):
     project.state(lambda d: d["stages"][stage]["inputs"].pop("work/graphics.json", None))

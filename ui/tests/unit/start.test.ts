@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { lengthChoices, lengthInWords, likelyStyle, shapeInWords, shapeOfFiles } from '../../src/lib/start';
 import { Pace, leftText, plainFileName } from '../../src/lib/uploads.svelte';
+import requests from '../../../tests/fixtures/ordinary_requests.json';
 
 describe('what somebody writes about the video', () => {
+  it.each(requests)('keeps the original About inferences for "$text"', ({ text, shape, seconds }) => {
+    expect(shapeInWords(text)).toBe(shape);
+    expect(lengthInWords(text)).toBe(seconds);
+  });
+
   it.each([
     ['a 30 second video for my family', 30], ['About 2 minutes, please', 120], ['one and a half minutes', 90], ['a two-minute film', 120], ['half a minute', 30], ['1:30 long', 90], ['one minute', 60],
     ['1.5 minutes', 90], ['30s', 30],

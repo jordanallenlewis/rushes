@@ -1963,7 +1963,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "subtitle_parts": (
             L,
             "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; "
-            "the last part that holds a moment counts. The studio's chat writes it (turn the subtitles off from 0:10 to 0:20).",
+            "the last matching part wins. In chat, use finished video times, e.g. subtitles off from 0:10 to 0:20.",
             {
                 "maxItems": 200,
                 "items": {

@@ -29,18 +29,19 @@ the cards, the drawn scenes, the title text and the thumbnails, so they are made
 The table assumes the default settings for subtitle files. Rushes writes SRT and VTT when there are cues.
 Changing the whole video in the studio or chat clears earlier choices for individual parts.
 
-**In the studio.** Choose **Subtitles** when you start an edit. Later, open **Look** in Review, choose, and apply.
+**In the studio**, choose **Subtitles** when you start an edit or under **Look** in Review.
+For a single piece, pause there, check the times under **Look** and choose **On for this part** or
+**Off for this part**. Press **Apply** to save your changes.
 
-**In the chat.** Write what you want, for the whole video or for a part. No AI service is needed:
+**In chat**, send one of these commands on its own. You can use “captions” in place of “subtitles”.
 
-- "turn the subtitles off"
-- "put subtitles on from 0:10 to 0:25"
-- "no subtitles for the first 5 seconds"
-- "set the subtitles to automatic"
+- “subtitles on” or “subtitles off”
+- “turn subtitles on” or “turn subtitles off”, also “turn off the subtitles”
+- “no subtitles” or “automatic subtitles”
+- “subtitles on from 0:10 to 0:25” or “subtitles off from 0:10 to 0:25”
 
-Use times in the finished video. Each cue follows the setting at its midpoint. The setting stays with the
-recording if a later cut moves the words. Ask for one part at a time. In style notes, put a whole-video
-choice such as “subtitles off” in a sentence of its own.
+Use seconds or minutes and seconds on the finished video’s clock, including any intro.
+Each cue follows the setting at its midpoint. The setting stays with the recording if a later cut moves the words.
 
 **In the terminal.**
 

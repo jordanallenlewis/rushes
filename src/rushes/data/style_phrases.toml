@@ -23,7 +23,6 @@
 "cut.min_piece" = "Shortest piece (s)"
 "cut.fillers" = "Filler words"
 "cut.repeats" = "Repeated words"
-"captions.subtitles" = "Subtitles in the picture"
 "captions.mode" = "Captions"
 "captions.size" = "Caption size (share of the frame)"
 "captions.bold" = "Bold captions"
@@ -153,28 +152,14 @@ op = "none"
 
 # ---------------------------------------------------------------- captions
 [[phrase]]
-pattern = '\b(remove|hide|no)( the)? (repeats|repeated words?) (from|in)( the)? (captions|subtitles|subs)\b'
-key = "captions.clean_repeats"
-op = "set"
-value = true
-why = "hide immediate repetitions in the captions only"
-
-[[phrase]]
-pattern = '^(no|without|turn off|switch off)( the)? (captions|subtitles|subs)$|^(with )?(captions|subtitles|subs) off$'
-key = "captions.subtitles"
+pattern = '\bno (captions|subtitles|subs)\b|\bwithout (captions|subtitles)\b'
+key = "captions.mode"
 op = "set"
 value = "off"
-why = "hide subtitles in the video and its Shorts"
+why = "no captions are burned in"
 
 [[phrase]]
-pattern = '^(with|add|show|burn in|always|turn on|switch on)( the)? (captions|subtitles|subs)$|^(with )?(captions|subtitles|subs) on$'
-key = "captions.subtitles"
-op = "set"
-value = "on"
-why = "the words are shown in the picture, in the video and its Shorts"
-
-[[phrase]]
-pattern = '\b(big|bigger|large|larger|huge|giant)( \w+)? (captions?|subtitles?|text)\b|\b(captions?|subtitles?) (big|large|huge|bigger|larger|(are )?too (small|tiny))\b'
+pattern = '\b(big|bigger|large|larger|huge|giant)( \w+)? (captions?|subtitles?|text)\b|\b(captions?|subtitles?) (big|large|huge)\b'
 key = "captions.size"
 op = "mul"
 value = 1.2

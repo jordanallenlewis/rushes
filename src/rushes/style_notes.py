@@ -20,7 +20,7 @@ Invariants:
 - Every proposed value passes ``profiles.value_errors``; a model value that does not is dropped with a warning.
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
-- Equal values are unchanged unless choosing subtitles clears parts. Test: tests/test_style_notes.py::test_subtitles_off_clears_parts_in_a_style_even_if_the_rest_is_off
+- A value equal to the current one is listed under ``unchanged``, not as a row.
 - A match right after a negation ("don't", "not", "never") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
@@ -37,7 +37,6 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from . import caption_scope, subtitles
 from .contract import RushesError
 from .notes import normal, style_value
 
@@ -59,13 +58,7 @@ NEGATION_REACH = 24  # characters: a negation ending this close before a match n
 # words (never fades, thresholds or work sizes, which only made the question long and the answers odd).
 MODEL_KEYS = (
     *("cut.max_pause", "cut.key_pause", "cut.lead_in", "cut.tail", "retakes.enabled"),
-    *(
-        "captions.size",
-        "captions.bold",
-        "captions.lines",
-        "captions.max_chars",
-        "captions.position",
-    ),
+    *("captions.mode", "captions.size", "captions.bold", "captions.lines", "captions.max_chars", "captions.position"),
     *("captions.highlight", "captions.box", "captions.clean_repeats"),
     *("moves.style", "moves.max_per_min", "intro.place", "chapters.strip", "plan.chapters"),
     *("sound.music", "sound.music_mood", "sound.music_under_db", "sound.music_where", "sound.ambience"),
@@ -157,7 +150,7 @@ def value(entry: dict, current: Any) -> Any:
     return style_value(entry["key"], op, v, current, _bounds(entry["key"]))
 
 
-def map_phrase(phrase: str, request: str = "", warnings: list[str] | None = None) -> list[dict]:
+def map_phrase(phrase: str) -> list[dict]:
     """Every phrasebook entry that matches ``phrase``, at most one per key (the first in the file). A match right after
     a negation ("not big captions") is no match: only a pattern that holds the negation itself counts."""
     negs = [n.span() for n in _NEGATION.finditer(phrase)]
@@ -170,7 +163,7 @@ def map_phrase(phrase: str, request: str = "", warnings: list[str] | None = None
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
             continue
         seen[e["key"]] = e
-    return [e for k, e in seen.items() if caption_scope.accepts(request or phrase, k, warnings=warnings)]
+    return list(seen.values())
 
 
 def no_setting(phrase: str) -> bool:
@@ -201,18 +194,13 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
             if rows[key]["proposed"] != row["proposed"]:
                 conflicts.append({**row, "kept": rows[key]["phrase"]})
             return
-        if key == subtitles.KEY and subtitles.parts(prof):
-            row["why"] = "apply to the whole video and clear settings for individual parts"
-        elif row["proposed"] == row["current"]:
+        if row["proposed"] == row["current"]:
             unchanged.append(row)
             return
         rows[key] = row
 
-    # Keep qualifiers across commas, conjunctions and line breaks.
-    sentences = [s.strip(" -*") for s in re.split(r"[.!]+|(?<=\?)", normal(text))]
     for p in ps:
-        request = caption_scope.style_request(p, sentences, model=False)
-        hits = [e for e in map_phrase(p, request, warnings) if e["key"] != subtitles.KEY or p in sentences]
+        hits = map_phrase(p)
         if not hits:
             unmapped.append(p)
             continue
@@ -231,12 +219,9 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
     if provider is not None and (ask := [p for p in unmapped if not no_setting(p)]):
         got, ai = _ask_model(prof, ask, provider)
         warnings += [ai["message"]] if ai["message"] else []
-        mapped = set()
         for row in got:
-            request = caption_scope.style_request(row["phrase"], sentences, model=True)
-            if caption_scope.accepts(request, row["key"], warnings=warnings):
-                add(row)
-                mapped.add(row["phrase"])
+            add(row)
+        mapped = {r["phrase"] for r in got}
         unmapped = [p for p in unmapped if p not in mapped]
     open_rows, blocked = locked(prof, list(rows.values()))
     return {
@@ -266,8 +251,6 @@ def approved(prof: Any, rows: Any) -> list[dict]:
         if set(r) - {"key", "value", "phrase"} or "value" not in r or not isinstance(r.get("phrase", ""), str):
             raise usage("an approved row holds key, value and, if known, phrase")
         key = r.get("key")
-        if not caption_scope.accepts(r.get("phrase", ""), str(key)):
-            raise usage(caption_scope.REFUSAL)
         if key == "review.level":  # no wish maps to it: a person chose it beside the notes
             not_an_agent()
         elif key not in proposable():

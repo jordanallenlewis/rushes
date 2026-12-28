@@ -21,76 +21,6 @@ BASE = {"captions.size": 0.05, "captions.position": 0.9, "cut.max_pause": 0.6, "
     ("text", "want"),
     [
         ("Cut this", "cut_this"),
-        ("cut", "cut_this"),
-        ("REMOVE!", "cut_this"),
-        ("delete it.", "cut_this"),
-        ("remove that line", "cut_this"),
-        ("delete the sentence", "cut_this"),
-        ("Drop this part.", "cut_this"),
-        ("lose that bit", "cut_this"),
-        ("  CUT   the  line! ", "cut_this"),
-        ("please, remove this sentence", "cut_this"),
-        ("cut it, please.", "cut_this"),
-        ("I don’t need this.", "cut_this"),
-        ("Don't cut this.", "keep_this"),
-        ("Don’t delete that line", "keep_this"),
-        ("do not drop the sentence", "keep_this"),
-        ("Never remove this part!", "keep_this"),
-        ("Cut this out.", "cut_this"),
-        ("cut that whole sentence", "cut_this"),
-        ("remove this sentence here", "cut_this"),
-        ("cut this part, it's boring", "cut_this"),
-        ("cut out this sentence", "cut_this"),
-        ("get rid of this", "cut_this"),
-        ("this is unnecessary", "cut_this"),
-        ("get rid of the filler words", "remove_fillers"),
-        ("remove the zoom here", "no_zoom"),
-        ("no zoom on this one", "no_zoom"),
-        ("get rid of the background, it's ugly", None),
-        ("cut this to 30 seconds", None),
-        ("cut this shorter", None),
-        ("Remove filler words.", "remove_fillers"),
-        ("cut the ums", "remove_fillers"),
-        ("no more uh", "remove_fillers"),
-        ("DELETE ALL THE FILLERS!", "remove_fillers"),
-        ("drop my filler words", "remove_fillers"),
-        ("lose the um’s", "remove_fillers"),
-        ("No more uh's.", "remove_fillers"),
-        ("remove ums and uhs", "remove_fillers"),
-        ("cut out the filler words", "remove_fillers"),
-        ("Please remove the uhs.", "remove_fillers"),
-        ("remove the pauses", "tighter"),
-        ("cut the dead air", "tighter"),
-        ("drop long pauses", "tighter"),
-        ("delete silence", "tighter"),
-        ("LOSE THE SILENCES!", "tighter"),
-        ("remove all pauses, please", "tighter"),
-        ("cut the long pause", "tighter"),
-        ("no more dead air", "tighter"),
-        ("remove the background", None),
-        ("drop the volume", None),
-        ("cut to the wide shot", None),
-        ("lose the logo", None),
-        ("delete the second take", None),
-        ("Cut   this noise!", None),
-        ("remove that background", None),
-        ("delete the sentence about coffee", None),
-        ("drop this line of text", None),
-        ("lose it later", None),
-        ("cut this and make it louder", None),
-        ("remove unnecessary noise", None),
-        ("cut the music video", None),
-        ("drop the volume of the music", None),
-        ("remove the border around this caption", None),
-        ("remove filler words from this caption", None),
-        ("cut the dead air after the intro", None),
-        ("remove this?", None),
-        ("I wouldn’t cut this", None),
-        ("we can't remove this", None),
-        ("I don’t need that logo", None),
-        ("please don’t remove filler words", "negated"),
-        ("don't cut the pauses", "negated"),
-        ("never drop the ums", "negated"),
         ("we don't need that", "cut_this"),
         ("put it back please", "keep_this"),
         ("don't cut this bit", "keep_this"),
@@ -483,31 +413,3 @@ def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
         assert not (run / "feedback_log.json").exists()
     else:
         assert rc == 0 and (take / "edits.json").exists()
-
-
-def test_cleanup_notes_use_the_settings_and_respect_locks_and_scope():
-    filler, pause, unknown = _n("cut the ums"), _n("remove silences"), _n("delete the second take")
-    got = _apply({}, {}, filler, pause, unknown)
-    assert got["edits"] == {"profile": {"cut.fillers": "remove", "cut.max_pause": 0.48}}
-    assert [r["status"] for r in got["notes"]] == ["applied", "applied", "not_understood"]
-    assert "filler" in got["notes"][0]["why"] and "pause" in got["notes"][1]["why"]
-    assert "cut this" in got["notes"][2]["why"]
-    assert [n["text"] for n in got["for_agent"]["notes"]] == [unknown["text"]]
-    locked = _apply({}, {}, filler, pause, locks={"cut.fillers", "cut.max_pause"})
-    assert [r["status"] for r in locked["notes"]] == ["blocked", "blocked"]
-    assert not locked["changes"]
-    always = _apply({}, {}, {**filler, "scope": "always"})
-    assert always["always"][0]["key"] == "cut.fillers" and not always["edits"]
-
-
-def test_filler_report_uses_the_take_setting_and_only_words_still_playing():
-    words = [{"text": "um", "src0": 5.5}, {"text": "uh", "src0": 6, "out": "hand"}, {"text": "yes", "src0": 7}]
-    pack = {"cuts": [{"id": "cut:1", "src0": 5, "out0": 2, "words": words}]}
-    got = _apply(pack, {}, _n("no more uh"), edits={"profile": {"cut.fillers": "remove"}})
-    row = got["notes"][0]
-    assert row["status"] == "already" and not got["changes"] and not got["for_agent"]["notes"]
-    assert "um" in row["why"] and "2.5" in row["why"] and "uh" not in row["why"]
-    log = {"applied": [{"entry": row["entry"]}]}
-    words[0]["out"] = "trim"
-    again = _apply(pack, {}, _n("no more uh"), edits=got["edits"], log=log)
-    assert "No remaining" in again["notes"][0]["why"] and not again["changes"]

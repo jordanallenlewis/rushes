@@ -71,7 +71,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import caption_scope, cut_spans, notes, subtitles, word_cuts
+from . import cut_spans, notes, subtitles, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -1079,18 +1079,12 @@ def apply(
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
         if fp in done:
-            prior = {"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp}
-            # Report what the latest cut kept without reapplying an old note.
-            if base and notes.intent(n["text"]) == "remove_fillers":
-                current = notes.resolve(n, pack, sentences, base, overrides=ed.get("profile"))
-                if current["status"] == "already":
-                    prior.update(current)
-            note_report.append(prior)
+            note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
-        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)), ed.get("profile"))
+        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
@@ -1108,9 +1102,7 @@ def apply(
                     r |= {"status": "no_target", "why": "; ".join(bad)}
                 else:
                     prof = ed.setdefault("profile", {})
-                    update = {r["key"]: r["value"]}
-                    subtitles.drop_older_choice(prof, update)
-                    prof.update(update)
+                    prof[r["key"]] = r["value"]
                     ed["profile"] = dict(sorted(prof.items()))
                     changes.append(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
@@ -1208,7 +1200,7 @@ def model_keys(profile: Any) -> list[str]:
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
     if not (profile.get("audio.music") or profile.get("audio.music_generate")):
         choose -= {"audio.music_start_s", "audio.music_end"}  # a place in a track of one's own: there is none
-    choose -= {subtitles.PARTS, subtitles.BURN}  # captions.subtitles says it, for the video and its Shorts
+    choose -= {subtitles.KEY, subtitles.PARTS}  # only explicit subtitle choices, never inferred by a model
     return sorted((choose & set(SAFE_SET_KEYS)) - subtitles.with_locks(profile.get("locks") or []))
 
 
@@ -1353,14 +1345,7 @@ def propose(
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
     got = (r.get("profile") or {}) if profile is not None else {}
     values = {k: v for k, v in sorted(got.items()) if profile.get(k) != v}
-    # A batch reply has no link from an edit to a particular note. It must be safe for every request.
-    text = "\n".join([for_agent.get("text") or "", *(n["text"] for n in for_agent.get("notes") or [])])
-    warnings: list[str] = []
-    decisions = [
-        {**p, "proposed": True} for p in r["decisions"] if caption_scope.accepts(text, index[p["id"]][0], warnings=warnings)
-    ]
-    safe = {k: v for k, v in values.items() if caption_scope.accepts(text, k, warnings=warnings)}
-    return decisions, safe, warnings
+    return [{**p, "proposed": True} for p in r["decisions"]], values, []
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -1407,9 +1392,8 @@ def apply_to_run(
         doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
-        # A direction keeps the speaker's authorship. Scoped co-pilot decisions belong to the proposer.
-        who = origin.who() if direction is not None else origin.MODEL
-        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else who)
+        # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
+        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:
         by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"

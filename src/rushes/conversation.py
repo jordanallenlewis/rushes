@@ -278,7 +278,7 @@ def turn(
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})
                 status, answer, said = thread._reply(parsed, result, note)
-                if status == "noted" and (words or not any(n["status"] == "not_understood" for n in result["notes"])):
+                if status == "noted":
                     answer = "I can't change that yet. Saved as a note. The video has not changed."
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []

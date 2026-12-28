@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import caption_scope, edit_log, origin, profiles, projects, subtitles
+from .. import edit_log, origin, profiles, projects, subtitles
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..storyboard.edits import BRIEF_MOST
@@ -202,7 +202,6 @@ def read(take: Path) -> dict:
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         return {}
-    _checked("subtitles", doc.get("subtitles"))
     done = doc.get("applied")
     if done is not None and not (isinstance(done, dict) and all(isinstance(done.get(k), dict) for k in ("chosen", "values"))):
         doc.pop("applied")  # damaged by hand: the choices are handed on once more
@@ -227,7 +226,9 @@ def _checked(field: str, value: Any) -> Any:
         return value
     if field == "shape" and value in SHAPES:
         return value
-    if field == "subtitles" and value in SUBTITLES:
+    if field == "subtitles":
+        if value not in SUBTITLES:
+            raise _bad("Invalid subtitles setting.", "Choose Automatic, On or Off.")
         return value
     if field == "length" and type(value) is int and (value == 0 or LENGTH_LEAST <= value <= LENGTH_MOST):
         return value
@@ -244,10 +245,12 @@ def _checked(field: str, value: Any) -> Any:
 def view(take: Path) -> dict:
     """What the start page shows. The words come from the edit log once a storyboard was made with them."""
     doc = read(take)
+    shown = doc.get("subtitles")
     about = _told(take) if _handed_on(doc) else doc.get("about") or ""
     return {
         "take": take.name, "name": doc.get("name") or take.name, "named": doc.get("named") or "folder",
-        "style": doc.get("style"), "shape": doc.get("shape"), "length": doc.get("length"), "subtitles": doc.get("subtitles"), "about": about, "likely": doc.get("likely") or [],
+        "style": doc.get("style"), "shape": doc.get("shape"), "length": doc.get("length"),
+        "subtitles": shown if shown in SUBTITLES else None, "about": about, "likely": doc.get("likely") or [],
     }  # fmt: skip
 
 
@@ -307,11 +310,7 @@ def _chosen(doc: dict) -> dict:
 
 def _handed_on(doc: dict) -> bool:
     """Whether the storyboard was made with what the page shows now."""
-    return (
-        bool(doc.get("applied"))
-        and doc["applied"].get("chosen") == _chosen(doc)
-        and caption_scope.accepts(doc.get("about") or "", "brief")
-    )
+    return bool(doc.get("applied")) and doc["applied"].get("chosen") == _chosen(doc)
 
 
 def shape_of(prof: Any) -> str:
@@ -325,21 +324,15 @@ def own_length(values: dict[str, Any]) -> int:
 
 def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     """This video's own settings for the shape and the length that were chosen; nothing for a shape the style has anyway."""
-    likely = doc.get("likely") or ()
-    held = {k for k in ("shape", "length") if k in likely and not caption_scope.inferred(doc.get("about") or "", k)}
-    shape, length = (doc.get(k) if k not in held else None for k in ("shape", "length"))
-    if "shape" in likely and doc.get("style") not in (None, getattr(prof, "name", None)):
+    shape, length = doc.get("shape"), doc.get("length")
+    if "shape" in (doc.get("likely") or ()) and doc.get("style") not in (None, getattr(prof, "name", None)):
         shape = None  # worked out for another style
     out = dict(SHAPE_KEYS[shape]) if shape in SHAPES and shape != shape_of(prof) else {}
     if length == 0 and float(prof.get("cut.selector_target_s", 0) or 0) > 0:
         out |= {"cut.selector": "off", "cut.selector_target_s": 0.0}  # picked by the person: the style's own length is off
     if length:
         out |= {"cut.selector": "earned-value", "cut.selector_target_s": float(length), "cut.target_s": float(length)}
-    # Dropping an inference must not undo a setting handed on earlier.
-    for k, v in (doc.get("applied") or {}).get("values", {}).items():
-        if ("shape" in held and k in SHAPE_KEYS["wide"]) or ("length" in held and k.startswith("cut.")):
-            out[k] = v
-    if shown := doc.get("subtitles"):
+    if shown := _checked("subtitles", doc.get("subtitles")):
         out[subtitles.KEY] = shown
     return out
 
@@ -356,7 +349,7 @@ def apply(take: Path, prof: Any) -> None:
     if f"profile/{subtitles.KEY}" in put:
         gone.append(f"profile/{subtitles.PARTS}")
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
-    if about != told and caption_scope.accepts(about, "brief"):
+    if about != told:
         if about:
             put["brief"] = about
         else:

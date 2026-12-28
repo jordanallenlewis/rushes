@@ -174,30 +174,3 @@ def test_a_caption_is_corrected_in_plain_text(ctx):
     assert got["changes"][0]["decision"] | {"rev": ""} == {
         "id": "caption:0000000001", "rev": "", "action": "change", "text": "We measured it twice"}  # fmt: skip
     assert "no caption reads" in D.parse("change the caption “Nope” to “Yes”", pack)["message"]
-
-
-def test_remove_fillers_keeps_the_sentence_through_the_next_cut(tmp_path, capsys):
-    from rushes.artifacts import read_artifact
-    from rushes.pipeline import Ctx
-    from rushes.profiles import load
-
-    from .test_feedback import _cli
-
-    ctx = make_ctx(tmp_path)
-    assert playing(ctx) == "So the way uh, we keep track of it."
-    args = [str(ctx.take), "--out", str(ctx.outdir), "-p", "vlog", "--text", "Remove filler words.", "--at", "0.6"]
-    rc, env = _cli(capsys, "thread", "say", *args)
-    assert rc == 0, env
-    edits = read_artifact(ctx.take / "edits.json", "edits")
-    assert not edits.get("cut") and not edits.get("cut_words"), edits
-    assert edits["profile"] == {"cut.fillers": "remove"}
-    assert "filler" in env["data"]["reply"]["text"].lower()
-    again = Ctx(ctx.take, ctx.outdir, load("vlog"))
-    assert playing(again) == "So the way we keep track of it."
-
-
-def test_a_named_object_is_not_a_request_to_cut_a_matching_word(ctx):
-    pack = packed(ctx)
-    at = out_time(pack, "measured")
-    assert not D.parse("remove the measured", pack, at=at)["understood"]
-    assert D.parse("remove the word measured", pack, at=at)["understood"]

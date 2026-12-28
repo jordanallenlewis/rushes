@@ -43,32 +43,6 @@ def test_phrases_split_at_punctuation_and_conjunctions():
     ]
 
 
-@pytest.mark.parametrize(
-    ("phrase", "choice"),
-    [
-        ("with captions off", "off"),
-        ("subtitles off", "off"),
-        ("turn off the subtitles", "off"),
-        ("captions on the left", None),
-        ("add subtitles only to shorts", None),
-        ("captions on one line", None),
-        ("with captions", "on"),
-        ("subtitles on", "on"),
-    ],
-)
-def test_style_notes_only_switch_subtitles_for_a_whole_video(phrase, choice):
-    hits = {e["key"]: e["value"] for e in sn.map_phrase(phrase)}
-    assert hits.get("captions.subtitles") == choice
-
-
-def test_subtitles_off_clears_parts_in_a_style_even_if_the_rest_is_off(tmp_path):
-    from rushes.cli import main
-
-    d, _ = _mine(tmp_path, MINE + 'subtitles = "off"\nsubtitle_parts = [{from=0,to=4,show=true}]')
-    assert main(["profile", "notes", "mine", "--profile-path", str(d), "--text", "subtitles off", "--write"]) == 0
-    assert not P.load("mine", [str(d)]).get("captions.burn")
-
-
 def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
     _d, prof = _mine(tmp_path)
     d = sn.propose(prof, "tight cuts, big bold captions, no music")
@@ -314,23 +288,3 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
         build_profile({"name": "Mine", "base_profile": "vlog"}, {"cut.fillers": "remove", "style.notes": "cut the ums"})
     )
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "for the first 5 seconds turn off subtitles",
-        "only in shorts show subtitles",
-        "in the intro, subtitles off",
-        "only in shorts,\nshow subtitles",
-        "subtitles off\nfor the first minute",
-        "show subtitles, only on the master",
-        "at 0:05 and turn on subtitles",
-        "subtitles off for the last minute",
-    ],
-)
-def test_scoped_subtitles_are_never_a_style_choice(text):
-    model = _Model({"rows": [{"n": 1, "key": "captions.subtitles", "value": "on"}]})
-    proposal = sn.propose(P.load("talking-head"), text, model)
-    assert not any(r["key"] == "captions.subtitles" for r in proposal["rows"])
-    assert proposal["unmapped"]

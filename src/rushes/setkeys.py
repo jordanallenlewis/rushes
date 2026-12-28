@@ -42,7 +42,6 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "cut.selector_target_s",
         "cut.target_s",
         "cut.max_pause",
-        "cut.fillers",
         "cut.loud_moments",
         "cut.loud_max_s",
         "cut.pre_roll",

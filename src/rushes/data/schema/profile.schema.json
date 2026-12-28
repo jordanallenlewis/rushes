@@ -3130,7 +3130,7 @@
     },
     "subtitle_parts": {
      "type": "array",
-     "description": "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; the last part that holds a moment counts. The studio's chat writes it (turn the subtitles off from 0:10 to 0:20).",
+     "description": "Parts of one video whose subtitles are on or off whatever captions.subtitles says, in seconds of the recording; the last matching part wins. In chat, use finished video times, e.g. subtitles off from 0:10 to 0:20.",
      "maxItems": 200,
      "items": {
       "type": "object",

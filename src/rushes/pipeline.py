@@ -898,6 +898,10 @@ def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *,
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
 
 
+def _content_fp(path: Path, data: bytes) -> str:
+    return f"{path.name}:{short_hash(hashlib.sha256(data).hexdigest())}"
+
+
 def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = None) -> str:
     """The input fingerprint of a non-rush file ``p`` as ``consumer`` sees it (``_input_fps``): its producer's recorded
     stage key while the file is still the one that stage wrote, else its content key. ``CONTENT_KEYED``: always the
@@ -909,7 +913,7 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
         data = p.read_bytes()
         if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
             data = _SOURCE.sub(b"", data, count=1)
-        return f"{p.name}:{short_hash(hashlib.sha256(data).hexdigest())}"
+        return _content_fp(p, data)
     if rel == "storyboard.json" and p.is_file():  # who approved it and when changes nothing about it
         approve = importlib.import_module("rushes.storyboard.approve")
         return f"{p.name}:{approve.said_rev(read_artifact(p, 'storyboard_approved'))}"
@@ -932,7 +936,7 @@ def layout_fp(path: Path) -> str:
     data = path.read_bytes()
     if path.name == "broll.json" and not json.loads(data).get("spans"):
         return "empty"
-    return f"{path.name}:{hashlib.sha256(data).hexdigest()[:16]}"
+    return _content_fp(path, data)
 
 
 def _run_inputs(ctx: Ctx, st: Stage) -> dict[str, str]:
