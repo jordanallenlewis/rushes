@@ -15,6 +15,7 @@ Invariants:
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Without its speech model the read ends and says so; it never goes on without the words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- A wordless loud part stays between transcript words. Test: tests/test_made_up_words.py::test_approved_loud_parts_never_restore_a_word
 - Only a recording with sound gets the shared transcript. Test: tests/test_storyboard_read.py::test_only_the_recording_with_sound_gets_the_transcript
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
@@ -22,6 +23,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -191,10 +193,14 @@ def loud_parts(row: dict, most: float) -> list[dict]:
     wav = voice_files(row)[1]
     y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
-    two = lambda t: round(t, 2)  # noqa: E731
     words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
-    found = loud_moments.moments(y, rate, words, most, black)
-    return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
+    found = loud_moments.moments(y, rate, words, most, black, fps=row.get("fps", 0))
+
+    def inward(a: float, b: float) -> list[float]:
+        # The storyboard stores hundredths. Approval rounds back out to whole frames.
+        return [math.ceil(a * 100 - 1e-6) / 100, math.floor(b * 100 + 1e-6) / 100]
+
+    return [{"kept": inward(*m.kept), "rest": [[*inward(a, b), why] for a, b, why in m.rest]} for m in found]
 
 
 def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
@@ -246,17 +252,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
-        from ..voice_activity import Ear, speech_spans  # noqa: PLC0415
-
         words = T.sidecar_words(Path(side))
-        if words and row.get("dir"):
-            wav = voice_files(row)[1]
-            spans = speech_spans(wav)
-            if spans is not None:
-                indexed = [dict(w, i=i) for i, w in enumerate(words)]
-                sents = T.sentences_from_words(indexed, float(ctx.p("transcribe.sentence_gap", 1.6)), row["duration"], lang)
-                unsaid = Ear(wav, spans).unsaid(indexed, sents)
-                words = [w for s in sents if s["id"] not in unsaid for w in words[s["w0"] : s["w1"] + 1]]
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got

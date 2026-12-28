@@ -15,8 +15,6 @@ Invariants:
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
-- Repetition alone never removes a supplied line. Test: tests/test_loud_moments.py::test_repetition_alone_never_cuts_a_chant
-- A voice on either listen protects every repeat. Test: tests/test_loud_moments.py::test_a_shout_heard_on_either_listen_keeps_every_repeat
 """
 
 from __future__ import annotations
@@ -28,9 +26,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import edges, loud_moments
+from . import edges
 from .cut_spans import minus
-from .trims import envelope_file, norm
+from .trims import envelope_file
 from .util import log
 
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
@@ -40,8 +38,6 @@ RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a lo
 PAD_BEFORE_S, PAD_AFTER_S = 0.1, 0.05  # a word's soft first sound comes before the detector is sure
 QUIET_DB = -45.0  # at or under this `edges.floor_db` never takes an even level for a voice that goes on throughout
 LOUD_S = 0.3  # the sound outside the speech counts as a loud background from this much of it in all ...
-NO_LENGTH_S = 0.06  # nobody says a word in less (made-up ones: 0.02), but rough times give real words no length too ...
-NO_LENGTH_WORDS, NO_LENGTH_SHARE = 10, 0.8  # ... up to 6 of 10 in a row, measured: so it takes this many, most of them
 LOUD_SHARE = 0.25  # ... and this share: a quiet room's breaths and soft word ends stay under it (about 0.15 measured)
 # The second look at a line without a voice (``Ear``). Measured on 15 voices in 18 versions each (down to 55 dB quieter, far
 # away in a room, under an engine, a fan and a roar) and on engines, crowds, hums and music without a voice.
@@ -53,7 +49,7 @@ LOUDER_DB = 1.0  # a sound this far over the take's voice, with no voice in it, 
 STILL_DB, UNDER_DB = 3.0, 10.0  # a stretch whose level stays within this, this far under the voice, is an empty room
 NOTHING_DB = -100.0  # there is no sound at all: even the last bit of a 16-bit file is louder
 NO_TIME_S, LEAST_S = 0.04, 0.06  # nobody says a word in the first; and the voice of a line lasts the second for every word
-MANY = 5  # minimum line length for the timing check
+MANY = 5  # words from which on impossible times and repeats say something
 LINE_GAP_S = 1.0  # a longer pause ends a line, also without a full stop
 
 
@@ -172,6 +168,15 @@ def in_no_time(line: list[dict]) -> bool:
     return len(line) >= MANY and sum(w["t1"] - w["t0"] <= NO_TIME_S for w in line) > len(line) / 2
 
 
+def over_and_over(line: list[dict]) -> bool:
+    """A line that is the same few words again and again ("the data, the data, the data, the data")."""
+    said = [re.sub(r"\W", "", w["w"]).casefold() for w in line]
+    return any(
+        len(said) >= max(MANY, 4 * n) and sum(a == b for a, b in zip(said, said[n:])) >= 0.9 * (len(said) - n)
+        for n in range(1, len(said) // 4 + 1)
+    )
+
+
 def too_little_voice(line: list[dict], spans: list[tuple[float, float]], words: list[dict]) -> bool:
     """A brief sound can put every word nearby without lasting long enough for the line."""
     duration = sum(w["t1"] - w["t0"] for w in line)
@@ -199,8 +204,9 @@ class Ear:
     The detector follows a voice at a usual level. One across the room, or a recording made too quietly, it can miss from
     the first word to the last, and a recogniser reads both. So it is asked again about such a line, with the sound raised
     to a usual level and the rumble taken out. Where it still hears nobody, that alone deletes nothing: the line goes when
-    the aligner looked for its letters in vain, when nobody can say it in that time, when the sound there is louder than the voice
-    of the take, when nothing at all moves in it, or when nobody is heard in the whole recording."""
+    the aligner looked for its letters in vain, when nobody can say it in that time, when it is one phrase over and over,
+    when the sound there is louder than the voice of the take, when nothing at all moves in it, or when nobody is heard in
+    the whole recording."""
 
     def __init__(self, path: Path, spans: list[tuple[float, float]] | None):
         self.path, self.spans = path, spans
@@ -209,18 +215,6 @@ class Ear:
 
     def spoken(self, words: list[dict]) -> list[dict]:
         return spoken(words, self.spans, self.stays)
-
-    def unsaid(self, words: list[dict], sents: list[dict]) -> set[int]:
-        """Check a supplied or older transcript. Hearing even one repeat protects the whole chant."""
-        heard = near(words, self.spans)
-        if len(heard) == len(words):
-            return set()
-        doubt = made_up(words, sents, heard, [span for span, _ in loud_moments.find(self.y, RATE, heard)])
-        if not doubt:
-            return set()
-        text = {s["id"]: tuple(norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]) for s in sents}
-        said = {text[s["id"]] for s in sents if s["id"] not in doubt or self.heard(s["t0"], s["t1"]) > 0}
-        return {sid for sid in doubt if text[sid] not in said}
 
     @property
     def y(self) -> np.ndarray:
@@ -285,7 +279,7 @@ class Ear:
 
     def _made_up(self, line: list[dict]) -> bool:
         """What says of a line without a voice that nobody said it."""
-        if any("aligned" in w for w in line) or in_no_time(line):  # most letters were not found
+        if any("aligned" in w for w in line) or in_no_time(line) or over_and_over(line):  # most letters were not found
             return True
         level = self._levels(line[0]["t0"], max(w["t1"] for w in line))
         if not len(level):
@@ -298,26 +292,6 @@ class Ear:
 def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """``near``, and none at all in a file with too little voice for speech."""
     return [] if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S else near(words, spans, pad)
-
-
-def made_up(words: list[dict], sents: list[dict], heard: list[dict], loud: list[tuple[float, float]]) -> set[int]:
-    """Candidates for a second listen. Only words with implausibly short times count against a line."""
-    known = {w["i"] for w in heard}
-    out: set[int] = set()
-    for a, b in loud:
-        row = []
-        for s in sents:
-            said = words[s["w0"] : s["w1"] + 1]
-            if not said or any(w.get("aligned") or w["i"] in known for w in said):
-                continue
-            if min(b, said[-1]["t1"]) - max(a, said[0]["t0"]) >= (said[-1]["t1"] - said[0]["t0"]) / 2:
-                row.append((s["id"], said))
-        short = [w["t1"] - w["t0"] <= NO_LENGTH_S for _, said in row for w in said]
-        if len(short) >= NO_LENGTH_WORDS and sum(short) >= NO_LENGTH_SHARE * len(short):
-            out |= {
-                sid for sid, said in row if sum(w["t1"] - w["t0"] <= NO_LENGTH_S for w in said) >= NO_LENGTH_SHARE * len(said)
-            }
-    return out
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:

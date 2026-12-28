@@ -259,19 +259,19 @@ exported timelines and the last check go by it. An edit without `split` is heard
 
 ### Loud moments without words
 
-An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
+Rushes measures the median level of each line with at least a second of speech. If none qualifies, it uses
+all lines. It looks for a second of sound averaging at least 8 dB above the median of those levels.
 
-The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
+The automatic cut can ignore unconfirmed words over noise. Removed words still block a loud moment,
+including in supplied and older transcripts. The storyboard looks for gaps between transcript words.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
+Rushes measures black stretches beyond the moment’s edges. It excludes the part inside the moment
+if the stretch lasts at least one second minus one frame. Short fades can stay. The automatic cut also
+skips damage it cannot cover. It chooses the part with the loudest full second, breaking ties in favour
+of the earlier part. If no full second remains, it skips the moment.
 
-A loud moment can finish a countdown such as “Three, two, one and…” even though the last word sounds unfinished.
-
-The storyboard and the cut check supplied transcripts for words a recogniser may have invented over loud sound. The cut also checks older transcripts. This needs the speech detector that comes with faster-whisper.
-
-The check looks for at least 10 words with no detected voice or aligned words in a loud moment. At least 80% must last 0.06 s or less, both overall and in each sentence left out. Rushes listens again with the level adjusted and rumble reduced. If it hears a line on either pass, this check keeps all its repeats. Repetition alone never counts against a line.
-
-The cut lists removals as `no_voice`. Use `keep` in `edits.json` to restore a sentence. Check the captions and title too. Plausibly timed mistakes can stay, and titles can use words from before the cut.
+The cut can start up to 0.3 s before the sound rises. For long moments, the usual limit is `cut.loud_max_s`.
+The automatic cut skips moments within 1 s of a sentence dropped for privacy or between two cut sentences.
 
 ### Pauses the edit keeps on purpose
 
@@ -590,5 +590,5 @@ rushes deps bump auto-editor
   EDL's `stray_words`: it may be heard, no caption shows it, and qa still reads it as a word that is heard.
 - Voice the transcript has no words for after the last kept word (a clip of a longer talk often ends on the first sound of the next word) is treated the same way: when the last 0.1 s of the planned tail holds 30 ms or more of it, the tail stops 0.07 s before that run of voice (again if the new last 0.1 s still holds some, never into the last word) and, when that leaves less than `cut.tail`, the render holds the last picture over silence for the rest of the beat (`edges.voice_follows`). The edit never ends on that voice, so `edges_clean`'s last-instant check on the finished voice passes without a re-run. When the last kept word ends its thought (a full stop, not a dangling word such as "in" or "to") and that voice starts after a sentence pause (0.4 s or more after the last word's voice ends), it is the next sentence the recogniser has no words for, not the rest of this one: it does not count as unaccounted voice (`edges.unaccounted_s`), its onset is recorded as `edges.next_voice`, and the tail stops 0.07 s before it (with the silent hold when that leaves less than `cut.tail`), however much of that sentence the source happens to hold.
 - Voice at the recording's first frame (the first 30 ms over the floor + 10 dB, with no quiet or ramp before it): the start is flagged whatever the recogniser wrote (a capital letter proves nothing, a recording can begin mid-word) as a vetoable review warning plus a QA notice; it never fails `edges_clean` (a whole word looks the same), and `edits.json` `keep` says the first sentence is whole. A start after a beat of quiet or a ramp is never flagged.
-- `no_voice` drops need digital silence (at most 2 % of the span over -80 dBFS and no aligned word) or the timing and voice checks for a [loud moment](#loud-moments-without-words); quiet speech is only reviewed.
+- `no_voice` drops need digital silence (at most 2 % of the span over -80 dBFS and no aligned word); quiet speech is only reviewed.
 - `edl.json` `master_offset_s` / `master_tail_s` are what the master carries before and after the edit (the held picture or `render.intro`; the tail pad plus `render.outro`). SRT/VTT, chapters, CMX/OTIO, runtime and the review pack's `master_offset_s` add them.

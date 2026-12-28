@@ -110,21 +110,17 @@ def _crop(y: np.ndarray, box: Sequence[float] | None) -> tuple[np.ndarray, str]:
     return y[iy0:iy1, ix0:ix1], reason
 
 
-def clip_table(
-    curve: Callable[[np.ndarray, float], np.ndarray], limit: float, colour: Callable[[float], float] | None = None
-) -> np.ndarray:
+def clip_table(curve: Callable[[np.ndarray, float], np.ndarray], limit: float) -> np.ndarray:
     """``table[luma, brightest channel]``: how many ``HEADROOM_STEP`` lifts, up to ``limit`` stops, keep that pixel below
-    ``CLIP_LEVEL``. ``curve(codes, stops)`` maps video-range luma. A filter that moves luma only moves every channel by the
-    luma's change; with ``colour(stops)`` a channel's distance from the luma grows by that factor too. A pixel that is
-    already clipped, or too dark to look bleached, never counts."""
+    ``CLIP_LEVEL``. ``curve(codes, stops)`` maps video-range luma. The filters move luma only, so every channel moves by the
+    luma's change. A pixel that is already clipped, or too dark to look bleached, never counts."""
     steps = round(limit / HEADROOM_STEP)
     codes = BLACK + (WHITE - BLACK) * np.arange(256) / 255
     table = np.zeros((256, 256), np.uint8)
     peak = np.arange(256)[None, :]
     for step in range(1, steps + 1):
         lift = (curve(codes, step * HEADROOM_STEP) - codes) * 255 / (WHITE - BLACK)
-        more = colour(step * HEADROOM_STEP) - 1 if colour else 0.0
-        table += peak + lift[:, None] + more * (peak - np.arange(256)[:, None]) < CLIP_LEVEL
+        table += peak + lift[:, None] < CLIP_LEVEL
     table[:, CLIP_LEVEL:] = steps
     table[:BRIGHT] = steps
     return table

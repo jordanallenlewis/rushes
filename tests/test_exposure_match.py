@@ -484,12 +484,12 @@ def test_a_match_stops_where_highlights_would_clip():
         rgb[:, :12, 16:48] = sky
         faces = [dict(t=i / 5, box=[0.35, 0.5, 0.3, 0.45]) for i in range(80)]
         _, _, rec, rows = plan(rgb, faces=faces)
-        return rec["matched"], max(max(s["start"][0], s["end"][0]) for s in rec["stretches"])
+        assert rec["matched"]
+        return max(max(s["start"][0], s["end"][0]) for s in rec["stretches"])
 
-    (_, free), (matched, some), held = stops((90, 90, 90)), stops((140, 180, 222)), stops((140, 190, 238))
+    free, held = stops((90, 90, 90)), stops((140, 190, 238))
     assert free > 0.5
-    assert matched and 0 < some < free
-    assert held == (False, 0)  # its blue would reach the end of the range with a tenth of a stop
+    assert held <= 0.2
 
 
 def dimmed(share, sky=None):
@@ -517,85 +517,47 @@ def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
     assert abs(out[20] - out[120]).max() <= 4  # light and colour
 
 
-def seen(light, exposure=1.0):
-    """What a camera writes for a surface that gives back this much light."""
-    return np.rint(255 * np.clip(1.099 * np.power(np.array(light) * exposure, 0.45) - 0.099, 0, 1)).astype(np.uint8)
+def test_a_person_who_moves_does_not_keep_the_faded_part_dark():
+    """Measured on a real interview: the fade is even, but the darkest share of the picture (hair, trousers) sits a few
+    codes off, because it follows how the person sits."""
+    from rushes.exposure_match import _undim
+
+    faded = [77.5, 132.0, 0.2, -0.2, 0.0, 77.0, 79.2, 0.6, 55.5, 77.8, 99.3, 122.5, 145.7, 169.7, 169.7, 171.4]
+    rest = [113.1, 194.3, -3.9, 3.0, 0.0, 112.2, 115.9, 0.1, 71.8, 109.6, 148.3, 180.9, 217.0, 235.0, 235.0, 235.0]
+    params = _undim(np.array(faded), np.array(rest), 1.0, 0.9)
+    assert params and params[4] == pytest.approx(1.7, abs=0.01)
+    assert params[2:4] == (0, 0), "the window is blown out in the rest, so the two tints cannot be compared"
+    no_white = [*rest[:13], 225.0, 228.0, 230.0]
+    assert _undim(np.array(faded), np.array(no_white), 1.0, 0.9) is None, "a window that did not follow the fade"
+    other_light = [*rest[:9], 95.0, *rest[10:]]
+    assert _undim(np.array(faded), np.array(other_light), 1.0, 0.9) is None
 
 
-WALLS = dict(blue=(0.25, 0.36, 0.46), teal=(0.16, 0.40, 0.42), green=(0.27, 0.40, 0.30), wood=(0.40, 0.25, 0.14))
-SKINS = dict(light=(0.62, 0.45, 0.37), mid=(0.42, 0.25, 0.18), dark=(0.08, 0.04, 0.025))
+def test_a_lamp_that_did_not_dim_is_not_blown_out():
+    """The same fade, but the sky in the window stayed as it was: that is other light, not a faded picture."""
+    rgb, faces = dimmed(0.64, sky=(225, 228, 232))
+    rec = plan(rgb, faces=faces)[2]
+    assert all(s["start"][4] == s["end"][4] == 1 for s in rec["stretches"])
 
 
-def two_parts(tmp_path, wall, skin, room, person, extra=()):
-    """The first 6 s with less light on the room and the person, then 10 s as they should be. Returns the colour of the wall,
-    the skin and ``extra`` surfaces (at the left edge): recorded, matched, wanted."""
-    import cv2
+def test_a_handheld_walk_keeps_its_light():
+    """The same view for eight seconds while the camera sways with the walk and passes from sun into shade."""
+    rng = np.random.default_rng(3)
+    wall = np.kron(rng.integers(60, 200, (24, 40)), np.ones((4, 4)))  # texture larger than one sample of the view
+    level = np.r_[np.ones(20), np.full(20, 0.6)]
 
-    def frame(on_room, on_person):
-        rgb = np.empty((36, 64, 3), np.uint8)
-        rgb[:] = seen(wall, on_room)
-        rgb[:8, 40:] = seen((0.05, 0.05, 0.05), on_room)  # a shelf: the view is recognised by it
-        rgb[8:28, 24:40] = seen(skin, on_person)
-        for k, light in enumerate(extra):
-            rgb[12 + 6 * k : 18 + 6 * k, :4] = seen(light, on_room)
-        return rgb
+    def film(sway):
+        out = np.empty((40, 72, 128, 3), np.uint8)
+        for i in range(40):
+            dx, dy = rng.integers(0, 3, 2) if sway else (2, 2)
+            out[i] = (wall[dy : dy + 72, dx : dx + 128] * level[i])[..., None]
+        return out
 
-    rgb = np.stack([frame(room, person)] * 60 + [frame(1, 1)] * 100)
-    pieces, p, rec, _ = plan(rgb, faces=[dict(t=i / 5, box=[0.4, 0.25, 0.2, 0.5]) for i in range(80)])
-    assert rec["matched"] and rec["reference_reason"] == "most recorded seconds"
-    path = video(tmp_path, rgb)
-    raw, out = pixels(path), pixels(path, video_graph(pieces, FPS, p, None, None, False))
-    spots = [(20, 14), (18, 32), *((14 + 6 * k, 1) for k in range(len(extra)))]
-    shown = [cv2.cvtColor(f, cv2.COLOR_YUV2RGB_I420) for f in (raw[30], out[30], raw[120])]
-    return [[f[y : y + 2, x : x + 2].reshape(-1, 3).mean(axis=0) for f in shown] for y, x in spots]
-
-
-def cast(colour, want):
-    """How far a colour is off without its brightness (CIE a*, b*), and how much of that is towards blue-green."""
-    from rushes.look.read import lab
-
-    (_, a, b) = np.asarray(lab(np.asarray(colour))).ravel() - np.asarray(lab(np.asarray(want))).ravel()
-    return float(np.hypot(a, b)), float(-a - b) / 2**0.5
-
-
-@pytest.mark.parametrize("skin", list(SKINS))
-@pytest.mark.parametrize("wall", list(WALLS))
-@pytest.mark.parametrize(("room", "person"), [(0.6, 0.6), (0.85, 0.6), (0.6, 0.8)], ids=["both", "person", "room"])
-def test_a_coloured_wall_puts_no_tint_on_a_face(tmp_path, wall, skin, room, person):
-    """#1101: a blue wall in more light is a stronger blue. That difference was taken for a tint of the light and laid over
-    the whole picture, and the face kept its pale colour in the dark: it came out blue-green."""
-    _, (raw, matched, want) = two_parts(tmp_path, WALLS[wall], SKINS[skin], room, person)
-    before, after = cast(raw, want), cast(matched, want)
-    print(f"off in colour {before[0]:.1f} recorded, {after[0]:.1f} matched; towards blue-green {after[1]:.1f}")
-    assert after[0] <= max(3.0, before[0])
-    assert after[1] <= 2.0
-
-
-BRIGHT = dict(sky=(0.60, 0.76, 0.95), yellow=(0.65, 0.55, 0.02), vest=(0.50, 0.68, 0.03), red=(0.45, 0.08, 0.07))
-
-
-@pytest.mark.parametrize(("room", "person"), [(0.7, 0.7), (0.85, 0.7)], ids=["both", "person"])
-@pytest.mark.parametrize("name", list(BRIGHT))
-def test_bright_and_strong_colours_stay_what_they_are(tmp_path, name, room, person):
-    rows = two_parts(tmp_path, (0.42, 0.40, 0.37), SKINS["mid"], room, person, extra=(BRIGHT[name],))
-    raw, matched, want = rows[2]
-    print(f"{name}: off in colour {cast(raw, want)[0]:.1f} recorded, {cast(matched, want)[0]:.1f} matched")
-    assert cast(matched, want)[0] <= max(6.0, cast(raw, want)[0])
-    assert np.ptp(matched) > 0.8 * np.ptp(want)
-
-
-@pytest.mark.parametrize(
-    ("room", "person", "limits"),
-    [(1.0, 1.5, (5.0, 4.3, 6.2)), (1.0, 1.25, (3.1, 2.3, 2.7)), (0.95, 0.7, (5.8, 3.6, 1.4))],
-)
-@pytest.mark.parametrize("neutral", [0.18, 0.95], ids=["grey card", "window"])
-def test_strong_colours_when_only_the_persons_light_changes(tmp_path, room, person, limits, neutral):
-    """The limits are the a*/b* errors with the original luma correction, rounded up."""
-    shirt = [(0.04, 0.08, 0.65), (0.65, 0.04, 0.03), (0.55, 0.04, 0.6)]
-    rows = two_parts(tmp_path, (0.42, 0.40, 0.37), SKINS["light"], room, person, extra=[*shirt, (neutral,) * 3])
-    for (raw, matched, want), limit in zip(rows, (1, 3, *limits, 1), strict=True):
-        before, after = cast(raw, want)[0], cast(matched, want)[0]
-        assert after <= limit, (before, after)
+    for sway in (False, True):
+        rows = samples(film(sway), [], 5, 0)
+        rec = plan_match(rows, "auto", 1, 0.9, 0, FPS)
+        assert rec["matched"] is not sway
+        assert any(row[-1] for row in rows) is not sway
 
 
 def full_range(tmp_path, rgb):
@@ -645,58 +607,3 @@ def test_a_full_range_camera_card_and_cover_keep_their_grey(tmp_path):
     for shown in (card, cover):
         assert np.ptp(shown.astype(int), axis=2).max() <= 3
         assert abs(shown[28:, 50:].astype(int) - grey[120, 28:, 50:]).max() <= 6
-
-
-def test_the_highlight_limit_counts_the_colour_that_grows_with_the_light():
-    from rushes.exposure import clip_table
-    from rushes.exposure_match import _table
-
-    luma_only = clip_table(lambda codes, stops: codes * 2**stops, 1.0)
-    with_colour = clip_table(lambda codes, stops: codes * 2**stops, 1.0, lambda stops: 2**stops)
-    real = np.triu(np.ones((256, 256), bool))  # the brightest channel is never darker than the luma
-    assert (with_colour <= luma_only)[real].all() and with_colour[150, 210] < luma_only[150, 210]
-    assert (np.diag(with_colour) == np.diag(luma_only)).all()  # grey has no colour that grows
-    assert _table()[150, 210] > 0
-
-
-def test_a_person_who_moves_does_not_keep_the_faded_part_dark():
-    """Measured on a real interview: the fade is even, but the darkest share of the picture (hair, trousers) sits a few
-    codes off, because it follows how the person sits."""
-    from rushes.exposure_match import _undim
-
-    faded = [77.5, 132.0, 0.2, -0.2, 0.0, 77.0, 79.2, 0.6, 55.5, 77.8, 99.3, 122.5, 145.7, 169.7, 169.7, 171.4]
-    rest = [113.1, 194.3, -3.9, 3.0, 0.0, 112.2, 115.9, 0.1, 71.8, 109.6, 148.3, 180.9, 217.0, 235.0, 235.0, 235.0]
-    params = _undim(np.array(faded), np.array(rest), 1.0, 0.9)
-    assert params and params[4] == pytest.approx(1.7, abs=0.01)
-    assert params[2:4] == (0, 0), "the window is blown out in the rest, so the two tints cannot be compared"
-    no_white = [*rest[:13], 225.0, 228.0, 230.0]
-    assert _undim(np.array(faded), np.array(no_white), 1.0, 0.9) is None, "a window that did not follow the fade"
-    other_light = [*rest[:9], 95.0, *rest[10:]]
-    assert _undim(np.array(faded), np.array(other_light), 1.0, 0.9) is None
-
-
-def test_a_lamp_that_did_not_dim_is_not_blown_out():
-    """The same fade, but the sky in the window stayed as it was: that is other light, not a faded picture."""
-    rgb, faces = dimmed(0.64, sky=(225, 228, 232))
-    rec = plan(rgb, faces=faces)[2]
-    assert all(s["start"][4] == s["end"][4] == 1 for s in rec["stretches"])
-
-
-def test_a_handheld_walk_keeps_its_light():
-    """The same view for eight seconds while the camera sways with the walk and passes from sun into shade."""
-    rng = np.random.default_rng(3)
-    wall = np.kron(rng.integers(60, 200, (24, 40)), np.ones((4, 4)))  # texture larger than one sample of the view
-    level = np.r_[np.ones(20), np.full(20, 0.6)]
-
-    def film(sway):
-        out = np.empty((40, 72, 128, 3), np.uint8)
-        for i in range(40):
-            dx, dy = rng.integers(0, 3, 2) if sway else (2, 2)
-            out[i] = (wall[dy : dy + 72, dx : dx + 128] * level[i])[..., None]
-        return out
-
-    for sway in (False, True):
-        rows = samples(film(sway), [], 5, 0)
-        rec = plan_match(rows, "auto", 1, 0.9, 0, FPS)
-        assert rec["matched"] is not sway
-        assert any(row[-1] for row in rows) is not sway

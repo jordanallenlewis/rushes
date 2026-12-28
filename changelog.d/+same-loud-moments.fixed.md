@@ -1,1 +1,0 @@
-The storyboard and the cut now check supplied words over loud sound in the same way. Repeating a line is no reason to drop it. If either listen picks up a voice, the check keeps every copy of that line.

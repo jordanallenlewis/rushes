@@ -139,7 +139,7 @@ from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, heard_pieces, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, mmss, out, run, stderr_of
-from ..voice_activity import NO_LENGTH_S, voice_envelope
+from ..voice_activity import voice_envelope
 
 Gates = dict[str, bool]
 
@@ -368,6 +368,7 @@ def voice_dynamics_info(r: QARun) -> None:
 # A word or two. Measured on 214 clips of three voices: only ones with under 0.7 s of words stay too bright once corrected,
 # by 0.8 dB at most.
 SHORT_SPEECH_S, SHORT_SPEECH_OVER = 1.0, 2.0
+NO_LENGTH_S = 0.06  # nobody says a word in less: such times are rough
 
 
 def spoken_s(r: QARun) -> float | None:
