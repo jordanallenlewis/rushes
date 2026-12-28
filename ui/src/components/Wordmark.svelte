@@ -1,8 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="400" viewBox="0 0 1536 400" role="img" aria-label="Rushes horizontal lockup in white">
-  <g fill="#ffffff">
-    <path transform="translate(15 7) scale(.7)" d="M80.4 404.1L140.9 92.7L240.2 92.7L230.1 144.4C271.3 99.2 326.8 79.7 377.3 86.2C419.6 90.5 437.5 120.7 429.9 159.5C424.5 187.6 415.5 211.3 405.7 228.6C395.9 245.8 377 254.4 356.2 250.1L310.4 241.5C267.3 241.5 230.8 263.1 204.6 297.6L179.5 427L80.4 404.1Z"/>
-  </g>
-<g fill="#ffffff" transform="translate(495 75) scale(.9) skewX(-11)">
+<script lang="ts">
+  let { height = 24 }: { height?: number } = $props();
+</script>
+
+<!-- The name as it is drawn (docs/assets/brand/rushes-wordmark.svg), cropped to its letters, in the text colour. Written by scripts/build_brand.py. -->
+<svg {height} viewBox="12 39 1052 221" aria-hidden="true">
+  <g fill="currentColor" transform="translate(60 0) skewX(-11)">
 
   <path d="M0 239.4V95H46V119C61 98 85 89 109 92C129 94 140 108 140 126C140 139 138 150 135 158C132 166 124 170 114 168L92 164C72 164 57 174 48 190V250L0 239.4Z"/>
   <path d="M164 95H212V199C212 217 222 226 238 226C257 226 269 214 269 194V95H317V250H272V229C259 247 241 255 219 255C184 255 164 234 164 199V95Z"/>
