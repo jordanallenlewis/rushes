@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, Provider, ask_tiers
-from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, tokens, whole_spans
+from ..phrases import half_phrase, is_adverb, is_function, needs_context, tokens
 from ..util import extract_json, log
 from . import said
 
@@ -229,7 +229,7 @@ Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genui
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
-Every headline must be said like that in the video: copy words that follow each other in ONE sentence, in their order (you may drop "a", "an", "the"). Never join words from different places, never drop an "only", "about" or "not". Someone who knows neither the video nor its title must understand it alone, so it is a whole claim, a question, or a number with what it counts. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad), "HISTORY OF" (dangling fragment), "WINTER GARDEN" and "OTHER SIDE" (scraps that say nothing). Good generic examples: "3 TREES SURVIVED" and "ONLY 9 TREES".
+Copy one whole sentence from the supplied text. Keep every word in order. Skip a sentence if a number, sign or question mark would be lost. Bad generic examples include "HISTORY OF" and "WINTER GARDEN". Good generic examples include "3 TREES SURVIVED" and "DOGS BARK".
 
 For a number with a comparison or change, name what changed. Only these headlines may use a fifth word to include the subject. Use "RIVER 2 METERS HIGHER" or "CITY TRAINS 20 PERCENT FASTER", never just "20 PERCENT FASTER". Avoid a bare measurement followed by a past-tense verb. Put the verb first ("ROSE 2 METERS") or supply a subject ("RIVER ROSE 2 METERS").
 
@@ -545,7 +545,7 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     elif not any(len(word) >= 3 and word.upper() not in _EMPHASIS_STOP for word in _words(lines[emphasized[0]]["text"])):
         errors.append("the emphasized line must contain a content word of at least 3 letters, not a connector or short filler")
 
-    if words and (words[0] in _CONNECTORS or words[-1] in _CONNECTORS):
+    if words and (words[0] in _CONNECTORS - {"A", "AN", "THE"} or words[-1] in _CONNECTORS):
         errors.append("headline starts or ends on a connector or auxiliary")
     content = [word for word in words if word not in _CONNECTORS]
     if len(content) < 2:
@@ -554,7 +554,7 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         errors.append("headline contains only generic filler")
     if (
         len(content) >= 3
-        and not any(_verb_like(word) for word in words)
+        and not any(_verb_like(word) or word.endswith("S") for word in words)
         and not any(word in _PREPOSITIONS or word in _CONNECTORS - {"A", "AN", "THE"} for word in words)
         and not _has_number_noun_pair(words)
     ):
@@ -694,17 +694,13 @@ def select_creative(data: dict[str, Any], request: CreativeRequest) -> dict[str,
 
 def _title_words(title: str) -> list[str]:
     """At most four words of the title that are a complete phrase, each word whole; else none."""
-    words = title.split()
-    found = shorten(words, 4) if half_phrase(words) is None else None
-    part = " ".join(words[found[0] : found[1]] if found else [])
-    if not part or (len(part.split()) < len(words) and said.cut_fault(part, title)):
+    text = title.strip().removesuffix(".").removesuffix("!").replace("’", "'")
+    words = tokens(text)
+    if len(words) > 4 or half_phrase(words) or any(len(word) > 14 for word in words):
         return []
-    if re.search(r"[µμΜ%°+/&#×€$£@=]|(?<!\w)[-−]\d|\d[,:]\d", part):  # these lines have no signs: "3×3" would say 33
-        return []
-    if "?" in part and said.fault(" ".join(tokens(part)), [part]):
-        return []  # plain lettering cannot carry a question mark
-    out = [word.upper() for word in tokens(part)]
-    return out if all(len(word) <= 14 for word in out) else []
+    if " ".join(words) != text or any(c in text for c in "µμΜ"):
+        return []  # the plain layout would lose a sign or change a unit
+    return [word.upper() for word in words]
 
 
 def fits_plain(title: str) -> bool:
@@ -718,7 +714,7 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
     words = _title_words(request.title)[:4]
     while len(words) > 1 and words[-1] in _CONNECTORS:  # never end on a dangling "AND" / "OF"
         words.pop()
-    while len(words) > 1 and words[0] in _CONNECTORS:
+    while len(words) > 1 and words[0] in _CONNECTORS - {"A", "AN", "THE"}:
         words.pop(0)
     if not words:
         words = ["VIDEO"]
@@ -769,16 +765,10 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
 
 
 def transcript_headline(request: CreativeRequest, *, taken: Callable[[str], bool]) -> dict[str, Any] | None:
-    """A plain brief from the first transcript phrase that passes every option check, fragments included, and that
-    ``taken`` does not reject; ``None`` when the transcript has no such phrase. The title in ``request`` stays the
-    reference for the topic-label check."""
-    spoken = request.transcript_excerpt.split()
-    spans = [[word.upper() for word in _words(" ".join(spoken[i:j]))] for i, j in whole_spans(spoken, 4)]
-    for size in (3, 2, 4):
-        for part in (part for part in spans if len(part) == size):
+    """Try whole sentences from the excerpt, checked against the full transcript."""
+    for sentence in said.sentences(request.transcript_excerpt):
+        if part := _title_words(sentence):
             phrase = " ".join(part)
-            if any(len(word) > 14 for word in part):
-                continue
             brief = plain_creative(replace(request, title=phrase))  # a repeated frame still changes side or mood
             option = {key: brief[key] for key in ("lines", "subject_side", "mood")} | {"claim": phrase}
             text = " ".join(line["text"] for line in brief["lines"])
@@ -870,7 +860,10 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
             system,
             user,
             _CALL_SCHEMA,
-            check=lambda data: validate_creative(data, request),
+            # The provider logs validation errors before the candidate has passed the privacy scan.
+            check=lambda data: (
+                ["Invalid brief. Copy a whole sentence and avoid fragments."] if validate_creative(data, request) else []
+            ),
             label="thumbnail creative",
             retries=1,
         )
@@ -882,9 +875,8 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
     else:
         attempts = [{"tier": provider, "ok": False, "error": "unknown thumbnails.creative.provider"}]
 
-    errors = "; ".join(str(a.get("error")) for a in attempts if a.get("error")) or "no tier answered"
     log(
         f"WARNING: thumbnails: creative tier {provider!r} fell back to the plain layout after {time.monotonic() - started:.1f}s "
-        f"({len(attempts)} attempt(s)): {errors[:400]}"
+        f"({len(attempts)} attempt(s))"
     )
     return CreativeResult(plain_creative(request), "fallback", attempts, ["needs_a_look"])

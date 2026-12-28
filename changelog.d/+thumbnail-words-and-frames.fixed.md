@@ -1,1 +1,1 @@
-Automatic thumbnails check for complete phrases and missing qualifications, even in transcripts without punctuation. When no line fits, the picture can stand alone. Rushes picks portraits from the kept edit, checks for fades, blur, blinks and persistent picture damage, and checks the face again after composition.
+Thumbnail headlines drawn from speech now keep the whole sentence. Rushes skips lines that would lose a sign such as a minus or a percent sign. Poster text stays within the chosen screen crop.

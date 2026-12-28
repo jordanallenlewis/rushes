@@ -167,7 +167,7 @@ def test_band_stage_writes_band_cards_with_gates(ctx_factory, tmp_path):
 
 def test_fallback_headlines_keep_inner_punctuation():
     heads = fallback_headlines([{"kind": "stat-card", "params": {"title": "~10°F", "subtitle": "colder: the last ice age."}}], "")
-    assert heads[0] == (["10°F", "COLDER:", "THE", "LAST", "ICE", "AGE"], {0, 1})
+    assert heads[0] == (["~10°F", "COLDER:", "THE", "LAST", "ICE", "AGE"], {0, 1})
 
 
 def test_fallback_headlines_use_stat_cards_then_title_card_then_title():

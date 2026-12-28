@@ -16,7 +16,7 @@ export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
 
 /** Runs that were going at the last look and ended since. A cancelled one is no news: somebody did that. */
 export function endedSince(before: Run[], now: Run[]): RunNews[] {
-  const going = new Set(before.filter((r) => r.state === 'running' || r.state === 'paused').map((r) => r.run_id));
+  const going = new Set(before.filter((r) => ['running', 'paused', 'checking'].includes(r.state)).map((r) => r.run_id));
   return now.filter((r) => going.has(r.run_id) && (r.state === 'done' || r.state === 'failed') && !r.argv?.includes('draft'))
     .map((run) => ({ run, kind: run.state === 'done' ? 'done' : needsAnswer(run) ? 'answer' : 'failed' }));
 }

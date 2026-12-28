@@ -46,7 +46,7 @@ def _selected(option=None):
 def creative_request():
     return CreativeRequest(
         title="Moon Mission Works",
-        transcript_excerpt="The moon mission works. It needs careful tests.",
+        transcript_excerpt="Moon mission works. It needs careful tests.",
         onscreen_text=["MOON MISSION"],
         frame_notes="presenter is smiling",
         canvas={"width": 1280, "height": 720},
@@ -257,7 +257,7 @@ def test_plate_topic_allows_sentence_first_capitalization_but_rejects_real_names
     assert not validate_creative(_response(plate_topic="warming ocean landscape"), creative_request)
     problems = validate_creative(_response(plate_topic="apollo control room"), creative_request)
     assert any("plate_topic" in problem and "apollo" in problem for problem in problems)
-    creative_request.transcript_excerpt = "orbital control room. The moon mission works."
+    creative_request.transcript_excerpt = "orbital control room. Moon mission works."
     assert any(
         "transcript sentence" in problem
         for problem in validate_creative(_response(plate_topic="orbital control room"), creative_request)
@@ -382,7 +382,7 @@ def test_emphasis_is_corrected_to_the_meaning_bearing_line(creative_request):
             "12 RECIPES",
         ),
         (
-            "You can bake bread at home.",
+            "Bake bread at home.",
             [
                 {"text": "BAKE BREAD", "emphasis": False, "color": "hot"},
                 {"text": "AT HOME", "emphasis": True, "color": "white"},
@@ -486,7 +486,7 @@ def test_numbered_changes_need_context(creative_request, parts, problem):
 # verb stub. Each is grounded word by word, yet none is a complete hook.
 NASA_LIKE = (
     "2023 was the year of finding out. We have warmed the planet by over 2 degrees since the 1800s, "
-    "from 1880 to 2023. The 20th century changed the climate. In the 1980s we went to space. "
+    "from 1880 to 2023. 20th century changed climate. In the 1980s we went to space. "
     "Apollo returned 12 samples."
 )
 

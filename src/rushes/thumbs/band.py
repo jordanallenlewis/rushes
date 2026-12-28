@@ -33,7 +33,6 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from ..phrases import FUNCTION_WORDS, half_phrase, needs_context, shorten
-from . import said
 
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
 BAND_OPACITY = 0.85
@@ -67,7 +66,7 @@ class BandResult:
 def _clean(word: str) -> str:
     """The word in capitals, with the signs and letters that the bundled fonts have."""
     return (
-        re.sub(r"[^\w%°+\-'/&?!.,:#×€$£@=]|_", "", "".join(filter(_drawn, word.replace("’", "'")))).upper().replace("Μ", "µ")
+        re.sub(r"[^\w%°+\-'/&?!.,:#×€$£@=~]|_", "", "".join(filter(_drawn, word.replace("’", "'")))).upper().replace("Μ", "µ")
     )  # 5 µm is no 5 Mm
 
 
@@ -76,8 +75,8 @@ def _drawn(char: str) -> bool:
 
 
 def _whole(text: str) -> bool:
-    """Whether every letter can be drawn: a line with half a word, or without one of its words, says something else."""
-    return all(map(_drawn, text))
+    """Reject a line if cleaning would drop a letter or sign."""
+    return all(c.isspace() or c in '"“”();' or _clean(c) for c in text)
 
 
 def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
@@ -105,6 +104,8 @@ def headline_words(
         words, accent = [], set()
         for raw in _WORD.findall(series_text):
             marked = raw.startswith("*") or raw.endswith("*")
+            if not _whole(raw.strip("*")):
+                return [], set()
             word = _clean(raw.strip("*"))
             if not word:
                 continue
@@ -114,6 +115,8 @@ def headline_words(
         short, marks = fit_words(words, accent, max_words)
         return (short, marks) if short else (words, accent)
     rows = [line for line in lines or [] if str(line.get("text") or "").strip()]
+    if not _whole(" ".join(str(line["text"]) for line in rows) or fallback):
+        return [], set()
     if not rows:
         return fit_words([word for word in map(_clean, _WORD.findall(fallback)) if word], set(), max_words)
     emphasized = [index for index, line in enumerate(rows) if line.get("emphasis")] or [0]
@@ -235,7 +238,9 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
     seen: set[str] = set()
     for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
-        full = len(words) if _whole(text) else 0
+        if not words or not _whole(text):
+            continue
+        full = len(words)
         # A title can start with its own complete headline, followed by a subtitle.
         # Respect the author's boundary even when the headline has no verb.
         stop = next((i for i, word in enumerate(words, 1) if word.endswith(("?", "!"))), None)
@@ -250,7 +255,7 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
-        if not full or (not authored and len(words) < full and said.cut_fault(key, text)):
+        if not authored and len(words) < full and any(c.isdigit() for c in text):
             continue
         if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
             continue

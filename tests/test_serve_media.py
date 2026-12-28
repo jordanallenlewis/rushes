@@ -292,7 +292,7 @@ def _make_sparse(f) -> None:
         pytest.skip("this disk has no sparse files, and a real 4 GiB file is too much for a test")
 
 
-def test_media_range_on_a_large_sparse_file(tmp_path):
+def test_media_range_on_a_large_sparse_file(tmp_path, request):
     """A 4 GiB master (sparse: no disk used) is served by Range from disk: the body is streamed in chunks and memory
     stays flat, never the whole file."""
     import tracemalloc
@@ -303,6 +303,7 @@ def test_media_range_on_a_large_sparse_file(tmp_path):
     (root / "take" / "take.mp4").write_bytes(b"\x00")
     big = out / "master.mp4"
     size = 4 << 30
+    request.addfinalizer(lambda: big.unlink(missing_ok=True))  # pytest keeps its folder, often in memory (/tmp)
     with open(big, "wb") as f:
         _make_sparse(f)
         f.seek(size - 4)  # never f.truncate(size): on Windows it writes every zero up to the size

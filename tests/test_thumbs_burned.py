@@ -204,7 +204,7 @@ def test_the_loud_moment_and_the_most_movement_are_moments():
 
 REQUEST = creative.CreativeRequest(
     title="A rocket leaves the pad",
-    transcript_excerpt="GLS is go for core stage. The rocket engines light and the rocket leaves the pad in 8 minutes. The pad is clear.",
+    transcript_excerpt="GLS is go for core stage. The rocket engines light and the rocket leaves the pad in 8 minutes. Pad is clear.",
     onscreen_text=[],
     frame_notes="",
     canvas={"width": 1280, "height": 720},

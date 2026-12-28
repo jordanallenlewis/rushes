@@ -24,9 +24,8 @@ With a face track (the ``analyze`` stage):
    come from a sparse sample of ``SAMPLE`` face frames plus the candidates. A candidate with EAR under ``EAR_REJECT``
    x median is rejected (a blink or a squint), the rest are weighted by ``clip(EAR / median, 0, 1)``; MAR above
    the fixed closed-mouth limit is rejected. Each candidate first moves to the best of ``NUDGE_S`` offsets by this
-   weight. If every flattering expression fails, the last resort relaxes brow, squint and eye-contact gates across the
-   take's time bins and pauses, but still requires the best **closed-mouth** frame; a mid-syllable frame or closed eyes
-   (`rushes.thumbs.frame_check`) are never returned.
+   weight. If every flattering expression fails, the last resort relaxes brow, blink and eye-contact gates across the
+   take's time bins and pauses, but still requires the best **closed-mouth** frame; a mid-syllable frame is never returned.
    Eyes are also held against the take's **open-eye level** (the 75th percentile of EAR): under ``MIN_EYE_OPEN`` of
    it is a squint and is rejected; ``mouthPucker`` / ``mouthFunnel`` over ``MAX_PUCKER`` (pursed lips mid-word) is
    rejected like an open mouth (``thumbnails.min_eye_open`` / ``max_pucker``). Among the frames that pass, less
@@ -64,7 +63,7 @@ from PIL import Image
 
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import fitting_command, log
-from . import burned, frame_check, pictures
+from . import burned, pictures
 
 MIN_GAP_S = 2.0
 POSE_FLOOR = 0.06  # pose proxies are 0..1: at least this much spread before a deviation counts
@@ -94,7 +93,6 @@ YAW_FRONTAL = 0.35
 PITCH_FRONTAL = 0.5
 IRIS_GAZE_MAX = 0.42  # iris-centre displacement in eye-half-widths; beyond this is a definite side-look
 EYE_SYMMETRY_MIN = 0.55
-SHUT_BLINK = 0.5  # eyeBlink of somebody in a picture nobody presents: looking down at the work measures under this
 # Flattering-frame limits (``thumbnails.min_eye_open`` / ``max_pucker`` / ``min_face_sharpness`` / ``max_mouth_open``
 # override them).
 MIN_EYE_OPEN = 0.92  # EAR over the take's open-eye level (75th percentile): below this, heavy lids or a squint
@@ -1451,7 +1449,6 @@ def pick_frame_scores(
                 "story": story,
                 "loud": any(a <= t - off <= b for a, b in loud or []),
                 "transition": transition,
-                **({"eyes_closed": True} if looks and (looks.get("blink") or 0.0) > SHUT_BLINK else {}),
                 "instead": others[0] if others else None,
                 "pose": None,
                 "eye_contact": None,
@@ -1477,8 +1474,6 @@ def pick_frame_scores(
     def words_factor(row: dict) -> float:
         from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
 
-        if frame_check.picture_fault(rush, row["t"]):
-            return 0.0
         part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
         x, y, w, h = row["view"]
         part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
@@ -1774,7 +1769,7 @@ def _pick_faces(
                 if round(t, 3) in already:
                     continue
                 total, record, measured_at = scored(t, lk, closed_mouth_fallback=True)
-                if total > 0 and not frame_check.closed_eyes(record):
+                if total > 0:
                     fallback.append((total, t, measured_at, record, lk))
             ranked += sorted(fallback, key=lambda x: -x[0])
         # First keep both time and expression apart. A second pass fills from the remaining flattering frames when the

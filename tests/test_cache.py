@@ -229,13 +229,11 @@ def test_multi_hop_relative_import_and_third_party_excluded(tmp_path, monkeypatc
     assert not {m for m in mods if not m.startswith("hoppkg")}
 
 
-def test_locked_error_names_holder_pid(tmp_path):
-    import os
-
+def test_locked_error_does_not_trust_a_pid(tmp_path):
     with RunLock(tmp_path):
         with pytest.raises(RushesError) as e:
             RunLock(tmp_path).__enter__()
-    assert f"pid {os.getpid()}" in e.value.message
+    assert "cannot tell" in e.value.message and "pid" not in e.value.message
     assert ".lock" not in e.value.fix
 
 

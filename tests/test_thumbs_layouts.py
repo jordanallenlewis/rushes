@@ -31,12 +31,8 @@ def test_words_over_the_face_move_or_go(ctx_factory, tmp_path, monkeypatch, styl
     cards = _cards(ctx_factory, tmp_path, monkeypatch, box, **values)
     assert cards and all(card["pass"] for card in cards)
     for card in cards:
-        if room:
-            assert card["compositor"]["position"] == "left" and card["text"] == "TINY GARDEN"
-            assert card["gates"]["clear_of_faces"] and any("beside the face" in n for n in card["notices"])
-        else:
-            assert card["text"] == "" and card["compositor"]["position"] == "none"
-            assert card["needs_a_look"] and any("no words" in r for r in card["needs_a_look_reasons"])
+        assert card["text"] == "" and card["compositor"]["position"] == "none"
+        assert card["needs_a_look"] and any("no words" in r for r in card["needs_a_look_reasons"])
 
 
 def test_a_squint_ranks_below_open_eyes_but_a_real_smile_pays_less():

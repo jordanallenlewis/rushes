@@ -93,7 +93,7 @@ Each concept has:
 - scene: the staged scene as a photographer would set it up: the hero object, the setting, the colour of the background, the light. For before_after, this is the AFTER panel. Describe only objects, animals, places and light.
 - before: for before_after, the BEFORE panel with the same framing and background; otherwise "".
 - person: where the presenter's real photograph will stand, "left" or "right", leaving that side of the scene calm and empty; "none" when the scene tells the story alone. Use "none" for before_after.
-- words: at most three words of thumbnail text that add to the title without repeating it, or "" when the picture needs none or no such words exist. Copy them from ONE sentence of the title, transcript or on-screen text: words that follow each other, in their order, numbers exactly as written there. They must say something to a person who knows neither the video nor its title: a whole claim, a question, or a number with what it counts ("only 9 trees"), never a scrap ("other side").
+- words: copy a whole sentence of at most three words from the title, transcript or on-screen text. Keep all signs. Use "" if none fits or the picture needs no words.
 
 Never describe a person, face, body or hands in a scene: code adds the presenter's real photograph, and nobody else may appear. Never name a real person, brand or product in a scene. Never ask for text, lettering, signs or logos in a scene. Do not write camera or quality keywords; code adds them.
 
@@ -241,8 +241,7 @@ def _collect(data: Any, request: CreativeRequest, kept: list[dict]) -> list[str]
         if len(kept) >= MAX_CONCEPTS:
             break
         errors = concept_errors(concept, request)
-        if not errors and _words(concept["words"]) and (scrap := said_fault(concept["words"], request)):
-            log(f"INFO: thumbnails: a scene without words: {scrap}")  # the idea is good, only its words are not
+        if not errors and _words(concept["words"]) and said_fault(concept["words"], request):
             concept = {**concept, "words": ""}
         if not errors:
             nouns = _scene_nouns(concept["scene"])
@@ -324,7 +323,7 @@ def write_concepts(cfg: dict[str, Any], request: CreativeRequest) -> ConceptResu
     def check_reply(reply: Any, context: CreativeRequest = request) -> list[str]:
         errors = validate_concepts(reply, context)
         validation_errors.extend(errors)
-        return errors
+        return ["No usable concept."] if errors else []  # the provider logs this message
 
     for number in range(1, 4):
         remaining = budget.deadline - time.monotonic()
@@ -372,6 +371,6 @@ def write_concepts(cfg: dict[str, Any], request: CreativeRequest) -> ConceptResu
             break
     if kept:
         return ConceptResult(kept, origins[0]["tier"], attempts, origins=origins)
-    errors = "; ".join(str(a.get("error")) for a in attempts if a.get("error")) or "no model tier answered"
-    log(f"INFO: thumbnails: no concept after {time.monotonic() - started:.1f}s ({len(attempts)} attempt(s)): {errors[:300]}")
-    return ConceptResult([], "fallback", attempts, errors[:300])
+    reason = "no usable concept" if attempts else "no model tier answered"
+    log(f"INFO: thumbnails: no concept after {time.monotonic() - started:.1f}s ({len(attempts)} attempt(s))")
+    return ConceptResult([], "fallback", attempts, reason)

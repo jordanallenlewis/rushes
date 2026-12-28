@@ -256,7 +256,7 @@ export class Session {
   async refreshRun(): Promise<void> {
     try {
       const runs = await app.client.runs();
-      this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && (r.state === 'running' || r.state === 'paused')) ?? null;
+      this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && ['running', 'paused', 'checking'].includes(r.state)) ?? null;
       this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
