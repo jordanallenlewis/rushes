@@ -744,7 +744,7 @@ def test_a_late_answer_is_not_taken_for_the_next_one(tmp_path, monkeypatch):
         watch.control("resume")
         assert not stopped(watch.pid)
         watch.control("pause")
-        assert stopped(watch.pid)
+        until(lambda: stopped(watch.pid))  # Linux shows it up to a millisecond after the signal
     finally:
         os.kill(watch.proc.pid, signal.SIGCONT)
         watch.control("cancel 5")
@@ -904,11 +904,13 @@ def test_an_edit_that_is_paused_as_it_starts_stands_still(tmp_path):
 
 @posix
 @pytest.mark.parametrize("mac", [False, True])
-def test_second_pause_sends_no_signal(group, monkeypatch, mac):
+def test_second_pause_sends_no_signal(group, monkeypatch, tmp_path, mac):
     import socket
     import threading
 
-    child = group("import time; time.sleep(30)")
+    up = tmp_path / "up"
+    child = group(f"import pathlib, time; pathlib.Path({str(up)!r}).touch(); time.sleep(30)")
+    until(up.exists)  # macOS can lose a stop for a program that has just started, and the answers of ps are made up here
     monkeypatch.setattr(paused, "MAC", mac)
     monkeypatch.setattr(paused, "PAUSE_S", 0)
     monkeypatch.setattr(paused, "_states", Mock(side_effect=[{"T"}, None]))
@@ -927,5 +929,7 @@ def test_second_pause_sends_no_signal(group, monkeypatch, mac):
                 until(lambda: stopped(child.pid))
             sent.assert_called_once_with(child.pid, signal.SIGSTOP)
         finally:
+            monkeypatch.undo()  # the end is a real one, with the answers of this system
             os.write(server.fileno(), b"cancel 0\n")
             worker.join(5)
+        assert not worker.is_alive() and child.returncode is not None
