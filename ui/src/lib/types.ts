@@ -75,6 +75,8 @@ export interface Capabilities {
   profile_preview?: boolean;
   /** "Use the look of a video": PUT /api/look/video/{name}, POST /api/look/picture and /save; style-match?look=1 (#1049). */
   look?: boolean;
+  /** "Use the style of thumbnails": PUT /api/look/thumbnail; /api/look/picture and /save take its id. */
+  thumbnail_style?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
   /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
@@ -1046,7 +1048,7 @@ export interface LookRow {
   guess: string; pick: string | null; choices: { id: string; label: string }[]; custom?: 'colour' | 'accent'; colour?: string;
 }
 export interface LookRead { id: string; rows: LookRow[]; cannot: { part: string | null; what: string; instead: string }[]; not_read: string[]; summary: string }
-export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[] }
+export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[]; /** Keys the profile has in locks, which stayed. */ locked?: string[] }
 export interface LookMatch { score: number | null; parts: { part: string; title: string; score: number | null; on_purpose: boolean; why?: string }[]; kept: { part: string | null; what: string; why: string; /** Asked and not answered: nobody knows whether it differs. */ unknown?: boolean }[]; /** Why there is no score. */ why?: string }
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
 export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }

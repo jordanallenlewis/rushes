@@ -560,12 +560,19 @@ accent = "auto"
 [thumbnails.poster]         # style = "poster": one real frame, one to three big words on it
 look = "bold"               # bold / outline / thin
 text = ""                   # a fixed headline, accent words in *asterisks*; empty = the creative headline
-max_words = 3
+max_words = 3               # 0 = no words
 font = ""                   # anton / inter / a font file / an installed family; empty = the brand font, else the look's
-position = "auto"
+position = "auto"           # auto / top / bottom / left / right / top-left / top-right / bottom-left / bottom-right
 accent = "auto"
-crop = "frame"              # frame / detail (a close-up on the busiest part)
+crop = "frame"              # frame / detail (a close-up on the busiest part) / face (a close-up on the person)
 number = ""                 # a corner badge, e.g. a step number
+text_color = "#ffffff"      # the words that are not accent words
+case = "upper"              # upper / as_written
+letters = 0.0               # tallest capitals, share of the picture's height; 0 = as large as the look allows
+behind = "shade"            # shade / stroke / box (in the accent colour)
+light = "as_shot"           # as_shot / dark / bright
+colours = "as_shot"         # as_shot / muted / vivid
+warmth = "as_shot"          # as_shot / cool / warm
 
 [thumbnails.creative]
 provider = "auto"

@@ -41,6 +41,7 @@ from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..footage import find as footage_find
+from ..look import thumbnails as thumbs_mod
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
@@ -590,6 +591,27 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             arrived()
 
+    @handle("profile suggest")
+    async def look_thumbnail_ep(request: Request) -> Response:
+        n = request.headers.get("content-length")
+        if n is None or not n.isascii() or not n.isdigit():
+            raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
+        if int(n) > min(cfg.upload_max, thumbs_mod.MAX_BYTES):
+            raise _Answer(
+                413, "usage", f"the picture is too large (over {thumbs_mod.MAX_BYTES >> 20} MB)", "choose a smaller copy"
+            )
+        data = bytearray()
+        try:
+            async for chunk in request.stream():
+                data += chunk
+                if len(data) > int(n):
+                    break
+        except ClientDisconnect:
+            data.clear()
+        if len(data) != int(n):
+            raise _Answer(400, "usage", "the picture did not arrive whole", "choose the file again")
+        return _ok("profile suggest", await readings.take_thumbnail(bytes(data), request.query_params.get("set") or None))
+
     async def look_body(request: Request, *more: str) -> tuple[dict, str, dict]:
         body = await _small_body(request)
         if unknown := sorted(set(body) - {"id", "answers", "extends", *more}):
@@ -619,8 +641,10 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("profile suggest")
     async def look_save_ep(request: Request) -> Response:
-        body, extends, answers = await look_body(request, "name")
-        return _ok("profile suggest", readings.save(body.get("id"), _text(body.get("name"), "name"), extends, answers))
+        body, extends, answers = await look_body(request, "name", "into")
+        into = profile_of(body["into"]) if body.get("into") else ""
+        name = "" if into and body.get("name") is None else _text(body.get("name"), "name")
+        return _ok("profile suggest", readings.save(body.get("id"), name, extends, answers, into, profile_dirs()))
 
     # ---- the style panel (#397): mirrors of rushes profile explain | history | learn | notes
     @handle("profile explain")
@@ -3019,6 +3043,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
         Route("/api/look/video/{name}", look_read_ep, methods=["PUT"]),
+        Route("/api/look/thumbnail", look_thumbnail_ep, methods=["PUT"]),
         Route("/api/look/picture", look_picture_ep, methods=["POST"]),
         Route("/api/look/save", look_save_ep, methods=["POST"]),
         Route("/api/ai", ai_ep),

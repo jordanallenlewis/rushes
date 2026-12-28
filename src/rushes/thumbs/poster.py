@@ -56,9 +56,11 @@ from .band import (
     parse_hex,
     picture_alone,
 )
+from .manner import CORNERS, EDGE, PAD, Manner, face_crop, readable, side_of, toned
 
 FONTS = Path(__file__).parents[1] / "data" / "fonts"
-BUNDLED = {"anton": FONTS / "Anton-Regular.ttf", "inter": FONTS / "Inter-700.woff2", "inter-regular": FONTS / "Inter-400.woff2"}
+BUNDLED = {"anton": FONTS / "Anton-Regular.ttf", "inter": FONTS / "Inter-700.woff2", "inter-regular": FONTS / "Inter-400.woff2",
+           "instrument-serif": FONTS / "instrument-serif" / "InstrumentSerif-Regular.ttf", "abril-fatface": FONTS / "AbrilFatface-Regular.ttf"}  # fmt: skip
 LOOKS = ("bold", "outline", "thin")
 DEFAULT_ACCENT = {"bold": (255, 204, 0), "outline": (255, 120, 20), "thin": (170, 200, 255)}
 TEXT_WIDTH = {"bold": 0.9, "outline": 0.9, "thin": 0.86}  # of the canvas width the longest line may fill
@@ -74,14 +76,14 @@ _WORD = re.compile(r"[^\s]+")
 
 
 def resolve_font(name: str, base: Path | None = None, look: str = "bold") -> tuple[Path, str | None]:
-    """The font file for ``name`` and a notice when it fell back: a bundled name (anton, inter, inter-regular), a font
+    """The font file for ``name`` and a notice when it fell back: a bundled name (`BUNDLED`), a font
     file (relative to ``base``), or an installed family (``fc-match``). Empty = the look's own."""
     default = BUNDLED["inter-regular"] if look == "thin" else BUNDLED["anton"]
     name = (name or "").strip()
     if not name:
         return default, None
-    if name.lower() in BUNDLED:
-        return BUNDLED[name.lower()], None
+    if name.lower().replace(" ", "-") in BUNDLED:
+        return BUNDLED[name.lower().replace(" ", "-")], None
     path = Path(name).expanduser()
     if not path.is_absolute() and base is not None:
         path = base / path
@@ -132,15 +134,26 @@ def side_crop(crop: tuple[int, int, int, int], frame_w: int, faces: list[list[fl
     return round(max(options, key=room)), y0, w, h
 
 
-def _stack(words: list[str], font_path: Path, room: tuple[float, float], look: str) -> tuple[list[list[int]], Any]:
-    """Word indexes per line and the font for a column: the line breaks that give the biggest letters."""
+def _reach(words: list[str], font_path: Path, letters: float) -> float:
+    """How tall a line may be when its capitals are ``letters`` tall: small letters may reach below the line."""
+    font = ImageFont.truetype(str(font_path), 400)
+    (_, top, bottom), (_, high, low) = _line_size(font, " ".join(words), 0.0), _line_size(font, "H", 0.0)
+    return letters * max(1.0, (bottom - top) / (low - high))
+
+
+def _stack(
+    words: list[str], font_path: Path, room: tuple[float, float], look: str, letters: float = 0.0
+) -> tuple[list[list[int]], Any]:
+    """Word indexes per line and the font for a column: the line breaks that give the biggest letters. ``letters``: the
+    tallest a capital may be, share of the height (0 = the look's own)."""
+    letters = _reach(words, font_path, letters)
     best: tuple[list[list[int]], Any] | None = None
     for breaks in itertools.product((False, True), repeat=len(words) - 1):
         rows: list[list[int]] = [[0]]
         for i, split in enumerate(breaks, 1):
             rows.append([i]) if split else rows[-1].append(i)
         texts = [" ".join(words[i] for i in row) for row in rows]
-        tallest = min(room[1] * TEXT_HEIGHT[look], room[1] * 0.8 / (1.15 * len(rows)))
+        tallest = min(room[1] * (letters or TEXT_HEIGHT[look]), room[1] * 0.8 / (1.15 * len(rows)))
         font = _fit(font_path, texts, room[0], tallest, TRACKING[look])
         if best is None or font.size > best[1].size:
             best = rows, font
@@ -196,18 +209,21 @@ def _fit(font_path: Path, lines: list[str], width: float, height: float, trackin
 
 
 def _layout(
-    words: list[str], font_path: Path, canvas: tuple[int, int], look: str
+    words: list[str], font_path: Path, canvas: tuple[int, int], look: str, letters: float = 0.0
 ) -> tuple[list[list[int]], ImageFont.FreeTypeFont]:
     """Word indexes per line (one line, or two balanced ones when that makes the letters clearly bigger) and the font."""
     width, height = canvas
     one = [list(range(len(words)))]
-    font = _fit(font_path, [" ".join(words)], width * TEXT_WIDTH[look], height * TEXT_HEIGHT[look], TRACKING[look])
+    letters = _reach(words, font_path, letters)
+    tallest = letters or TEXT_HEIGHT[look]
+    font = _fit(font_path, [" ".join(words)], width * TEXT_WIDTH[look], height * tallest, TRACKING[look])
     if len(words) < 2:
         return one, font
     best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
     two = [list(range(best)), list(range(best, len(words)))]
     texts = [" ".join(words[i] for i in row) for row in two]
-    per_line = TEXT_HEIGHT[look] * (1.0 if look == "thin" else 0.62)  # thin type is small enough for two full lines
+    # thin type is small enough for two full lines, and so is a size that was asked for, up to two fifths of the height
+    per_line = min(tallest, 0.2) if letters else tallest * (1.0 if look == "thin" else 0.62)
     font2 = _fit(font_path, texts, width * TEXT_WIDTH[look], height * per_line, TRACKING[look])
     return (two, font2) if font2.size > font.size * 1.15 else (one, font)
 
@@ -224,12 +240,14 @@ def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, fo
     return x - xy[0] - tracking * font.size
 
 
-def words_reach(words: list[str], font_path: Path, canvas: tuple[int, int], look: str, max_words: int) -> float:
+def words_reach(
+    words: list[str], font_path: Path, canvas: tuple[int, int], look: str, max_words: int, letters: float = 0.0
+) -> float:
     """How far a block of ``words`` at the top or bottom edge reaches into the canvas, half its fade included."""
     words, _accent = trim_words([word.upper() for word in words], set(), max(1, max_words))
     if not words:
         return 0.0
-    rows, font = _layout(words, font_path, canvas, look)
+    rows, font = _layout(words, font_path, canvas, look, letters)
     sizes = [_line_size(font, " ".join(words[i] for i in row), TRACKING[look]) for row in rows]
     block = sum(b - t for _w, t, b in sizes) + round(font.size * 0.12) * (len(rows) - 1)
     rule = round(font.size * 0.5) if look == "thin" else 0
@@ -266,24 +284,32 @@ def render_poster(
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
     text_boxes: list[tuple[float, float, float, float]] | None = None,
+    manner: Manner = Manner(),  # noqa: B008 - it cannot be changed
 ) -> BandResult:
     """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
-    pixels. ``position``: where the words sit: auto, top, bottom, side (beside the faces), or left or right (that half). ``box``: the part of the
+    pixels. ``position``: where the words sit: auto, top, bottom, side (beside the faces), left or right (that half), or a corner such as top-left. ``box``: the part of the
     frame to show, when the frame was chosen for it. ``text_boxes``: text burned into the footage, in frame pixels: the
-    words stay off it. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    words stay off it. ``accent``: auto (the frame's hue) or ``#RRGGBB``. ``manner``: colour, size and edge of the words
+    and the light of the picture (`rushes.thumbs.manner`)."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
     look = look if look in LOOKS else "bold"
-    words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
+    words, accent_index = trim_words(
+        [w.upper() for w in words] if manner.case == "upper" else words, set(accent_index), max(1, int(max_words))
+    )
     font_path = font or resolve_font("", look=look)[0]
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]
     x0, y0, crop_w, crop_h = (detail_crop if crop == "detail" else lambda f, c, fa: cover_crop(f.shape[1], f.shape[0], c, fa))(
         frame, canvas, faces
     )
+    if crop == "face" and faces:
+        x0, y0, crop_w, crop_h = face_crop((frame.shape[1], frame.shape[0]), canvas, max(faces, key=lambda b: b[3]), position)
     if box is not None:
         x0, y0, crop_w, crop_h = box
+    corner = position if position in CORNERS else ""
+    position = side_of(position)
     if position == "side":
         x0, y0, crop_w, crop_h = side_crop((x0, y0, crop_w, crop_h), frame.shape[1], faces)
     image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
@@ -295,6 +321,7 @@ def render_poster(
         image = Image.fromarray((np.asarray(image, np.float32) * vignette[..., None]).astype(np.uint8))
     else:
         image = ImageEnhance.Color(ImageEnhance.Contrast(image).enhance(1.1)).enhance(1.15)
+    image = Image.fromarray(toned(np.asarray(image, np.uint8), manner))
     scale = width / crop_w
     canvas_faces = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in faces]
     canvas_text = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in text_boxes or []]
@@ -310,12 +337,13 @@ def render_poster(
     badge_room = height * 0.3 if beside and number else 0.0  # the badge sits above the column
     column = (room0, room1) if beside else (0.0, float(width))
     rows, fnt = (
-        _stack(words, font_path, (room1 - room0, height - badge_room), look)
+        _stack(words, font_path, (room1 - room0, height - badge_room), look, manner.letters)
         if beside
-        else _layout(words, font_path, canvas, look)
+        else _layout(words, font_path, canvas, look, manner.letters)
     )
     tracking = TRACKING[look]
-    gap = round(fnt.size * 0.12)
+    leading = 0.12 + (1.4 * PAD if manner.behind == "box" else EDGE if manner.behind == "stroke" else 0.0)
+    gap = round(fnt.size * leading)
     sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
     block_h = sum(b - t for _w, t, b in sizes) + gap * (len(rows) - 1)
     inset = round(height * EDGE_INSET)
@@ -343,21 +371,29 @@ def render_poster(
             shrink = spare[position] / block_h
             if MIN_SHRINK <= shrink < 1:
                 fnt = ImageFont.truetype(str(font_path), int(fnt.size * shrink))
-                gap = int(fnt.size * 0.12)
+                gap = int(fnt.size * leading)
                 sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
                 block_h = sum(b - t for _w, t, b in sizes) + gap * (len(rows) - 1)
                 spots = {"bottom": height - inset - block_h, "top": inset + rule_room}
     if beside:
         side, block_top = left_right, badge_room + (height - badge_room - block_h) / 2
+        if corner:
+            block_top = inset + rule_room if corner.startswith("top") else height - inset - block_h
     else:
         side = position if position in spots else min(costs, key=lambda s: (costs[s], s != "bottom"))
         if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
             return render_poster(
                 frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
-                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes,
+                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes, manner=manner,
             )  # fmt: skip
         block_top = spots[side]
-    block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
+    across = column
+    if corner and beside:  # the words keep to the outer edge: the rest of their half is free
+        reach = max(w for w, _t, _b in sizes) + (2 * PAD * fnt.size if manner.behind == "box" else 0.0)
+        across = (
+            (column[0], min(column[1], column[0] + reach)) if side == "left" else (max(column[0], column[1] - reach), column[1])
+        )
+    block = (int(across[0]), int(block_top), int(across[1]), int(block_top + block_h))
 
     # the shade behind the words: full from the edge they sit at to the far side of the words, then a soft fade
     pixels = np.asarray(image, np.float32)
@@ -365,22 +401,38 @@ def render_poster(
     fade = inset * 2.2
     if beside:  # full from the edge to the inner side of the words, gone before the face
         xs = np.arange(width, dtype=np.float32)
-        reach = max(column[1] - column[0], 1.0)
-        soft = 0.25 * reach
-        shade = np.clip(((column[1] + soft) - xs if side == "left" else xs - (column[0] - soft)) / soft, 0, 1)
+        reach = max(across[1] - across[0], 1.0)
+        soft = 0.7 * reach if corner else 0.25 * reach
+        shade = np.clip(((across[1] + soft) - xs if side == "left" else xs - (across[0] - soft)) / soft, 0, 1)
         shade = shade * shade * (3 - 2 * shade)
     elif side == "bottom":
         shade = np.clip((ys - (block_top - fade)) / fade, 0, 1)
     else:
         shade = np.clip(((block_top + block_h + fade) - ys) / fade, 0, 1)
-    pixels *= 1.0 - SHADE[look] * ((shade**1.5)[None, :, None] if beside else (shade**1.5)[:, None, None])
+    depth = SHADE[look] * ((shade**1.5)[None, :, None] if beside else (shade**1.5)[:, None, None])
+    if corner and beside:  # and past them towards the middle, so that the rest of the picture keeps its light
+        away = 0.45 * height
+        down = np.clip(((block[3] + away) - ys if corner.startswith("top") else ys - (block[1] - away)) / away, 0, 1)
+        depth = depth * (down * down * (3 - 2 * down))[:, None, None]
+    if manner.behind == "shade":  # dark words stand on light
+        pixels = pixels + (255.0 - pixels) * depth if manner.dark_words else pixels * (1.0 - depth)
     out = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
     under = np.asarray(out, np.uint8)[block[1] : block[3], block[0] : block[2]].reshape(-1, 3)
-    bright = np.argsort(under.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722]))[int(len(under) * 0.95) :]
+    order = np.argsort(under.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722]))
+    bright = order[: max(1, len(under) // 20)] if manner.dark_words else order[int(len(under) * 0.95) :]
     worst = tuple(int(v) for v in under[bright].mean(0).round()) if len(bright) else (0, 0, 0)
 
     picked = parse_hex(accent) if accent != "auto" else dominant_accent(frame)
-    accent_rgb = lift_for_contrast(picked or DEFAULT_ACCENT[look], worst, MIN_CONTRAST)
+    ink = manner.ink
+    if manner.behind == "box":  # the accent is the box, and every word has the one colour
+        worst = accent_rgb = picked or DEFAULT_ACCENT[look]
+        ink = readable(ink, worst, MIN_CONTRAST)
+    elif manner.behind == "stroke":
+        worst = (255, 255, 255) if manner.dark_words else (12, 12, 12)
+    if manner.behind != "box":
+        lift = readable if manner.dark_words else lift_for_contrast
+        accent_rgb = lift(picked or DEFAULT_ACCENT[look], worst, MIN_CONTRAST)
+        ink = ink if ink == WHITE else readable(ink, worst, MIN_CONTRAST)
 
     layer = Image.new("RGBA", canvas, (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
@@ -389,8 +441,13 @@ def render_poster(
     space = fnt.getlength(" ") + tracking * fnt.size
     for row, (line_w, top, bottom) in zip(rows, sizes):
         x = (column[0] + column[1] - line_w) / 2
+        if corner and beside:  # lined up on the outer edge
+            x = column[0] if side == "left" else column[1] - line_w
+        if manner.behind == "box":
+            pad = PAD * fnt.size
+            draw.rectangle([x - pad, y - pad, x + line_w + pad, y + bottom - top + pad], fill=(*accent_rgb, 255))
         for i in row:
-            colour = accent_rgb if i in accent_index else WHITE
+            colour = accent_rgb if i in accent_index and manner.behind != "box" else ink
             if look == "outline" and (i in accent_index or not accent_index):
                 ring = Image.new("RGBA", canvas, (0, 0, 0, 0))
                 ImageDraw.Draw(ring).text(
@@ -401,6 +458,9 @@ def render_poster(
                 draw = ImageDraw.Draw(layer)
                 advance = fnt.getlength(words[i])
             else:
+                edge = {"stroke_width": max(2, round(EDGE * fnt.size)), "stroke_fill": (*worst, 255)}
+                if manner.behind == "stroke":  # all the edges first, so that none lies on a letter
+                    _draw_word(draw, (x, y - top), words[i], fnt, (*worst, 255), tracking, **edge)
                 advance = _draw_word(draw, (x, y - top), words[i], fnt, (*colour, 255), tracking)
             x += advance + space
         y += bottom - top + gap
@@ -419,7 +479,7 @@ def render_poster(
     if number:
         badge_d = round(height * 0.26)
         bx = round(height * 0.06)  # in the corner away from the words
-        by = bx if side == "bottom" or beside else height - bx - badge_d
+        by = bx if side == "bottom" or (beside and not corner.startswith("top")) else height - bx - badge_d
         bx = width - bx - badge_d if beside and side == "right" else bx
         bd = ImageDraw.Draw(composed)
         bd.ellipse(
@@ -441,14 +501,19 @@ def render_poster(
     ink_h = max(b - t for _w, t, b in sizes)
     longest = max(w for w, _t, _b in sizes)
     middle = sum(column) / 2
+    if corner and beside:
+        middle = column[0] + longest / 2 if side == "left" else column[1] - longest / 2
     inked = (int(middle - longest / 2), block[1], int(middle + longest / 2), block[3])
     cap_168 = ink_h * FEED_SIZE[0] / width
-    reads = _ocr_reads(result, words) if ocr else None
-    text_rgb = [accent_rgb if i in accent_index else WHITE for i in range(len(words))]
+    reads = _ocr_reads(result, [w.upper() for w in words]) if ocr else None
+    text_rgb = [accent_rgb if i in accent_index and manner.behind != "box" else ink for i in range(len(words))]
     contrast = min(contrast_ratio(c, worst) for c in text_rgb)
     metrics: dict[str, Any] = {
         "look": look,
         "position": side,
+        "corner": corner if beside else "",
+        "text_color": "#{:02x}{:02x}{:02x}".format(*ink),
+        "behind": manner.behind,
         "position_costs": costs,
         "lines": len(rows),
         "words": len(words),

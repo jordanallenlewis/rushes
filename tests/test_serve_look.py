@@ -224,3 +224,43 @@ def test_a_person_who_goes_away_while_waiting_leaves_nothing(tmp_path, monkeypat
 
     anyio.run(main)
     assert len(done) == look.AT_ONCE and not list(tmp_path.glob("rushes-look-*"))
+
+
+def _picture(i: int) -> bytes:
+    import io
+
+    from PIL import Image
+
+    from .thumb_sets import loud
+
+    buf = io.BytesIO()
+    Image.fromarray(loud(i)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_example_thumbnails_are_read_one_by_one_and_saved(root, tmp_path, monkeypatch):  # noqa: F811
+    set_home(monkeypatch, tmp_path / "home")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _im: [])
+    c = make_client(root)
+    got = c.put("/api/look/thumbnail", content=_picture(1), headers=AUTH).json()["data"]
+    again = c.put(f"/api/look/thumbnail?set={got['id']}", content=_picture(2), headers=AUTH).json()["data"]
+    assert again["id"] == got["id"] and (got["pictures"], again["pictures"]) == (1, 2) and again["summary"]
+    assert not [p for p in tmp_path.iterdir() if p.name not in ("home", "root")]  # nothing of a picture was written
+    body = {"id": got["id"], "extends": "talking-head", "answers": {"ink": "#00ff00"}}
+    pic = c.post("/api/look/picture", json=body, headers=AUTH).json()["data"]["picture"]
+    assert base64.b64decode(pic.split(",")[1])[:2] == b"\xff\xd8"
+    saved = c.post("/api/look/save", json=body | {"name": "Thumbs"}, headers=AUTH).json()["data"]
+    assert saved["name"] == "thumbs" and saved["settings"]["thumbnails.poster.text_color"] == "#00ff00"
+    into = c.post("/api/look/save", json=body | {"into": "thumbs", "answers": {"ink": "#ff0000"}}, headers=AUTH).json()["data"]
+    assert into["settings"] == {"thumbnails.poster.text_color": "#ff0000"}
+    assert not c.post("/api/look/save", json=body | {"into": "talking-head"}, headers=AUTH).json()["ok"]  # a built-in one
+
+
+def test_bad_example_thumbnails_are_refused(root, monkeypatch):  # noqa: F811
+    c = make_client(root)
+    assert not c.put("/api/look/thumbnail", content=b"no picture", headers=AUTH).json()["ok"]
+    assert not c.put("/api/look/thumbnail?set=nope", content=_picture(1), headers=AUTH).json()["ok"]
+    video = _read(c, monkeypatch).json()["data"]["id"]
+    assert not c.put(f"/api/look/thumbnail?set={video}", content=_picture(1), headers=AUTH).json()["ok"]
+    assert not c.post("/api/look/save", json={"id": video, "into": "mine"}, headers=AUTH).json()["ok"]

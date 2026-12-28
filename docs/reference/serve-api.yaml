@@ -233,6 +233,25 @@ paths:
         "413": {$ref: "#/components/responses/Error"}
         "429": {$ref: "#/components/responses/Error"}
         "507": {$ref: "#/components/responses/Error"}
+  /api/look/thumbnail:
+    put:
+      tags: [cli]
+      summary: "Read one example thumbnail (raw body: JPEG, PNG or WebP) into a set, as rushes profile suggest <picture>... --thumbnails: {id, rows, cannot, not_read, summary, pictures, band}"
+      description: |
+        The picture is read from memory and never written; only numbers are kept, with the last eight readings. The answer
+        says what all pictures of the set share so far; a set holds 1 to 12. At most 32 MB (413).
+      parameters:
+        - {name: set, in: query, required: false, schema: {type: string}, description: "the id of the set this picture belongs to; without it a new set begins"}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {schema: {type: string, format: binary}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
   /api/look/picture:
     post:
       tags: [serve]
@@ -258,16 +277,17 @@ paths:
   /api/look/save:
     post:
       tags: [cli]
-      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings, brand (the parts a brand file of the base profile decides instead)}. A profile that exists is never replaced"
+      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings, brand (the parts a brand file of the base profile decides instead)}. A profile that exists is never replaced. The style of example thumbnails can also go into a profile of your own (into), as --thumbnails --into NAME: {name, path, open, settings, kept, locked}"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [id, name]
+              required: [id]
               properties:
-                id: {type: string, description: "the reading, from PUT /api/look/video/{name}"}
+                into: {type: string, description: "only with the style of example thumbnails: the own profile that takes it, instead of name"}
+                id: {type: string, description: "the reading, from PUT /api/look/video/{name} or PUT /api/look/thumbnail"}
                 extends: {type: string, default: talking-head}
                 answers: {type: object, description: "row id to the id of a choice, a colour such as #ffcc00, or leave", additionalProperties: {type: string}}
                 name: {type: string}

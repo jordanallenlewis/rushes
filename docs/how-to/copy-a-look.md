@@ -58,3 +58,5 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
   share the profile, and it is not used for another profile that later gets the same name.
 
 How it is measured, and how often it is right: [the design](../design/look-copy.md).
+
+Its thumbnail is a style of its own: [use the style of thumbnails](thumbnail-style.md).

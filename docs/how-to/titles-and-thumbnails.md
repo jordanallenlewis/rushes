@@ -107,6 +107,8 @@ rushes run my-take --profile my-show --only thumbnails
 | `band` | one full picture with one band of text; `thumbnails.band.series_text` fixes the words |
 | `poster` | one full picture with one to three big words on it |
 
+You have thumbnails whose style you like? [Give them as examples](thumbnail-style.md).
+
 When nobody presents the video, `face` uses the band. `face` also needs the `face` and `matte` extras and the models
 from `rushes models fetch --core` and `rushes models fetch birefnet-general-lite`. Without them you get plain pictures.
 
