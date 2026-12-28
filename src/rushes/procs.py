@@ -12,17 +12,26 @@ bound: every other caller (``rushes serve``, tests, an embedding application) se
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 _local = threading.local()
 _install_lock = threading.Lock()
 _BasePopen = subprocess.Popen
+# Private to a supervised edit. The supervisor takes the same lock before stopping the edit, so it
+# cannot catch a new session between its start and its entry in the run's list of children.
+_starting = threading.Lock()  # lockf separates processes, not threads
+_groups = None
+if os.name == "posix" and "RUSHES_GROUPS_FD" in os.environ:
+    _groups = int(os.environ.pop("RUSHES_GROUPS_FD"))
+    os.set_inheritable(_groups, False)
 
 
 class Children:
@@ -37,6 +46,24 @@ class Children:
         """Record the processes the calling thread starts from now on (a stage or placement thread)."""
         install()
         _local.children = self
+
+    @contextlib.contextmanager
+    def starting_group(self, fd: int, proc: subprocess.Popen) -> Iterator[None]:
+        """Register a separate group and share that entry with the supervisor before it can pause us."""
+        import fcntl  # noqa: PLC0415
+
+        with _starting:
+            fcntl.lockf(fd, fcntl.LOCK_EX)
+            try:
+                yield
+                self._add(proc)
+                try:
+                    os.write(fd, f"{proc.pid}\n".encode())
+                except OSError:
+                    _kill(proc)
+                    raise
+            finally:
+                fcntl.lockf(fd, fcntl.LOCK_UN)
 
     def _add(self, proc: subprocess.Popen) -> None:
         with self._lock:
@@ -110,9 +137,14 @@ class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
         reg: Children | None = getattr(_local, "children", None)
         if reg is not None and reg.stopped():
             raise OSError("the run was cancelled: no new process starts")
-        super().__init__(*args, **kwargs)
-        if reg is not None:
-            reg._add(self)
+        separate = kwargs.get("start_new_session") or kwargs.get("process_group") == 0
+        if reg is not None and _groups is not None and separate:
+            with reg.starting_group(_groups, self):
+                super().__init__(*args, **kwargs)
+        else:
+            super().__init__(*args, **kwargs)
+            if reg is not None:
+                reg._add(self)
 
 
 def install() -> None:

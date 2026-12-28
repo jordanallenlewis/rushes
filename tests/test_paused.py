@@ -935,3 +935,71 @@ def test_second_pause_sends_no_signal(group, monkeypatch, tmp_path, mac):
             os.write(server.fileno(), b"cancel 0\n")
             worker.join(5)
         assert not worker.is_alive() and child.returncode is not None
+
+
+@posix
+@pytest.mark.parametrize("wrapper", [False, True], ids=["command", "wrapper exits"])
+def test_pause_reaches_a_command_in_its_own_session(tmp_path, wrapper):
+    beats = tmp_path / "beats"
+    command = """
+import os, sys, time
+with open(sys.argv[1], 'w') as f:
+    while True:
+        print(os.getpgrp(), os.getpid(), file=f, flush=True)
+        time.sleep(0.1)
+"""
+    if wrapper:  # its child still has the output pipe
+        command = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {command!r}, sys.argv[1]])"
+    edit = """
+import sys
+from rushes import procs
+procs.Group(procs.Children()).bind()
+procs.run_group([sys.executable, '-c', sys.argv[1], sys.argv[2]], timeout=60)
+"""
+    watch = paused.Watch([sys.executable, "-c", edit, command, str(beats)])
+
+    def control(command):
+        os.write(watch._channel.fileno(), f"{command}\n".encode())
+        assert watch._answer(5) == b"ok\n"
+
+    kid = None
+    try:
+        until(lambda: beats.exists() and beats.stat().st_size)
+        group, kid = map(int, beats.read_text().splitlines()[0].split())
+        assert os.getsid(kid) == group
+        if wrapper:
+            until(lambda: not there(group))
+        control("pause")
+        assert stopped(kid)
+        at = beats.stat().st_size
+        time.sleep(0.35)
+        assert beats.stat().st_size == at
+        control("resume")
+        until(lambda: beats.stat().st_size > at)
+        control("pause")
+        assert stopped(kid)
+        control("cancel 0")
+        watch.wait(10)
+        until(lambda: not there(kid))
+    finally:
+        watch.close()
+        if kid and there(kid):
+            os.killpg(group, signal.SIGKILL)
+        watch.wait(10)
+
+
+@posix
+def test_partial_pause_is_undone(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda group, sig: sent.append((group, sig)))
+    monkeypatch.setattr(paused, "_states", lambda group, until: {"S"} if group == 33 else {"T"})
+    monkeypatch.setattr(paused, "PAUSE_S", 0.1)
+    # 44 is a stale entry. Its number now belongs to a child of another edit.
+    rows = b"44 55 44 S\n22 11 22 S\n33 11 33 S\n"
+    monkeypatch.setattr(subprocess, "run", Mock(return_value=Mock(stdout=rows)))
+    with (tmp_path / "groups").open("w+b", buffering=0) as groups:
+        groups.write(b"22\n33\n44\n")
+        with pytest.raises(PermissionError):
+            paused._pause_edit(11, groups.fileno())
+    assert {pid for pid, sig in sent if sig == signal.SIGCONT} == {11, 22, 33}
+    assert all(pid != 44 for pid, _ in sent)

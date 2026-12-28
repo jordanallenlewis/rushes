@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import relocate
 from .cache import file_lock
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
@@ -117,6 +118,7 @@ def save(
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
+                man.update(take=str(ctx.take), outdir=str(ctx.outdir))
                 (tmp / MANIFEST).write_text(json.dumps(man), encoding="utf-8")
                 move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
@@ -330,31 +332,24 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
             bak_path = Path(tempfile.mkdtemp(prefix=".store-bak-", dir=out))
             hs = [_Dirs(anchor, create=False), _Dirs(tmp_path, create=True), _Dirs(bak_path, create=False)]
             store, tmp, bak = hs
-            elsewhere = False
             try:
                 dest = _Dirs(out, create=True)
                 hs.append(dest)
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
-                if name == "ingest":
-                    ing = json.loads((tmp_path / "work" / "ingest.json").read_text(encoding="utf-8"))
-                    for role in ("main", "cam"):
-                        if isinstance(ing, dict) and ing.get(role):
-                            src = Path(ing[role])
-                            if src.parent not in (ctx.take, out / "work" / "clips") or not src.is_file():
-                                elsewhere = True  # the project was moved or copied: these are not its recordings
-                                return None
-                _commit(tmp, bak, dest, [rel for rel, _ in plan])
+                files = [rel for rel, _ in plan]
+                record = relocate.restored(ctx, man, tmp_path, files)
+                if record is None:
+                    return None
+                _commit(tmp, bak, dest, files)
             finally:
                 for h in hs:
                     h.close()
                 shutil.rmtree(tmp_path, ignore_errors=True)
                 shutil.rmtree(bak_path, ignore_errors=True)
-                if elsewhere:  # makes room: `save` keeps what is there already
-                    shutil.rmtree(d, ignore_errors=True)
             with contextlib.suppress(OSError):
                 (d / MANIFEST).touch()  # most recently used
-            return dict(man.get("record") or {})
+            return record
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not isinstance(e, FileNotFoundError):
             log(f"{name}: not restored from the take store ({e})")

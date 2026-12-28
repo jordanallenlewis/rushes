@@ -1,18 +1,19 @@
-"""One POSIX supervisor per edit. Only the supervisor signals its own, still unreaped child.
+"""One POSIX supervisor per edit. The supervisor signals its still unreaped child and the groups it registered.
 
 The supervisor leads a new session. The edit leads a separate group in that session. Its number stays
-reserved through the last group signal, even if it exits or forks during cancellation. No process table
-or lock file is used to find it: ``ps`` is only asked on macOS, which can lose a pause and refuses a
-signal to a group of ended processes. If the supervisor itself dies, POSIX sends SIGHUP and
+reserved through the last group signal, even if it exits or forks during cancellation. An anonymous file carries the edit's list
+of separate groups. While the edit is stopped it cannot reap their leaders. ``ps`` checks ownership
+and confirms that every group stopped. If the supervisor itself dies, POSIX sends SIGHUP and
 SIGCONT to the newly orphaned stopped group. A program that ignores SIGHUP can continue.
 
 Invariants:
+- Pause includes the edit's other sessions. Test: tests/test_paused.py::test_pause_reaches_a_command_in_its_own_session
 - Losing Studio while paused ends the edit. Test: tests/test_paused.py::test_a_killed_studio_frees_the_project
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
 - Shutdown can send Cancel while a control awaits its reply. Test: tests/test_serve_runs.py::test_shutdown_sends_cancel_before_a_control_reply
 - Group cleanup precedes reaping. Test: tests/test_paused.py::test_child_is_never_reaped_before_group_cleanup
 - A refused signal is an error unless nothing is left to end. Test: tests/test_paused.py::test_a_refused_signal_is_an_error_while_anything_lives
-- macOS must show the group stopped before Pause succeeds. Test: tests/test_paused.py::test_mac_pause_needs_evidence_before_the_deadline
+- The system must show the group stopped before Pause succeeds. Test: tests/test_paused.py::test_mac_pause_needs_evidence_before_the_deadline
 - A second pause sends no signal. Test: tests/test_paused.py::test_second_pause_sends_no_signal
 - A late reply updates the next view. Test: tests/test_paused.py::test_a_late_answer_shows_up_without_another_command
 - The edit's exit code is always collected. Test: tests/test_paused.py::test_the_exit_code_is_collected_when_the_last_signal_is_refused
@@ -28,6 +29,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from sys import executable
@@ -83,18 +85,87 @@ def _states(group: int, until: float) -> set[str] | None:
     return {r[1][0] for r in map(str.split, rows.splitlines()) if len(r) == 2 and r[0] == str(group)}
 
 
-def _pause(pid: int) -> None:
+def _pause(pid: int, until: float | None = None) -> None:
     """Stop the edit's group. macOS loses the signal now and then for a program in its first milliseconds, the edit or
     one it has just started: it is sent again until all of them stand still."""
-    until = time.monotonic() + PAUSE_S
+    if until is None:
+        until = time.monotonic() + PAUSE_S
     while True:
         os.killpg(pid, signal.SIGSTOP)
-        if not MAC or _states(pid, until) in ({"T"}, {"T", "Z"}):
+        if _states(pid, until) in ({"T"}, {"T", "Z"}):
             return
         if time.monotonic() >= until:
             os.killpg(pid, signal.SIGCONT)
             raise PermissionError("the edit does not stop")
         time.sleep(0.02)
+
+
+def _children(pid: int, fd: int, until: float) -> list[int]:
+    """The registered groups still owned by the stopped edit. Never signal a number that has been reused."""
+    known = set(os.pread(fd, os.fstat(fd).st_size, 0).split())
+    if not known:
+        return []
+    cmd = ["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,state="]
+    rows = subprocess.run(cmd, capture_output=True, check=True, timeout=until - time.monotonic()).stdout
+    # A wrapper may already have ended while its program still holds the output pipe.
+    processes = [row.split() for row in rows.splitlines()]
+    live = {group for _, _, group, state in processes if not state.startswith(b"Z")}
+    return [int(g) for child, parent, g, _ in processes if child == g and child in known and int(parent) == pid and g in live]
+
+
+def _pause_edit(pid: int, groups: int | None) -> list[int]:
+    """Finish any start in progress, then freeze the edit before reading its list of children."""
+    if groups is None:
+        _pause(pid)
+        return []
+    import fcntl  # noqa: PLC0415
+
+    until = time.monotonic() + PAUSE_S
+    while True:
+        try:
+            fcntl.lockf(groups, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise PermissionError("a command is still starting") from None
+            time.sleep(0.02)
+    try:
+        _pause(pid, until)
+    finally:
+        fcntl.lockf(groups, fcntl.LOCK_UN)
+    stopped = []
+    try:
+        for group in _children(pid, groups, until):
+            _pause(group, until)
+            stopped.append(group)
+        return stopped
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        for group in [*stopped, pid]:
+            with contextlib.suppress(OSError):
+                os.killpg(group, signal.SIGCONT)
+        raise PermissionError("a command did not stop") from e
+
+
+def _resume(pid: int, stopped: list[int]) -> None:
+    """The edit goes last so it cannot reap a leader while we still need to signal its group."""
+    resumed = []
+    try:
+        for group in stopped:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGCONT)
+                resumed.append(group)
+        os.killpg(pid, signal.SIGCONT)
+    except OSError:
+        for group in resumed:
+            _pause(group)
+        raise
+    stopped.clear()
+
+
+def _finish_groups(groups: list[int]) -> None:
+    while groups:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(groups.pop(), signal.SIGKILL)
 
 
 def _end(pid: int) -> None:
@@ -114,9 +185,10 @@ def _end(pid: int) -> None:
         time.sleep(0.02)
 
 
-def _serve(child: subprocess.Popen, channel: BinaryIO) -> int:
+def _serve(child: subprocess.Popen, channel: BinaryIO, groups: int | None = None) -> int:
     """Acknowledge a control only after applying it. EOF means the server is gone."""
     pid = child.pid
+    stopped: list[int] = []
     try:
         with _exit(pid) as exited:
             channel.write(f"{pid}\n".encode())
@@ -132,9 +204,9 @@ def _serve(child: subprocess.Popen, channel: BinaryIO) -> int:
                     hold = line == b"pause\n"
                     try:
                         if not hold:
-                            os.killpg(pid, signal.SIGCONT)
+                            _resume(pid, stopped)
                         elif not held:
-                            _pause(pid)
+                            stopped = _pause_edit(pid, groups)
                         held, said = hold, b"ok\n"
                     except (ProcessLookupError, PermissionError):
                         if exited([], 0):  # just now
@@ -145,6 +217,7 @@ def _serve(child: subprocess.Popen, channel: BinaryIO) -> int:
                     continue
                 # Once cancellation starts it needs no further message from the server.
                 grace = float(line.split()[1]) if line else GRACE_S
+                _finish_groups(stopped)
                 os.kill(pid, signal.SIGTERM)
                 if held:
                     with contextlib.suppress(ProcessLookupError, PermissionError):  # refused: SIGKILL needs no resume
@@ -155,7 +228,10 @@ def _serve(child: subprocess.Popen, channel: BinaryIO) -> int:
                 break
     finally:
         try:
-            _end(pid)
+            try:
+                _finish_groups(stopped)
+            finally:
+                _end(pid)
         finally:
             code = child.wait()
     return code
@@ -168,7 +244,7 @@ def main(argv: list[str]) -> int:
     channel_fd = os.dup(int(inherited))  # the lowest free number: ``select`` takes none above 1023
     os.close(int(inherited))
     fds = tuple(map(int, passed.split())) if passed else ()
-    with os.fdopen(channel_fd, "r+b", buffering=0) as channel:
+    with os.fdopen(channel_fd, "r+b", buffering=0) as channel, tempfile.TemporaryFile() as groups:
         if lock:
             fd = int(lock)
             data = str(os.getpid()).encode()
@@ -176,12 +252,13 @@ def main(argv: list[str]) -> int:
             os.ftruncate(fd, len(data) + 1)
         signal.signal(signal.SIGCHLD, signal.SIG_DFL)  # keep the leader until wait(), even if the server ignored SIGCHLD
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
-        child = subprocess.Popen(cmd, pass_fds=fds, process_group=0)
+        env = {**os.environ, "RUSHES_GROUPS_FD": str(groups.fileno())}
+        child = subprocess.Popen(cmd, pass_fds=(*fds, groups.fileno()), process_group=0, env=env)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         for fd in fds:
             if str(fd) != lock:
                 os.close(fd)
-        code = _serve(child, channel)
+        code = _serve(child, channel, groups.fileno())
         if lock:
             fcntl.flock(int(lock), fcntl.LOCK_UN)  # Studio may still have its copy
     if code < 0:  # report the child's signal through Popen.wait()
