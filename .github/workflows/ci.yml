@@ -282,7 +282,7 @@ jobs:
         run: |
           ls -la .coverage.*
           if [ -n "$REST_OF" ]; then
-            [ "$(find . -maxdepth 1 -name '.coverage.shard?' | wc -l)" = 3 ] || { echo "::error::the fast tier's coverage data is not complete"; exit 1; }
+            [ "$(find . -maxdepth 1 -name '.coverage.shard?' | wc -l)" -eq 3 ] || { echo "::error::the fast tier's coverage data is not complete"; exit 1; }
             # main may have moved between the two runs: lines can only be counted together in files that are the same,
             # and a file that is gone since cannot be counted at all
             moved=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- src | while read -r f; do
