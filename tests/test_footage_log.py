@@ -10,6 +10,7 @@ import pytest
 from rushes import footage_log as FL
 
 from .conftest import has_ffmpeg
+from .measurements import in_own_process, with_peak
 
 TOPICS = ["camera", "battery", "tripod", "lens", "microphone", "light", "cable", "monitor", "filter", "bag"]
 
@@ -187,21 +188,20 @@ def test_a_second_log_reuses_unchanged_clips(tmp_path, monkeypatch):
     assert seen == ["a.mp4"]
 
 
+def _picture_peak(dst):
+    # Importing this test module in the child loads the stages via conftest before tracing starts.
+    from rushes.media import probe
+
+    return with_peak(FL.picture, dst, probe(dst))
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_long_clip_is_measured_without_holding_its_frames(tmp_path):
     """The picture pass keeps a handful of frames whatever the clip's length (an hour held at once was about 5 GB)."""
-    import tracemalloc
-
-    from rushes.media import probe
-
     dst = tmp_path / "long.mp4"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=120", "-pix_fmt", "yuv420p"]
     subprocess.run([*cmd, "-c:v", "libx264", "-preset", "ultrafast", str(dst)], check=True)
-    pr = probe(dst)
-    tracemalloc.start()
-    got = FL.picture(dst, pr)
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
+    got, peak = in_own_process(_picture_peak, dst)
     assert got["shake"] is not None and "error" not in got
     assert peak < 20e6, peak  # all 600 frames at once are 138 MB
 

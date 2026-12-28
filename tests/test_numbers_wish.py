@@ -354,9 +354,9 @@ def test_a_long_table_is_read_at_once():
     rows = "".join(f"{dt.date(1970, 1, 1) + dt.timedelta(k)},{k % 7},Place {k}\n" for k in range(20_000))
     t = T.parse("a.csv", f"day,rain,name\n{rows}".encode())
     [t.column(c) for c in t.columns]
-    began = time.process_time()
+    began = time.thread_time()
     assert wish.read("rain, mark 2001-06-01, source World Bank", t).marks == [{"x": "2001-06-01"}]
-    assert time.process_time() - began < 4  # it was 14 s, a pattern for each name
+    assert time.thread_time() - began < 4  # it was 14 s, a pattern for each name
 
 
 def test_a_row_is_marked_under_its_whole_name():

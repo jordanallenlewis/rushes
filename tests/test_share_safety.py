@@ -381,11 +381,11 @@ HOSTILE = (
 
 def test_a_hostile_text_is_read_as_fast_as_any_other():
     """Parts that can be read in more than one way once took seconds for a hundred characters."""
-    begun = time.process_time()
+    begun = time.thread_time()
     for part in HOSTILE:
         for end in ("", "!", "@", ".b"):
             share.text_problem((part * 600)[:600] + end)
-    assert time.process_time() - begun < 3  # each of them alone could take hours before
+    assert time.thread_time() - begun < 3  # each of them alone could take hours before
 
 
 @pytest.mark.parametrize("text", ["my.file", "see a-b.example", "1a.bb", "-x.yz", "2024_v.txt", "a.b.cd", "é1.org"])

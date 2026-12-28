@@ -8,6 +8,8 @@ from hypothesis import strategies as st
 from rushes import layout as L
 from rushes.timeline import frame_pieces
 
+from .measurements import in_own_process, with_peak
+
 FPS = 30.0
 
 
@@ -903,10 +905,17 @@ def test_exact_work_budget_stays_unpruned(monkeypatch):
     assert seen["prune"] is False and seen["accept_hint"] is False and seen["hints"] == []
 
 
+def _timed_solve(*args, **kwargs):
+    import time
+
+    started = time.process_time()
+    result = L.solve(*args, **kwargs)
+    return result, time.process_time() - started
+
+
 def test_reviewer_99_sentence_workload_uses_the_bounded_regime():
     """The 600.4 s cutoff-cliff workload is routed by estimated work and completes without mocking the solver."""
     import random
-    import time
 
     import numpy as np
 
@@ -935,9 +944,7 @@ def test_reviewer_99_sentence_workload_uses_the_bounded_regime():
     assert abs(runtime - 600.4) < 1e-9
     assert estimate == 31_635_419 and estimate > L.EXACT_WORK_BUDGET
 
-    started = time.process_time()
-    result = L.solve(words, sentences, pieces, [], runtime, FPS, cfg)
-    elapsed = time.process_time() - started
+    result, elapsed = in_own_process(_timed_solve, words, sentences, pieces, [], runtime, FPS, cfg)
     assert elapsed < 5.0, elapsed
     assert result.share == 0.35976 and len(result.appearances) == 26
 
@@ -1091,23 +1098,19 @@ def test_least_screen_over_max_is_exact(sents, blocked, max_screen, min_s, sprea
 def _hour(blocked=None):
     """CPU seconds and traced peak bytes of one solve of a 60 min, 1200-sentence take."""
     import random
-    import time
-    import tracemalloc
 
     rnd = random.Random(5)
     words, sentences, pieces, runtime = take([(rnd.choice(CUED), rnd.uniform(1.0, 4.6)) for _ in range(1200)])
     assert runtime > 3500
     cfg = {"share": 0.33, "first_beat_s": 0.0, "max_s": 20.0, "target_gap_s": 20.0, "max_screen_s": 40.0}
     block = blocked(runtime) if blocked else None
-    t = time.process_time()
-    res = L.solve(words, sentences, pieces, [], runtime, FPS, cfg, blocked=block)
-    cpu = time.process_time() - t
-    tracemalloc.start()  # a second run for the memory (tracing slows numpy down several times)
-    try:
-        L.solve(words, sentences, pieces, [], runtime, FPS, cfg, blocked=block)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    return in_own_process(_measure_hour, block, words, sentences, pieces, [], runtime, FPS, cfg)
+
+
+def _measure_hour(block, *args):
+    res, cpu = _timed_solve(*args, blocked=block)
+    # A second run for memory because tracing slows numpy down several times.
+    _, peak = with_peak(L.solve, *args, blocked=block)
     return res, cpu, peak
 
 
