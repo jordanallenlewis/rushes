@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -414,3 +415,45 @@ def test_a_copy_that_arrives_during_the_plan_gets_another_poll(sample_run, monke
     second = plans.build(ctx)
     assert [x["ready"] for x in second["layers"] if x["owner"] == "scenes"] == [True]
     assert second["making"] == 0 and second["rev"] != first["rev"]
+
+
+def test_the_cut_plays_with_sound_and_small_pictures_right_after_the_cut(sample_run):
+    """What there is when the sign-off for the cut is asked for: nothing after the scan (#1062)."""
+    from rushes import signoff
+    from rushes.pipeline import load_stages
+
+    done = {"ingest", "transcribe", "analyze", "retakes", "plan", *signoff.GROUPS["cut"]}
+    keep = {o for n, s in load_stages().items() if n in done for o in s.outputs}
+    for n, s in load_stages().items():
+        for out in s.outputs if n not in done else ():
+            path = sample_run.out / out
+            if out in keep:
+                continue
+            shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+    path = sample_run.out / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["stages"] = {n: r for n, r in state["stages"].items() if n in done}
+    path.write_text(json.dumps(state), encoding="utf-8")
+    _check_cut_playback(ctx_of(sample_run))
+
+
+def test_playback_while_waiting_for_cut_signoff(sample_run):
+    from rushes.pipeline import Ctx, run
+
+    from .conftest import SAMPLE_SET
+
+    profile = load("talking-head", hardware="cpu", overrides=[*SAMPLE_SET, "review.signoff=true"])
+    ctx = Ctx(sample_run.take, sample_run.out.parent / "held", profile)
+    assert not run(ctx)
+    assert ctx.events.waits_for(ctx.failed)["group"] == "cut"
+    assert not ctx.w("audio.json").exists() and not ctx.w("picture.json").exists()
+    _check_cut_playback(ctx)
+
+
+def _check_cut_playback(ctx):
+    doc = built(ctx)
+    assert doc["sources"]["main"]["files"] and all(doc["sources"]["main"]["files"])
+    assert doc["state"] == "ready" and doc["sound"]["voice"] and doc["sound"]["mix"] is None and doc["frames"] > 0
+    assert (
+        next(s["say"] for s in doc["stand_ins"] if s["id"] == "sound") == "You hear the voice as recorded. The mix comes later."
+    )

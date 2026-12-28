@@ -7,15 +7,15 @@
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, goesOnAsking, runRequestFor } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
+  import { nextToSign, addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime, headline } from '../lib/runModel';
-  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
@@ -49,7 +49,7 @@
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
-  let { s }: { s: Session } = $props();
+  let { s, startRun }: { s: Session; startRun: () => Promise<void> } = $props();
 
   let dismissed = $state<DraftFinding[]>([]);
   function respond(f: DraftFinding, accept: boolean) {
@@ -69,7 +69,7 @@
 
   let packError = $state<{ title: string; text: string } | null>(null);
   let packOf = ''; // which video `pack` belongs to
-  let signoff = $state<SignoffStatus | null>(null);
+  const signoff = $derived(s.signoff);
   let source = $state<'live' | 'draft' | 'master' | 'ba'>('master');
   let chose = false; // somebody picked a picture: nothing here changes it any more
   let draftOk = $state(false);
@@ -167,6 +167,22 @@
   const runId = $derived(s.run.run);
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
+  // the run stopped for a sign-off (#1062): given here, or in the menu before, the run goes on
+  const asks = $derived(!!signoff && ended && !activeId && s.run.waitsFor?.waits_for === 'signoff');
+  const toSign = $derived(asks ? nextToSign(signoff?.groups ?? [])?.group ?? null : null);
+  let signing = $state(false);
+  async function signAndGoOn() {
+    const group = toSign;
+    if (!asks || signing) return;
+    signing = true;
+    try {
+      if (group) {
+        s.signoff = await app.client.sign(s.take, s.profile, group, '');
+        app.toast('ok', `Signed off the ${group}`);
+      }
+      await startRun();
+    } catch (e) { app.error(e, group ? `Could not sign off the ${group}` : 'Could not go on'); } finally { signing = false; }
+  }
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
   const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
@@ -272,11 +288,6 @@
       (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
-  });
-
-  // asked once the server has said that it has sign-off
-  $effect(() => {
-    if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
   });
 
   function load() {
@@ -544,7 +555,7 @@
       if (r?.edits_changed) {
         await autonomy.ready(app.client);
         // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
+        await app.client.run(s.take, goesOnAsking(runRequestFor(s.profile, autonomy.level, app.caps.signoff), s.run.waitsFor, app.caps.signoff));
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
@@ -901,10 +912,11 @@
 </script>
 
 {#snippet actions()}
-  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
+  {#if asks && !pending && !shell.phone && !s.profileMissing}<button class="btn primary" disabled={saving || signing} data-command="review.sign" onclick={signAndGoOn}><Icon name={toSign ? 'check' : 'play'} size={14} />{toSign ? `Sign off the ${toSign}` : 'Continue'}</button>{/if}
+  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn" class:primary={!asks || !!pending || shell.phone} disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}

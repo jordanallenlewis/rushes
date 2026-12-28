@@ -89,6 +89,42 @@ def test_run_argv_and_finish(root, fake, monkeypatch):
     assert c.get("/api/runs", headers=AUTH).json()["data"][0]["run_id"] == run["run_id"]
 
 
+def test_a_run_that_stops_for_its_person_is_waiting(root, tmp_path, monkeypatch):
+    """Not failed: it asks for the sign-off of the cut, or for the storyboard (#1062)."""
+    c = make_client(root)
+    script = tmp_path / "held.py"
+    for data, state in (({"waits_for": "signoff", "group": "cut"}, "waiting"), ({}, "failed")):
+        doc = {"rushes_json": 1, "command": "run", "ok": False, "data": data, "error": None, "warnings": []}
+        script.write_text(f"print({json.dumps(json.dumps(doc))})\nraise SystemExit(1)\n")
+        c.app.state.runs.prefix = [sys.executable, str(script)]
+        run = c.post("/api/takes/take1/run", json={"profile": "talking-head"}, headers=AUTH).json()["data"]
+        assert _wait(c, run["run_id"], lambda v: v["ended"])["state"] == state
+
+
+def test_the_time_before_go_ahead_ends_at_the_question(root):
+    from rushes import signoff
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import STAGE_NAMES
+
+    from .test_feedback import _synthetic_run
+
+    take, run, pack = _synthetic_run(root)
+    folder = take / "_rushes" / "talking-head"
+    folder.parent.mkdir()
+    run.rename(folder)
+    stages = {n: {"status": "done", "key": n, "secs": 1.0} for n in STAGE_NAMES}
+    stages["render"]["secs"] = 70
+    stages["picture"] = {"status": "held", "error": signoff.SAYS, "before": stages["picture"]}
+    write_artifact(folder / "state.json", "state", {"stages": stages, "history": []})
+    c = make_client(root)
+    for choice in ("signoff", "no_signoff"):
+        body = {"text": "remove this", "id": pack["cuts"][0]["id"], choice: True}
+        data = c.post("/api/takes/take/feedback/parse", json=body, headers=AUTH).json()["data"]
+        assert ("render" in data["effect"]["stages"]) == (choice == "no_signoff")
+        assert (data["effect"]["seconds"] >= 60) == (choice == "no_signoff")
+    assert not (take / "edits.json").exists() and not (take / "feedback.json").exists()
+
+
 def test_rerun_maps_to_force_only(root, fake, monkeypatch):
     monkeypatch.setenv("FAKE_SLEEP", "0")
     c = make_client(root)
@@ -769,3 +805,25 @@ def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system)
             runs.start("take", "new", root / "new", [])
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_checking_ends_in_waiting(tmp_path, monkeypatch, platform):
+    from rushes.serve import runs
+
+    registry = Runs(tmp_path)
+    proc = Mock()
+    proc.wait.return_value = 1
+    run = Run("r", "take", "p", tmp_path, [], proc=proc, state="checking")
+    monkeypatch.setattr(
+        runs,
+        "os",
+        SimpleNamespace(
+            name="nt" if platform == "win32" else "posix",
+            waitpid=lambda pid, flags: (pid, 256),
+            waitstatus_to_exitcode=lambda code: code >> 8,
+        ),
+    )
+    monkeypatch.setattr(runs.procs, "close_job", Mock())
+    registry._wait(run, [], [b'{"data":{"waits_for":"storyboard"}}'])
+    assert run.done.is_set() and run.state == "waiting"

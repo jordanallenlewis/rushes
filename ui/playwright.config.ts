@@ -21,7 +21,7 @@ export default defineConfig<MockOptions>({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|start)\.spec\.ts/, use: { mock: STUDIO } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|cut-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|start)\.spec\.ts/, use: { mock: STUDIO } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -31,6 +31,7 @@ export default defineConfig<MockOptions>({
         { name: 'states', testMatch: /run-states\.spec\.ts/, use: { mock: STUDIO } },
         { name: 'failed', testMatch: /run-failed\.spec\.ts/, use: { mock: ['--speed', '30', '--signoff', '--cam-corner', '--scenario', 'failed'] } },
         { name: 'hold', testMatch: /run-hold\.spec\.ts/, use: { mock: ['--speed', '30', '--signoff', '--cam-corner', '--scenario', 'hold'] } },
+        { name: 'cut-hold', testMatch: /cut-hold\.spec\.ts/, use: { mock: ['--speed', '30', '--signoff', '--cam-corner', '--scenario', 'hold-cut'] } },
         { name: 'empty-home', testMatch: /home\.empty\.spec\.ts/, use: { mock: ['--empty'] } },
         { name: 'no-new-take', testMatch: /new-project\.no-capability\.spec\.ts/, use: { mock: ['--no-new-take'] } },
         // deletes and renames change the listing: a mock of their own (its state is in memory; fixtures stay as they are)

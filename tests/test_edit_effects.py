@@ -183,3 +183,19 @@ def test_time_is_measured_or_not_known(project):
 )
 def test_spoken_time(secs, said):
     assert fx.spoken(secs) == said
+
+
+def test_hands_off_estimate_includes_work_after_a_held_cut(ctx_factory):
+    from rushes import signoff
+    from rushes.artifacts import write_artifact
+
+    ctx = ctx_factory(**{"review.signoff": True, "bokeh.enabled": True, "matte.enabled": True})
+    stages = {n: {"status": "done", "key": n, "secs": 1.0} for n in STAGE_NAMES}
+    stages["render"]["secs"] = 70
+    stages["matte"] = {"status": "held", "error": signoff.SAYS, "before": stages["matte"]}
+    write_artifact(ctx.outdir / "state.json", "state", {"stages": stages, "history": []})
+    first = fx.effect(ctx, {}, {"cut": [1]})
+    assert first["seconds"] < 60 and "render" not in first["stages"]
+    ctx.no_signoff = True
+    through = fx.effect(ctx, {}, {"cut": [1]})
+    assert "render" in through["stages"] and through["seconds"] >= 60

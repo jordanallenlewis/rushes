@@ -62,9 +62,9 @@ sign-off setting. The current run keeps the rules it started with.
 
 - **Hands-off** decides everything, writes down why, and skips sign-off.
 - **Guided** decides too, and asks only what it cannot know: on a storyboard at most two questions. The profile determines whether sign-off is required.
-- **Hands-on** decides with you, one thing at a time, and requires sign-off before the final video.
+- **Hands-on** asks you to sign off the cut before picture and sound work, then the look and package before rendering.
 
-You can change the level at any moment. Nothing you decided is lost.
+If a run is waiting for sign-off, continuing it keeps the remaining approvals. Choose **Hands-off** to skip them.
 
 The studio remembers the last level you chose. A profile of your own can name the level its videos start with: **Profiles →
 Style → How much it asks at first** (`review.level`). What you choose in the studio wins over it, and is remembered for that
@@ -116,8 +116,9 @@ later, open the profile and use **Ask me again** under **Style → What it asks 
 Questions go through during a run using the latest available context. A run also picks up changes and Undo while it
 works: the message says so until it is done, or says why it could not be. A change to a part of the storyboard waits until
 the run ends. Use **Cancel** to withdraw a queued request, and keep the panel open while one is queued. Messages already delivered are saved with the take. If recent timings suggest at least a minute
-of work, Studio asks before making a change. The estimate uses the affected steps when known, otherwise the last run.
-Without timings, the estimate is unavailable. Cached work can make the update faster.
+of work, Studio asks before making a change. The estimate covers the affected steps up to the next sign-off.
+After a stop for approval, **Hands-off** includes the remaining work. If timings are missing, Studio can ask
+without showing a time. Cached work can make the update faster.
 
 Choose a service in **Settings → AI services** for questions and more flexible directions. Simple edits work without
 one. Answers use the existing review and style notes service. Recent messages, editing reasons and relevant take text

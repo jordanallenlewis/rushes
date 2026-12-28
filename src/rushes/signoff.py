@@ -3,8 +3,10 @@
 Each sign-off records the stage keys (``state.json``) of the stages it approves. A later change re-keys the stages it
 touches (keys cascade through the files a stage reads), so a sign-off goes stale exactly when one of its own stages'
 keys changed; the others stay signed. A change in ``edits.json`` that no run has made yet comes first (``waiting``): the
-steps it touches run, then the sign-off asks about their result. With ``review.signoff = true`` the runner refuses to start the render (the
-final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
+steps it touches run, then the sign-off asks about their result. With ``review.signoff = true`` the runner asks for the cut
+as soon as it is made: no step after it works before the cut is signed, so nobody waits for a cut-out or a blur to say no to
+the cut. It starts the render (the final, expensive pass) once all three are signed for the current keys. ``before`` is the
+one rule for both; ``rushes run --no-signoff`` overrides both.
 Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
 
 What a person asked for once (hands-on in the studio, ``--set review.signoff=true``) is kept per take and profile in
@@ -20,6 +22,7 @@ master in the stage order (they read qa.json and meta.json), so the package sign
 when they exist and reports a change, but they never hold the render that produces them.
 
 Invariants:
+- The cut is asked for before any step after it works. Test: tests/test_cut_first.py::test_the_cut_is_asked_for_before_the_slow_steps
 - An agent session never renders past a sign-off a person asked for. Test: tests/test_signoff.py::test_an_agent_never_runs_past_a_sign_off_a_person_asked_for
 - No earlier ``--no-signoff`` leads an agent past a style that asks. Test: tests/test_signoff.py::test_an_old_hands_off_opens_no_style_that_asks
 """
@@ -29,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import sys
 import threading
 from collections.abc import Collection
 from pathlib import Path
@@ -273,9 +277,16 @@ def review_pack_hash(outdir: Path) -> str | None:
 
 def where(ctx: Ctx) -> str:
     """``<take> --profile <name> [--out <run>]``: the arguments that name this run in a fix line."""
-    w = f"{ctx.take} --profile {ctx.profile.name}"
-    default = Path(ctx.take) / "_rushes" / ctx.profile.name
-    return w if Path(ctx.outdir).resolve() == default.resolve() else f"{w} --out {ctx.outdir}"
+    typed = importlib.import_module(".publish.in_step", __package__).typed  # CLI text stays out of stage keys
+
+    def short(p: Path) -> str:
+        cwd = Path.cwd()
+        return str(p.relative_to(cwd) if p.is_relative_to(cwd) else p)
+
+    args = [short(ctx.take), "--profile", ctx.profile.name]
+    if ctx.outdir.resolve() != (ctx.take / "_rushes" / ctx.profile.name).resolve():
+        args.extend(["--out", short(ctx.outdir)])
+    return typed(args, windows=sys.platform == "win32")
 
 
 def _modes(take: Path) -> dict[str, bool] | None:
@@ -455,7 +466,23 @@ def standing(ctx: Ctx, doc: dict | None = None, *, known: bool = True) -> tuple[
     return fps, group_status(doc if back else {}, fps)
 
 
-def holding(ctx: Ctx, stage: str = GATED_STAGE) -> list[dict]:
+def asks_for_the_cut(ctx: Ctx) -> bool:
+    """Whether a run stops right after the cut: the run or its style says so, or a person asked for the sign-offs here. An
+    agent whose person only keeps the signatures (``agent_rights.reserved``) works up to the final video."""
+    from .agent_rights import origin  # noqa: PLC0415
+
+    return bool(ctx.p("review.signoff", False)) or (origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir))
+
+
+def before(ctx: Ctx, stage: str) -> tuple[str, ...]:
+    """The sign-offs ``stage`` waits for: all of them for the final video (``enforced``), the cut for every other step after
+    it."""
+    if stage in VIDEOS and enforced(ctx, stage):
+        return ORDER
+    return () if stage in GROUPS["cut"] or not asks_for_the_cut(ctx) else ORDER[:1]
+
+
+def holding(ctx: Ctx, stage: str = GATED_STAGE, groups: Collection[str] = ORDER) -> list[dict]:
     """The sign-offs that are not signed for the current stage keys (enforcement and ``--no-signoff`` aside)."""
     from . import agent_rights  # noqa: PLC0415
 
@@ -463,7 +490,7 @@ def holding(ctx: Ctx, stage: str = GATED_STAGE) -> list[dict]:
     if stage == GATED_STAGE:
         now.pop("vertical cuts", None)
     rows = group_status(counted(ctx, load(ctx.outdir)), now)
-    return [r for r in rows if r["state"] != "signed"]
+    return [r for r in rows if r["state"] != "signed" and r["group"] in groups]
 
 
 def describe(bad: list[dict]) -> str:
@@ -475,15 +502,23 @@ def describe(bad: list[dict]) -> str:
 
 
 def gate(ctx: Ctx, *, override: bool = True, stage: str = GATED_STAGE) -> RushesError | None:
-    """Why the render may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
-    ``override=False``), or all three signed for the current stage keys."""
-    if not enforced(ctx, stage) or (override and getattr(ctx, "no_signoff", False)):
+    """Why ``stage`` may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
+    ``override=False``), or everything it waits for (``before``) signed for the current stage keys."""
+    groups = before(ctx, stage)
+    if not groups or (override and getattr(ctx, "no_signoff", False)):
         return None
-    bad = holding(ctx, stage)
+    bad = holding(ctx, stage, groups)
     if not bad:
         return None
     first = bad[0]["group"]
     at = where(ctx)
+    if groups != ORDER:
+        return RushesError(
+            "gate_failed",
+            f"{SAYS}. Sign off the cut to continue. {describe(bad)}",
+            stage=stage,
+            fix=f"Watch in Review or run `rushes draft {at}`. Then run `rushes signoff cut {at}`.",
+        )
     return RushesError(
         "gate_failed",
         f"{SAYS} and the final render needs cut, look and package signed for the current stage keys: {describe(bad)}",

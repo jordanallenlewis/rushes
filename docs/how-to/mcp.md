@@ -101,9 +101,10 @@ gets from an empty folder to the finished video by following it, and a mistake l
 3. `rushes_storyboard_edit` until it is right, then `rushes_storyboard_approve`. Nothing slow has run yet.
    All changes are in [storyboard changes](../reference/storyboard-changes.md).
 4. `rushes_run` with `hands_on` and `background`. `rushes_progress` says how far it is.
-   The final video waits for the sign-offs.
-5. `rushes_run` with `hands_on` and `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
-6. `rushes_run` again for the final video, then `rushes_qa_result`.
+   It stops after the cut. Use `rushes_run` with `tier: draft` and `rushes_look` to review it.
+5. After `cut` is signed, call `rushes_run` with `hands_on` again. Review the look and package.
+   Use `rushes_signoff` for each approval you may give. Ask the person for any others.
+6. Call `rushes_run` with `hands_on` for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better. Where the
    person asked for the sign-offs, it goes back only to a version they signed (`may_go_back`).
 

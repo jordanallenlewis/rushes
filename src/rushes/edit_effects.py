@@ -6,6 +6,7 @@ time from the seconds ``state.json`` measured in this project. ``markdown()`` pr
 
 Invariants:
 - Every row of the table is what the cache keys do. Test: tests/test_edit_effects.py::test_the_table_is_what_the_keys_do
+- Hands-off counts work beyond a previous hold. Test: tests/test_edit_effects.py::test_hands_off_estimate_includes_work_after_a_held_cut
 - A time is only said when every step was measured here. Test: tests/test_edit_effects.py::test_time_is_measured_or_not_known
 """
 
@@ -111,12 +112,16 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     was, asks = was or {}, asks or {}
     direct = readers(stages, sections, flips, values) | pinned(stages, was, asks)
     off = set(ctx.p("stages.skip") or [])
-    names = [n for n in STAGE_NAMES if n in after(ctx.profile, stages, direct) and n not in off and stage_enabled(ctx, stages[n])]
+    again = after(ctx.profile, stages, direct) - off
+    every = [n for n in STAGE_NAMES if n in again and stage_enabled(ctx, stages[n])]
+    names = until_the_question(ctx, every) if every else []
     out: dict[str, Any] = {"stages": names, "pieces": [n for n in names if piecewise(stages[n])], "seconds": None, "kept": False}
     out["approve"] = waits and was != asks
     then = " Once the storyboard is approved." if out["approve"] else ""
-    if not names:
+    if not every:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
+    if not names:
+        return out | {"seconds": 0.0, "say": "Waiting for your sign-off."}
     if kept.still_there(ctx, now, _values(ctx, before, now), asks):
         return out | {
             "seconds": 0.0,
@@ -125,7 +130,30 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
         }
     out["seconds"] = seconds(ctx, names)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
-    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
+    question = " Then it asks you." if len(names) < len(every) else ""
+    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{question}{then}"}
+
+
+def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
+    """Count only work before the next sign-off. The run choice takes precedence over the last hold."""
+    from . import signoff  # noqa: PLC0415
+
+    if ctx.no_signoff or (ctx.profile.source.get("review.signoff") == "--set" and not ctx.p("review.signoff")):
+        return names
+    held = any(
+        r.get("status") == "held" and str(r.get("error") or "").startswith(signoff.SAYS)
+        for r in load_state(ctx)["stages"].values()
+    )
+    if held or signoff.asks_for_the_cut(ctx):
+        if cut := [n for n in names if n in signoff.GROUPS["cut"]]:
+            return cut
+        if signoff.holding(ctx, groups=("cut",)):
+            return []
+    elif not signoff.enforced(ctx):
+        return names
+    if any(n in group for group in signoff.GROUPS.values() for n in names) or signoff.holding(ctx):
+        return [n for n in names if STAGE_NAMES.index(n) < STAGE_NAMES.index(signoff.GATED_STAGE)]
+    return names
 
 
 def step(ctx: Ctx, before: dict, now: dict) -> dict:

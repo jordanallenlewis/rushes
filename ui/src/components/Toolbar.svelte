@@ -56,6 +56,16 @@
   :global(html[data-captions='page']) .toolbar { padding-right: calc(138px + var(--s-4)); }
   :global(html[data-material='mica']) .toolbar { background: transparent; }
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
+  /* Review with a question open has one more button: the way back to the projects, also in the sidebar, gives its room */
+  @media (min-width: 1100px) and (max-width: 1599px) {
+    .toolbar:has(:global([data-command='review.sign'])) a.c, .toolbar:has(:global([data-command='review.sign'])) a.c + :global(svg) { display: none; }
+  }
+  @media (min-width: 1100px) and (max-width: 1399px) { .toolbar:has(:global([data-command='review.sign'])) :global(.cur .n) { display: none; } }
+  @media (min-width: 1100px) and (max-width: 1279px) {
+    .toolbar:has(:global([data-command='review.sign'])) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
+    .toolbar:has(:global([data-command='review.sign'])) .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
+    .toolbar:has(:global([data-command='review.sign'])) .trail { grid-column: 2; grid-row: 1; }
+  }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
   @media (max-width: 1099px) {
     .toolbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }

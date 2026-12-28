@@ -211,10 +211,10 @@ def stopped(stages: dict[str, Any]) -> dict | None:
     """Why the last build stopped: the step, what it said and what to do. ``interrupted``: somebody stopped it, or its
     process ended in the middle of a step (no run is there any more, and a step still says it is running)."""
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
-    from .signoff import SAYS, VIDEOS  # noqa: PLC0415
+    from .signoff import SAYS  # noqa: PLC0415
 
     failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held", "running")]
-    waits = [r for r in failed if r[1] in VIDEOS and r[2]["status"] == "held" and str(r[2].get("error") or "").startswith(SAYS)]
+    waits = [r for r in failed if r[2]["status"] == "held" and str(r[2].get("error") or "").startswith(SAYS)]
     if len(waits) == len(failed):  # nothing but the sign-offs is missing: the final video says it for the vertical cuts too
         failed.sort(key=lambda r: r[1] != "render")
     if (stages.get("render") or {}).get("status") == "held":  # what failed after it was about the video before this one
@@ -408,14 +408,19 @@ def _next(d: dict) -> tuple[str, str]:
         return "run", "The last run was stopped. Run it again: the finished steps are kept."
     if stop and stop["state"] == "failed":
         return "fix", f"The step {stop['stage']} failed. Read why, fix it and run again."
-    if stop and stop["stage"] in ("render", "shorts") and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
+    from .signoff import SAYS, VIDEOS  # noqa: PLC0415
+
+    asks = stop and stop["state"] == "held" and (stop["stage"] in VIDEOS or stop["why"].startswith(SAYS))
+    if asks and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
         if not r["can_sign"]:
+            if d["signoff"][0]["state"] == "signed":  # the cut: what comes after it was not made yet
+                return "run", "The cut is signed off. Run again to prepare the look and package."
             return "run", "Some steps the sign-off covers have not finished. Run it."
         if d.get("edits_newer"):
             return "run", "The edit was changed after the last run. Run it again, then sign off."
         if not (d["draft"] and d["draft"]["current"]):
-            return "draft", f"The final video waits: make a draft, look at the {r['group']} and sign it off."
-        return "sign", f"The final video waits: look at the {r['group']} in the draft and sign it off."
+            return "draft", f"Make a draft and review the {r['group']} before signing off."
+        return "sign", f"Review the {r['group']} in the draft and sign it off."
     if stop or not video:
         return "run", "Run it."
     if d["changes_waiting"]:

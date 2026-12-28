@@ -824,6 +824,7 @@ def test_an_interrupt_beside_a_held_render_names_the_interrupted_step(tmp_path, 
     values = {"review.signoff": True, "hardware.accel": "cpu", "hardware.parallel": 2}
     prof = Profile(name="t", path=tmp_path / "t.toml", values=values)
     ctx = pipeline.Ctx(take=tmp_path / "take", outdir=tmp_path / "out", profile=prof)
+    monkeypatch.setattr("rushes.signoff.asks_for_the_cut", lambda ctx: False)  # the cut is signed: only the render waits
     with pytest.raises(KeyboardInterrupt):
         pipeline.run(ctx, only=list(stages))
     evs = _read_events(ctx.outdir)
