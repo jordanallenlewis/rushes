@@ -452,12 +452,19 @@ def test_cleanup_matches_only_whole_requests():
     assert notes.intent("Please remove filler words here") is None
 
 
-@pytest.mark.parametrize("logged", [False, True])
-def test_filler_lock_beats_an_old_override(logged):
+def test_a_filler_note_applied_before_stays_applied():
+    """An older Rushes cut the sentence for this note. A later change must not add the setting on top of it."""
+    old, new = _n("Remove filler words"), _n("no music", 3.0)
+    log = {"applied": [{"entry": fb.note_fp(old)}]}
+    got = fb.apply({}, _doc(notes=[old, new]), {"cut": [4]}, base=profiles.load("vlog").get, log=log)
+    assert got["edits"] == {"cut": [4], "profile": {"sound.music": "none"}}
+    assert [n["status"] for n in got["notes"]] == ["already", "applied"]
+
+
+def test_filler_lock_beats_an_old_override():
     note = _n("Remove filler words")
     edits = {"profile": {"cut.fillers": "remove"}}
-    log = {"applied": [{"entry": fb.note_fp(note)}]} if logged else None
-    got = fb.apply({}, _doc(notes=[note]), edits, base=profiles.load("vlog").get, locks={"cut.fillers"}, log=log)
+    got = fb.apply({}, _doc(notes=[note]), edits, base=profiles.load("vlog").get, locks={"cut.fillers"})
     assert got["notes"][0]["status"] == "blocked" and got["notes"][0]["lock"] == "cut.fillers"
     assert not got["changes"] and got["edits"] == edits
 

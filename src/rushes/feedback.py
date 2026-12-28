@@ -1072,7 +1072,7 @@ def apply(
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
         cleanup = notes.cleanup(n["text"])
-        if fp in done and cleanup != "remove_fillers":
+        if fp in done:
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
