@@ -174,8 +174,8 @@ def _prune(take: Path) -> None:
                 pass  # another search tidied it away
         for _, p in sorted(dated)[:-KEEP]:
             if folder == "answers":
-                with contextlib.suppress(OSError):  # Windows, while another search has it open: a later one takes it away
-                    p.unlink()
+                with contextlib.suppress(PermissionError):  # Windows, while another search has it open: a later one takes it away
+                    p.unlink(missing_ok=True)
             else:
                 shutil.rmtree(p, ignore_errors=True)
 
