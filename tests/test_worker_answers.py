@@ -247,6 +247,37 @@ def test_wake_uses_the_remaining_wake_time(monkeypatch, ready_at):
     assert bool(h["engines"]) == (ready_at < 20)
 
 
+@pytest.mark.parametrize(("probe", "window", "ready_at"), [(2, 5, 4), (10, 60, 11.5), (2, 5, 100)])
+def test_a_run_waits_for_the_graphics_card_of_a_computer_that_just_started(monkeypatch, probe, window, ready_at):
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def ask(*args, **kwargs):
+        return {"engines": {"ok": {}}} if now >= ready_at else {"checking": ["engines"], "engines": {}}
+
+    monkeypatch.setattr(rm, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    client = rm.Client(cfg("http://localhost", probe_timeout=probe))
+    monkeypatch.setattr(client, "_ask_health", ask)
+    monkeypatch.setattr(client, "now", lambda: now)
+    monkeypatch.setattr(client, "pause", sleep)
+    h = client.wait_for_cold_start(window)
+    ready = ready_at < window
+    assert bool(h["engines"]) == ready and client.cold_start["decision"] == ("remote" if ready else "local")
+    assert now <= window + probe
+
+
+def test_a_page_takes_the_first_answer(monkeypatch):
+    asked = []
+    monkeypatch.setattr(rm.Client, "_ask_health", lambda *a, **k: asked.append(1) or {"checking": ["engines"], "engines": {}})
+    from rushes import workers
+
+    row = workers.row(cfg("http://localhost"))
+    assert asked == [1] and row["checking"]
+
+
 @pytest.mark.parametrize("failure", [OSError(), subprocess.CompletedProcess([], 1, "", "driver error")])
 def test_failed_checks_keep_only_recent_successes(monkeypatch, failure):
     clock = 0

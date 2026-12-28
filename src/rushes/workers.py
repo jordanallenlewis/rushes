@@ -438,7 +438,7 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     from .engines import remote  # noqa: PLC0415
 
     if ask:
-        st = remote.doctor_probe_config(cfg, wake=patient)
+        st = remote.doctor_probe_config(cfg, wake=patient, once=not patient)
     else:
         st = remote.RemoteStatus("off", mesh.NOT_SHARED, worker=remote.display_url(cfg.url), client=remote.Client(cfg))
     known = (st.client.known() if st.client and not st.checking else None) or {}

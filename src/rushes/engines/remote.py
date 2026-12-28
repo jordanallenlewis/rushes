@@ -815,6 +815,16 @@ class Client:
             try:
                 answer = self.health(max_age=0.0)
                 waited = max(0.0, self.now() - started)
+                if still_looking(answer):  # it is on, and does not know its graphics card yet
+                    if waited < window:
+                        raise EngineError("unavailable", NOT_KNOWN)
+                    self.cold_start = {
+                        "attempts": attempts,
+                        "waited_s": round(waited, 3),
+                        "decision": "local",
+                        "reason": NOT_KNOWN,
+                    }
+                    return answer
                 self.cold_start = {"attempts": attempts, "waited_s": round(waited, 3), "decision": "remote"}
                 return answer
             except EngineError as e:
@@ -2834,8 +2844,9 @@ def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", w
     return doctor_probe_config(cfg, wake=wake)
 
 
-def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatus:
-    """`doctor_probe` for one worker's configuration (an environment or a paired one)."""
+def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False, once: bool = False) -> RemoteStatus:
+    """`doctor_probe` for one worker's configuration (an environment or a paired one). ``once``: take the first answer,
+    also when it is not complete yet, so that a page with several computers is never slow."""
     shown = display_url(cfg.url)
     if why := worker_refusal(cfg):
         return RemoteStatus("public", printable(redact_url(why)), worker=shown)
@@ -2847,7 +2858,7 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatu
         return printable(redact_url(msg))
 
     try:
-        h = client.health()
+        h = client._health_once(0, deadline=0.0) if once else client.health()
     except WorkerBusy as e:
         return RemoteStatus("busy", clean(e.reason or "busy"), worker=shown, client=client)
     except EngineError as e:
