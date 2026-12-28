@@ -305,6 +305,21 @@ def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
         raise
 
 
+def _discard_ingest(store: _Dirs, d: Path) -> None:
+    """Free the key under the stage lock. Only remove the whole entry once it is under a private name."""
+    rel = d.relative_to(store.root).as_posix()
+    if not _safe_rel(rel):
+        return
+    store.get(rel)
+    with tempfile.TemporaryDirectory(prefix=".store-old-", dir=store.root) as trash:
+        store.get(Path(trash).name)
+        if _FD:
+            _move(store, rel, store, f"{Path(trash).name}/entry")
+        else:
+            store.recheck()
+            move_folder(d, Path(trash) / "entry", seconds=SHORT_WAIT_S, again=store.recheck)
+
+
 def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict | None:
     """Copy a stored result for ``key`` into the run folder; its stage record, or None when there is none or it is not
     exactly what its manifest says (paths, links, sizes, SHA-256). Nothing is left in the run folder unless every file
@@ -340,6 +355,8 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 files = [rel for rel, _ in plan]
                 record = relocate.restored(ctx, man, tmp_path, files)
                 if record is None:
+                    if name == "ingest":
+                        _discard_ingest(store, d)
                     return None
                 _commit(tmp, bak, dest, files)
             finally:

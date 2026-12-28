@@ -105,3 +105,38 @@ def test_old_store_with_drive_letters_and_joined_clips(ctx_factory):
     assert got["cam"] == str(ctx.take / "顔.mp4") and got["audio_file"] == str(ctx.take / "son.wav")
     assert got["broll"]["one"]["file"] == str(ctx.take / "extra" / "uno.mp4")
     assert got["broll"]["two"] == doc["broll"]["two"]
+
+
+def test_joined_ingest_follows_both_run_folders(sample_take, tmp_path):
+    shutil.copy(sample_take / "take.mp4", sample_take / "take2.mp4")
+    first = project(sample_take)
+    first.profile.values["ingest.clips"] = "take*.mp4"
+    assert run(first, stop="ingest")
+    moved = sample_take.rename(tmp_path / "moved")
+    for style in ("first", "second"):
+        ctx = project(moved, style)
+        ctx.profile.values["ingest.clips"] = "take*.mp4"
+        assert run(ctx, stop="ingest")
+        assert not ctx._shared["ran"]
+        ing = jload(ctx.w("ingest.json"))
+        assert ing["main"] == str(ctx.w("clips/joined.mp4")) and ctx.w("clips/joined.mp4").is_file()
+        assert set(ing["clip_files"]) == {str(moved / f) for f in ("take.mp4", "take2.mp4")}
+
+
+def test_normalized_camera_must_come_from_the_store(ctx_factory):
+    first = ctx_factory()
+    second = project(first.take, "second")
+    main = first.take / "take.mp4"
+    main.touch()
+    cam = first.w("clips/cam-123.mov")
+    cam.parent.mkdir()
+    cam.write_bytes(b"normalized")
+    jsave(first.w("ingest.json"), {"main": str(main), "cam": str(cam)})
+    for key, files in (("missing", []), ("complete", ["work/clips/cam-123.mov"])):
+        assert stage_store.save(first, "ingest", key, ["work/ingest.json", *files], {})
+    here = second.w("clips/cam-123.mov")
+    here.parent.mkdir()
+    here.write_bytes(b"unrelated")
+    assert stage_store.restore(second, "ingest", "missing") is None
+    assert stage_store.restore(second, "ingest", "complete") == {}
+    assert jload(second.w("ingest.json"))["cam"] == str(here) and here.read_bytes() == b"normalized"

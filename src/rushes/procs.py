@@ -32,6 +32,10 @@ _groups = None
 if os.name == "posix" and "RUSHES_GROUPS_FD" in os.environ:
     _groups = int(os.environ.pop("RUSHES_GROUPS_FD"))
     os.set_inheritable(_groups, False)
+    # Losing the supervisor wakes the paused edit with SIGHUP and SIGCONT. Let the edit's
+    # interruption handlers clean up separate sessions, which receive neither signal.
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
 
 
 class Children:
@@ -121,6 +125,17 @@ def _kill(proc: subprocess.Popen) -> None:
     if job is not None:  # Windows: the plugin's Job Object, with everything it started
         terminate_job(job)
         return
+    # A wrapper can have exited while its stopped command still holds a pipe. Polling would
+    # reap the wrapper and release its number. Keep Popen from reaping it during the signal.
+    lock = getattr(proc, "_waitpid_lock", None)
+    if getattr(proc, "_rushes_group", False) and lock and lock.acquire(blocking=False):
+        try:
+            if proc.returncode is None:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            return
+        finally:
+            lock.release()
     if proc.poll() is not None:
         return
     try:
@@ -141,6 +156,7 @@ class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
         if reg is not None and _groups is not None and separate:
             with reg.starting_group(_groups, self):
                 super().__init__(*args, **kwargs)
+                self._rushes_group = True
         else:
             super().__init__(*args, **kwargs)
             if reg is not None:

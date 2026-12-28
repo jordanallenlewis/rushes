@@ -8,6 +8,9 @@ SIGCONT to the newly orphaned stopped group. A program that ignores SIGHUP can c
 
 Invariants:
 - Pause includes the edit's other sessions. Test: tests/test_paused.py::test_pause_reaches_a_command_in_its_own_session
+- A failed stop is undone. Test: tests/test_paused.py::test_a_refused_repeat_stop_undoes_the_first_stop
+- A vanished group is forgotten. Test: tests/test_paused.py::test_cleanup_forgets_groups_that_disappeared_during_resume
+- Cleanup tries every group. Test: tests/test_paused.py::test_a_refused_kill_does_not_strand_other_groups
 - Losing Studio while paused ends the edit. Test: tests/test_paused.py::test_a_killed_studio_frees_the_project
 - Cancellation survives Studio. Test: tests/test_paused.py::test_cancel_finishes_after_studio_dies
 - Shutdown can send Cancel while a control awaits its reply. Test: tests/test_serve_runs.py::test_shutdown_sends_cancel_before_a_control_reply
@@ -90,14 +93,18 @@ def _pause(pid: int, until: float | None = None) -> None:
     one it has just started: it is sent again until all of them stand still."""
     if until is None:
         until = time.monotonic() + PAUSE_S
-    while True:
-        os.killpg(pid, signal.SIGSTOP)
-        if _states(pid, until) in ({"T"}, {"T", "Z"}):
-            return
-        if time.monotonic() >= until:
-            os.killpg(pid, signal.SIGCONT)
-            raise PermissionError("the edit does not stop")
-        time.sleep(0.02)
+    os.killpg(pid, signal.SIGSTOP)
+    try:
+        while _states(pid, until) not in ({"T"}, {"T", "Z"}):
+            if time.monotonic() >= until:
+                raise PermissionError("the edit does not stop")
+            time.sleep(0.02)
+            os.killpg(pid, signal.SIGSTOP)
+    except ProcessLookupError:
+        raise
+    except BaseException:
+        os.killpg(pid, signal.SIGCONT)
+        raise
 
 
 def _children(pid: int, fd: int, until: float) -> list[int]:
@@ -150,10 +157,12 @@ def _resume(pid: int, stopped: list[int]) -> None:
     """The edit goes last so it cannot reap a leader while we still need to signal its group."""
     resumed = []
     try:
-        for group in stopped:
-            with contextlib.suppress(ProcessLookupError):
+        for group in stopped.copy():
+            try:
                 os.killpg(group, signal.SIGCONT)
                 resumed.append(group)
+            except ProcessLookupError:
+                stopped.remove(group)
         os.killpg(pid, signal.SIGCONT)
     except OSError:
         for group in resumed:
@@ -163,9 +172,19 @@ def _resume(pid: int, stopped: list[int]) -> None:
 
 
 def _finish_groups(groups: list[int]) -> None:
+    refused = None
     while groups:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(groups.pop(), signal.SIGKILL)
+        group = groups.pop()
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as e:
+            refused = e
+            with contextlib.suppress(OSError):
+                os.killpg(group, signal.SIGCONT)
+    if refused:
+        raise refused
 
 
 def _end(pid: int) -> None:
