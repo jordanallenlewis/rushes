@@ -224,7 +224,9 @@ def test_nothing_answers_is_said_at_once(project, monkeypatch):
     """The refusal ends the wait, however long the system takes to say it (Windows: 2 s), and not a time limit: those are
     set beyond the end of any test here."""
     monkeypatch.setattr(wake, "QUIET_S", 3600.0)
+    started = time.monotonic()
     ctx, plan, events = project(closed_port_url(), **{"llm.timeout": 3600})()
+    assert time.monotonic() - started < 60, "it waited for something other than the refusal"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
