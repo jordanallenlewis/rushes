@@ -6,13 +6,15 @@ import select
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
-from rushes.serve.runs import Run  # noqa: E402
+from rushes.serve.runs import Run, Runs  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
 from .programs import RUN_WITH_PROGRAM  # noqa: E402
@@ -154,6 +156,33 @@ def test_pause_resume_cancel(root, fake):
     assert c.post(f"/api/runs/{rid}/cancel", json={}, headers=AUTH).status_code == 409
     assert c.post(f"/api/runs/{rid}/pause", json={}, headers=AUTH).status_code == 409
     assert c.get("/api/runs/nope", headers=AUTH).status_code == 404
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Pause and resume need POSIX signals")
+@pytest.mark.parametrize(("action", "state"), [("pause", "running"), ("resume", "paused")])
+def test_refused_control_does_not_wait_for_exit(root, monkeypatch, action, state):
+    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(pid=123), state=state)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
+    ended = Mock(return_value=True)
+    monkeypatch.setattr("rushes.procs.ended", ended)
+    with pytest.raises(PermissionError):
+        getattr(Runs(root), action)(run)
+    ended.assert_not_called()
+    assert run.state == state
+
+
+def test_windows_cancel_ends_the_job(root, monkeypatch):
+    runs = Runs(root)
+    job = object()
+    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(_rushes_job=job))
+    monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="nt"))
+    api = Mock()
+    monkeypatch.setattr("rushes.procs._WIN", api)
+    runs.cancel(run)
+    runs._wait(run, [], [])
+    api.terminate.assert_called_once_with(job)
+    api.close.assert_called_once_with(job)
+    assert run.done.is_set() and run.state == "cancelled"
 
 
 def test_cancel_route_accepts_a_bodyless_post(root, monkeypatch):

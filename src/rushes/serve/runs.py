@@ -59,12 +59,10 @@ class Run:
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
     done: threading.Event = field(default_factory=threading.Event)
-    # Signals and state changes happen under ``lock``. ``exited`` is set (under the lock) once the process has exited
-    # but before it is reaped, so its pid and process group cannot have been reused while ``exited`` is false.
+    # Signals and state changes happen under ``lock``. Once ``exited`` is set, only cleanup may signal the group.
     lock: threading.Lock = field(default_factory=threading.Lock)
     exited: bool = False
-    # ``reaped`` is set (under the lock) just before the leader is reaped. Until then the zombie leader keeps its process
-    # group id reserved, so the group may still be signalled: children that outlive the leader are killed on cancel.
+    # With waitid the leader reserves the group ID through cleanup. Without it, wait() already reaped the leader.
     reaped: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
     left: TimeLeft | None = None
@@ -383,12 +381,13 @@ class Runs:
             run.done.set()
 
     def _signal(self, run: Run, sig: int, *, whole: bool = True) -> None:
-        """Signal the run's process group, or the run alone; the caller holds ``run.lock``. Never once the leader is reaped (the group id
-        could then be reused)."""
+        """Signal the group or the run alone under ``run.lock``. Skip late signals after cleanup."""
         if run.reaped:
             return
+        if whole:
+            return procs.signal_group(run.proc, sig)
         try:
-            (os.killpg if whole else os.kill)(run.proc.pid, sig)
+            os.kill(run.proc.pid, sig)
         except ProcessLookupError:
             pass
 
