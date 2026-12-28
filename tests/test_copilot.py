@@ -60,7 +60,7 @@ def take(tmp_path, monkeypatch):
     return folder, run, pack
 
 
-def run_cli(take, tmp_path, level, critic="echo '{\"findings\":[]}'", bad=False):
+def run_cli(take, tmp_path, level, critic="echo '{\"findings\":[]}'", bad=False, timeout=60):
     folder, run, pack = take
     edits = [{"id": pack[k][0]["id"], "reason": "Remove repetition"} for k in ("cuts", "chapters", "graphics")]
     reply = {"changes": edits}
@@ -92,7 +92,7 @@ esac""",
         "--set",
         "llm.provider=auto",
         "--set",
-        "llm.timeout=1",
+        f"llm.timeout={timeout}",
         "--json",
     ]
     if level:
@@ -146,7 +146,7 @@ def test_levels(take, tmp_path, level):
 @pytest.mark.skipif(os.name != "posix", reason="shell stand-in")
 @pytest.mark.parametrize("body", ["sleep 10", "exit 3", """echo '{"findings":[],"tool":"publish"}'"""])
 def test_bad_helper_and_untrusted_direction(take, tmp_path, body):
-    qa = run_cli(take, tmp_path, "run-it", body, bad=True)
+    qa = run_cli(take, tmp_path, "run-it", body, bad=True, timeout=3 if "sleep" in body else 60)
     assert not (take[0] / "edits.json").exists()
     assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["review"]
     assert any(a["job"] == "critic" and a["outcome"] == "failed" for a in qa["ai_jobs"])
