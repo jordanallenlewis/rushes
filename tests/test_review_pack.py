@@ -186,20 +186,6 @@ def test_id_format_and_hash():
     assert rp.norm_kind("Link Card:2") == "link-card-2" and ":" not in rp.norm_kind("a:b")
 
 
-def test_numeric_hashes_are_safe_in_single_extended_and_duplicate_ids():
-    from rushes.detect import scan_text
-
-    key = ["main", 0, 2800]
-    assert rp.digest(key).startswith("8282771666")
-    rows = [{"key": key, "rev": "a"}, {"key": key, "rev": "b"}]
-    rp.assign_ids(rows, lambda row: "cut")
-    own = decision_key("cut", key)
-    assert own == "cut:8fc29c8ea3"
-    assert [row["id"] for row in rows] == [own, f"{own}-2"]
-    assert not scan_text(f"{own} | {own}-2 | {decision_key('cut', key, 12)}")
-    assert decision_key("cut", ["main", 0, 3000]) == "cut:a3c52843f1"
-
-
 def test_ms_rounding_edge_is_off_the_half_millisecond():
     # a 29.97 fps frame instant can land on an exact half millisecond; float noise either side must not move it
     t = 15 * 1001 / 30000  # 0.5005 s
@@ -779,9 +765,10 @@ def test_pack_validates_and_ids_carry_their_kind(e):
             pre = {"graphics": f"graphic:{x.get('kind')}:", "overlays": f"overlay:{x.get('kind')}:"}.get(
                 k, rp.PREFIX.get(k, "") + ":"
             )
-            base = x["id"].split(":")[-1].split("-")[0]
-            assert x["id"].startswith(pre)
-            assert decision_key(pre[:-1], x["key"], len(base)) == pre + base
+            assert (
+                x["id"].startswith(pre)
+                and x["id"].split(":")[-1].split("-")[0] == rp.digest(x["key"])[: len(x["id"].split(":")[-1].split("-")[0])]
+            )
 
 
 def test_entries_carry_times_and_positions():

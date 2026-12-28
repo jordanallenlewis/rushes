@@ -130,17 +130,6 @@ def test_anchor_and_id_stable():
     assert i != trims.decision_id("main", 3.53, 3.79)
 
 
-def test_veto_by_old_and_new_id_when_the_hash_looks_like_a_phone():
-    from rushes.detect import scan_text
-
-    current = trims.decision_id("main", 0, 2.8)
-    assert not scan_text(current)
-    for ref in (current, "trim:8282771666"):
-        found = [{"t0": 0, "t1": 2.8, "reason": "filler"}]
-        assert not trims.annotate(found, "main", keep={ref})
-        assert found[0]["why"] == "veto"
-
-
 def test_veto_by_anchor_and_by_id():
     w = seq("So uh, we um go")
     found = detect(w)

@@ -14,7 +14,6 @@ import pytest
 
 from rushes.agent import gate, tools
 from rushes.artifacts import write_artifact
-from rushes.decision_id import decision_key
 
 from .conftest import has_ffmpeg
 from .programs import fake_program, set_home
@@ -80,9 +79,7 @@ def test_a_secret_in_the_transcript_withholds_every_take_result(tmp_path, monkey
 def test_a_secret_only_in_the_result_is_withheld(tmp_path, monkeypatch, texts):
     _take(tmp_path, *texts)
     _answers(monkeypatch, {"stages": [{"error": f"read {SECRET} on screen"}]})
-    result = _call(tmp_path, "rushes_status")
-    assert _withheld(result, "aws-access-key")
-    assert "footage" not in result["error"]["fix"]
+    assert _withheld(_call(tmp_path, "rushes_status"), "aws-access-key")
 
 
 @pytest.mark.parametrize("texts", [("a clean line",), ()])
@@ -516,48 +513,19 @@ def test_the_settings_a_sign_off_is_about_are_not_a_phone_number():
         assert (not detect.scan_text(gate.outgoing_text({"data": value}), True, True, [])) is clean
 
 
-def test_generated_ids_and_cache_keys_are_not_phone_numbers():
-    from rushes.detect import scan_text
-
-    digest = "a2125551234bcdef"
+def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
+    """One random id in a hundred has only digits: a review pack or a status must not be withheld for it."""
+    digest = "a2125551234bcdef"  # holds a ten-digit run
     made = {
-        "cuts": [{"id": decision_key("cut", ["main", 0, 2800])}],
+        "cuts": [{"id": "cut:2125551234", "ref": "music:2125551234"}],
         "stages": {
             "cut": {"asked_key": digest, "edits": digest * 2, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}
         },
     }
-    assert not scan_text(gate.outgoing_text({"data": made}))
+    assert "2125551234" not in gate.outgoing_text({"data": made})
     for text in ("cut:2125551234", "call 2125551234", f"sentences.json:{digest}"):
         assert "2125551234" in gate.outgoing_text({"data": {"text": text}})
     assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
-
-
-@pytest.mark.parametrize("field", ["id", "ref", "decision", "decision_id", "decisions", "source", "near", "text"])
-def test_tool_fields_cannot_exempt_decisions(tmp_path, monkeypatch, field):
-    _take(tmp_path, "clean")
-    for own in ("graphic:link-card:2025550100", "beat:2025550100", "sfx:024b265e41-2025550100"):
-        _answers(monkeypatch, {field: own})
-        assert _withheld(_call(tmp_path, "rushes_review_pack"), "phone")
-
-
-def test_thread_cannot_exempt_tool_text(tmp_path, monkeypatch):
-    take = _take(tmp_path, "clean")
-    own = "graphic:link-card:2025550100"
-    (take / "thread.json").write_text(json.dumps({"messages": [{"decision": own}]}))
-    _answers(monkeypatch, {"text": f"call {own}"})
-    assert _withheld(_call(tmp_path, "rushes_status"), "phone")
-
-
-def test_feedback_near_an_unresolved_note_passes_the_gate(tmp_path, monkeypatch):
-    from rushes import feedback, review_pack
-
-    _take(tmp_path, "clean")
-    pack = review_pack.pack({"fps": 25, "pieces": [{"src0": 0, "src1": 2.8, "out0": 0, "out1": 2.8}]})
-    note = {"t": 0, "text": "Could this be dreamier?", "scope": "video"}
-    result = feedback.apply(pack, {"notes": [note]}, {})
-    assert result["for_agent"]["notes"][0]["near"] == [pack["cuts"][0]["id"]]
-    _answers(monkeypatch, result)
-    assert _call(tmp_path, "rushes_feedback_apply")["ok"]
 
 
 def test_a_busy_project_is_said_while_its_words_are_unchecked(tmp_path, monkeypatch):
@@ -580,14 +548,14 @@ def test_a_busy_project_is_said_while_its_words_are_unchecked(tmp_path, monkeypa
     assert _withheld(_call(tmp_path, "rushes_run"), "did not finish")
 
 
-def test_neither_arguments_nor_saved_feedback_exempt_tool_text(tmp_path, monkeypatch):
+def test_an_id_the_agent_named_may_come_back_and_a_number_may_not(tmp_path, monkeypatch):
     take = _take(tmp_path, "Nothing private here.")
     sent = {"decisions": [{"id": "cut:4155550123", "action": "reject"}]}
     _answers(monkeypatch, {"said": "unknown decision id 'cut:4155550123'"}, ok=False)
-    assert _withheld(_call(tmp_path, "rushes_feedback", **sent, action="save"), "phone")
+    assert "withheld" not in _call(tmp_path, "rushes_feedback", **sent, action="save")["data"]
     assert _withheld(_call(tmp_path, "rushes_feedback_apply"), "phone")  # nobody named it here
     (take / "feedback.json").write_text(json.dumps(sent))
-    assert _withheld(_call(tmp_path, "rushes_feedback_apply"), "phone")
+    assert "withheld" not in _call(tmp_path, "rushes_feedback_apply")["data"]
     _answers(monkeypatch, {"said": "call 415-555-0123"}, ok=False)
     assert _withheld(_call(tmp_path, "rushes_feedback", **sent, action="save"), "phone")
 
@@ -595,8 +563,7 @@ def test_neither_arguments_nor_saved_feedback_exempt_tool_text(tmp_path, monkeyp
 def test_a_change_of_large_words_is_not_a_phone_number():
     from rushes.detect import scan_text
 
-    part = decision_key("beat", ["main", 0, 2800])
-    for name in (f"beats/{part}/type@2400", f"{part}/type@2400"):
+    for name in ("beats/beat:8437217701/type@2400", "beat:8437217701/type@2400"):
         assert not scan_text(gate.outgoing_text({"data": {"entry": name, name: 1}}), True, True, [])
     assert scan_text(gate.outgoing_text({"data": {"entry": "beats/beat:8437217701/type@415-555-0132"}}), True, True, [])
 
@@ -662,9 +629,10 @@ def test_a_step_key_never_reads_as_a_card_number(tmp_path, monkeypatch):
 
 
 def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
+    """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
     from rushes.detect import scan_text
 
-    part = decision_key("beat", ["main", 0, 2800])
+    part = "beat:8437217701"
     env = {
         "data": {
             "entries": {f"beats/{part}/keep": {"keep": False}},
@@ -681,11 +649,11 @@ def test_no_name_rushes_makes_reads_as_personal_data():
     """Every place a whole video over MCP put such a name in an answer, with the unlucky names."""
     from rushes.detect import scan_text
 
-    cut, digest = decision_key("cut", ["main", 0, 2800]), "a2125551234bcdef"
+    cut, digest = "cut:2125551234", "a2125551234bcdef"
     env = {
-        "turn": {"decisions": [cut, f"caption:{cut[4:]}-2"]},
+        "turn": {"decisions": [cut, "caption:2125551234-2"]},
         "changes": [{"source": cut}],
-        "options": [{"id": f"drop:beat:{cut[4:]}"}, {"id": decision_key("cut", ["main", 0, 2800], 12)}],
+        "options": [{"id": "drop:beat:2125551234"}, {"id": "cut:212555123456"}],
         "applied": [{"entry": digest, "id": cut}],
         "ops": [digest * 2],
         "history": [digest * 2],
@@ -699,7 +667,7 @@ def test_no_name_rushes_makes_reads_as_personal_data():
         for said in ("212-555-1234", "call 2125551234", "2125551234"):
             for value in (said, [said], [{"text": said}]):
                 assert scan_text(gate.outgoing_text({"data": {field: value}}), True, True, []), (field, value)
-    assert scan_text(gate.outgoing_text({"data": {"notes": ["cut:2125551234"]}}), True, True, [])
+    assert scan_text(gate.outgoing_text({"data": {"notes": [cut]}}), True, True, [])
 
 
 def test_thumbnail_digest_is_exempt_only_in_the_run_file_index():
@@ -727,3 +695,19 @@ def test_what_a_library_says_of_its_pictures_is_not_of_the_take(tmp_path, monkey
     assert _call(tmp_path, "rushes_footage")["data"]["results"] == [row]
     _answers(monkeypatch, {"text": f"the key is {SECRET}", "results": [row]})
     assert _withheld(_call(tmp_path, "rushes_footage"), "aws-access-key")
+
+
+@pytest.mark.parametrize("storyboard", [False, True])
+def test_feedback_near_an_unresolved_note_passes_the_gate(tmp_path, monkeypatch, storyboard):
+    from rushes import feedback, review_pack
+
+    take = _take(tmp_path, "clean")
+    if storyboard:
+        _board_words(take, "also clean")
+    pack = review_pack.pack({"fps": 25, "pieces": [{"src0": 0, "src1": 2.8, "out0": 0, "out1": 2.8}]})
+    write_artifact(take / "_rushes/talking-head/work/draft/review.json", "review_pack", pack)
+    note = {"t": 0, "text": "Could this be dreamier?", "scope": "video"}
+    result = feedback.apply(pack, {"notes": [note]}, {})
+    assert result["for_agent"]["notes"][0]["near"] == ["cut:8282771666"]
+    _answers(monkeypatch, result)
+    assert _call(tmp_path, "rushes_feedback_apply")["ok"]

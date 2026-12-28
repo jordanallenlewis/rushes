@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from typing import Callable
 
 ID_SCHEME = "rushes.decision-id/1"
@@ -32,11 +31,8 @@ def digest(x: object) -> str:
 
 
 def decision_key(kind: str, key: list | tuple, n: int | None = None) -> str:
-    """A hash prefix with no ten consecutive decimal digits, which would look like a phone number."""
-    h = digest(list(key))[: n or HASH_LEN]
-    while re.search(r"[0-9]{10}", h):
-        h = digest(h)[: len(h)]
-    return f"{kind}:{h}"
+    """``<kind>:<first n (default HASH_LEN) hex digits of sha256(canonical JSON of key)>``."""
+    return f"{kind}:{digest(list(key))[: n or HASH_LEN]}"
 
 
 def rev_of(props: object) -> str:
@@ -68,12 +64,12 @@ def assign_ids(entries: list[dict], prefix_of: Callable[[dict], str]) -> None:
     groups: dict[tuple[str, str], list[dict]] = {}
     for e in entries:
         groups.setdefault((prefix_of(e), canon(e["key"])), []).append(e)
+    full = {g: digest(json.loads(g[1])) for g in groups}
     n = dict.fromkeys(groups, HASH_LEN)
     while True:
-        ids = {g: decision_key(g[0], es[0]["key"], n[g]) for g, es in groups.items()}
-        seen: dict[str, list[tuple[str, str]]] = {}
-        for g, base in ids.items():
-            seen.setdefault(base, []).append(g)
+        seen: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for g in groups:
+            seen.setdefault((g[0], full[g][: n[g]]), []).append(g)
         clash = [gs for gs in seen.values() if len(gs) > 1]
         if not clash:
             break
@@ -81,6 +77,6 @@ def assign_ids(entries: list[dict], prefix_of: Callable[[dict], str]) -> None:
             for g in gs:
                 n[g] += 1
     for g, es in groups.items():
-        base = ids[g]
+        base = f"{g[0]}:{full[g][: n[g]]}"
         for k, e in enumerate(sorted(es, key=lambda e: (_ord_key(e.get("_ord")), e["rev"])), 1):
             e["id"] = base if k == 1 else f"{base}-{k}"

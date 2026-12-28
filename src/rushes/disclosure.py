@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -173,6 +174,31 @@ def ocr_complete(ctx: Ctx) -> bool:
     return bool(cov) and all(v == "complete" for v in cov.values())
 
 
+def _request_scan_text(ctx: Ctx, text: str) -> str:
+    """Keep only the kind of each known decision id in the copy the detectors read."""
+    from .contract import RushesError  # noqa: PLC0415
+
+    if ":" not in text:
+        return text
+    ids: set[str] = set()
+    with contextlib.suppress(OSError, RushesError, ValueError, KeyError, TypeError, AttributeError):
+        # MCP checks the same result against both the run and its storyboard transcript.
+        work = ctx.outdir.parent if ctx.outdir.parts[-2:] == ("work", "storyboard") else ctx.work
+        pack = read_artifact(work / "draft/review.json", "review_pack")
+        # The pack counts its decision sections. Shorts and their crop holds are added separately.
+        ids.update(row["id"] for section in (*pack["counts"], "shorts") for row in pack.get(section, []))
+        ids.update(crop["id"] for short in pack.get("shorts", []) for crop in short.get("crop", []))
+    with contextlib.suppress(OSError, RushesError, ValueError):
+        edits = read_artifact(ctx.take / "edits.json", "edits")
+        ids.update(ref for ref in edits.get("keep_trims", []) if ref.count(":") == 1)  # exclude take-time anchors
+        for key, kind in (("sound.sfx_mute", "sfx:"), ("cut.straight_joins", "split:")):
+            refs = edits.get("profile", {}).get(key)
+            if isinstance(refs, list):
+                ids.update(ref for ref in refs if isinstance(ref, str) and ref.startswith(kind))
+    # Colons and hyphens stay inside a token. Only exact membership identifies a decision.
+    return re.sub(r"[\w:-]+", lambda m: m[0].partition(":")[0] if m[0] in ids else m[0], text) if ids else text
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
@@ -191,7 +217,7 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         )
         return f"local discovery found secrets or personal data in {what}"
     if text is not None:
-        rules, state = _text_hits(ctx, text)
+        rules, state = _text_hits(ctx, _request_scan_text(ctx, text))
         if rules or state == "failed":
             return f"the outgoing text holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
         if FRAMES_KEY in text and not ocr_complete(ctx):

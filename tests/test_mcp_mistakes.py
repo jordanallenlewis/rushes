@@ -137,11 +137,9 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
     assert (await it.call("rushes_signoff", {**take, "action": "cut"}))["data"]["signed"] == "cut"  # what came too early in 7
     done.append("busy project, stopped run")
 
-    # 10 a decision that is not there, and one that changed since
+    # 10 a decision that is not there (its id has only digits), and one that changed since
     await it.read("feedback")
     made_up = {**take, "decisions": [{"id": "cut:0123456789", "action": "reject"}]}
-    assert (await it.call("rushes_feedback", made_up))["data"]["withheld"]
-    made_up = {**take, "decisions": [{"id": "cut:01234abcde", "action": "reject"}]}
     saved = await it.call("rushes_feedback", made_up)  # nobody read the decisions yet, so nothing can be compared
     assert saved["next"][0]["tool"] == "rushes_feedback_apply"
     env = await it.wrong("rushes_feedback_apply", take)

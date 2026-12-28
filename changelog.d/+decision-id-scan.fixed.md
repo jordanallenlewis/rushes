@@ -1,1 +1,1 @@
-New decision hashes avoid phone-like digit runs. Studio and agent tools still check decision ids for private information.
+The privacy check for AI requests no longer mistakes decision ids from the review pack or saved edits for phone numbers.

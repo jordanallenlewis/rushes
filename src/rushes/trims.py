@@ -7,7 +7,7 @@ removed spans from the cut's pieces while keeping every kept piece at least ``mi
 
 Every candidate is a review decision (``work/trims.json``): its anchor is take time in integer milliseconds of the words
 it removes (``trim:<rush>:<ms0>-<ms1>``), which is also the review pack's key for it (``rushes review-pack``,
-``trim:<decision hash of [rush, ms0, ms1]>``). Either the anchor or the pack id in
+``trim:<at least 10 hex digits of sha256(canonical JSON [rush, ms0, ms1])>``). Either the anchor or the pack id in
 ``edits.json`` ``keep_trims`` keeps the words.
 """
 
@@ -930,14 +930,11 @@ def decision_id(rush: str, t0: float, t1: float) -> str:
 
 def _matches(ref: str, rush: str, t0: float, t1: float) -> bool:
     """``ref`` names this trim: its anchor, or a review-pack id (``trim:<hex>``, any length the pack gave it, ``-N``
-    duplicate suffix ignored). Also accept the original hash for vetoes saved before numeric ids changed."""
+    duplicate suffix ignored) whose hex is a prefix of the key's digest."""
     if ref == anchor(rush, t0, t1):
         return True
     m = re.fullmatch(r"trim:([0-9a-f]{7,64})(?:-\d+)?", ref)
-    if not m:
-        return False
-    k = key(rush, t0, t1)
-    return digest(k).startswith(m[1]) or decision_key("trim", k, len(m[1])) == f"trim:{m[1]}"
+    return bool(m) and digest(key(rush, t0, t1)).startswith(m.group(1))
 
 
 FRAME_SLACK = 1 / 23.976  # one frame at the slowest common rate: what snapping a cut point may move it by

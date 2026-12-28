@@ -10,8 +10,8 @@ Feedback refers to decisions by these ids.
 
 Scheme ``rushes.decision-id/1`` (docs/reference/review-pack.md). Every entry has two hashes:
 
-- ``id`` answers *which decision*: ``<kind>:<h>``, ``h`` the hash from ``decision_id.decision_key`` over the
-  decision's ``key``, a take-time anchor only (never output time, never list position):
+- ``id`` answers *which decision*: ``<kind>:<h>``, ``h`` the first 10 hex digits of SHA-256 over the canonical JSON of
+  the decision's ``key``, a take-time anchor only (never output time, never list position):
   cut = rush + source span; removed = the sentence's span; trim = rush + the removed words' span; chapter = the plan's sentence (its start word);
   caption = the source word it starts on; graphic = kind + the word (or sentence, or the end) it is tied to;
   overlay = owner + kind + source start; move = kind + rush + the Take time of its first frame;

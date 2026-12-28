@@ -39,7 +39,7 @@ def rules(profile: Any) -> str:
 
 def decided(take: Path, run: Path, pack: dict, *, structure_only: bool = False) -> str:
     """What the person already decided in this project, in plain words: the brief, the settings chosen for this video and
-    their decisions. Structure-only requests include only decisions still in the pack."""
+    every decision they made about the edit."""
     from . import directions, edit_log, feedback  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
 
@@ -55,7 +55,7 @@ def decided(take: Path, run: Path, pack: dict, *, structure_only: bool = False) 
     applied = read_artifact(log, "feedback_log")["applied"] if log.exists() else []
     known = {f["id"] for sec in feedback.KINDS for f in pack.get(sec) or []}
     entries = {r["id"]: {"id": r["id"], "action": r["action"]} for r in applied if r["id"] in known}
-    entries |= {d["id"]: d for d in doc.get("decisions") or [] if not structure_only or d["id"] in known}
+    entries |= {d["id"]: d for d in doc.get("decisions") or []}
     for entry in entries.values():
         if structure_only:
             # A revision, matching key or annotation may quote the original footage.

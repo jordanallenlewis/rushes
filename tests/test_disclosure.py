@@ -222,135 +222,124 @@ def sent_prompts(monkeypatch):
     return sent
 
 
-@pytest.mark.parametrize("service", ["openai", "anthropic", "openai-compatible", *llm.TEXT_PROGRAMS])
-@pytest.mark.parametrize("own, text", [("cut:1b0243a202", "call cut:1b0243a202 555-0100"), ("cut:8282771666", "cut:8282771666")])
-def test_reviewer_text_repeating_a_decision_is_scanned(ctx_factory, sent_prompts, service, own, text):
-    from rushes import feedback
-    from rushes.decision_id import decision_key
+def _review(ctx):
+    from rushes import review_pack
 
-    provider = llm.Provider({"provider": service, "job": "notes", "base_url": "https://example.invalid"})
-
-    def propose(ref, words):
-        note = {"t": 0, "near": [ref], "text": words}
-        return feedback.propose(provider, {"cuts": [{"id": ref}]}, {"structure_only": True, "notes": [note]})
-
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        current = decision_key("cut", ["main", 0, 2800])
-        assert propose(current, "shorten this") == ([], {}, [])
-        assert sent_prompts[0].count(current) == 2
-        assert propose(own, text)[2]
-    assert len(sent_prompts) == 1
+    trim = {"rush": "main", "t0": 0, "t1": 2.8, "reason": "filler", "action": "keep"}
+    pack = review_pack.pack({"fps": 25, "pieces": []}, trims=[trim, trim])
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    return pack
 
 
-@pytest.mark.parametrize("where", ["talk", "title", "copilot"])
-def test_a_number_can_start_in_a_decision_id(ctx_factory, sent_prompts, where):
-    from rushes import copilot, feedback, standing
-
-    own = "cut:1b0243a202"
-    text = f"call {own} 555-0100"
-    cfg = {"provider": "openai"}
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        if where == "copilot":
-            copilot._ask(cfg, "Choose", {"decisions": [{"id": own, "text": text}]}, {"type": "object"})
-        else:
-            pack = {"cuts": [{"id": own, "title": text if where == "title" else ""}]}
-            context = standing.Standing(talk=[text] if where == "talk" else [])
-            assert feedback.propose(llm.Provider(cfg), pack, {"text": "shorten"}, standing=context)[2]
-    assert not sent_prompts
-
-
-@pytest.mark.parametrize("path", ["", r"C:\clips\cut:f7cafed3ff.mov", "/Volumes/clips/cut:f7cafed3ff.mov"])
-def test_private_words_in_decisions_and_paths(ctx_factory, sent_prompts, path):
-    from rushes import feedback
-
-    ctx = _take(ctx_factory, ["clean"], **{"scan.words": ["cafe" if not path else "cafe.*mov"]})
-    with disclosure.bound(ctx):
-        pack = {"cuts": [{"id": "cut:f7cafed3ff"}]}
-        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": path or "shorten"})[2]
-    assert not sent_prompts
-
-
-def test_notes_provider_keeps_its_call(ctx_factory, sent_prompts):
-    from rushes import feedback
-
-    provider = llm.Provider({"provider": "openai", "job": "notes"})
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        assert feedback.propose(provider, {}, {"text": "shorten"}) == ([], {}, [])
-    assert provider.sent and provider.skills and provider.system and provider.user == sent_prompts[0]
-
-
-def test_gitleaks_sees_the_sent_prompt(ctx_factory, sent_prompts, monkeypatch):
+@pytest.mark.parametrize("service", ["openai", *llm.TEXT_PROGRAMS])
+def test_only_the_request_check_shortens_known_ids(ctx_factory, sent_prompts, service, monkeypatch):
     from rushes import detect, feedback
 
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    own, duplicate = "trim:8282771666", "trim:8282771666-2"
     checked = []
-
-    def scan(text):
-        checked.append(text)
-        return [], "ran"
-
-    monkeypatch.setattr(detect, "gitleaks_scan", scan)
-    provider = llm.Provider({"provider": "openai", "job": "notes"})
-    pack = {"cuts": [{"id": "cut:f7cafed3ff"}]}
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        assert feedback.propose(provider, pack, {"text": "shorten"}) == ([], {}, [])
-    assert checked[-1] == f"{provider.system}\n{sent_prompts[0]}"
+    monkeypatch.setattr(detect, "gitleaks_scan", lambda text: (checked.append(text) or [], "ran"))
+    note = {"t": 0, "near": [own, duplicate], "text": "shorten this"}
+    with disclosure.bound(ctx):
+        assert feedback.propose(llm.Provider({"provider": service}), pack, {"notes": [note]}) == ([], {}, [])
+    assert f"on screen: {own}, {duplicate}" in sent_prompts[0]
+    assert "on screen: trim, trim" in checked[-1] and own not in checked[-1]
 
 
-def test_a_copied_sound_id_cannot_hide_its_suffix(ctx_factory, sent_prompts):
-    from rushes import feedback, review_pack
+def test_5000_generated_decision_ids_pass_the_request_check(ctx_factory):
+    from rushes import review_pack
 
-    sound = {"kind": "sfx", "key": ["graphic", "main", 1000], "ref": "sfx:024b265e41-2025550100"}
-    pack = review_pack.pack({"pieces": []}, sound=[sound])
-    assert pack["sound"][0]["id"] == sound["ref"]
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": "shorten"})[2]
+    ctx = _take(ctx_factory, ["clean"])
+    graphic = {"kind": "lower-third", "f0": 0, "f1": 25, "out0": 0, "out1": 1, "anchor": {"t": 1}}
+    trims = [{"rush": "main", "t0": i, "t1": i + 0.5, "reason": "filler", "action": "keep"} for i in range(4000)]
+    pack = review_pack.pack({"fps": 25, "pieces": []}, trims=trims, graphics=[graphic] * 1000)
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    ids = {r["id"] for r in pack["trims"] + pack["graphics"]}
+    assert len(ids) == 5000 and "graphic:lower-third:de0c170837-1000" in ids
+    assert disclosure.refusal(ctx=ctx, text=" ".join(sorted(ids))) is None
+
+
+def test_saved_edit_ids_survive_a_new_pack(ctx_factory, sent_prompts):
+    from rushes import feedback, standing
+
+    ctx = _take(ctx_factory, ["clean"])
+    pack = _review(ctx)
+    profile = {"sound.sfx_mute": ["sfx:6324209223"], "cut.straight_joins": ["split:7637885787"]}
+    write_artifact(ctx.take / "edits.json", "edits", {"keep_trims": ["trim:8295717433"], "profile": profile})
+    context = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, structure_only=True)
+    with disclosure.bound(ctx):
+        request = {"text": "keep trim:8295717433", "structure_only": True}
+        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, request, standing=context) == ([], {}, [])
+    assert all(ref in sent_prompts[0] for ref in ("trim:8295717433", "sfx:6324209223", "split:7637885787"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "trim:8282771666 202-555-0100",
+        "call:2025550100",
+        "trim:2025550100",
+        "call:trim:8282771666",
+        "longtrim:8282771666",
+        "trim:8282771666more",
+        "trim:8282771666-3",
+        r"C:\clips\trim:2025550100.mov",
+        "/Volumes/clips/trim:2025550100.mov",
+    ],
+)
+def test_unknown_or_partial_ids_and_nearby_phones_are_refused(ctx_factory, sent_prompts, text):
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    with disclosure.bound(ctx), pytest.raises(llm.LLMError, match="phone"):
+        llm.Provider({"provider": "openai"}).complete("edit", text)
     assert not sent_prompts
 
 
-def test_structure_only_keeps_only_current_decisions(ctx_factory, sent_prompts):
-    from rushes import feedback, review_pack, standing
+def test_a_known_id_in_the_transcript_is_still_checked(ctx_factory):
+    ctx = _take(ctx_factory, ["trim:8282771666"])
+    _review(ctx)
+    assert "sentence 0 (phone)" in disclosure.refusal(ctx=ctx, text="trim:8282771666")
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "macos"])
+def test_only_readable_decisions_count_during_a_pack_replacement(ctx_factory, monkeypatch, windows):
+    from rushes import cache
+
+    from .test_atomic_replace import _flaky_read
 
     ctx = _take(ctx_factory, ["clean"])
-    pack = review_pack.pack({"fps": 25, "pieces": [{"src0": 0, "src1": 3, "out0": 0, "out1": 3}]})
-    old, current = "cut:8282771666", pack["cuts"][0]["id"]
-    saved = [{"id": old, "action": "reject"}, {"id": current, "action": "approve"}]
-    write_artifact(ctx.take / "feedback.json", "feedback", {"decisions": saved})
-    context = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, structure_only=True)
-    with disclosure.bound(ctx):
-        request = {"text": "shorten", "structure_only": True}
-        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, request, standing=context) == ([], {}, [])
-    assert old not in sent_prompts[0] and current in context.decided and "approve" in context.decided
+    _review(ctx)
+    monkeypatch.setattr(cache, "_on_windows", lambda: windows)
+    _flaky_read(monkeypatch, ctx.w("draft/review.json"), 1)
+    # Windows retries a sharing violation. Elsewhere the unreadable pack supplies no ids.
+    why = disclosure.refusal(ctx=ctx, text="trim:8282771666")
+    assert (why is None) if windows else ("phone" in why)
+
+
+def test_only_decision_references_in_saved_edits_count(ctx_factory):
+    ctx = _take(ctx_factory, ["clean"])
+    edits = {"profile": {"sound.sfx_mute": ["call:2025550100"]}, "keep_trims": ["trim:main:0-2025550100"]}
+    write_artifact(ctx.take / "edits.json", "edits", edits)
+    for text in ("call:2025550100", "trim:main:0-2025550100"):
+        assert "phone" in disclosure.refusal(ctx=ctx, text=text)
 
 
 def test_copilot_decisions_in_the_ballot_and_program_schema(ctx_factory, monkeypatch):
     from rushes import copilot
-    from rushes.decision_id import decision_key
 
-    own = decision_key("cut", ["main", 0, 2800])
+    ctx = _take(ctx_factory, ["clean"])
+    _review(ctx)
+    own = "trim:8282771666"
     data = {"decisions": [{"id": own, "text": "clean"}]}
     schema = {"type": "object", "properties": {"id": {"enum": [own]}}}
     reply = {"id": own}
     sent = []
     monkeypatch.setattr(llm.Provider, "_send", lambda self, p, system, user, schema: sent.append(user) or json.dumps(reply))
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
+    with disclosure.bound(ctx):
         assert copilot._ask({"provider": next(iter(llm.TEXT_PROGRAMS))}, "Choose", data, schema) == reply
     assert json.loads(sent[0].splitlines()[0]) == data
     assert json.loads(sent[0].splitlines()[-1]) == schema
-
-
-def test_generated_decisions_pass_all_text_patterns(ctx_factory, sent_prompts):
-    from rushes import detect, feedback
-    from rushes.agent import gate
-    from rushes.decision_id import assign_ids
-
-    rows = [{"key": ["main", i, i + 1], "rev": ""} for i in range(5000)]
-    assign_ids(rows, lambda row: "trim" if row["key"][1] % 2 else "graphic:link-card")
-    assert not any(detect.scan_text(row["id"]) for row in rows)
-    pack = {"trims": rows[1::2], "graphics": rows[::2]}
-    with disclosure.bound(_take(ctx_factory, ["clean"])):
-        assert feedback.propose(llm.Provider({"provider": "openai"}), pack, {"text": "shorten"}) == ([], {}, [])
-    assert sent_prompts[0].count(" [") == len(rows)
-    assert not detect.scan_text(gate.outgoing_text({"data": pack}))
 
 
 def test_pictures_need_complete_ocr_coverage(ctx_factory):

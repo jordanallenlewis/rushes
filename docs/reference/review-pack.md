@@ -98,12 +98,8 @@ Where the entries come from:
 
 ## Decision ids
 
-An id is `<kind>:<h>`. Rushes takes the first 10 hex digits of SHA-256 over the canonical JSON (sorted keys,
-no spaces) of the entry's `key`. If the prefix contains ten decimal digits in a row, Rushes hashes the prefix
-as a JSON string and takes the same length again until it no longer looks like a phone number.
-Use the ids in the current pack. Older numeric ids can change when you rebuild it.
-
-Graphics and overlays carry their kind, normalised to `[a-z0-9-]`, as in
+An id is `<kind>:<h>`, where `<h>` is at least the first 10 hex digits of SHA-256 over the canonical JSON (sorted keys,
+no spaces) of the entry's `key`. Graphics and overlays carry their kind, normalised to `[a-z0-9-]`:
 `graphic:link-card:3fa9c1e2b0`, `overlay:camera:b4d67da1c9`.
 
 | Decision | `key` (the anchor) |
