@@ -167,7 +167,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
 - **Stopping a job.** Foreground tools time out after `RUSHES_AGENT_TOOL_TIMEOUT` seconds (default 7200).
   Background jobs time out after 24 hours, including time spent paused. On Linux and macOS the server
   asks the tool to stop, then ends its process group when the tool exits or the grace period runs out.
-  If the server is killed, a tool can outlive it on macOS. On Windows the server closes the tool's Job Object.
+  If the server is killed, a tool can outlive it on macOS, and on Linux a paused tool stays paused. On Windows the server closes the tool's Job Object.
 
 Why a child process per call: **parity**. An agent session and a headless run take the same code path, so they write
 the same files; a test drives the sample take through the MCP tools with the fake adapter and compares every file in

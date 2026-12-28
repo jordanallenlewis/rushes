@@ -137,6 +137,8 @@ export interface RunSummary {
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
+  /** This run has said nothing yet, also when it is paused: the steps and progress on the page are those of the one before it. */
+  starting?: boolean;
 }
 
 // Only a pending confirmation or disambiguation needs a reply. Sign-off has its own action.
@@ -421,6 +423,7 @@ export function summarize(i: {
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,
+    ...(i.starting && { starting: true }),
   };
 }
 

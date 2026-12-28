@@ -139,7 +139,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
 | `GET /api/runs`, `GET /api/runs/{id}` | `running`, `paused`, `checking` (waiting for a late pause or resume reply), `done`, `failed`, `cancelled` |
-| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. A second pause sends no signal. Windows supports only cancel, which ends the whole job. A control request for an ended run returns 409 with `data.code` set to `run_ended`. |
+| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | On POSIX, cancel sends SIGTERM to the run, then SIGKILL to the group on exit or after 5 s. Pause and resume send SIGSTOP and SIGCONT to the group. A second pause sends no signal. Windows supports only cancel, which ends the whole job. A control request that the system supports, for an ended run, returns 409 with `data.code` set to `run_ended`. |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
