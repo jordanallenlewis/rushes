@@ -25,13 +25,14 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import lru_cache
 from math import ceil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import procs
 from ..hardware import EncoderChoice, free_memory_bytes, gpu_memory_mib, rss_mb, total_ram_gb
-from ..util import log
+from ..util import installed_ffmpeg, log
 from .compose import WindowSources, compose_window
 from .windows import Window
 
@@ -50,6 +51,9 @@ KEEP_FREE_MB, KEEP_FREE_SHARE = 512.0, 0.05  # left alone for everything else on
 # pictures held, per output and per open recording (its decoder's own, and per thread). FFmpeg 7.1, which queues more
 # pictures between its parts than 6.1 (9 per open recording there).
 PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES = 110.0, 108.0, 18.5, 2.2
+# FFmpeg 8.1 and 9.1 hold far fewer; 8.0 is like 7.1. The most they took was 93 % of this.
+LEANER = (8, 1)
+LEANER_TAKES = 60.0, 35.0, 10.0, 2.0
 LAYER_PICTURES = 12.0  # an overlay: its decoder and the blend in full colour
 CARD_PICTURES, CARD_MB, CARD_SHARE = 24, 150.0, 0.7  # on the graphics card: per open recording, per program; of what is free
 
@@ -70,6 +74,13 @@ def picture_mb(width: int, height: int, pix_fmt: str) -> float:
     return width * height * samples * (2 if re.search(r"p?(9|1[0-6])(le|be)$", pix_fmt) else 1) / 1e6
 
 
+@lru_cache(maxsize=1)
+def _takes() -> tuple[float, float, float, float]:
+    """The four figures above for the installed ffmpeg. One that does not say its version counts as an older one."""
+    leaner = (installed_ffmpeg() or (0, 0)) >= LEANER
+    return LEANER_TAKES if leaner else (PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES)
+
+
 def window_mb(w: Window, sources: WindowSources, read_mb: ReadMb, threads: int) -> float:
     """The most memory one window is reckoned to take, in MB. ``read_mb``: one picture of the recordings, by
     file where they differ (a 4K camera beside a small screen recording)."""
@@ -77,10 +88,11 @@ def window_mb(w: Window, sources: WindowSources, read_mb: ReadMb, threads: int) 
     files = [*S.runs("base", w.f0, w.f1), *(S.runs("cam", w.f0, w.f1) if S.cam and S.pip else [])]
     layers = sum(1 for i in w.overlays if i not in S.redact)
     out = picture_mb(S.width, S.height, S.pix_fmt)
+    program, per_output, per_file, per_thread = _takes()
     return (
-        PROGRAM_MB
-        + OUT_PICTURES * out
-        + (READ_PICTURES + THREAD_PICTURES * threads) * sum(_read_mb(read_mb, f.path) for f in files)
+        program
+        + per_output * out
+        + (per_file + per_thread * threads) * sum(_read_mb(read_mb, f.path) for f in files)
         + layers * LAYER_PICTURES * S.width * S.height * 4 / 1e6
     )
 

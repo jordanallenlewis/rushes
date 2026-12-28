@@ -158,10 +158,21 @@ def stderr_of(cmd: Iterable[Any]) -> str:
     return run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False).stderr
 
 
-def ffmpeg_major(version_line: str) -> int | None:
-    """Major version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
-    m = re.match(r"\s*ffmpeg version n?(\d+)\.", version_line)
-    return int(m.group(1)) if m else None
+def ffmpeg_version(version_line: str) -> tuple[int, int] | None:
+    """Major and minor version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
+    m = re.match(r"\s*ffmpeg version n?(\d+)\.(\d+)", version_line)
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def installed_ffmpeg() -> tuple[int, int] | None:
+    """The version of the ffmpeg on PATH; None if there is none or it does not say."""
+    try:
+        said = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return ffmpeg_version(said)
 
 
 @lru_cache(maxsize=1)
@@ -171,14 +182,8 @@ def filter_script_flag() -> str:
     FFmpeg 7 added ``-/filter_complex <file>`` and FFmpeg 8 removed ``-filter_complex_script``; 6.x (Ubuntu 24.04)
     only has the old one. Git snapshots and unparsable versions are new builds, so they get the new form.
     """
-    try:
-        first = subprocess.run(
-            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return "-/filter_complex"
-    major = ffmpeg_major(first.splitlines()[0] if first else "")
-    return "-filter_complex_script" if major is not None and major < 7 else "-/filter_complex"
+    version = installed_ffmpeg()
+    return "-filter_complex_script" if version is not None and version < (7, 0) else "-/filter_complex"
 
 
 def which(name: str) -> str | None:
