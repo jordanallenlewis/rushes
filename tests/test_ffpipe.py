@@ -123,7 +123,10 @@ def test_no_streaming_popen_pipes_stderr(module):
 # ------------------------------------------------------------------------------------------------- readers' ends
 def _fake_decoder(monkeypatch, module, script: str) -> None:
     """``module``'s Pipe runs ``script`` (a Python stand-in for ffmpeg) whatever command it is given."""
-    monkeypatch.setattr(module, "Pipe", lambda cmd, **kw: Pipe([sys.executable, "-c", script], stdin=True, **kw))
+    # On Windows a venv's python.exe only starts the real one and holds the output open until that ends, so a script
+    # that closes its output and lives on would never give the reader an end.
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    monkeypatch.setattr(module, "Pipe", lambda cmd, **kw: Pipe([python, "-c", script], stdin=True, **kw))
 
 
 def _linger(n, tail):
