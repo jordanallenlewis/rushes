@@ -142,7 +142,7 @@
         <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
       {/if}
     {/if}
-    {#if app.caps.draft}<button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>{/if}
+    {#if app.caps.draft || captions}<button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>{/if}
   </form>
 
   {#if lookOpen && !folded}
@@ -150,6 +150,7 @@
       {#if captions}
         <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} disabled={s.review?.saving || s.live.waits || !!s.edits.failed} onpick={chooseSubtitles} />
       {/if}
+      {#if app.caps.draft}
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
         <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />
@@ -159,6 +160,7 @@
         <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
       </label>
       <button class="btn sm" disabled={previewing} onclick={previewLook} title="Render a draft with these values">Preview draft</button>
+      {/if}
     </div>
   {/if}
 
