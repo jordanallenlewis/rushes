@@ -487,10 +487,7 @@ def _resolve_with_deadline(resolver, host: str, port: int, deadline: float | Non
                 worker.wait(timeout=_remaining_seconds(effective_deadline, clock))
             except subprocess.TimeoutExpired:
                 if os.name == "posix":
-                    try:
-                        os.killpg(worker.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    procs.signal_group(worker, signal.SIGKILL)
                 else:  # pragma: no cover - network capture is Linux-only
                     worker.kill()
                 worker.wait()

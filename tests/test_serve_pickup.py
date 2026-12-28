@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from unittest.mock import patch
 
 import pytest
 
@@ -134,12 +135,16 @@ os._exit(0)
 def test_a_change_stops_only_the_step_that_would_be_made_again(root):
     box = Box(root, [["render"], []])
     first = box.start()
-    r = box.remove_the_graphic()
-    assert r.status_code == 202, r.text
-    assert r.json()["data"]["waiting"]["state"] == "waiting"
-    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    # macOS refuses the group signal once only the zombie leader remains. Windows uses a job instead.
+    with patch("os.killpg", side_effect=PermissionError, create=True) as killpg:
+        r = box.remove_the_graphic()
+        assert r.status_code == 202, r.text
+        assert r.json()["data"]["waiting"]["state"] == "waiting"
+        box.until(lambda: box.waiting()[0]["state"] == "applied")
+        if sys.platform != "win32":
+            killpg.assert_called_once()
     box.until(lambda: len(box.starts()) == 2)
-    assert first.cancelled and box.edits()["graphics"]
+    assert first.done.is_set() and first.state == "cancelled" and box.edits()["graphics"]
     assert "--force" not in box.starts()[1] and "--from" not in box.starts()[1]
 
 
