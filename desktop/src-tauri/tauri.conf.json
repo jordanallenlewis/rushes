@@ -41,7 +41,7 @@
     },
     "linux": {
       "appimage": {
-        "files": { "/apprun-hooks/rushes-system-libraries.sh": "linux/system-libraries.sh" }
+        "files": { "/usr/share/rushes/system-libraries.sh": "linux/system-libraries.sh" }
       },
       "deb": {
         "section": "video",

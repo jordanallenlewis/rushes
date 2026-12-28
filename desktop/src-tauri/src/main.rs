@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot;
+#[cfg(target_os = "linux")]
+mod libraries;
 mod menu;
 #[cfg(windows)]
 mod redirection;
@@ -18,6 +20,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    libraries::start_again_with_the_computers();
     #[cfg(windows)]
     if redirection::handed_over() {
         return;
