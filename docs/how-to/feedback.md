@@ -147,7 +147,7 @@ understood.
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
-studio then keeps the words as a note for whoever drives Rushes.
+studio can still apply the words as a [note](#notes-in-plain-words).
 
 ## Batch notes to a v2 proxy in one pass
 
@@ -185,6 +185,8 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 | Note | What it does |
 |---|---|
 | "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
+| "remove filler words", "remove the filler words", "remove fillers", "remove the fillers", "remove the ums", "remove the uhs", "cut the ums", "take out the uhs and ums" | sets `cut.fillers` to `"remove"` for this video only |
+| "cut the dead air", "remove the dead air", "remove pauses", "remove the pauses", "remove silences" | sets `cut.max_pause` to 80% of the profile limit, with a minimum of 0.1 seconds |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
 | "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
 | "hold this two seconds longer", "show it a little shorter" | the b-roll insert or graphic on screen stays that much longer or shorter (no number: 1 s; never under 0.5 s) |
@@ -193,8 +195,11 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 | "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
 | "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
 
+Send each filler or pause request on its own. Extra words after "cut" or "remove" can turn it into a sentence cut.
+For filler removal across videos, set `cut.fillers = "remove"` in your profile.
+
 A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
-`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your profile file and
+`video` it sets a per-take value in `edits.json`. For settings that support `always`, that scope writes the key into your profile file and
 locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
 note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
 key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
@@ -203,7 +208,7 @@ change.
 Every apply records the take's notes in the profile's notes log (`<user data>/notes/<profile>.json`, user data being
 `RUSHES_DATA` or `~/.local/share/rushes`). Two notes are the same when the phrasebook gives them the same meaning
 ("captions too big" and "the captions are too big here"), or, for notes it does not understand, the same words. The
-log keeps each video's repeat-note rate. The second time a style note repeats (a third video), the report proposes
+log keeps each video's repeat-note rate. The second time a style note that supports `always` repeats, the report proposes
 writing it with scope `always`. A dry run reports the same but writes nothing; delete the file to start counting
 again.
 

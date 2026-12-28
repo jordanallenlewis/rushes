@@ -963,7 +963,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
                 fix=f"in {where} profile: " + (f"did you mean '{hint[0]}'?" if hint else "see docs/profile-reference.md"),
                 file=where,
             )
-        if not is_safe_set_key(k):
+        if not is_safe_set_key(k) and not (where == "edits.json" and k == "cut.fillers" and values[k] == "remove"):
             raise RushesError(
                 "usage",
                 f"{where}: profile: '{k}' cannot be set per take",

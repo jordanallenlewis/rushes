@@ -81,7 +81,7 @@
       const run = await app.client.run(s.take, { profile: s.profile, tier: 'draft', height: 480, set: [`bokeh.strength=${blur}`, `skin.strength=${skin}`] });
       app.toast('info', 'Rendering a draft with the new look');
       let r = run;
-      while (r.state === 'running' || r.state === 'paused') {
+      while (['running', 'paused', 'checking'].includes(r.state)) {
         await new Promise((ok) => setTimeout(ok, 1500));
         r = await app.client.runInfo(run.run_id);
       }

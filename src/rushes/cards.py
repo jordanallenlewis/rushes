@@ -486,13 +486,7 @@ def _resolve_with_deadline(resolver, host: str, port: int, deadline: float | Non
             try:
                 worker.wait(timeout=_remaining_seconds(effective_deadline, clock))
             except subprocess.TimeoutExpired:
-                if os.name == "posix":
-                    try:
-                        os.killpg(worker.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                else:  # pragma: no cover - network capture is Linux-only
-                    worker.kill()
+                worker.kill()  # it starts no program of its own
                 worker.wait()
                 raise TimeoutError("request wall-clock deadline exceeded during host resolution") from None
         finally:

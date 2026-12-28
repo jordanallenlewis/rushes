@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
-from . import sentence_ref
+from . import notes, sentence_ref
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -734,6 +734,9 @@ def parse_to_run(
         raise RushesError("usage", f"the direction is over {MAX_TEXT} characters", fix="say it in a sentence or two")
     if at is not None and not (math.isfinite(at) and at >= 0):
         raise RushesError("usage", f"at must be a finite number of seconds, 0 or more (got {at})", fix="--at 12.5")
+    if notes.cleanup(text):  # a note about the whole video: neither the word at the playhead nor a model's guess
+        msg = f"{NOT_APPLIED}: this is a note about the whole video. {KEPT}"
+        return {"understood": False, "changes": [], "message": msg, "via": None, "text": text}
     take, run = Path(ctx.take), Path(ctx.outdir)
     pack = review_pack.build(
         run,

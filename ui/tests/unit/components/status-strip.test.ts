@@ -39,6 +39,16 @@ describe('StatusStrip', () => {
     expect(container.querySelector('.eta')).toBeNull();
     expect(container.querySelector('h1')).toHaveTextContent('Rendering the video');
   });
+  it('a run paused before its first word does not show the progress of the one before it', async () => {
+    const run = emptyRun();
+    Object.assign(run, { run: 'r1', order: ['ingest'], ended: true, ok: true, stages: { ingest: { ...stage('ingest', 0), status: 'done' } } });
+    const summary = summarize({ r: run, active: true, starting: true, paused: true, lastSecs: {}, now: 0, signoff: null, stopped: null });
+    const { rerender } = render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks });
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+    expect(screen.queryByText(/^Step/)).toBeNull();
+    await rerender({ summary: { ...summary, starting: undefined }, run, lastSecs: {}, ...callbacks }); // paused in the middle: its own progress
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  });
   it('offers one next action when finished', async () => {
     const run = emptyRun();
     run.order = ['ingest'];

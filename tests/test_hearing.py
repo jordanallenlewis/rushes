@@ -274,7 +274,7 @@ def test_a_storyboard_that_heard_nothing_is_told_what_the_edit_heard(take):
     assert [m["words"] for m in record["heard_more"]] == ["Do not press that."]
 
 
-def test_no_words_without_a_voice_in_the_edit_either(take):
+def test_no_words_without_a_voice_in_the_edit_either(take, monkeypatch):
     """A recogniser makes words up over an engine; with a voice elsewhere in the take they must not get in."""
     ctx, _, said = take
     said |= {"voice": [(2.05, 5.6)], "speech": [(1.7, 4.3)]}  # the first three words lie where nobody speaks
@@ -285,12 +285,14 @@ def test_no_words_without_a_voice_in_the_edit_either(take):
     both, record = _edit(ctx, _voice(6, 1))
     assert record["from"] == "storyboard" and [w["w"] for w in both] == SAID[4:]
     said |= {"voice": [], "speech": []}
-    notices = []
+    notices, logs = [], []
+    monkeypatch.setattr(T, "log", logs.append)
     ctx.events.notice = lambda kind, msg, **k: notices.append(msg)
     words, record = _edit(ctx, _voice(6, 9))
     assert words == [] and " ".join(w["w"] for w in record["no_voice"]) == " ".join(SAID)
-    assert notices[0].startswith('Left out because nobody was heard speaking there: "The bridge was') and "at 0:00" in notices[0]
-    assert "Nobody was heard speaking" in notices[1]
+    assert "bridge" not in " ".join([*notices, *logs])
+    assert "at 0:00" in notices[0] and "0.50s" in " ".join(logs)
+    assert "unclear" in notices[0] and len(notices) == 1
 
 
 def test_what_was_left_out_is_told_from_the_storyboards_transcript_too(take):

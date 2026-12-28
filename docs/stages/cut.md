@@ -259,11 +259,19 @@ exported timelines and the last check go by it. An edit without `split` is heard
 
 ### Loud moments without words
 
-An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
+Rushes measures the median level of each line with at least a second of speech. If none qualifies, it uses
+all lines. It looks for a second of sound averaging at least 8 dB above the median of those levels.
 
-The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
+The automatic cut can ignore unconfirmed words over noise. Removed words still block a loud moment,
+including in supplied and older transcripts. The storyboard looks for gaps between transcript words.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
+Rushes measures black stretches beyond the moment’s edges. It excludes the part inside the moment
+if the stretch lasts at least one second minus one frame. Short fades can stay. The automatic cut also
+skips damage it cannot cover. It chooses the part with the loudest full second, breaking ties in favour
+of the earlier part. If no full second remains, it skips the moment.
+
+The cut can start up to 0.3 s before the sound rises. For long moments, the usual limit is `cut.loud_max_s`.
+The automatic cut skips moments within 1 s of a sentence dropped for privacy or between two cut sentences.
 
 ### Pauses the edit keeps on purpose
 

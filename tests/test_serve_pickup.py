@@ -1,8 +1,12 @@
 """rushes serve: a change made while a run works is kept, picked up, or answered with why not (rushes.serve.pickup, #1050)."""
 
 import json
+import os
+import subprocess
 import sys
+import threading
 import time
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -19,7 +23,7 @@ from .test_serve_api import AUTH, make_client
 # each start takes the next line of plan.json: the step it does, and whether it ends by itself
 FAKE = r"""
 import json, os, pathlib, sys, time
-argv = sys.argv[1:]
+argv, parent, end = sys.argv[1:], os.getppid(), time.monotonic() + 300
 here = pathlib.Path(sys.argv[0]).parent
 kind, _, fd = argv[argv.index("--events") + 1].partition(":")
 if kind == "handle":
@@ -35,6 +39,8 @@ say(type="run_start", stage=None)
 for stage in steps:
     say(type="start", stage=stage)
     while not (here / f"finish-{stage}").exists():
+        if os.getppid() != parent or time.monotonic() > end:
+            sys.exit("nobody is left to finish this run")  # the tests were cut off
         time.sleep(0.02)
     say(type="done", stage=stage)
 print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
@@ -51,11 +57,15 @@ def root(tmp_path):
     run = take / "_rushes" / "talking-head"
     _write_run(run, _fixed_edit(), [(0, 1, 30, "link-card", "docs", False)], [0])
     build(run, take=take)
-    return tmp_path / "root"
+    yield tmp_path / "root"
+    while Box.made:  # also after a test that failed: its runs end with it
+        Box.made.pop().c.app.state.runs.shutdown()
 
 
 class Box:
     """A server whose runs do the steps they are told to, until they are told to finish."""
+
+    made: list = []
 
     def __init__(self, root, plan):
         self.dir = root.parent
@@ -66,6 +76,7 @@ class Box:
         self.c = make_client(root)
         self.c.headers.update(AUTH)
         self.c.app.state.runs.prefix = [sys.executable, str(self.dir / "fake.py")]
+        self.made.append(self)
 
     def start(self, **body):
         r = self.c.post("/api/takes/take1/run", json=body, headers=AUTH)
@@ -106,6 +117,22 @@ class Box:
             time.sleep(0.02)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="on Windows the server's job object ends its runs")
+def test_a_stand_in_ends_when_the_tests_are_cut_off(tmp_path):
+    (tmp_path / "fake.py").write_text(FAKE)
+    (tmp_path / "plan.json").write_text('[["render"]]')
+    (tmp_path / "starts.json").write_text("[]")
+    cut_off = f"""
+import os, pathlib, subprocess, sys, time
+pid = subprocess.Popen([sys.executable, "{tmp_path / "fake.py"}", "--events", "fd:1"]).pid
+while pathlib.Path("{tmp_path / "starts.json"}").read_text() in ("", "[]"):
+    time.sleep(0.01)
+os._exit(0)
+"""
+    # the stand-in holds the pipe open: this returns once it has ended too
+    subprocess.run([sys.executable, "-c", cut_off], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=True)
+
+
 def test_a_change_stops_only_the_step_that_would_be_made_again(root):
     box = Box(root, [["render"], []])
     first = box.start()
@@ -114,8 +141,30 @@ def test_a_change_stops_only_the_step_that_would_be_made_again(root):
     assert r.json()["data"]["waiting"]["state"] == "waiting"
     box.until(lambda: box.waiting()[0]["state"] == "applied")
     box.until(lambda: len(box.starts()) == 2)
-    assert first.cancelled and box.edits()["graphics"]
+    assert first.done.is_set() and first.state == "cancelled" and box.edits()["graphics"]
     assert "--force" not in box.starts()[1] and "--from" not in box.starts()[1]
+
+
+def test_pickup_rechecks_after_waiting_for_pause(root):
+    box = Box(root, [["render"], []])
+    run = box.start()
+    runs = box.c.app.state.runs
+    waiting = threading.Event()
+    lock, run.lock = run.lock, MagicMock()
+    run.lock.__enter__.side_effect = lambda: (waiting.set(), lock.acquire())
+    run.lock.__exit__.side_effect = lambda *_: lock.release()
+    with lock:
+        assert box.remove_the_graphic().status_code == 202
+        assert waiting.wait(5)
+        run.state = "paused"  # pause succeeded while pickup waited for the lock
+    try:
+        assert not run.done.wait(3 * pickup.LOOK_S)
+        assert not run.cancelled and box.waiting()[0]["state"] == "waiting"
+    finally:
+        if not run.cancelled:
+            runs.cancel(run)
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert len(box.starts()) == 1
 
 
 def test_a_stopped_run_goes_on_when_the_video_is_free_again(root):
@@ -134,9 +183,12 @@ def test_a_stopped_run_goes_on_when_the_video_is_free_again(root):
     state.pickup._apply = held
     assert box.remove_the_graphic().status_code == 202
     box.until(lambda: box.waiting()[0]["state"] == "applied")
-    time.sleep(3 * pickup.LOOK_S)
-    assert len(box.starts()) == 1
-    asked.__exit__(None, None, None)
+    try:
+        time.sleep(3 * pickup.LOOK_S)
+        assert len(box.starts()) == 1
+        assert state.going.close()["busy"]
+    finally:
+        asked.__exit__(None, None, None)
     box.until(lambda: len(box.starts()) == 2)
 
 
@@ -254,3 +306,121 @@ def test_a_sentence_named_during_a_run_is_the_one_it_was_when_it_was_said(root):
 )
 def test_a_run_goes_on_over_all_steps(argv, to):
     assert pickup.go_on(argv) == to
+
+
+def test_restart_failure_releases_the_worker(root, monkeypatch):
+    runs = pickup.Runs(root)
+    changes = pickup.PickUp(runs)
+    run = pickup.Run("r", "take1", "p", root, [], state="done")
+    run.done.set()
+    monkeypatch.setattr(runs, "start", MagicMock(side_effect=OSError("read only")))
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    changes.add(run, "review", "1", set(), lambda: {"next": True})
+    workers.pop().run()
+    assert changes.count_going() == 0
+    changes.add(run, "review", "2", set(), lambda: {})
+    workers.pop().run()
+    assert [c["state"] for c in changes.view("take1", "p")] == ["applied", "applied"]
+
+
+def test_unexpected_failure_releases_the_worker(root, monkeypatch):
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [], state="done")
+    run.done.set()
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    monkeypatch.setattr(changes, "_apply", MagicMock(side_effect=RuntimeError))
+    changes.add(run, "review", "1", set(), lambda: {})
+    with pytest.raises(RuntimeError):
+        workers.pop().run()
+    assert changes.count_going() == 0
+
+
+def test_no_restart_after_shutdown_begins(root):
+    box = Box(root, [["render"], []])
+    run = box.start()
+    state = box.c.app.state
+
+    def change():
+        state.runs.shutdown()
+        return {"next": True}
+
+    state.pickup.add(run, "review", "1", {"render"}, change)
+    box.until(lambda: not state.pickup.count_going())
+    assert state.pickup.view(run.take, run.profile)[0]["state"] == "applied"
+    assert state.runs.list() == [run]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX supervisor")
+def test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls(root, monkeypatch):
+    import signal
+
+    from rushes import paused
+
+    box = Box(root, [["matte"]])
+    runs = box.c.app.state.runs
+    monkeypatch.setattr(paused, "ANSWER_S", 0.15)
+    with box.c:
+        run = box.start()
+        runs.pause(run)
+        assert box.remove_the_graphic().status_code == 202
+        saved = (box.take / "feedback.json").read_bytes()
+        os.kill(run.proc.proc.pid, signal.SIGSTOP)
+        rescue = threading.Timer(4, os.kill, args=(run.proc.proc.pid, signal.SIGCONT))
+        rescue.start()
+    try:
+        assert rescue.is_alive() and not run.done.is_set()
+        box.until(lambda: not box.c.app.state.pickup.count_going(), secs=1)
+        assert (box.take / "feedback.json").read_bytes() == saved
+        with make_client(root) as reopened:
+            data = reopened.get("/api/takes/take1/feedback", headers=AUTH).json()["data"]
+            assert data["decisions"] == json.loads(saved)["decisions"]
+    finally:
+        if rescue.is_alive():
+            rescue.cancel()
+            os.kill(run.proc.proc.pid, signal.SIGCONT)
+        assert run.done.wait(10)
+    assert len(box.starts()) == 1
+
+
+def test_failed_thread_start_releases_the_worker(root, monkeypatch):
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [])
+    run.done.set()
+    rejected, accepted = MagicMock(return_value={}), MagicMock(return_value={})
+    monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        changes.add(run, "chat", "1", set(), rejected)
+    assert changes.count_going() == 0
+    workers = []
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    changes.add(run, "chat", "2", set(), accepted)
+    workers.pop().run()
+    accepted.assert_called_once()
+    rejected.assert_not_called()
+
+
+@pytest.mark.parametrize("during_batch", [False, True])
+def test_pickup_does_not_write_after_the_deadline(root, monkeypatch, during_batch):
+    from rushes import paused
+
+    changes = pickup.PickUp(pickup.Runs(root))
+    run = pickup.Run("r", "take1", "p", root, [], state="cancelled", cancelled=True)
+    workers, apply = [], MagicMock(return_value={})
+    monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+    monkeypatch.setattr(paused, "ANSWER_S", 0)
+
+    def first():
+        changes.runs.shutdown()
+        return {}
+
+    if during_batch:
+        changes.add(run, "review", "1", set(), first)
+    changes.add(run, "review", "2", set(), apply)
+    if not during_batch:
+        changes.runs.shutdown()
+    run.done.set()
+    workers.pop().run()
+    apply.assert_not_called()
+    assert changes.count_going() == 0

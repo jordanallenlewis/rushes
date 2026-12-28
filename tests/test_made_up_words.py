@@ -1,4 +1,4 @@
-"""Words a recogniser makes up over loud sound are nowhere in an edit, and a quiet or far-away voice keeps every word (#1024).
+"""Check likely inventions over noise while preserving uncertain speech (#1024, #1238).
 Made-up sound and words, and the sample take's own voice."""
 
 import importlib.machinery
@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import voice_activity
+from rushes import loud_moments, voice_activity
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines import asr
 from rushes.stages import transcribe as T
@@ -24,7 +24,7 @@ from rushes.storyboard import board, propose, read
 from rushes.voice_activity import Ear, in_no_time, over_and_over, speech_spans, spoken
 
 from .storyboard_look import profile, row, shot
-from .test_loud_moments import _noise
+from .test_loud_moments import _noise, _swell
 from .test_plan_package_text import _ctx
 
 RATE = 16000
@@ -159,6 +159,11 @@ def _voices():
         yield name, resample_poly(x, up, down), [{"w": w["w"], "t0": w["t0"] * k, "t1": w["t1"] * k} for w in words]
 
 
+def test_ordinary_speech_in_the_sample_take_is_no_loud_moment():
+    _, y, words = next(_voices())
+    assert loud_moments.find(y, RATE, words[11:17] + [words[49]]) == []
+
+
 def _far(x):
     """The voice from across a hard room: mostly echo, no treble, and very quiet."""
     from scipy.signal import butter, fftconvolve, sosfilt
@@ -256,6 +261,139 @@ def _edit(ctx):
     T.transcribe(ctx.for_stage("transcribe"))
     plan(ctx.for_stage("plan"))
     return build_edl(ctx.for_stage("cut"))
+
+
+@pytest.mark.parametrize("reply", ["Yes.", "Go!", "¡Sí!", "はい。", "Oops,"])
+def test_a_brief_reply_after_a_pause_stays(tmp_path, monkeypatch, reply):
+    quiet = reply in {"Yes.", "Oops,"}
+    words = _rows([("Ready", 1, 3), (reply, 5, 5.18), ("Next.", 7, 9)])
+    if quiet:
+        words[1]["aligned"] = False
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.192)
+    wav = _sound(tmp_path / "reply.wav", _around(0.005 if quiet else 0.4))
+    assert Ear(wav, [(1, 3), (7, 9)]).spoken(words) == words
+
+
+@pytest.mark.parametrize("supplied", [True, False], ids=["sidecar", "older project"])
+def test_a_loud_moment_cannot_restore_a_removed_sentence(tmp_path, monkeypatch, supplied):
+    from .test_edges import _cut_ctx
+
+    spec = [("Ready.", 1, 3), ("Stop.", 12, 12.5), ("Done.", 16, 18)]
+    ctx = _cut_ctx(tmp_path, spec, [], 20, edits={"schema": "rushes.edits/2", "cut": [1]}, aligned=False)
+    _sound(ctx.w("voice.wav"), _swell([(1, 3, 0.02), (4, 10, 0.1), (10, 15, 0.3), (16, 18, 0.02)], 20))
+    if supplied:
+        (ctx.take / "transcript.json").write_text(json.dumps({"words": _rows(spec)}), encoding="utf-8")
+        T.transcribe(ctx.for_stage("transcribe"))
+    record = read_artifact(ctx.w("transcribe.json"), "transcribe")
+    assert (record["engine"] == "sidecar") == supplied and "voice_checked" not in record
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda wav: [(1, 3), (16, 18)])
+    monkeypatch.setattr("rushes.stages.cut.black_picture", lambda *args: [(8, 10)])
+    edl = build_edl(ctx.for_stage("cut"))
+    assert edl["kept_sentences"] == [0, 2]
+    assert all(p["src1"] <= 12 or p["src0"] >= 12.5 for p in edl["pieces"])
+    assert not edl.get("stray_words")
+    assert any(p.get("loud") and p["src0"] == 10 and p["src1"] > 11 for p in edl["pieces"])
+
+
+@pytest.fixture
+def launch(tmp_path, monkeypatch):
+    """Two words without a full stop, far from either voice, cover the visible part of a roar."""
+    import subprocess
+
+    ctx = _ctx(tmp_path, **{"plan.llm": False})
+    clip = ctx.take / "burst.mkv"
+    noise = (
+        "anoisesrc=r=16000:d=14:seed=7,volume='if(between(t,3.5,10),if(lt(t,6),0.6,0.28),"
+        "if(between(t,0.45,2.35)+between(t,11,13),0.05,0.001))':eval=frame"
+    )
+    dark = "drawbox=color=black:t=fill:enable='between(t,6,10.5)'"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=20:d=14", "-f", "lavfi", "-i", noise,
+         "-vf", dark, "-c:a", "pcm_s16le", clip, "-map", "1:a", ctx.w("voice.wav")], check=True
+    )  # fmt: skip
+    write_artifact(ctx.w("ingest.json"), "ingest", {"main": str(clip), "duration": 14.0, "width": 160, "height": 90, "fps": 20.0})
+    said = [("Get", 0.5, 1.3), ("ready.", 1.4, 2.3), ("All", 11, 11.9), ("done.", 12, 13)]
+    invented = [("look", 3.6, 4.55), ("here", 5.25, 6.15)]
+    heard = [(0.5, 2.3), (11, 13)]
+    monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
+    monkeypatch.setattr(T, "align_mode", lambda *args: ("none", "no aligner"))
+    monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "asr"))
+    monkeypatch.setattr(T, "faster_whisper", lambda *a, **kw: _rows([*said[:2], *invented, *said[2:]]))
+    monkeypatch.setattr(voice_activity, "has_detector", lambda: True)
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.0)
+    for name in ("rushes.voice_activity", "rushes.stages.cut", "rushes.transcript_fit"):
+        monkeypatch.setattr(f"{name}.speech_spans", lambda wav: heard)
+    row = {"path": str(clip), "kind": "video", "dir": str(tmp_path / "look")}
+    return ctx, row, invented
+
+
+def test_private_words_in_noise_cannot_play(launch, monkeypatch):
+    from rushes.stages.scan import scan
+
+    ctx, _, invented = launch
+    invented[0] = ("Lime", 4.10, 4.55)
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.192)
+    ctx.profile.values.update({"scan.words": ["Lime"], "scan.on_hit": "cut", "scan.ocr": False, "scan.secrets": False})
+    _edit(ctx)
+    scan(ctx.for_stage("scan"))
+    assert read_artifact(ctx.w("scan.json"), "scan")["dropped_sentences"] == [1]
+    assert all(p["src1"] <= 4.1 or p["src0"] >= 4.55 for p in read_artifact(ctx.w("edl.json"), "edl")["pieces"])
+
+
+def test_the_launch_cannot_restore_a_cut_sentence(launch):
+    ctx, _, _ = launch
+    (ctx.take / "edits.json").write_text('{"schema":"rushes.edits/2","cut":[1]}', encoding="utf-8")
+    assert all(p["src1"] <= 3.6 for p in _edit(ctx)["pieces"])
+
+
+@pytest.mark.parametrize("start,end", [(4, 4.6), (5.6, 6.15)])
+def test_approved_loud_parts_never_restore_a_word(launch, start, end):
+    from rushes.storyboard import approve, bind, edits, pins
+
+    ctx, source, invented = launch
+    invented[:] = [("look", start, end)]
+    _edit(ctx)
+    words = read_artifact(ctx.w("words.json"), "words")
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    source["words"] = read.hear_words(source, ctx.for_stage("storyboard"), 1)["words"]
+    clip = row("burst.mkv", "talk", words, [shot(0, 14)], 14, kind="video", loud=read.loud_parts(source, 8))
+    look, prof = {"files": [clip], "library": []}, profile()
+    units = board.units_of(look, prof)
+    plan = propose.rules_plan(look, units, prof)
+    plan.fixed, plan.starts = True, set(plan.order)
+    doc = board.lay_out(look, units, plan, prof)
+    files = {clip["name"]: words}
+    said = edits.words_of(doc, files)
+    drop = {f"beats/{b['id']}/keep": {"keep": False} for b in doc["beats"] if "look" in b["heard"]["text"].lower()}
+    approved = approve._frozen((doc, "test", drop, said, files), None, "talking-head", "person")
+    rows = bind.fit(approved, words, ing)
+    pins.write(ctx.work, bind.pins_of(approved, rows))
+    pieces = build_edl(ctx.for_stage("cut"))["pieces"]
+    assert all(2 not in r["words"] for r in rows)
+    assert all(p["src1"] <= start or end <= p["src0"] for p in pieces)
+    assert any(not p["sids"] for p in pieces)
+    assert all(not said[b["id"]]["words"] for b in [*doc["beats"], *doc["left_out"]] if not b["heard"]["text"])
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_words_in_noise_cannot_move_the_loud_moment_into_black(launch, late):
+    from rushes.media import black_runs
+
+    ctx, row, invented = launch
+    if late:
+        invented[0] = ("look", 4.5, 4.95)
+    edl = _edit(ctx)
+    expected = ["Get", "ready.", "look", "here", "All", "done."]
+    assert [w["w"] for w in read_artifact(ctx.w("words.json"), "words")] == expected
+    row["words"] = read.hear_words(row, ctx.for_stage("storyboard"), 1)["words"]
+    assert [w["w"] for w in row["words"]] == expected
+    # The word cut already plays part or all of the launch. Keep each frame once, including the ends of both words.
+    played = [p for p in edl["pieces"] if p["src0"] < 5.95 and p["src1"] > 3.3]
+    assert played[0]["src0"] == pytest.approx(3.2, abs=0.1) and played[-1]["src1"] >= 6.15
+    assert all(a["src1"] == b["src0"] for a, b in zip(played, played[1:]))
+    assert all(not black_runs(row["path"], p["src0"], p["src1"]) for p in edl["pieces"] if p.get("loud"))
+    assert any("picture is black" in r["why"] for r in edl["left_out"])
+    assert not read.loud_parts(row, 8.0)  # no full second of the roar between transcript words
 
 
 def test_an_edit_plays_writes_and_names_none_of_them(take):

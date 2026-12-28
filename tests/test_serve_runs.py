@@ -6,13 +6,16 @@ import select
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
-from rushes.serve.runs import Run  # noqa: E402
+from rushes.contract import RushesError  # noqa: E402
+from rushes.serve.runs import Run, Runs  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
 from .programs import RUN_WITH_PROGRAM  # noqa: E402
@@ -154,6 +157,37 @@ def test_pause_resume_cancel(root, fake):
     assert c.post(f"/api/runs/{rid}/cancel", json={}, headers=AUTH).status_code == 409
     assert c.post(f"/api/runs/{rid}/pause", json={}, headers=AUTH).status_code == 409
     assert c.get("/api/runs/nope", headers=AUTH).status_code == 404
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Pause and resume need POSIX signals")
+@pytest.mark.parametrize(("action", "state"), [("pause", "running"), ("resume", "paused")])
+def test_a_refused_control_is_told_and_changes_nothing(root, action, state):
+    """That it is told at once: test_paused.py::test_a_refused_pause_is_told_at_once_and_the_edit_goes_on."""
+    proc = Mock(pid=123)
+    proc.control.side_effect = PermissionError
+    run = Run("stub", "take1", "talking-head", root, [], proc=proc, state=state)
+    with pytest.raises(RushesError, match=f"could not {action}"):
+        getattr(Runs(root), action)(run)
+    assert run.state == state and not run.done.is_set()
+
+
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_windows_cancel_ends_the_job(root, monkeypatch, shutdown):
+    runs = Runs(root)
+    job = object()
+    run = Run("stub", "take1", "talking-head", root, [], proc=Mock(_rushes_job=job))
+    monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="nt"))
+    api = Mock()
+    monkeypatch.setattr("rushes.procs._WIN", api)
+    if shutdown:
+        runs._runs[run.run_id] = run
+        runs.shutdown()
+    else:
+        runs.cancel(run)
+    runs._wait(run, [], [])
+    api.terminate.assert_called_once_with(job)
+    api.close.assert_called_once_with(job)
+    assert run.done.is_set() and run.state == "cancelled"
 
 
 def test_cancel_route_accepts_a_bodyless_post(root, monkeypatch):
@@ -312,6 +346,7 @@ def test_control_after_exit_never_signals(root, fake, monkeypatch):
     for action in actions:
         r = c.post(f"/api/runs/{rid}/{action}", json={}, headers=AUTH)
         assert r.status_code == 409 and r.json()["error"]["kind"] == "locked", action
+        assert r.json()["data"] == {"code": "run_ended"}
     run.state = "running"  # the window the review found: exited, not yet marked done
     assert run.exited
     assert c.post(f"/api/runs/{rid}/{actions[0]}", json={}, headers=AUTH).status_code == 409
@@ -479,6 +514,39 @@ def test_what_an_edit_started_ends_with_it(root, tmp_path, monkeypatch, how):
     assert beat.stat().st_size == size
 
 
+def test_a_cancel_that_was_not_sent_can_be_tried_again(root):
+    runs = Runs(root)
+    run = Run("r", "take", "p", root, [], proc=Mock())
+    runs._runs["r"] = run
+    runs.deadline = time.monotonic() + 1
+    run.proc.send.side_effect = [OSError("not sent"), None]
+    if os.name != "posix":
+        pytest.skip("Windows ends the job itself")
+    with pytest.raises(OSError):
+        runs.cancel(run)
+    assert not run.cancelled
+    assert runs.cancel(run).cancelled and run.proc.send.call_count == 2
+
+
+def test_shutdown_ends_every_edit_when_no_thread_is_left(root, fake, monkeypatch):
+    import threading
+
+    c = make_client(root)
+    fake(c)
+    runs = c.app.state.runs
+    (root / "take2").mkdir()
+    live = [runs.start(t, "talking-head", root / t / "_rushes" / "talking-head", ["run"]) for t in ("take1", "take2")]
+    others = []
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", refuse)
+        runs.shutdown(lambda: others.append("ran"))
+    assert all(r.done.wait(10) and r.cancelled for r in live) and others == ["ran"]
+
+
 def test_shutdown_survives_a_failing_cancel(root, fake, monkeypatch):
     c = make_client(root)
     fake(c)
@@ -572,3 +640,111 @@ def test_signoff_field_turns_the_render_gate_on(root, fake, monkeypatch):
         r = c.post("/api/takes/take1/run", json=body, headers=AUTH)
         assert r.status_code == 400, body
     assert c.post("/api/takes/take1/run", json={"set": ["review.signoff=true"]}, headers=AUTH).status_code == 400
+
+
+def test_pause_runs_off_the_event_loop(root, monkeypatch):
+    import asyncio
+
+    c = make_client(root)
+    runs = c.app.state.runs
+    runs._runs["r"] = Run("r", "take1", "p", root, [])
+
+    on_loop = []
+
+    def pause(run):
+        try:
+            on_loop.append(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
+        run.state = "paused"
+
+    monkeypatch.setattr(runs, "pause", pause)
+    assert c.post("/api/runs/r/pause", headers=AUTH).json()["data"]["state"] == "paused"
+    assert not on_loop
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_damaged_lock_error_names_no_folder(root, monkeypatch, windows):
+    import rushes.serve.runs as registry
+
+    c = make_client(root)
+    folder = root / "take1" / "_rushes" / "talking-head"
+    folder.mkdir(parents=True)
+    try:
+        (folder / ".lock").symlink_to(root / "take1" / "take.mp4")
+    except OSError:
+        pytest.skip("no links here")
+    if windows:
+        monkeypatch.setattr(registry, "os", SimpleNamespace(name="nt", path=os.path))
+    response = c.post("/api/takes/take1/run", json={}, headers=AUTH)
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert "take1" not in error["message"] + error["fix"]
+
+
+def test_control_lost_at_exit_has_a_reason_code(root):
+    c = make_client(root)
+    proc = Mock()
+    proc.control.side_effect = ProcessLookupError
+    c.app.state.runs._runs["r"] = Run("r", "take1", "p", root, [], proc=proc)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("rushes.serve.runs.os", SimpleNamespace(name="posix"))
+        r = c.post("/api/runs/r/cancel", headers=AUTH)
+    assert r.status_code == 409 and r.json()["data"] == {"code": "run_ended"}
+
+
+@pytest.mark.parametrize("action", ["pause", "resume"])
+def test_shutdown_sends_cancel_before_a_control_reply(root, monkeypatch, action):
+    import socket
+    import threading
+
+    from rushes import paused
+
+    runs = Runs(root)
+    server, helper = socket.socketpair()
+    with server, helper, helper.makefile("rb") as commands:
+        helper.settimeout(1)
+        helper.sendall(b"42\n")
+        monkeypatch.setattr(socket, "socketpair", lambda: (server, helper.dup()))
+        monkeypatch.setattr(subprocess, "Popen", Mock())
+        watch = paused.Watch([])
+        run = runs._runs["r"] = Run("r", "take", "p", root, [], proc=watch)
+        if action == "resume":
+            run.state = "paused"
+        monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name="posix"))
+        monkeypatch.setattr("rushes.serve.runs.signal", SimpleNamespace(SIGSTOP=1))
+        request = threading.Thread(target=getattr(runs, action), args=(run,))
+        request.start()
+        try:
+            assert commands.readline() == f"{action}\n".encode()
+            runs.deadline = time.monotonic() + 0.1
+            runs.shutdown()
+            assert commands.readline() == b"cancel 2.0\n"
+        finally:
+            helper.sendall(b"ok\nok\n")
+            request.join(5)
+
+
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system):
+    import threading
+
+    from rushes import paused
+
+    runs = Runs(root)
+    release = threading.Event()
+    monkeypatch.setattr(paused, "ANSWER_S", 0.05)
+    monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name=system, path=os.path))
+    for n in range(6):
+        proc = Mock()
+        proc.send.side_effect = lambda command: release.wait(2)
+        runs._runs[str(n)] = Run(str(n), "take", str(n), root / str(n), [], proc=proc)
+    monkeypatch.setattr("rushes.procs.terminate_job", lambda job: release.wait(2))
+    started = time.monotonic()
+    try:
+        runs.shutdown()
+        assert time.monotonic() - started < 0.4
+        with pytest.raises(RushesError, match="closing"):
+            runs.start("take", "new", root / "new", [])
+    finally:
+        release.set()
