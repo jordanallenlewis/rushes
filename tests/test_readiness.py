@@ -278,6 +278,15 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
         parts.request([MODEL])
 
 
+@pytest.mark.parametrize(("total", "enough"), [(0, True), (10**12, False)])
+def test_the_studio_takes_a_disk_of_unknown_size_for_one_with_room(total, enough, monkeypatch):
+    """Some network disks report 0 bytes for everything."""
+    from rushes import copies, speech_model
+
+    monkeypatch.setattr(copies.shutil, "disk_usage", lambda p: SimpleNamespace(total=total, used=total, free=0))
+    assert (readiness.available() > 10**12) is enough and (speech_model._room() > 10**12) is enough
+
+
 def test_no_room_for_a_download_is_said_as_such(parts, monkeypatch):
     monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(total=10**12, free=0))
     parts.request([MODEL])
