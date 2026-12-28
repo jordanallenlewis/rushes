@@ -348,7 +348,8 @@ environment of its own ([Other ways](#other-ways)).
 
 ### ffmpeg not found
 
-- **Linux:** `sudo apt install ffmpeg`, or with your package manager.
+- **Linux:** `sudo apt install ffmpeg`, or with your package manager. Debian 12 and Ubuntu 22.04 have one that is
+  [too old](#ffmpeg-is-too-old).
 - **Windows:** `winget install Gyan.FFmpeg`, then open a new PowerShell. Old windows do not know the new `PATH`.
 - **macOS:** `brew install ffmpeg-full`, then put it on your `PATH`, because Homebrew does not:
 

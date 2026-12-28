@@ -1559,6 +1559,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         chosen = load(args.profile or "talking-head")
         accel = args.accel or str(chosen.get("hardware.accel", "auto") or "auto")
         encode = str(chosen.get("hardware.encode", "auto") or "auto")
+        if chosen.get("hardware.where.render", "auto") == "cpu":  # as the render itself decides
+            encode = "cpu"
     except ProfileError:
         pass
     caps = detect(probe_encoders=True, accel=accel)

@@ -53,7 +53,8 @@ def missing_program(exc: BaseException) -> RushesError | None:
             if isinstance(proc, subprocess.Popen) and isinstance(proc.args, (list, tuple)) and proc.args:
                 name = proc.args[0]
                 break
-    return missing_ffmpeg(name) if name in ("ffmpeg", "ffprobe") else None
+    # A file of that name that is not there is something else: the program is missing only when PATH has none.
+    return missing_ffmpeg(name) if name in ("ffmpeg", "ffprobe") and not shutil.which(name) else None
 
 
 def check_ffmpeg(caps: dict, encoder_ok: bool) -> RushesError | None:
@@ -63,7 +64,9 @@ def check_ffmpeg(caps: dict, encoder_ok: bool) -> RushesError | None:
     ff = caps["ffmpeg"]
     major = ffmpeg_major(ff.get("version", ""))
     if major is not None and major < 6:
-        return RushesError("missing_tool", f"FFmpeg {major} is too old.", fix="Install FFmpeg 6 or newer.")
+        return RushesError(
+            "missing_tool", f"FFmpeg {major} is too old.", fix=f"Install FFmpeg 6 or newer. See {INSTALL_PAGE}#ffmpeg-is-too-old"
+        )
     if ff.get("filters", {}).get("ass") is False:
         return RushesError("missing_tool", "FFmpeg cannot draw captions.", fix="Install FFmpeg with libass.")
     if not encoder_ok:

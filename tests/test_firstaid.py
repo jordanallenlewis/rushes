@@ -141,6 +141,24 @@ def test_doctor_requires_ffprobe(missing, monkeypatch):
     assert rc == 127 and "ffprobe" in env["error"]["message"] and env["error"]["fix"]
 
 
+def test_doctor_checks_the_encoder_of_a_render_kept_on_the_cpu(tmp_path, monkeypatch):
+    mine = tmp_path / "mine.toml"
+    mine.write_text('extends = "talking-head"\n[hardware.where]\nrender = "cpu"\n', encoding="utf-8")
+    ff = {"encoders": ["libx264", "h264_nvenc"], "working_encoders": {"libx264": False, "h264_nvenc": True}}
+    monkeypatch.setattr(hardware, "detect", lambda **kw: _caps(**ff))
+    assert call(["doctor"])[1] == 0
+    env, rc = call(["doctor", "--profile", str(mine)])
+    assert rc == 127 and "libx264" in env["data"]["plan"]["render/shorts encode"]
+
+
+def test_a_missing_file_with_the_name_of_a_program_is_no_missing_program(monkeypatch):
+    lost = FileNotFoundError(2, "missing", "ffmpeg")
+    monkeypatch.setattr(firstaid, "shutil", SimpleNamespace(which=lambda tool: f"/usr/bin/{tool}"))
+    assert firstaid.missing_program(lost) is None
+    monkeypatch.setattr(firstaid, "shutil", SimpleNamespace(which=lambda tool: None))
+    assert firstaid.missing_program(lost).kind == "missing_tool"
+
+
 @pytest.mark.parametrize("encoder", ["libx264", "h264_nvenc", "h264_videotoolbox"])
 def test_doctor_uses_the_selected_encoder(encoder, monkeypatch, capsys):
     ff = {"encoders": [encoder], "working_encoders": {"libx264": False, encoder: True}}
