@@ -98,6 +98,23 @@ def test_uneven_stamps_do_not_blind_the_check(tmp_path, own, stamps):
     assert bad["sounds_measured"] >= 2 and bad["wrong"]
 
 
+def test_one_chance_likeness_is_no_moved_picture(tmp_path, own, monkeypatch):
+    rows = [{"picture_ms": x} for x in (-1700.0, -200.0, 0.0)]
+    assert sync._confirmed(rows[:2], 67) == []
+    assert sync._confirmed([{"picture_ms": 500.0}, *rows[:1], {"picture_ms": 533.0}], 67) == [
+        {"picture_ms": 500.0},
+        {"picture_ms": 533.0},
+    ]
+    # the whole way: a film whose picture stands still but for one graphic, over a screen that changes once
+    screen, video = tmp_path / "take.mp4", tmp_path / "m.mp4"
+    box = "drawbox=c=white:t=fill:w=60:h=40:enable='gte(t,{})'"
+    for path, at in ((screen, (3.5, 12.4)), (video, (3.9, 10.1))):
+        vf = ",".join(box.format(t).replace("w=60", f"w={60 + 50 * k}") for k, t in enumerate(at))
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x90:r=30:d=24", "-f", "lavfi"]
+        subprocess.run([*cmd, "-i", "anullsrc=r=48000", "-t", "24", "-vf", vf, str(path)], check=True)
+    assert not measured(video, screen)["wrong"]
+
+
 def test_the_files_behind_the_take_are_asked(tmp_path):
     ing = {
         "main": "/x/work/clips/joined.mp4", "clip_files": ["/gone/a.mp4", "/gone/b.mp4"], "video_delays": {},

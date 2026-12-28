@@ -9,6 +9,7 @@ and colours do not. What is not clearly found is "not measured" and never a faul
 
 Invariants:
 - A video whose sound or picture is moved against the recording is found, by how much. Test: tests/test_recording_sync.py::test_a_moved_sound_or_picture_is_measured
+- A picture counts as moved only when two places say by how much. Test: tests/test_recording_sync.py::test_one_chance_likeness_is_no_moved_picture
 - Silence, a still picture and a recording that is gone are no fault. Test: tests/test_recording_sync.py::test_what_cannot_be_heard_or_seen_is_not_judged
 """
 
@@ -115,6 +116,12 @@ def _spread(rows: list, most: int) -> list:
     return [rows[round(k * (len(rows) - 1) / (most - 1))] for k in range(most)]
 
 
+def _confirmed(rows: list[dict], limit: float) -> list[dict]:
+    """The places whose picture is off by the same amount as at another one. In a still screen a graphic of the video can look
+    like the one change of the recording: that is another amount at every place, a picture out of step is not."""
+    return [r for r in rows if any(q is not r and abs(q["picture_ms"] - r["picture_ms"]) <= limit for q in rows)]
+
+
 def places(pieces: list[dict]) -> list[tuple[float, float, float, bool]]:
     """``(second of the edit, second of the take, how long, whether a picture is held there)`` for the places to look at, each inside one part of the edit
     and away from its ends, where fades and split joins are."""
@@ -180,7 +187,8 @@ def measure(master: Path, fps: float, head: float, pieces: list[dict], ing: dict
         rows.append(row)
     limit = max(TOLERANCE_MS, 1500.0 / fps)  # a slow picture cannot be told more exactly than its frames
     off = lambda r, k: r[k] is not None and abs(r[k]) > (limit if k == "picture_ms" else TOLERANCE_MS)  # noqa: E731
-    wrong = [r for r in rows if off(r, "sound_ms") or off(r, "picture_ms")]
+    moved = _confirmed([r for r in rows if off(r, "picture_ms")], limit)
+    wrong = [r for r in rows if off(r, "sound_ms") or r in moved]
     known = sum(r["sound_ms"] is not None or r["picture_ms"] is not None for r in rows)
     return {
         "status": "measured" if known else "not checked",
