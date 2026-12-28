@@ -45,6 +45,8 @@ for the item and time. Remove the reference to stop pointing at that item.
 
 Select a storyboard part, a sentence or decision in Review, or a moment on the timeline or Run preview.
 The chip says what “this” refers to. Try “Why this opening?”, “Remove this” or “Captions at the top”.
+“Remove filler words” turns on filler removal for this video. If it’s already on, the reply lists the fillers still
+in the edit. “Cut the dead air” shortens long pauses. See [typed directions](feedback.md#typed-directions).
 On a storyboard, try “Move this earlier” or “Change the title to My first garden”. The storyboard itself is a sketch.
 Once you approve it, the full edit follows it.
 

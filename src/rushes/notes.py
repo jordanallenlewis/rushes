@@ -25,8 +25,18 @@ from typing import Any
 
 SCOPES = ("video", "always")
 
+_VERB = r"(?:cut|remove|drop|lose|delete|get rid of)"
+_TARGET = r"(?:this|that|it|(?:this|that|the) (?:whole |entire )?(?:sentence|line|bit|part))"
+_CLEAN = rf"(?:{_VERB}(?: out)?|no(?: more)?) (?:all (?:of )?)?(?:the |my )?"
+_UM = r"(?:um|uhm?|erm|er)(?:'?s)?"
+# A reason after the request names no other object: "cut this part, it's boring".
+_BECAUSE = r"(?:,? (?:it'?s|it is|because|since) .+)?"
+NOT_UNDERSTOOD = "I didn’t understand that change. Try “remove filler words” or “cut this sentence”."
+
 # (intent, pattern): the first match wins, so specific phrases come before general ones.
 PHRASES: tuple[tuple[str, str], ...] = (
+    ("remove_fillers", rf"\b{_CLEAN}(?:fillers?|filler words?|{_UM}(?: and {_UM})?)$"),
+    ("tighter", rf"\b{_CLEAN}(?:long )?(?:pauses?|silences?|dead air)$"),
     ("no_music", r"\b(no|cut|drop|remove|lose|kill|without)( the)? music\b"),
     ("music_quieter", r"\bmusic\b.*\b(too loud|louder than|quieter|down)\b|\b(quieter|lower) music\b"),
     ("music_louder", r"\bmusic\b.*\b(too quiet|too soft|louder|up)\b|\blouder music\b|\bcan'?t hear (the )?music\b"),
@@ -37,10 +47,10 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("captions_bigger", r"\bcaptions?\b.*\btoo (small|tiny)\b|\b(bigger|larger) captions?\b|\bcaptions?\b.*\b(bigger|larger)\b"),
     ("captions_higher", r"\bcaptions?\b.*\b(higher|up)\b"),
     ("captions_lower", r"\bcaptions?\b.*\b(lower|down)\b"),
-    ("hide_caption", r"\b(hide|remove|drop|no|lose)\b.*\bcaption\b"),
-    ("no_zoom", r"\b(no|don'?t|remove|drop|lose|kill)\b.*\b(zoom|punch[- ]in)\b"),
-    ("no_broll", r"\b(no|remove|drop|lose|kill)\b.*\bb[- ]?roll\b"),
-    ("no_graphic", r"\b(no|remove|drop|lose|kill|hide)\b.*\b(graphic|lower third|title card|card)\b"),
+    ("hide_caption", r"\b(hide|remove|drop|no|lose) (this |that |the )?caption\b"),
+    ("no_zoom", r"\b(no|don'?t|remove|drop|lose|kill) (this |that |the )?(zoom|punch[- ]in)\b"),
+    ("no_broll", r"\b(no|remove|drop|lose|kill) (this |that |the )?b[- ]?roll\b"),
+    ("no_graphic", r"\b(no|remove|drop|lose|kill|hide) (this |that |the )?(graphic|lower third|title card|card)\b"),
     ("hold_longer", r"\b(hold|keep|leave|show|stay)s?\b.*\blonger\b"),
     ("hold_shorter", r"\b(hold|keep|leave|show|stay)s?\b.*\bshorter\b"),
     ("keep_this", r"\b(put|bring) (this|that|it) back\b|\bkeep (this|that|it)\b|\brestore\b|\bdon'?t cut\b"),
@@ -48,8 +58,7 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("looser", r"\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
     (
         "cut_this",
-        r"^(cut|remove|drop|lose|delete)\b|\b(cut|remove|drop|lose|delete) (this|that|it|the (sentence|line|bit|part))\b"
-        r"|\b(don'?t|do not) need (this|that|it)\b|\bunnecessary\b",
+        rf"^(?:{_VERB}(?: out)?(?: {_TARGET}(?: out)?)?|(?:(?:this|that|it) is |(?:this|that|it)'s )?unnecessary){_BECAUSE}$",
     ),
 )
 _COMPILED = tuple((i, re.compile(p)) for i, p in PHRASES)
@@ -73,6 +82,7 @@ STYLE: dict[str, tuple[str, str, Any]] = {
     "music_quieter": ("sound.music_under_db", "add", 3),
     "music_louder": ("sound.music_under_db", "add", -3),
     "no_music": ("sound.music", "set", "none"),
+    "remove_fillers": ("cut.fillers", "set", "remove"),
     "tighter": ("cut.max_pause", "mul", 0.8),
     "looser": ("cut.max_pause", "mul", 1.25),
     "fewer_zooms": ("moves.max_per_min", "fewer", 4),
@@ -94,21 +104,31 @@ def normal(text: str) -> str:
     return " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
 
 
+def _request(text: str) -> str:
+    t = normal(text).rstrip(".! ")
+    t = re.sub(r"^(?:please|kindly),? |,? (?:please|thanks|thank you)$", "", t)
+    return re.sub(r" (?:right )?(?:here|there|now)$| on this(?: one)?$", "", t)  # the note's time already says where
+
+
+def removal(text: str) -> bool:
+    """A request that names something to remove must be read as a whole."""
+    return bool(re.search(rf"\b{_VERB}\b|^no more ", normal(text)))
+
+
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
-    t = normal(text)
+    t = _request(text)
     if re.search(r"\b(?:not|don'?t|never)\b", t):
-        if re.search(
-            r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
-            r"(?:(?:this|that|it)(?: (?:bit|line|sentence|part))?|the (?:sentence|line|bit|part))[.!?]*$",
-            t,
-        ):
+        if re.search(rf"\b(?:not|don'?t|never) {_VERB} {_TARGET}$", t):
             return "keep_this"
-        if re.search(r"\b(?:don'?t|do not) need (?:this|that|it)[.!?]*$", t):
+        if re.fullmatch(r"(?:we |i )?(?:don'?t|do not) need (?:this|that|it)", t):
             return "cut_this"
         if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
             return "no_zoom"
         return "negated" if any(p.search(t) for _, p in _COMPILED) else None
+    # A removal must account for the entire object, including words after "this" or "the line".
+    if removal(t):
+        return next((i for i, p in _COMPILED if p.fullmatch(t)), None)
     return next((i for i, p in _COMPILED if p.search(t)), None)
 
 
@@ -183,12 +203,34 @@ def _removed_at(pack: dict, t: float) -> list[dict]:
     return [r for r in said if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
 
 
+def _fillers_left(pack: dict, base: Callable[[str], Any]) -> str:
+    """Report only words still playing, at their times in the current edit."""
+    from .trims import is_filler  # noqa: PLC0415
+
+    lang, extra = base("transcribe.language") or "en", base("cut.filler_words") or []
+    left = [
+        f"“{w['text']}” at {c['out0'] + w['src0'] - c['src0']:.1f} s"
+        for c in pack.get("cuts") or []
+        for w in c.get("words") or []
+        if not w.get("out") and is_filler(w["text"], lang, extra)
+    ]
+    if not any(c.get("words") for c in pack.get("cuts") or []):
+        left = [
+            f"“{r['text']}” at {r['src0']:g} s in the recording"
+            for r in pack.get("trims") or []
+            if r["reason"] == "filler" and r["action"] == "keep"
+        ]
+    detail = "Still in the edit: " + ", ".join(left) if left else "No remaining fillers found in the edit"
+    return f"Filler removal is already on. {detail}."
+
+
 def resolve(
     note: dict,
     pack: dict,
     sentences: list[dict] | None,
     base: Callable[[str], Any],
     bounds: Callable[[str], tuple[float | None, float | None]] = lambda k: (None, None),
+    overrides: dict | None = None,
 ) -> dict:
     """What one note does: ``{status, intent, scope, ...}``. ``applied`` notes carry either ``reject`` (a review-pack
     decision id to reject), ``cut``/``keep`` (sentence ids) or ``key``/``value`` (a style key)."""
@@ -196,19 +238,28 @@ def resolve(
     out: dict = {"t": t, "text": note["text"], "scope": scope}
     i = intent(note["text"])
     if i is None:
-        return out | {"status": "not_understood", "why": "no phrase in the phrasebook matches it"}
+        return out | {"status": "not_understood", "why": NOT_UNDERSTOOD}
     if i == "negated":
         return out | {"status": "needs_pick", "why": "clarify which change to make before applying a negated note"}
     out["intent"] = i
     if i in STYLE:
         key, op, amount = STYLE[i]
-        return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}
+        if op in ("mul", "add") and base(key) is None:
+            return out | {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+        value = style_value(key, op, amount, base(key), bounds(key))
+        if i == "remove_fillers":
+            if scope == "video" and (overrides or {}).get(key, base(key)) == value:
+                return out | {"status": "already", "why": _fillers_left(pack, base)}
+            out["why"] = "Turn on automatic filler word removal"
+        elif i == "tighter":
+            out["why"] = f"Shorten long pauses by setting the pause limit to {value:g} seconds"
+        return out | {"status": "applied", "key": key, "value": value}
     if scope == "always":
         out["warning"] = "a note about one moment applies to this video only"
     if i == "cut_this":
         cands, _p = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
-            return out | {"status": "applied", "cut": [int(cands[0]["id"])]}
+            return out | {"status": "applied", "cut": [int(cands[0]["id"])], "why": f"Cut the sentence at {t:g} seconds"}
         if not cands:
             return out | {"status": "no_target", "why": "no kept sentence is on screen there"}
         return out | {"status": "needs_pick", "options": [{"cut": [int(c["id"])], "text": c.get("text", "")} for c in cands]}

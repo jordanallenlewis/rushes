@@ -1072,12 +1072,18 @@ def apply(
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
         if fp in done:
-            note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
+            prior = {"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp}
+            # Report what the latest cut kept without reapplying an old note.
+            if base and notes.intent(n["text"]) == "remove_fillers":
+                current = notes.resolve(n, pack, sentences, base, overrides=ed.get("profile"))
+                if current["status"] == "already":
+                    prior.update(current)
+            note_report.append(prior)
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
-        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)), ed.get("profile"))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
