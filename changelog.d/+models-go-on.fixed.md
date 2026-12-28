@@ -1,1 +1,1 @@
-`rushes models fetch` goes on where a broken download stopped, also in a later command, and loads the whole file where that is not possible. It says before it starts when the disk has no room. A download that fails names the server, the proxy and the cause.
+`rushes models fetch` checks free space and resumes interrupted downloads when the server allows it. If saving a verified file fails, the next attempt can reuse it.

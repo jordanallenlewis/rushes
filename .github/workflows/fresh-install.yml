@@ -8,8 +8,8 @@ name: Fresh install
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
 #   README's first run on the CC0 sample take, CPU only. One Python per system also takes the whole walk of a stranger
-#   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and git without Node.js (pip, uv, uvx), each installed twice, given a missing part
-#   with the command Rushes prints, and removed; then no ffmpeg, no network, a download that breaks, a full disk, an old Python.
+#   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and Git installs without Node.js. It checks the commands Rushes prints
+#   for missing parts and for rebuilding the studio, plus common installation failures.
 #   The walk is left out when a pull request or a push changes nothing of the packaging or the installation (build, scope).
 # - published: nightly and on demand, what is on PyPI and ghcr.io right now, on the same three systems.
 # Where: GitHub-hosted runners only (see ci.yml). macOS and Windows are the separate job wheel-macos-windows, behind ONE
@@ -396,7 +396,7 @@ jobs:
     env: {PIP_DISABLE_PIP_VERSION_CHECK: "1"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts"}
+        with: {persist-credentials: false, sparse-checkout: .github/scripts}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
         with: {python-version: "3.13"}
@@ -420,7 +420,7 @@ jobs:
           rushes="$PIPX_BIN_DIR/rushes"
           "$rushes" --version | tee -a "$GITHUB_STEP_SUMMARY"
           "$rushes" doctor
-          cp -R examples/sample-take "$RUNNER_TEMP/sample-take"
+          "$rushes" project example "$RUNNER_TEMP/sample-take"
           "$rushes" run "$RUNNER_TEMP/sample-take" --profile talking-head --hardware cpu
           test -s "$RUNNER_TEMP/sample-take/_rushes/talking-head/out/master.mp4"
       - name: uv tool install rushes, doctor and the sample take
@@ -433,14 +433,15 @@ jobs:
           rushes="$UV_TOOL_BIN_DIR/rushes"
           "$rushes" --version
           "$rushes" doctor
-          cp -R examples/sample-take "$RUNNER_TEMP/sample-take-uv"
+          "$rushes" project example "$RUNNER_TEMP/sample-take-uv"
           "$rushes" run "$RUNNER_TEMP/sample-take-uv" --profile talking-head --hardware cpu
           test -s "$RUNNER_TEMP/sample-take-uv/_rushes/talking-head/out/master.mp4"
       - name: The container image, as the guide starts it
         if: runner.os == 'Linux'
         env: {IMAGE: "ghcr.io/${{ github.repository }}"}
         run: |
-          cp -R examples/sample-take "$RUNNER_TEMP/my-take" && cd "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" "$IMAGE" project example my-take
           docker run --rm "$IMAGE" --version | tee -a "$GITHUB_STEP_SUMMARY"
           docker run --rm "$IMAGE" doctor
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache "$IMAGE" \

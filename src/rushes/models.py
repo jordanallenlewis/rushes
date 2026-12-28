@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 from . import firstaid, util
-from .cache import atomic_write, file_lock
+from .cache import file_lock, replace_shared
 from .contract import RushesError
 from .util import log, user_cache_dir
 
@@ -202,7 +202,11 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 def _room(need: int, what: str, root: Path) -> None:
     """Refuse a download the disk of ``root`` has no room for before it starts, not after half an hour."""
-    there = next(p for p in (root, *root.absolute().parents) if p.exists())
+    there = next((p for p in (root, *root.absolute().parents) if p.exists()), None)
+    if there is None:
+        raise RushesError(
+            "stage_failed", f"Cannot reach the folder {root}.", fix="reconnect the drive or set RUSHES_MODELS to another folder"
+        )
     free = shutil.disk_usage(there).free
     need += min(need, SPARE_BYTES)
     if free < need:
@@ -295,8 +299,9 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                 f"{mid}: {f['name']} sha256 {got} does not match the pinned {f['sha256']}; nothing stored",
                 fix="run the same command again; if that does not help, update Rushes",
             )
-        with atomic_write(dest) as tmp:
-            os.replace(part, tmp)
+        with part.open("r+b") as out:
+            os.fsync(out.fileno())
+        replace_shared(part, dest)
         _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
     except RushesError:
         if _part(dest).exists() and _arrived(dest) >= f["size"]:

@@ -3787,7 +3787,7 @@ code{white-space:nowrap}
 <ol>
 <li>Install <a href="https://nodejs.org/en/download">%NODE%</a>.</li>
 <li>In the terminal where Rushes runs, press Ctrl+C.</li>
-<li>Open a new terminal and run this:<pre>%STEP%</pre></li>
+<li>Open a new terminal. If you use a virtual environment, activate it again. Then run<pre>%STEP%</pre></li>
 %THEN%</ol>
 <p class="quiet">%WHY% <a href="%PAGE%#from-git-without-node">More about it</a></p>
 </main></body></html>

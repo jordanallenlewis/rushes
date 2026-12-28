@@ -195,18 +195,18 @@ def test_a_group_of_ended_processes_ends_no_studio_thread(root, tmp_path, monkey
     """macOS answers "not permitted", not "no such process", for a group whose processes have all ended: the thread that
     waits for a cancelled run died of it, and the run never ended."""
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
-    from rushes.serve import runs as runs_mod
-    from rushes.serve import storyboard
+    from rushes.serve.storyboard import Makers
 
-    def killpg(pid, sig):
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr(runs_mod.os, "killpg", killpg)
-    proc = SimpleNamespace(pid=1, poll=lambda: None)
+    killpg, kill = Mock(side_effect=PermissionError), Mock(side_effect=PermissionError)
+    monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(os, "kill", kill)
+    proc = SimpleNamespace(pid=object(), poll=lambda: None)
     _runs(root, tmp_path)._signal(SimpleNamespace(reaped=False, proc=proc), 15)
-    signal_of = next(v for v in vars(storyboard).values() if isinstance(v, type) and "_signal" in vars(v))._signal
-    signal_of(SimpleNamespace(proc=proc), 15)
+    Makers._signal(SimpleNamespace(proc=proc), 15)
+    killpg.assert_called_once_with(proc.pid, 15)
+    kill.assert_called_once_with(proc.pid, 15)
 
 
 def test_a_held_folder_refuses_a_start_and_a_registered_run_refuses_the_hold(root, tmp_path):

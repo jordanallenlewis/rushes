@@ -12,6 +12,7 @@ import contextlib
 import errno
 import importlib.metadata
 import importlib.util
+import platform
 import re
 import shutil
 import socket
@@ -99,8 +100,12 @@ def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
         out.append(f"ffmpeg {version} is too old: install ffmpeg {FFMPEG_MIN} or newer ({INSTALL_PAGE}#ffmpeg-is-too-old)")
     if (ffmpeg.get("filters") or {}).get("ass") is False:
         out.append(f"this ffmpeg cannot draw captions (it has no libass): {no_captions().fix}")
-    encoders, working = ffmpeg.get("encoders") or [], ffmpeg.get("working_encoders") or {}
-    if encoders and "libx264" not in encoders and not any(ok for name, ok in working.items() if name.startswith("h264")):
+    encoders, working = ffmpeg.get("encoders"), ffmpeg.get("working_encoders") or {}
+    if (
+        encoders is not None
+        and "libx264" not in encoders
+        and not any(ok for name, ok in working.items() if name.startswith("h264"))
+    ):
         out.append(f"this ffmpeg cannot write H.264 (it has no libx264): {INSTALL_PAGE}#fedora-unknown-encoder-libx264")
     return out
 
@@ -350,18 +355,20 @@ def _from() -> str:
 
 
 def _parts() -> list[str]:
-    """The parts of Rushes that are there, by the packages each one asks for. One that comes with the others anyway is left
-    out, and so is a package that is missing but only wanted on some computers."""
-    asked: dict[str, dict[str, bool]] = {}
+    """Infer extras from their installed packages, respecting the platform markers in pyproject.toml."""
+    asked: dict[str, set[str]] = {}
     for row in _requires("rushes") or []:
         if m := re.fullmatch(r"([\w.-]+)[^;]*;(.*)extra == ['\"]([\w-]+)['\"]\s*", row):
-            asked.setdefault(m[3], {})[_plain(m[1])] = not m[2].strip()  # asked for on every computer
+            if platform.machine() in re.findall(r"""platform_machine != ['"]([^'"]+)['"]""", m[2]):
+                continue
+            if "platform_system" in m[2] and platform.system() not in m[2]:
+                continue
+            asked.setdefault(m[3], set()).add(_plain(m[1]))
     out, there = [], set[str]()
     for part, wants in sorted(asked.items(), key=lambda x: (-len(x[1]), x[0])):
-        has = {name for name in wants if _requires(name) is not None}
-        if has and has >= {name for name, always in wants.items() if always} and not has <= there:
+        if not wants <= there and all(_requires(name) is not None for name in wants):
             out.append(part)
-            there |= has | {_plain(re.split(r"[^\w.-]", row)[0]) for name in has for row in _requires(name) or []}
+            there |= wants | {_plain(re.split(r"[^\w.-]", row)[0]) for name in wants for row in _requires(name) or []}
     return sorted(out)
 
 

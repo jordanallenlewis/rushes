@@ -12,7 +12,7 @@ tutorial and the use cases link here.
 - **No graphics card.** One makes the picture steps faster ([Hardware](../hardware.md)).
 - **No Node.js.** Only the studio of an install [from git](#from-git-without-node) and motion graphics use it.
 
-When something goes wrong, Rushes prints one line that says what, and one that starts with `fix:`, which is the next step.
+For common errors, look for a line starting with `fix:` for the next step.
 [Troubleshooting](#troubleshooting) has the rest.
 
 This page describes the newest Rushes. The release before it (0.3) does not print all of these lines yet;
@@ -66,9 +66,9 @@ This works without Node.js. The command line is complete, but the pages of the s
 Node.js 22.12 or newer. Without it, or with an older one, the studio shows one page that says how to get them. Installs
 from PyPI, the nightly and the desktop app have the studio inside.
 
-To get the studio later, install Node.js and run the command that the page and `rushes doctor` name. Installing again the
-way you did is not enough: pip and uv have kept the build without the studio and bring it back. With `uvx`, use the named
-command at every start; it has `--no-cache` in it, so uv makes a new build each time.
+To get the studio later, install Node.js and open a new terminal. If you used a virtual environment, activate it again.
+Run the command shown on the page or by `rushes doctor`. It skips the cached build that lacks the studio.
+With `uvx`, use the command with `--no-cache` every time.
 
 `RUSHES_UI_BUILD` decides what the build does, for `pip`, `pipx`, `uv` and `uv build` alike:
 
@@ -270,7 +270,8 @@ using the selected index. Run `rushes doctor` again to check availability.
 
 ## Add a part, update
 
-Rushes names the command that fits your install when a part is missing. To do it yourself:
+Check the suggested command before you run it. With `uvx`, Rushes guesses which extras you use from the installed
+packages. Include every extra you want to keep. For a worker, run the command in that computer's Rushes environment.
 
 | Installed with | Add a part | Update |
 |---|---|---|
@@ -283,7 +284,7 @@ Rushes names the command that fits your install when a part is missing. To do it
 After an install from git with uv, Rushes names a `uv pip install` for a part. `uv tool upgrade` removes such a part again:
 add it once more after an update.
 
-Installing twice does no harm: what is there stays. The models are downloaded once and are shared by all your installs.
+Installs that use the same models folder can share downloaded models.
 
 ## Uninstall
 
@@ -393,7 +394,7 @@ way by itself. If a run still ends with this line, run it again: the finished st
 
 ### The disk is full
 
-Nothing is lost: free some space and run the same command again; finished steps are kept. `rushes cache gc --max-gb 1`
+Free some space and run the same command again. Rushes can reuse finished steps. `rushes cache gc --max-gb 1`
 empties most of Rushes' own cache, and `rushes project delete <take> --all --permanent` removes the videos Rushes made of a take, for good; the recording
 stays. What you deleted before waits in the trash for 7 days: `rushes project trash <take> --empty --days 0`. To
 keep the models on another disk, set `RUSHES_MODELS` to a folder there before `rushes models fetch --core`.
@@ -403,8 +404,11 @@ files: set `TMPDIR` (Windows: `TEMP`) to a folder on a bigger disk and try again
 
 ### A slow connection, or one that breaks
 
-Run the same command again. `rushes models fetch --core` goes on where it stopped. After a break
-it tries again by itself up to three times, and starts to count anew whenever at least 1 MB more has arrived. When the install itself times out, give it more time: `pipx install --pip-args="--timeout 120 --retries 10" rushes`,
+Run the same command again. `rushes models fetch --core` goes on where it stopped if the server supports it.
+Otherwise it downloads the file again. If the last step failed while saving a verified file, Rushes checks it again
+and can finish without another download.
+
+If the install itself times out, give it more time: `pipx install --pip-args="--timeout 120 --retries 10" rushes`,
 or `UV_HTTP_TIMEOUT=600 uv tool install rushes`.
 
 ### The certificate is not trusted

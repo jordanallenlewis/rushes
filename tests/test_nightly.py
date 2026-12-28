@@ -191,7 +191,7 @@ def test_the_walk_goes_every_way_from_git_too(tmp_path, monkeypatch):
     walk = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(walk)
     went = []
-    for name in ("pip", "pipx", "uv", "uvx", "git", "git_uv", "git_uvx"):
+    for name in ("pip", "pipx", "uv", "uvx", "git", "git_pipx", "git_uv", "git_uvx"):
         monkeypatch.setattr(walk, f"by_{name}", lambda *a, name=name: went.append(name))
     for name in ("trouble", "edit"):
         monkeypatch.setattr(walk, name, lambda *a, name=name: went.append(name))
@@ -200,7 +200,15 @@ def test_the_walk_goes_every_way_from_git_too(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO()))
     assert walk.main() == 0
-    assert went == ["pip", "pipx", "uv", "uvx", "git", "git_uv", "git_uvx", "trouble", "edit"]
+    assert went == ["pip", "pipx", "uv", "uvx", "git", "git_pipx", "git_uv", "git_uvx", "trouble", "edit"]
+
+
+def test_published_installs_supply_their_own_sample():
+    runs = [s["run"] for s in FRESH["jobs"]["published"]["steps"] if "out/master.mp4" in s.get("run", "")]
+    assert len(runs) == 3
+    for run in runs:
+        assert "examples/sample-take" not in run
+        assert run.index("project example") < run.index("--profile talking-head")
 
 
 def test_a_fresh_install_run_has_two_jobs_on_macos_at_most():

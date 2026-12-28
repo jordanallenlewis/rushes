@@ -4,6 +4,7 @@ import contextlib
 import errno
 import hashlib
 import http.server
+import io
 import json
 import socket
 import threading
@@ -483,6 +484,47 @@ def test_model_path_requires_the_verified_stamp(server):
     assert e.value.kind == "missing_tool"
     models.fetch("toy", registry=reg)  # re-verifies and restamps
     assert models.model_path("toy", registry=reg) == p
+
+
+@pytest.mark.parametrize("failure", ["fsync", "replace", "windows"])
+def test_verified_download_survives_finalization_failure(failure, store, monkeypatch):
+    from rushes import cache
+
+    reg = _reg("https://example.org")
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(BLOB)
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    dest = store / "toy" / "w.bin"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"old")
+    replace = models.os.replace
+
+    def locked(src, dst):
+        if dst == dest:
+            raise PermissionError(errno.EACCES, "locked", str(dst))
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        if failure == "fsync":
+            patch.setattr(models.os, "fsync", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+        else:
+            patch.setattr(cache, "_on_windows", lambda: failure == "windows")
+            patch.setattr(cache, "_sleep", lambda _: None)
+            patch.setattr(models.os, "replace", locked)
+        with pytest.raises(RushesError):
+            models.fetch("toy", registry=reg)
+    assert dest.read_bytes() == b"old" and not models._stamp(dest).exists()
+    assert models._part(dest).read_bytes() == BLOB
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert models.model_path("toy", registry=reg) == dest
+    opener.open.assert_called_once()
+
+
+def test_disconnected_model_drive_names_a_next_step(store, monkeypatch):
+    monkeypatch.setattr(Path, "exists", lambda self: False)
+    with pytest.raises(RushesError, match="folder") as error:
+        models._room(10, "the models", store)
+    assert "RUSHES_MODELS" in error.value.fix
 
 
 @pytest.mark.parametrize("name", ["w.bin.part", "w.bin"])

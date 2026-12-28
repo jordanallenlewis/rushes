@@ -3,12 +3,11 @@
 
     python3 scripts/ci/install_walk.py --wheel dist/rushes-*.whl                 # the ways that take a wheel
     python3 scripts/ci/install_walk.py --package rushes --only pipx,uv           # the published package
-    python3 scripts/ci/install_walk.py --git git+https://github.com/O/rushes@REF --only git,git-uv,git-uvx
+    python3 scripts/ci/install_walk.py --git git+https://github.com/O/rushes@REF --only git,git-pipx,git-uv,git-uvx
 
-Ways: ``pip`` (a clean venv), ``pipx``, ``uv`` (uv tool), ``uvx``, and ``git``, ``git-uv`` and ``git-uvx`` (from git with pip,
-uv tool and uvx, first without Node.js on PATH). Each one is installed twice, started, given a part it lacks with the very
-command that Rushes prints, and removed again; then nothing of it may be left. One from git then gets Node.js, and the studio
-with the command that `rushes doctor` prints. ``trouble`` meets the usual faults in an installation of its own: no ffmpeg, no network, a download that
+Try pip, pipx, uv tool and uvx from a wheel or the package index. The Git checks use the same four installers
+without Node.js, then use the recovery command from ``rushes doctor`` to build the studio with Node.js.
+``trouble`` meets the usual faults in an installation of its own: no ffmpeg, no network, a download that
 breaks, a missing folder, an old Python. ``edit`` makes the first video, makes it again, and tries it on a full disk. No
 failure may show a traceback, and each must name a next step.
 
@@ -34,7 +33,7 @@ from pathlib import Path
 WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "examples" / "sample-take"
-WAYS = ("pip", "pipx", "uv", "uvx", "git", "git-uv", "git-uvx", "trouble", "edit")
+WAYS = ("pip", "pipx", "uv", "uvx", "git", "git-pipx", "git-uv", "git-uvx", "trouble", "edit")
 STUDIO = '<div id="'
 WITHOUT_STUDIO = "The studio is not in this copy of Rushes"
 results: list[tuple[bool, str, float]] = []
@@ -164,12 +163,15 @@ def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: 
     check(f"{way}: rushes --version", code == 0 and said.startswith("rushes ") and version in said, said)
     code, said = w.run(rushes, "doctor")
     check(f"{way}: rushes doctor ends with Ready", code == 0 and said.strip().splitlines()[-1].startswith("Ready"), said)
-    code, said = w.run(rushes, "serve")
-    if plain(f"{way}: the studio's part is missing, and the command to add it is printed", code, said, "serve extra"):
-        command = step_of(said)
-        code, said = w.run(*words(command), timeout=900, **env)
-        check(f"{way}: that command works as printed: {command}", code == 0, said)
-        studio(w, way, [rushes, "serve"], WITHOUT_STUDIO if way.startswith("git") else STUDIO)
+    if way == "git-pipx":  # the guide installs the serve extra up front
+        studio(w, way, [rushes, "serve"], WITHOUT_STUDIO)
+    else:
+        code, said = w.run(rushes, "serve")
+        if plain(f"{way}: the studio's part is missing, and the command to add it is printed", code, said, "serve extra"):
+            command = step_of(said)
+            code, said = w.run(*words(command), timeout=900, **env)
+            check(f"{way}: that command works as printed: {command}", code == 0, said)
+            studio(w, way, [rushes, "serve"], WITHOUT_STUDIO if way.startswith("git") else STUDIO)
     if way.startswith("git") and (step := studio_step(w, way, [rushes])):
         code, said = w.run(*words(step), timeout=900)
         check(f"{way}: with Node.js that command works as printed: {step}", code == 0, said)
@@ -186,13 +188,18 @@ def by_pip(w: Walk, what: str, version: str) -> None:
     installed(w, "pip", [py, "-m", "pip", "install", what], [py, "-m", "pip", "uninstall", "-y", "rushes"], rushes, version)
 
 
-def by_pipx(w: Walk, what: str, version: str) -> None:
+def by_pipx(w: Walk, what: str, version: str, way: str = "pipx") -> None:
     tool = w.work / "pipx-itself"
     w.run(w.python, "-m", "venv", str(tool))
     code, said = w.run(program(tool, "python"), "-m", "pip", "install", "pipx")
     check("pipx: is there", code == 0, said)
     w.env["PATH"] = os.pathsep.join([str(Path(program(tool, "pipx")).parent), w.env["PATH"]])
-    installed(w, "pipx", ["pipx", "install", what], ["pipx", "uninstall", "rushes"], "rushes", version)
+    path = without_node(w, way) if way == "git-pipx" else w.env["PATH"]
+    installed(w, way, ["pipx", "install", what], ["pipx", "uninstall", "rushes"], "rushes", version, PATH=path)
+
+
+def by_git_pipx(w: Walk, what: str) -> None:
+    by_pipx(w, f"rushes[serve] @ {what}", "", "git-pipx")
 
 
 def by_uv(w: Walk, what: str, version: str) -> None:
@@ -385,7 +392,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wheel", type=Path, help="a built wheel")
     ap.add_argument("--package", help="a requirement for the package index, such as rushes or rushes==0.4.0")
-    ap.add_argument("--git", help="a git requirement (ways: git, git-uv, git-uvx)")
+    ap.add_argument("--git", help="a git requirement (ways: git, git-pipx, git-uv, git-uvx)")
     ap.add_argument("--only", default="", help=f"some of: {', '.join(WAYS)} (default: all that the arguments allow)")
     ap.add_argument("--python", default=sys.executable, help="the Python to install into (default: this one)")
     ap.add_argument("--work", type=Path, required=True, help="a new folder for everything")
@@ -402,10 +409,11 @@ def main() -> int:
     a.work.mkdir(parents=True, exist_ok=True)
     w = Walk(a.work.resolve(), a.python)
     todo = {"pip": by_pip, "pipx": by_pipx, "uv": by_uv, "uvx": by_uvx}
+    git = {"git": by_git, "git-pipx": by_git_pipx, "git-uv": by_git_uv, "git-uvx": by_git_uvx}
     for way in ways:
         print(f"\n== {way}", flush=True)
         if way.startswith("git"):
-            {"git": by_git, "git-uv": by_git_uv, "git-uvx": by_git_uvx}[way](w, a.git or ap.error(f"--only {way} needs --git"))
+            git[way](w, a.git or ap.error(f"--only {way} needs --git"))
         elif way in ("trouble", "edit"):
             {"trouble": trouble, "edit": edit}[way](w, what)
         else:

@@ -1,1 +1,1 @@
-On a Mac, a run or a storyboard that is cancelled in the studio always ends. Now and then it stayed on "cancelled" and kept its project busy.
+On macOS, cancelling a run or storyboard in the studio could leave the project busy when the process had already ended. Rushes now handles the permission error macOS can return in that case.

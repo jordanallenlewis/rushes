@@ -282,10 +282,64 @@ def test_the_answer_for_programs_carries_the_same_command(installed):
     )
 
 
+def test_feedback_show_preserves_install_commands(tmp_path, installed, capsys):
+    installed("uvx")
+    note = {"t": 1.0, "text": "Please show pip install 'rushes[serve]' on screen"}
+    doc = {"schema": "rushes.feedback/1", "decisions": [], "notes": [note]}
+    (tmp_path / "feedback.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert main(["feedback", "show", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == doc
+
+
+def test_worker_check_formats_only_local_install_steps(installed, monkeypatch, capsys):
+    from rushes import readiness
+
+    installed("pipx")
+    part = {"name": "ASR", "does": "Speech", "size": None, "licence": "MIT", "fix": ASR}
+    reports = {key: {"parts": [part.copy()]} for key in ("local", "remote")}
+    monkeypatch.setattr(readiness, "terminal", lambda *args: reports)
+    assert main(["worker", "check", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["data"]["computers"]
+    assert "pipx runpip" in shown["local"]["parts"][0]["fix"]
+    assert shown["remote"]["parts"][0]["fix"] == ASR
+
+
+@pytest.mark.parametrize("system", ["win32", "darwin", "linux"])
+@pytest.mark.parametrize("stream", [True, False])
+def test_worker_install_commands_stay_portable(system, stream, installed, monkeypatch):
+    from unittest.mock import Mock
+
+    from rushes import worker
+    from rushes.engines.ports import EngineError
+
+    installed("pip")
+    monkeypatch.setattr(sys, "platform", system)
+    if system == "win32":
+        monkeypatch.setattr(sys, "executable", r"C:\env\Scripts\python.exe")
+    error = EngineError("unavailable", ASR, fix="pip install 'rushes[matte]'")
+    work = Mock(pairing=None, run=Mock(side_effect=error))
+    if stream:
+        seen = []
+        worker._stream_run(work, {}, seen.append)
+        reply = seen[-1]
+    else:
+        server = Mock()
+        monkeypatch.setattr(worker, "ThreadingHTTPServer", server)
+        worker.make_server(work, "", 0)
+        handler = server.call_args.args[1]
+        request = Mock()
+        handler._err(request, 400, error)
+        reply = request._json.call_args.args[1]
+    sent = reply["error"]
+    assert all(sys.executable not in value for value in sent.values())
+    assert ASR in sent["message"] and error.fix in sent["fix"]
+    assert "worker" in sent["fix"] and "environment" in sent["fix"]
+
+
 # ------------------------------------------------------------------------------------------------------------- doctor
 def _caps(**ffmpeg):
     tools = {"ffmpeg": "/x/ffmpeg", "ffprobe": "/x/ffprobe"} if ffmpeg.get("present", True) else {"ffmpeg": None, "ffprobe": None}
-    ff = {"present": True, "version": "ffmpeg version 7.1 Copyright", "hwaccels": [], "encoders": [], "working_encoders": {},
+    ff = {"present": True, "version": "ffmpeg version 7.1 Copyright", "hwaccels": [], "encoders": ["libx264"], "working_encoders": {},
           "filters": {"ass": True}} | ffmpeg  # fmt: skip
     return {
         "os": "Linux", "machine": "x86_64", "cpu_count": 4, "gpus": {}, "vulkan": False, "vaapi_device": None, "ffmpeg": ff,
@@ -298,6 +352,7 @@ def _caps(**ffmpeg):
     [
         ({"version": "ffmpeg version 5.1.8-0+deb12u1 Copyright"}, "ffmpeg 5.1.8-0+deb12u1 is too old: install ffmpeg 6 or newer"),
         ({"filters": {"ass": False}}, "cannot draw captions"),
+        ({"encoders": []}, "cannot write H.264"),
         ({"encoders": ["h264_vaapi"], "working_encoders": {"h264_vaapi": False}}, "cannot write H.264"),
         ({"encoders": ["h264_nvenc"], "working_encoders": {"h264_nvenc": True}}, ""),
         ({"encoders": ["libx264"], "working_encoders": {"libx264": True}}, ""),
@@ -338,6 +393,10 @@ def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
     assert "%" not in page.split("</style>")[1]
     monkeypatch.setattr(firstaid, "method", lambda: "source")
     assert "npm --prefix ui run build" in app._placeholder() and "can be older" not in app._placeholder()
+    monkeypatch.setattr(firstaid, "method", lambda: "pip")
+    monkeypatch.setattr(firstaid, "_active", lambda: True)
+    page = app._placeholder()
+    assert page.index("activate") < page.index("pip install")
 
 
 # --------------------------------------------------------------------------------------- what the first review broke
@@ -527,6 +586,13 @@ def test_a_run_that_burns_no_captions_needs_no_caption_filter(how, where, tmp_pa
     assert len(no_libass) == 1 and "cannot draw captions" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("engine", ["none", "whisper.cpp", "faster-whisper"])
+def test_an_ignored_transcript_needs_no_caption_filter(engine, tmp_path, no_libass):
+    main(["run", str(_spoken(tmp_path)), "--profile", "talking-head", "--set", f"transcribe.engine={engine}"])
+    (ctx,) = no_libass
+    pipeline._caption_filter(ctx, {}, ["cut", "render"], {}, True)
+
+
 @pytest.mark.parametrize("words", [None, ()])
 def test_nobody_is_refused_captions_for_a_recording_that_may_be_silent(words, tmp_path, no_libass, capsys):
     if words is not None:
@@ -711,6 +777,9 @@ def test_uvx_keeps_the_version_and_the_parts(direct, here, installed, monkeypatc
     ],
 )  # fmt: skip
 def test_the_parts_that_are_there_are_known_by_their_packages(there, parts, monkeypatch):
+    import platform
+
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
     rows = {
         "rushes": [
             "numpy>=1.26", "faster-whisper>=1.2; extra == 'asr'", "requests>=2.32; extra == 'asr'", "onnxruntime>=1.18; extra == 'align'",
@@ -731,6 +800,21 @@ def test_the_parts_that_are_there_are_known_by_their_packages(there, parts, monk
 
     monkeypatch.setattr(firstaid.importlib.metadata, "requires", requires)
     assert firstaid._parts() == parts
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "AMD64", "arm64"])
+def test_uvx_does_not_add_mediapipe_for_alignment(machine, installed, monkeypatch):
+    import platform
+
+    installed("uvx")
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    rows = [
+        "onnxruntime; extra == 'align'",
+        "onnxruntime; extra == 'face'",
+        "mediapipe; (platform_machine != 'aarch64' and platform_machine != 'ARM64') and extra == 'face'",
+    ]
+    monkeypatch.setattr(firstaid, "_requires", {"rushes": rows, "onnxruntime": []}.get)
+    assert "rushes[align,serve]" in firstaid.fit("pip install 'rushes[serve]'")
 
 
 def test_a_reader_that_goes_away_is_no_fault(tmp_path):
@@ -837,16 +921,68 @@ def test_ffmpeg_is_asked_for_a_filter():
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")
 @pytest.mark.parametrize("how", [{"subtype": "FLOAT", "format": "WAV"}, {"subtype": "PCM_24", "format": "FLAC"}])
-def test_a_sound_that_finds_no_room_says_the_disk_is_full(how):
+def test_a_sound_that_finds_no_room_says_the_disk_is_full(how, monkeypatch):
     """libsndfile says only "System error." for it."""
+    import tempfile
+
     import numpy as np
 
     from rushes.media import write_sound
 
+    # The probe must see the same full disk as the sound file.
+    monkeypatch.setattr(tempfile, "TemporaryFile", lambda *, dir: open("/dev/full", "wb"))
     with pytest.raises(OSError) as e:
         write_sound("/dev/full", np.random.default_rng(1).random(200_000, "float32"), 48000, **how)
     plain = firstaid.explain(e.value)
     assert plain is not None and plain.message == "The disk is full: there is no room left to write /dev/full."
+
+
+def test_unreadable_sound_leaves_the_destination_alone(tmp_path, monkeypatch):
+    import tempfile
+
+    import soundfile as sf
+
+    from rushes.render.sound_peaks import _turned_down
+
+    dst = tmp_path / "keep.wav"
+    dst.write_bytes(b"keep")
+    monkeypatch.setattr(tempfile, "TemporaryFile", lambda **kw: pytest.fail("probed output for an input error"))
+    with pytest.raises(sf.LibsndfileError):
+        _turned_down(tmp_path / "missing.wav", dst, [], [], 1)
+    assert dst.read_bytes() == b"keep"
+
+
+def test_a_failed_sound_write_probes_beside_the_destination(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from rushes.media import write_sound
+
+    dst = tmp_path / "keep.wav"
+    dst.write_bytes(b"keep")
+
+    def fail(*args):
+        raise sf.LibsndfileError(2)
+
+    monkeypatch.setattr(sf, "write", fail)
+    with pytest.raises(sf.LibsndfileError):
+        write_sound(dst, [0.0], 48000)
+    assert dst.read_bytes() == b"keep" and list(tmp_path.iterdir()) == [dst]
+
+
+def test_reading_a_sound_block_does_not_probe_the_output(tmp_path, monkeypatch):
+    import tempfile
+    from unittest.mock import Mock
+
+    import soundfile as sf
+
+    from rushes.stages.render import fill_tail
+
+    src = tmp_path / "source.wav"
+    sf.write(src, [0.0] * 4800, 48000)
+    monkeypatch.setattr(sf.SoundFile, "blocks", Mock(side_effect=sf.LibsndfileError(2)))
+    monkeypatch.setattr(tempfile, "TemporaryFile", lambda **kw: pytest.fail("probed output for an input error"))
+    with pytest.raises(sf.LibsndfileError):
+        fill_tail(src, tmp_path / "out.wav")
 
 
 def test_a_sound_with_another_fault_keeps_its_own_error(tmp_path):

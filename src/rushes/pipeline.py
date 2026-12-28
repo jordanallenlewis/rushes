@@ -1252,12 +1252,14 @@ def wants_captions(ctx: Ctx) -> bool:
 
 
 def words_given(ctx: Ctx) -> bool:
-    """The recording comes with its words. False also when they cannot be read: the stage that reads them says why."""
+    """Transcription will use the supplied words. Leave unreadable transcripts to the stage that reports the error."""
     # not a plain import: every stage's key holds the code that this module imports
     transcribe = importlib.import_module(".stages.transcribe", __package__)
     given = transcribe._sidecar(ctx.take)
+    if given is None or transcribe.asr_engine(ctx) != "sidecar":
+        return False
     try:
-        return given is not None and bool(transcribe.read_sidecar(given))
+        return bool(transcribe.read_sidecar(given))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 

@@ -10,7 +10,8 @@ import os
 import re
 import struct
 import subprocess
-from collections.abc import Generator, Iterator
+import tempfile
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -551,21 +552,38 @@ def output_colour(stream: dict | None, height: int | None = None) -> Colour:
 
 @contextlib.contextmanager
 def sound_reason(path: str | Path) -> Generator[None]:
-    """Around writing the sound file ``path``. ``soundfile`` says only "System error." when it cannot, so the system is asked
-    for its own reason with a small write to the same place: a full disk, a folder that is not theirs (`rushes.firstaid`
-    has words for both)."""
+    """Diagnose a failed sound write with a disposable file in the same folder."""
     import soundfile as sf  # noqa: PLC0415
 
     try:
         yield
     except sf.LibsndfileError:
         try:
-            with open(path, "ab") as f:  # what is there is broken already
+            with tempfile.TemporaryFile(dir=Path(path).parent) as f:
                 f.write(bytes(1 << 16))
         except OSError as e:
-            e.filename = e.filename or str(path)
+            e.filename = str(path)
             raise
         raise
+
+
+@contextlib.contextmanager
+def sound_writer(path: Path, *args: Any, **kwargs: Any) -> Generator[Callable[[Any], None]]:
+    """Diagnose opening, writing and closing the output, leaving input errors alone."""
+    import soundfile as sf  # noqa: PLC0415
+
+    with sound_reason(path):
+        out = sf.SoundFile(path, "w", *args, **kwargs)
+
+    def write(data: Any) -> None:
+        with sound_reason(path):
+            out.write(data)
+
+    try:
+        yield write
+    finally:
+        with sound_reason(path):
+            out.close()
 
 
 def write_sound(path: str | Path, data: Any, rate: int, **how: Any) -> None:

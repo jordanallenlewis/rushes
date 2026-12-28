@@ -1,1 +1,1 @@
-The install guide covers updating, adding a part, uninstalling, installing from git without Node.js, slow connections and a full disk, and has an entry for every known fault on Linux, macOS and Windows.
+The install guide covers updates, extras, uninstalling, Git installs without Node.js and common problems on Linux, macOS and Windows.

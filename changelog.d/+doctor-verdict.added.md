@@ -1,1 +1,1 @@
-`rushes doctor` ends with one line that says whether this computer can make a video, and what to do if not. It also warns about an ffmpeg older than version 6 without the caption filter, or without a way to write H.264.
+`rushes doctor` reports whether the computer is ready. It warns about FFmpeg versions older than 6, missing caption support and missing H.264 encoders.

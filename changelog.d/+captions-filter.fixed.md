@@ -1,1 +1,1 @@
-With an ffmpeg that cannot draw captions, a run says so at the start instead of near its end, and only when it would draw some. With `captions.mode=off` or `captions.burn=false` the video and its Shorts are made.
+When FFmpeg lacks libass, a full run checks for words before burning captions. It checks a supplied transcript early only if the selected engine uses it. Otherwise it waits for transcription.

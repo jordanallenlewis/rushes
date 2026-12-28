@@ -76,7 +76,7 @@ def _out(args: argparse.Namespace, data: object, text: str, warnings: list[str] 
         compact = getattr(args, "events", None) == "-"
         emit(envelope(_command(args), True, data, warnings=warnings), compact=compact)  # type: ignore[arg-type]
     else:
-        print(fit(text))
+        print(text)
 
 
 def _outdir(take: Path, profile: str, out: str | None) -> Path:
@@ -1432,6 +1432,9 @@ def cmd_worker(args: argparse.Namespace) -> int:
             reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json, getattr(args, "yes", False))
         except ValueError as e:
             raise RushesError("usage", str(e), fix="rushes worker check") from e
+        for part in reports.get("local", {}).get("parts", []):
+            if part.get("fix"):
+                part["fix"] = fit(part["fix"])
         _out(args, {"computers": reports}, readiness.describe(reports))
         return 0
     if args.worker_cmd == "share":
@@ -1635,7 +1638,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .skills_install import check_installed  # noqa: PLC0415
 
     data["skills"] = check_installed()
-    data["best_tools"] = {name: {"ready": ok, "fix": "" if ok else how} for name, (ok, how) in best.items()}
+    data["best_tools"] = {name: {"ready": ok, "fix": "" if ok else fit(how)} for name, (ok, how) in best.items()}
     from .hardware import gpu_programs  # noqa: PLC0415
     from .lease import gpu_program_lines  # noqa: PLC0415
 
