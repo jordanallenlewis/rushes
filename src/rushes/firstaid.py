@@ -380,7 +380,8 @@ def _from() -> str:
 
     direct = newest._direct()  # noqa: SLF001
     url, vcs = re.split(r"[?#]", str(direct.get("url") or ""))[0], direct.get("vcs_info") or {}
-    url = re.sub(r"(?i)^(https?://)[^/]*@|^(ssh://[^/:@]*):[^/]*(?=@)", r"\1\2", url)
+    if at := re.match(r"([a-z][\w+.-]*://)([^/]*)@", url, re.I):  # ssh needs the name, not the password
+        url = at[1] + (at[2].partition(":")[0] + "@" if at[1].lower().endswith("ssh://") else "") + url[at.end() :]
     return f"{vcs.get('vcs')}+{url}@{vcs.get('commit_id')}" if url and vcs else url
 
 

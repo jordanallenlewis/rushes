@@ -454,6 +454,13 @@ def test_the_words_of_another_computer_stay_its_own_without_the_engines_error(sa
     assert firstaid.disk_full(pipeline.StageFailed(f"render: x.mp4: No space left on device\n{said}")), "before it: here"
 
 
+def test_a_download_that_found_no_room_is_a_full_disk_and_a_hidden_network_error_is_none():
+    assert firstaid.disk_full(urllib.error.URLError(FULL))
+    lost = ConnectionResetError(104, "Connection reset by peer")
+    assert firstaid.network_error(_caught(lost, OSError("x")), NET) is not None
+    assert firstaid.network_error(_caught(lost, OSError("x"), hide=True), NET) is None
+
+
 def test_an_engine_that_finds_no_room_here_is_still_a_full_disk():
     from rushes.engines.ports import EngineError
 
@@ -931,6 +938,9 @@ def test_powershell_starts_a_python_in_every_folder(folder, written, installed, 
         ({"url": "https://example.org/w/rushes-0.tar.gz?a=1&sig=SECRET#x=SECRET", "archive_info": {}}, "https://example.org/w/rushes-0.tar.gz"),
         (GIT | {"url": "https://example.org/r?private_token=SECRET"}, f"git+https://example.org/r@{'a' * 40}"),
         ({"url": "https://jane:SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "https://example.org/w/rushes-0.zip"),
+        ({"url": "https://example.org/w/rushes-0.zip#token=SECRET", "archive_info": {}}, "https://example.org/w/rushes-0.zip"),
+        ({"url": "HTTPS://SECRET@example.org/w/rushes-0.zip", "archive_info": {}}, "HTTPS://example.org/w/rushes-0.zip"),
+        (GIT | {"url": "ssh://git:SECRET@example.org/r"}, f"git+ssh://git@example.org/r@{'a' * 40}"),
         (GIT | {"url": "ssh://git@example.org/r"}, f"git+ssh://git@example.org/r@{'a' * 40}"),
     ],
 )  # fmt: skip

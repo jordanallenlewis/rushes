@@ -496,6 +496,11 @@ pub(crate) mod tests {
             engine(&engines, "0.6.0", "cpu");
             let state = State::load(&path);
             assert_eq!(state.nvidia, None);
+            fs::remove_file(&path).unwrap(); // lost as a whole: the file of its own still counts
+            assert_eq!(
+                State::load(&path).nvidia_answer(&engines, "0.6.0"),
+                Some(answer)
+            );
             assert_eq!(
                 state.nvidia_answer(&engines, "0.6.0"),
                 Some(next),
