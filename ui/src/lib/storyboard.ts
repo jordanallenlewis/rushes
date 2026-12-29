@@ -8,6 +8,7 @@ import type { NumbersAnswer } from './numbers';
 import type { Score } from './scenePlayer';
 import { fit, fitOf, heard as named, insertSaid, yearAt, type ClipFit, type InsertFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
+import { pluginNames } from './plugins';
 import type { SpeechModel } from './types';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -64,10 +65,30 @@ export interface Making {
   /** What it waits for before it can begin, and how far that is; `needs`: what it ended without. */
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
+export interface PluginOffer {
+  id: string; name: string; reason: string; alternative: string;
+  ready: boolean; installable: boolean; download_bytes: number; accepted?: boolean;
+  version: string; files_sha256: string; template: string; template_sha256: string;
+  params: { title?: string; order?: string; spacing?: number }; duration: number; computer: 'local'; references: string[];
+  licence: string;
+}
+export interface PluginChoice {
+  id: string; decision: 'use' | 'scene' | 'video' | 'always'; fallback: 'recording' | 'stop';
+  offer_sha256?: string;
+}
+export interface PluginResult {
+  suggested: string; used: string; why: string; reason: string; licence?: string; version?: string;
+  part?: number; title?: string; comparison?: 'Visible' | 'Recording' | 'Different' | 'Could not tell'; similarity?: number | null;
+}
+export const pluginName = (id: string) => pluginNames.get(id) ?? id;
 export interface BoardAnswer {
   /** The style chooses one language for all recordings. */
   language_fixed?: boolean;
   caption_fonts?: Record<string, CaptionFont>;
+  plugins?: Record<string, PluginOffer>;
+  plugin_owner?: boolean;
+  plugin_taste?: { allow: string[] };
+  plugin_results?: Record<string, PluginResult>;
   /** The shape the video gets, where it is not simply that of its recording. */
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */
@@ -166,6 +187,7 @@ export interface Approval {
 }
 /** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
 export interface StoryboardMatch {
+  plugins?: PluginResult[];
   parts: number; as_approved: number; faults: number;
   differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
   /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
@@ -525,6 +547,9 @@ const PICTURE_MIN_S = 0.5;
 /** The storyboard with the pictures of the edits, so that a change shows before the server answers (`pictured` in edits.py). */
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   const part = (b: Beat): Beat => {
+    // As in approve.py, either decision replaces the original title card. The plugin has its own still.
+    const choice = entries[`beats/${b.id}/plugin`] as PluginChoice | undefined;
+    if (choice?.id === 'graphics/cinetic' && b.cards) b = { ...b, cards: b.cards.filter(c => c.kind !== 'title-card') };
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
     const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
     if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
@@ -987,7 +1012,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|seen|type@\d+)$|^offers\/|^strategy\//.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|seen|plugin|type@\d+)$|^offers\/|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {

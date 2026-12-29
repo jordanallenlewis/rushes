@@ -107,7 +107,7 @@
     const profile = s?.styleNow;
     if (!profile || !app.caps.ai_services) return;
     let gone = false; // a style that has a choice of its own is not asked again
-    app.client.aiServices(profile).then((d) => { if (!gone) noService = !d.own && !serviceInUse(d); }).catch(() => { /* nothing to suggest then */ });
+    app.client.aiServices(profile).then((d) => { if (!gone) noService = !d.own && !d.none.in_use && !serviceInUse(d); }).catch(() => { /* nothing to suggest then */ });
     return () => { gone = true; };
   });
 

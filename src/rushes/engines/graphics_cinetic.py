@@ -1,7 +1,7 @@
 """``graphics/cinetic``: an optional renderer for motion-graphic cards built on Cinetic Studio's type tools (#271).
 
 [Cinetic](https://github.com/Leonxlnx/cinetic) (MIT, by Leonxlnx) is a motion-design toolkit for coding agents. Rushes
-does not ship or copy any of it: the user installs Cinetic Studio from its upstream, and this engine imports its Python
+can install the reviewed scripts or use a personal copy. Only the drawing process imports the Python
 tools (``kinetic.py`` + ``lettering.py``: HarfBuzz-shaped, optically centred lines whose word groups arrive in their
 final slots) from that install at run time. Without it (or without ``skia-python`` / ``uharfbuzz``, the ``cinetic``
 extra) the engine is ``unavailable`` with the fix below, and the graphics stage falls back to the built-in renderer.
@@ -15,6 +15,7 @@ Look: one reading line, one accent stroke drawn from the palette, restrained mot
 3-4 frames apart with a short focus shift, a 0.3 s exit).
 
 Invariants:
+- A personal install runs in a separate process, including font checks. Test: tests/test_graphics_cinetic_kinds.py::test_personal_font_check_runs_in_a_child
 - Restore straight colour from premultiplied pixels without changing alpha. Test: tests/test_graphics_cinetic.py::test_unpremultiply_restores_straight_alpha
 - Leave timing unchanged when no beat falls within the snap window. Test: tests/test_graphics_cinetic.py::test_snap_and_onsets_follow_the_beat_only_when_close
 """
@@ -26,7 +27,7 @@ import importlib.util
 import math
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,11 @@ def cinetic_status() -> dict[str, Any]:
     found = next((d for d in candidate_dirs() if all((d / f).is_file() for f in NEEDED)), None)
     if found is None:
         st["reason"] = "Cinetic Studio is not installed (no cinetic-studio/scripts with kinetic.py and lettering.py)"
+        return st
+    from ..plugin_preferences import preference
+
+    if preference("graphics/cinetic")["disconnected"]:
+        st["reason"] = "Your personal copy is disconnected. Reconnect it in Settings, Plugins."
         return st
     st["dir"] = str(found)
     missing = [m for m in PY_MODULES if _find_spec(m) is None]
@@ -284,19 +290,48 @@ def find_font(params: dict) -> str:
     return str(MEDIUM)
 
 
-def face_problem(params: dict) -> str:
+def check_face(scripts: Path, font: Path) -> str:
+    """Run inside the adapter process. The caller supplies only the chosen typeface."""
+    try:
+        load_cinetic(str(scripts)).lt.shape(str(font), "Aa").width(100.0)
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def _probe_face(root: Path, font: Path, *, personal: bool) -> str:
+    from ..plugin_render import program  # noqa: PLC0415
+
+    engine = program("graphics/cinetic", root, personal=personal)
+    try:
+        # Require the same adapter handshake as drawing, with a probe that can explain a refusal.
+        if "cpu" in engine.manifest.backends:
+            engine._call({"op": "probe", "backend": "cpu", "font": str(font.resolve())}, timeout=engine.timeout)
+    except EngineError as exc:
+        if exc.kind == "bad_input":
+            return exc.message.removeprefix("graphics/cinetic: ")
+        if exc.kind != "unavailable":
+            raise
+        # Drawing reports a broken install with its fix.
+    return ""
+
+
+def face_problem(params: dict, *, managed: bool = False) -> str:
     """Why Cinetic cannot draw with this brand's font ("" = it can). Its lettering takes sans faces only, so a serif
     brand gets its cards from the built-in renderer rather than in another typeface."""
+    font = Path(find_font(params))
+    if managed:
+        from .. import plugin_install, plugin_inventory  # noqa: PLC0415
+
+        eid = "graphics/cinetic"
+        with plugin_install.use(eid):
+            if not plugin_inventory.status(eid)["ready"]:
+                return ""
+            return _probe_face(plugin_inventory.managed_dir(eid), font, personal=False)
     st = cinetic_status()
-    if not st["ok"]:
+    if not st["ok"] or not st["dir"]:
         return ""
-    try:
-        load_cinetic(st["dir"]).lt.shape(find_font(params), "Aa").width(100.0)
-    except EngineError:
-        return ""  # the install itself is broken: drawing reports that, with its fix
-    except ValueError as e:
-        return str(e)
-    return ""
+    return _probe_face(Path(st["dir"]), font, personal=True)
 
 
 # ------------------------------------------------------------------------------------------------- drawing (Cinetic)
@@ -456,11 +491,24 @@ PARAMS = {
 }
 
 
-def _render(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
+def _personal(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
+    """Compatibility entry for existing profiles. The host only finds the personal installation."""
+    from ..plugin_render import check_output, program  # noqa: PLC0415
+
     st = cinetic_status()
     if not st["ok"]:
         raise EngineError("unavailable", f"Cinetic: {st['reason']}", fix=FIX)
-    kinetic = load_cinetic(st["dir"])
+    if folder := req.params.get("font_dir"):
+        req = replace(req, params={**req.params, "font_dir": str(Path(folder).resolve())})
+    engine = program("graphics/cinetic", Path(st["dir"]), personal=True)
+    result = engine.run(req, ctx)
+    check_output(req, result)
+    return result
+
+
+def _render(req: GraphicsReq, ctx: EngineCtx, *, scripts: Path) -> GraphicsRes:
+    """Draw in the plugin process. Never fall through to a different copy after the host selected one."""
+    kinetic = load_cinetic(str(scripts))
     params = dict(ctx.params or {})
     b = brief_from_request(req, params)
     out = ctx.scratch / "clip.mov"
@@ -482,7 +530,7 @@ cinetic: FnEngine = GRAPHICS.engine(
     params=PARAMS,
     mem_gb=0.5,
     preferred=True,  # `auto` draws with Cinetic wherever it is installed, else with the built-in renderer
-)(_render)
+)(_personal)
 cinetic.prober(_probe)
 SUPPORTED_KINDS["graphics/cinetic"] = KINDS
 

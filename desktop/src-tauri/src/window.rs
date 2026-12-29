@@ -48,6 +48,12 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
                 crate::update::asked(&goes, url);
                 return false;
             }
+            if is_studio(&goes, url) && url.path() == "/desktop/setup/folder" {
+                if crate::update::from_page(&goes, url) {
+                    setup_folder(&goes);
+                }
+                return false;
+            }
             if is_studio(&goes, url) && url.path() == signin::WATCH {
                 if crate::update::from_page(&goes, url) {
                     watch_signin(&goes);
@@ -336,6 +342,67 @@ pub fn opened_again(app: &AppHandle, args: &[String]) {
     if !paths.is_empty() {
         open_paths(app, paths);
     }
+}
+
+/// The web page cannot supply a path. The native dialog selects an existing folder on this computer.
+fn setup_folder(app: &AppHandle) {
+    let chosen = app.clone();
+    let launch = app.state::<Shared>().launch.load(Ordering::SeqCst);
+    app.dialog()
+        .file()
+        .set_title("Choose the projects folder")
+        .pick_folder(move |folder| {
+            let Some(path) = folder.and_then(|f| f.into_path().ok()) else {
+                return;
+            };
+            thread::spawn(move || switch_projects(&chosen, launch, &path));
+        });
+}
+
+fn switch_projects(app: &AppHandle, launch: u64, path: &Path) {
+    let shared = app.state::<Shared>();
+    let Ok(root) = footage::projects_folder(path) else {
+        return say(app, "Cannot save here", "Choose a folder you can write to.");
+    };
+    let Ok(_one_question) = shared.closing.try_lock() else {
+        return;
+    };
+    let busy = || {
+        say(
+            app,
+            "Rushes is working",
+            "Try again when the work finishes.",
+        )
+    };
+    let Ok(_engine) = shared.starting.try_lock() else {
+        return busy();
+    };
+    let Some(ready) = shared.ready() else {
+        return busy();
+    };
+    // Ignore a dialog left open by a previous engine. Never close the current one during a download or update.
+    if shared.launch.load(Ordering::SeqCst) != launch || shared.quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    if lock(&shared.state).root.as_ref() == Some(&root) {
+        return;
+    }
+    if shared.parts.busy()
+        || app
+            .state::<crate::update::Updates>()
+            .installing
+            .load(Ordering::SeqCst)
+        || !shared
+            .close_to_work()
+            .is_some_and(background::Work::is_none)
+    {
+        return busy();
+    }
+    if let Err(error) = shared.save_projects_folder(&ready, root) {
+        return say(app, "Could not save the folder choice", &error.to_string());
+    }
+    *lock(&shared.route) = Some("/setup/projects".into());
+    boot::restart(app, &shared);
 }
 
 pub fn choose_folder(app: &AppHandle) {

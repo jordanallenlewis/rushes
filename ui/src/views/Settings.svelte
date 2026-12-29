@@ -19,6 +19,7 @@
   import Icon from '../components/Icon.svelte';
   import LocalModels from '../components/LocalModels.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
+  import PluginSettings from '../components/PluginSettings.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
@@ -119,7 +120,7 @@
         {#if app.has('telemetry')}
           <section aria-labelledby="st-reports">
             <h3 id="st-reports">Usage reports</h3>
-            <UsageReports />
+            <UsageReports review={!!app.caps.first_setup} />
           </section>
         {/if}
 
@@ -152,6 +153,10 @@
             <div class="set-what"><span id="st-test">Test these choices</span><small>A sample edit, a short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
             <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
           </div>
+          <div class="set-row">
+            <div class="set-what"><span>Plugins</span><small>Try animated titles, words timed to speech and 3D scenes.</small></div>
+            <a class="btn" href="#/settings/plugins">Open Plugins</a>
+          </div>
         </div>
         <div role="status" aria-live="polite">
           {#if check}
@@ -164,6 +169,9 @@
             {#if estimate}<p class="dim est">{estimate}</p>{/if}
           {/if}
         </div>
+
+      {:else if section === 'plugins'}
+        <PluginSettings />
 
       {:else if section === 'updates'}
         <UpdateSettings />
@@ -178,8 +186,8 @@
         <div class="set-rows">
           {#if app.caps.setup}
             <div class="set-row">
-              <div class="set-what"><span>First-run setup</span><small>The same steps again, from hardware to footage. Nothing is reset.</small></div>
-              <a class="btn" href="#/setup">Run the setup again</a>
+              <div class="set-what"><span>First-run setup</span><small>Keep your choices and try the example again.</small></div>
+              <a class="btn" href="#/setup">Run setup again</a>
             </div>
           {/if}
           <div class="set-row">

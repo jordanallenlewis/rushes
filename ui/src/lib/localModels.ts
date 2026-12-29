@@ -3,7 +3,7 @@ export interface ModelKey {
   model: string; computer: string; revision: string; engine: string; variant: string;
 }
 export interface ModelOption extends ModelKey {
-  name: string; where: string; backend: string; licence: string; installed: boolean; can_try?: boolean;
+  name: string; where: string; backend: string; licence: string; source?: string; installed: boolean; can_try?: boolean;
   size: number; extra: number; disk: number; ram: number; graphics: number;
   speed: number | null; evidence: string; method: string; unit: 'task' | 'minute';
   measurement?: { load: number; seconds: number; ram: number | null; graphics: number | null } | null;
@@ -15,6 +15,7 @@ export interface ModelRow {
 }
 export interface Copy { model: string; name: string; revision: string; jobs: string[]; space: number }
 export interface Advice {
+  packages?: { jobs: string[]; location: string; command: string };
   copies?: Copy[];
   work?: ModelWork[];
   rows: ModelRow[]; languages: string[];
@@ -23,12 +24,17 @@ export interface Advice {
 }
 export type Intent = 'use' | 'measure' | 'install';
 export interface ModelWork {
+  setup?: boolean;
   id: string; job: string; computer: string; where: string; model: string; name: string;
-  done?: number; size?: number; manual?: boolean;
+  done?: number; size?: number; manual?: boolean; revision?: string; download?: string; extra?: number;
   intent: Intent; active: boolean; state: string; message: string;
 }
 export const pick = (job: string, o: ModelOption) => ({ job, computer: o.computer, model: o.model, revision: o.revision });
-export type ModelAction = { intent: Intent; picks: ReturnType<typeof pick>[] } | { control: 'cancel' | 'pause' | 'resume'; id: string }
+export type ModelAction =
+  | { preview: import('./profileStyle').ProfileDraft }
+  | { intent: 'setup'; picks: SetupPick[] }
+  | { speech: string; control: 'cancel' | 'pause' | 'resume' }
+  | { intent: Intent; picks: ReturnType<typeof pick>[] } | { control: 'cancel' | 'pause' | 'resume'; id: string }
   | { remove: string; revision: string; space: number } | { reset: string } | { languages: string[] };
 export type Picks = Record<string, string | undefined>;
 
@@ -91,3 +97,12 @@ export type HubAction =
   | { action: 'saved' | 'device' | 'check'; id: string }
   | { action: 'allow'; id: string; approval: string }
   | { action: 'pause' | 'resume' | 'cancel' | 'retry'; id: string };
+
+/** The displayed remainder is the most setup may ask to transfer for this file. */
+export type SetupPick = ReturnType<typeof pick> & { extra: number; use: boolean };
+export interface InstallProgress {
+  work: ModelWork[];
+  speech?: { id: string; state: string; model: string; done: number; size?: number } | null;
+  preparation?: { key: string; state: string; manual?: boolean; message: string; done: number; total: number } | null;
+  hub?: { id: string; state: string; done: number; size: number; where: string } | null;
+}

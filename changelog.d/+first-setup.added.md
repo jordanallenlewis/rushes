@@ -1,0 +1,1 @@
+The studio guides new users through language, computers, projects, tastes, speech, plugins and privacy. Accept the suggestions in one press, follow downloads while you work and play a short example. Reopen setup from Settings or Help.

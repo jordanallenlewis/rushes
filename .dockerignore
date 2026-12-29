@@ -29,4 +29,8 @@ examples
 !examples/example-interview/media.toml
 !examples/example-interview/MANIFEST.md
 docs
+!docs/assets/thumbs-target/nasa-2-degrees/plate.jpg
+!docs/assets/thumbs-target/nasa-2-degrees/subject.jpg
+!docs/assets/thumbs-target/nasa-2-degrees/subject-alpha.png
+!docs/assets/thumbs-target/nasa-ice-age/plate.jpg
 plugins

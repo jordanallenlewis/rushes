@@ -17,7 +17,7 @@
   }
   function label(row: SpeechLanguage) {
     if (!row.confirmed) return row.detected ? `Possibly ${name(row.detected)}. Please confirm.` : 'Language unclear. Please choose one.';
-    const source = row.requested !== 'auto' ? fixed ? 'set by the style' : row.requested === saved ? 'saved with this project' : 'your choice' : row.detected ? 'heard automatically' : 'from the transcript';
+    const source = row.requested !== 'auto' ? fixed ? 'set by the taste' : row.requested === saved ? 'saved with this project' : 'your choice' : row.detected ? 'heard automatically' : 'from the transcript';
     return `${name(row.confirmed)}, ${source}`;
   }
 

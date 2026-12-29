@@ -572,7 +572,7 @@ test.describe('hardware', () => {
 
 test.describe('settings', () => {
   const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
-  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Local models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
+  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Local models', 'Plugins', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
 
   test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
     await page.goto('#/settings');
@@ -609,9 +609,9 @@ test.describe('settings', () => {
 
   test('every part fits a 900 x 640 window without a sideways scroll', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 640 });
-    for (const id of ['', '/account', '/appearance', '/ai', '/models', '/shortcuts', '/advanced']) {
+    for (const id of ['', '/account', '/appearance', '/ai', '/models', '/plugins', '/updates', '/notices', '/shortcuts', '/advanced']) {
       await page.goto(`#/settings${id}`);
-      await expect(page.locator('.form h2')).toBeVisible();
+      await expect(page.locator('.form > #settings-title')).toBeVisible();
       if (id === '/ai') await expect(page.locator('[data-service="local"]')).toBeVisible();
       if (id === '/shortcuts') await expect(page.locator('[data-shortcut="review.keep"]')).toBeVisible();
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.settings, .pane, .parts')].every((e) => e.scrollWidth <= e.clientWidth));
@@ -784,7 +784,7 @@ test.describe('settings', () => {
     await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('1 changed.');
     await page.getByRole('button', { name: 'Reset shortcuts' }).click();
     await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('Every shortcut has its own keys.');
-    await expect(page.getByRole('link', { name: 'Run the setup again' })).toHaveAttribute('href', '#/setup');
+    await expect(page.getByRole('link', { name: 'Run setup again' })).toHaveAttribute('href', '#/setup');
   });
 
   test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {

@@ -10,14 +10,15 @@ const tools = [
   ['Check video quality', 'FFmpeg'],
 ].map(([title, name, reason = '']) => ({ title, name, reason }));
 
-export function localModels({ route, send, env, fail, body, caps, hardware, offline }) {
-  let languages = ['en'];
+export function localModels({ route, send, env, fail, body, caps, hardware, offline, setupDefaults = {} }) {
+  let usual = caps.first_setup ? ['auto'] : ['en'];
   const choices = new Map();
   let timing = true;
   let work = [];
   const measured = new Map();
   const added = new Set();
-  function advice(profile = 'talking-head') {
+  function advice(profile = 'talking-head', spoken = setupDefaults.language) {
+    const languages = spoken && spoken !== 'auto' ? [spoken] : usual;
     const devices = [{ id: 'local', name: hardware.name, online: true, disk: 90e9 }];
     if (caps.workers && hardware.worker?.chosen) devices.push({ id: 'desktop', name: 'Paired desktop', online: !offline(), disk: 140e9 });
     const desktop = devices[1]?.online;
@@ -148,15 +149,19 @@ export function localModels({ route, send, env, fail, body, caps, hardware, offl
   for (const method of ['GET', 'POST']) route(method, '/api/local-models', async (req, res, _, url) => {
     if (!caps.local_models) return fail(res, 404, 'serve', 'usage', 'Local models are unavailable.', 'Update Rushes.');
     let profile = url.searchParams.get('profile') || 'talking-head';
+    if (url.searchParams.get('progress') === 'setup') return send(res, 200, env('serve local models', {
+      work, preparation: null, speech: null, hub: hubWork.active ? hubWork : null,
+    }));
     if (url.searchParams.get('progress') === '1') return send(res, 200, env('serve local models', work));
     if (method === 'POST') {
       const b = await body(req);
       profile = b?.profile ?? profile;
       const keys = Object.keys(b ?? {}).filter((key) => key !== 'profile');
+      if (b.preview) return send(res, 200, env('serve local models', advice(profile, b.preview.set?.['transcribe.language'] ?? 'auto')));
       if (b.reset || b.languages || b.remove) work = [];
       if (keys.length === 3 && b.remove === 'wav2vec2-base-960h-onnx' && b.revision === advice(profile).copies[0]?.revision && b.space === advice(profile).copies[0]?.space) timing = false;
       else if (keys.length === 1 && keys[0] === 'reset' && advice(profile).rows.some((row) => row.job === b.reset)) choices.delete(b.reset);
-      else if (keys.length === 1 && keys[0] === 'languages' && Array.isArray(b.languages) && b.languages.every((v) => typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) languages = b.languages.length ? [...new Set(b.languages)] : ['en'];
+      else if (keys.length === 1 && keys[0] === 'languages' && Array.isArray(b.languages) && b.languages.every((v) => typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) usual = b.languages.length ? [...new Set(b.languages)] : caps.first_setup ? ['auto'] : ['en'];
       else if (b.control && work.some(t => t.id === b.id && t.active)) {
         const selected = work.find(t => t.id === b.id);
         for (const t of work) {
@@ -166,11 +171,12 @@ export function localModels({ route, send, env, fail, body, caps, hardware, offl
           else Object.assign(t, { manual: false, state: 'downloading', message: 'Downloading and checking the files.' });
         }
       }
-      else if (b.picks?.length && ['use', 'measure', 'install'].includes(b.intent)) {
+      else if (b.picks?.length && ['use', 'measure', 'install', 'setup'].includes(b.intent)) {
         work = b.picks.map(p => {
           const o = advice(profile).rows.find(r => r.job === p.job).options.find(v => v.model === p.model && v.computer === p.computer);
           const key = p.computer + p.model;
-          const t = { ...p, where: o.where, name: o.name, id: p.job, intent: b.intent, active: true,
+          const intent = b.intent === 'setup' ? (p.use ? 'use' : 'install') : b.intent;
+          const t = { ...p, where: o.where, name: o.name, id: p.job, intent, setup: b.intent === 'setup', active: true, download: p.computer,
             state: o.installed ? 'testing' : p.computer !== 'local' ? 'waiting' : 'downloading', done: Math.floor(o.size / 3), size: o.size,
             message: o.installed ? 'Trying the built-in sample…' : p.computer !== 'local' ? 'Waiting for the owner to choose Allow or Not now in Hardware.' : 'Downloading and checking the files.' };
           function finish() {
@@ -178,11 +184,11 @@ export function localModels({ route, send, env, fail, body, caps, hardware, offl
             if (t.manual) return setTimeout(finish, 500);
             if (t.state !== 'testing') {
               added.add(key);
-              Object.assign(t, { state: 'testing', message: 'Trying the built-in sample…' });
+              Object.assign(t, { state: 'testing', done: t.size, message: 'Trying the built-in sample…' });
               return setTimeout(finish, 1300);
             }
             if (b.intent === 'measure') measured.set(key, { seconds: 5.8, load: .2, ram: 900e6, graphics: null });
-            if (b.intent === 'use') choices.set(p.job, o);
+            if (intent === 'use') choices.set(p.job, o);
             Object.assign(t, { active: false, state: 'passed', message: b.intent === 'measure' ? 'The speed test finished.' : b.intent === 'use' ? 'The test passed. Your choice is saved.' : 'The model is installed and passed its test.' });
           }
           setTimeout(finish, o.installed ? 1600 : 4500);

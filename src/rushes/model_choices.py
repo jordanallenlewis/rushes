@@ -12,6 +12,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import lan, models, settings
 from .cache import read_text_shared
@@ -55,6 +56,7 @@ class Model:
     module: str
     family: str = ""  # only families the worker protocol can run
     english: bool = False
+    source: str = ""
 
     def choice(self, computer: str = "") -> dict[str, str]:
         return dict(engine=self.engine, model=self.model, variant=self.variant, revision=self.revision, computer=computer)
@@ -68,12 +70,17 @@ def revision(entry: dict) -> str:
 
 def catalogue() -> list[Model]:
     from .speech_files import MODEL_REVISIONS, SIZES  # noqa: PLC0415
+    from .versions import selected  # noqa: PLC0415
 
     registry = {m["id"]: m for m in models.load() if m["tier"] == "core" and not m.get("unavailable")}
     result = []
     for mid, pin in MODEL_REVISIONS.items():
         if mid == "turbo":
             continue
+        size = SIZES[mid]
+        if updated := selected("speech/" + mid, listing=True):
+            pin = updated[1]["version"]
+            size = sum(f["size"] for f in updated[1]["files"])
         english = mid.endswith(".en")
         name = {"large-v3": "Large v3", "large-v3-turbo": "Turbo"}.get(mid, mid.removesuffix(".en").title())
         variant = "English" if english else "Multilingual"
@@ -86,10 +93,11 @@ def catalogue() -> list[Model]:
                 f"{name} {variant}",
                 "MIT",
                 pin,
-                SIZES[mid],
+                size,
                 "faster_whisper",
                 "asr",
                 english,
+                "Hugging Face",
             )
         )
 
@@ -99,8 +107,12 @@ def catalogue() -> list[Model]:
         entry = registry[mid]
         size = sum(f["size"] for f in entry["files"])
         module = "mediapipe" if mid.startswith("mediapipe-") else "onnxruntime"
+        sources = {urlsplit(f.get("url", "")).hostname for f in entry["files"]}
+        source = ", ".join(sorted(s for s in sources if s))
         result.append(
-            Model(job, engine, mid, variant, name, entry["licence"], revision(entry), size, module, family, job == "align")
+            Model(
+                job, engine, mid, variant, name, entry["licence"], revision(entry), size, module, family, job == "align", source
+            )
         )
 
     add("align", "ctc", "wav2vec2-base-960h-onnx", "wav2vec2")

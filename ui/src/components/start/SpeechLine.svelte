@@ -85,7 +85,7 @@
       {#if got.one ?? one}<div class="acts own"><OwnTranscript {take} onused={look} /></div>{/if}
     {/if}
     {#if app.caps.local_models && got.state !== 'downloading'}
-      <div class="acts own"><a class="btn sm ghost" href={modelLink('speech', profile)}>Compare local models</a></div>
+      <div class="acts own"><a class="btn sm ghost" href={app.caps.first_setup ? '#/setup/speech/speech' : modelLink('speech', profile)}>Compare local models</a></div>
     {/if}
   </div>
 {/if}

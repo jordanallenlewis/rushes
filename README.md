@@ -42,8 +42,14 @@ Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podc
 of each recording, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
 video with Shorts and thumbnails. For English speech it can also cut silences, retakes and filler words.
 
+- **[Set up Rushes](docs/how-to/gui.md#set-up-rushes)** in one press or choose a language, computers, a taste and tools.
+  Watch a short edit before you open your own recording. You can skip setup and return from Help.
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
+- **Choose a plugin for a scene.** [Compare real examples](docs/how-to/plugins.md) of Cinetic titles,
+  HyperFrames timed words and a Bloodshot 3D scene. The storyboard explains each suggestion.
+  Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
+  keeps approved videos on the versions you chose.
 - **Your footage stays with you.** Rushes works on your own computer, with or without a graphics card. No account, no API
   key.
 - **Checked before it is called done:** sound level, sync, leftover pauses, captions, and passwords or keys that show on

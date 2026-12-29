@@ -38,27 +38,34 @@ def base(language: str | None) -> str:
 
 def saved(profile: Profile, take: Path, outdir: Path) -> Profile:
     """Apply the new default only to a new project. Per-file corrections supersede old defaults."""
-    from .profiles import BUILTIN
+    from .profiles import BUILTIN, _locked
 
     key = "transcribe.language"
     if (
         profile.get(key) != "auto"
         or profile.source.get(key) != str(BUILTIN / "base.toml")
         or key in profile.made
+        or _locked([key], profile.get("locks") or [])
         or (take / "_rushes" / "languages.json").is_file()
     ):
         return profile
 
     run = outdir.parent.parent if outdir.parts[-2:] in (("work", "storyboard"), ("work", "draft")) else outdir
+    # A fixed speech language from Setup belongs only to projects created after that choice.
+    # It comes last so an existing run, an explicit taste and per-file corrections always win.
+    start = take / "_rushes" / "start.json"
     for path, keys in (
         (run / "state.json", ("profile_values", key)),
         (run / "work/storyboard/proposal.json", ("made", "style", key)),
         (run / "work/draft/state.json", ("profile_values", key)),
+        (start, ("language",)),
     ):
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or path.is_symlink() or (path == start and path.parent.is_symlink()):
             continue
         try:
             data = json.loads(read_text_shared(path))
+            if path == start and (not isinstance(data, dict) or data.get("schema") != "rushes.start/1"):
+                continue
             for part in keys:
                 data = data.get(part) if isinstance(data, dict) else None
         except (OSError, ValueError, RecursionError):

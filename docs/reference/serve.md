@@ -11,6 +11,17 @@ pip install 'rushes[serve]'                 # starlette, uvicorn, websockets, se
 rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the browser
 ```
 
+## Plugin controls
+
+`GET /api/plugins` lists the local catalogue without launching anything. The owner can send
+`{"id":"graphics/cinetic","action":"install"}` to `POST /api/plugins`. Install and update return a supervised
+Setup job. Poll, pause, resume or cancel it through the existing run endpoints. Remove affects only an idle managed
+copy. Keep and disconnect refer to the person's own files. Reset clears a standing refusal.
+The `allow` action also takes a profile name. It records permission in the owner's editable copy of a taste.
+The storyboard offers the local preview at `GET /api/takes/{take}/storyboard/plugin/{beat}` after the
+person [chooses a plugin for that part](storyboard-changes.md#choose-a-plugin-for-a-part).
+`GET /api/plugins/samples/{name}` checks the packaged WebM or WebP against its release digest.
+
 ## Starting it
 
 | Flag | Default | What |
@@ -99,7 +110,10 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?, profile?}` | Save `none`, `local`, an API or a signed-in program in a profile. Omit `profile` to set the default. Use `inherit` to remove a profile choice. `off_too` lists profiles that now inherit No AI. |
 | `POST /api/profile/save {answers, overwrite?, set?, copy_of?}` | Pass the source taste as `copy_of` when copying. No AI on either side keeps AI off. |
-| `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
+| `GET /api/setup`, `POST /api/setup {}` | Legacy status and dismissal. |
+| `GET /api/setup?version=1`, `POST /api/setup` | With `first_setup`, read the installation journal and submit named answers with the last revision. A stale revision returns 409. Only the local owner can see defaults and save. |
+| `POST /api/setup/storage {}` | Check the host’s projects, model, cache, settings and temporary folders. No paths are accepted. |
+| `POST /api/setup/movie`, `GET /api/setup/movie/{key}` | Make a private edit from the bundled clip. Read its checks, play it with range requests, then POST `{release: key}` to release it. A transcript fallback cannot prove speech. |
 | `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
 | `GET /api/telemetry`, `POST /api/telemetry {enabled?, seen?, reset?}` | `rushes telemetry status`, `on`, `off`, `reset`: the [usage reports](telemetry.md), which are not collected yet |
 | `GET /api/telemetry/report` | `rushes telemetry show`: the exact text of a report |

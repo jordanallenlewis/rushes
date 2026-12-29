@@ -18,6 +18,7 @@
   import Profiles from './views/Profiles.svelte';
   import Settings from './views/Settings.svelte';
   import Styles from './views/Styles.svelte';
+  import LegacySetup from './views/LegacySetup.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import NoticeStack from './components/NoticeStack.svelte';
@@ -76,8 +77,10 @@
   </div>
 </div>
 
-{#if app.route.view === 'setup'}
-  {#key app.route.section}<Setup />{/key}
+{#if app.setupSection !== null}
+  {#key app.setupSection}<Setup section={app.setupSection} />{/key}
+{:else if app.route.view === 'setup' && app.capsLoaded}
+  {#key app.route.section}<LegacySetup />{/key}
 {/if}
 {#if app.sheet}
   <ShortcutSheet onclose={() => (app.sheet = false)} />

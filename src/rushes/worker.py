@@ -1495,7 +1495,10 @@ class Worker:
         """Run one job; returns the result line. ``emit`` sends log lines while it runs."""
         serving = SERVING.set(True)
         try:
-            return self._run(msg, emit, started)
+            from . import versions
+
+            with versions.job():
+                return self._run(msg, emit, started)
         finally:
             SERVING.reset(serving)
 

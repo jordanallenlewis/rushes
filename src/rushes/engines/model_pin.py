@@ -25,9 +25,9 @@ def decision(profile: Any, family: str, stage: str | None) -> dict:
 def digest(engine_id: str, model: str) -> str:
     """Speech has a separate Hub revision. Registry model revisions are already content digests."""
     if engine_id == ASR:
-        from ..speech_model import entry
+        from ..speech_model import identity as speech_identity
 
-        return model_choices.revision(entry(model))
+        return speech_identity(model)["digest"]
     return model_choices.revision(models._entry(model, None))
 
 
@@ -56,8 +56,8 @@ def installed(engine_id: str, ids: tuple[str, ...]) -> dict[str, list[str]]:
 
                 if mid not in PACKAGES or not speech_model.cached(mid):
                     continue
-                revision = PACKAGES[mid][0]
-                content = digest(engine_id, mid)
+                actual = speech_model.identity(mid)
+                revision, content = actual["revision"], actual["digest"]
             else:
                 models.model_path(mid)
                 revision = content = digest(engine_id, mid)

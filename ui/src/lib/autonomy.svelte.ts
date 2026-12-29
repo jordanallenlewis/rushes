@@ -46,9 +46,13 @@ export class AutonomyState {
     const start = this.starts[this.profile];
     return start && this.chosen[this.profile]?.instead !== start && LEVELS.indexOf(start) < LEVELS.indexOf(mine) ? mine : null;
   });
-  set(v: Autonomy) {
+  /** Changing the setup default must leave overrides for existing tastes alone. */
+  setDefault(v: Autonomy) {
     this.last = v;
     writePref(KEY, v);
+  }
+  set(v: Autonomy) {
+    this.setDefault(v);
     const start = this.starts[this.profile];
     if (start) this.choose(this.profile, start, v);
   }

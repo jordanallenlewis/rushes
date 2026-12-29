@@ -222,7 +222,10 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         raise EngineError("unavailable", 'faster-whisper is not installed: pip install "rushes[asr]"') from e
 
     device, ctype = ("cuda", "float16") if ctx.backend == "cuda" else ("cpu", "int8")
-    pin = MODEL_REVISIONS.get(req.model)
+    from ..versions import speech  # noqa: PLC0415
+
+    updated = speech(req.model)
+    pin = updated[1]["version"] if updated else MODEL_REVISIONS.get(req.model)
     label = f"{req.model}@{pin[:8]}" if pin else "configured local folder"
     ctx.log(f"faster-whisper {label} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
@@ -249,7 +252,7 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
                     device=device,
                     compute_type=ctype,
                     local_files_only=True,
-                    revision=pin,
+                    revision=None if updated else pin,
                     **threads,
                 )
         except Exception as e:

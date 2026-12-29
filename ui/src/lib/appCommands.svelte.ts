@@ -30,7 +30,7 @@ export function appCommands(): Command[] {
     { id: 'nav.hardware', title: 'Hardware: your device mesh', group: 'General', icon: 'chip', menu: 'View', aliases: ['gpu', 'graphics card', 'vram', 'memory', 'devices', 'workers'], when: () => !!app.caps.setup, run: () => app.go({ view: 'hardware', take: null }) },
     { id: 'hardware.use-gpu', title: 'Use GPU…', group: 'Hardware', icon: 'chip', aliases: ['graphics card', 'cuda', 'cpu only', 'turn the gpu on or off'], when: () => !!app.caps.setup && app.route.view !== 'hardware', run: () => { shell.hardwareAsk = 'gpu'; app.go({ view: 'hardware', take: null }); } },
     { id: 'hardware.add-worker', title: 'Add device…', group: 'Hardware', icon: 'plus', aliases: ['worker', 'device mesh', 'pair', 'remote gpu', 'second machine'], when: () => !!app.caps.setup, run: () => { shell.hardwareAsk = 'add-worker'; app.go({ view: 'hardware', take: null }); } },
-    { id: 'nav.setup', title: 'Run the setup again', group: 'General', icon: 'rerun', aliases: ['first run', 'onboarding'], when: () => !!app.caps.setup, run: () => app.go({ view: 'setup', take: null }) },
+    { id: 'nav.setup', title: 'Run setup again', group: 'General', menu: 'Help', icon: 'rerun', aliases: ['first run', 'onboarding'], when: () => !!app.caps.setup, run: () => app.go({ view: 'setup', take: null }) },
     { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'General', keys: 'Mod+\\', icon: 'sidebar', menu: 'View', aliases: ['navigation', 'rail', 'collapse'], inFields: true, run: () => shell.toggleSidebar() },
     { id: 'tasks.open', title: 'Tasks: runs that are going', group: 'General', keys: 'Mod+9', icon: 'tasks', menu: 'Window', aliases: ['background', 'queue', 'running'], run: () => (shell.tasksOpen = !shell.tasksOpen) },
     { id: 'notices.open', title: 'Notices: go to the newest, or open the list', group: 'General', keys: 'Mod+8', icon: 'bell', menu: 'Window', aliases: ['notifications', 'messages', 'alerts', 'bell'], inFields: true, run: () => notices.jump++ },
@@ -79,5 +79,7 @@ export function helpProvider(): Provider {
     { id: 'help:docs', title: 'Documentation', icon: 'external', run: () => openExternal(DOCS_URL) },
     { id: 'help:first-video', title: 'Your first video', icon: 'external', run: () => openExternal(FIRST_VIDEO_URL) },
   ];
-  return { placeholder: 'Help and documentation', items: () => items };
+  return { placeholder: 'Help and documentation', items: () => app.caps.setup ? [...items, {
+    id: 'help:setup', title: 'Run setup again', icon: 'rerun', run: () => app.go({ view: 'setup' }),
+  }] : items };
 }

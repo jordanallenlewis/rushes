@@ -307,7 +307,7 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
         // Respect "Later" and an automatic check switched off during the lookup.
         let rests = lock(&updates.told).later;
         let auto = lock(&app.state::<Shared>().state).auto_update;
-        if auto && !rests {
+        if auto && !rests && app.state::<Shared>().parts.allows_background_checks() {
             fetch(app, false);
         }
     }
@@ -678,6 +678,12 @@ pub fn in_background(app: &AppHandle) {
     thread::spawn(move || {
         thread::sleep(FIRST_LOOK);
         loop {
+            // An offline or metered start can resume on reconnect without delaying
+            // the first check for six hours. Only the local connection is read here.
+            if !app.state::<Shared>().parts.allows_background_checks() {
+                thread::sleep(FIRST_LOOK);
+                continue;
+            }
             look_quietly(&app);
             thread::sleep(EVERY);
         }

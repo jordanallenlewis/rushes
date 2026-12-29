@@ -36,7 +36,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from .. import firstaid, languages, projects, speech_model
+from .. import first_setup, firstaid, languages, projects, speech_model
 from .. import hidden as hidden_mod
 from ..bigtype import draw as type_draw
 from ..cache import LINKED, leads_out, remove_links_out
@@ -440,6 +440,9 @@ def build_app(cfg: Config) -> Starlette:
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["local_models"] = local_models.available(_loopback(request))
             env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
+            if not _loopback(request):
+                for key in ("scan_ocr", "scan_gitleaks"):
+                    env["data"]["serve"]["capabilities"].pop(key, None)
         return _json(env)
 
     @handle("profile questions")
@@ -1623,9 +1626,25 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
         got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp, plans.font)
+        if "plugins" in got:
+            got["plugin_owner"] = _loopback(request)
+            if got["plugins"] and got["plugin_owner"] and (not os.getenv("RUSHES_DESKTOP") or os.getenv("RUSHES_MANAGED") == "1"):
+                p = await anyio.to_thread.run_sync(story_mod._profile, prof, profile_dirs())
+                if grant := plugin_taste(p):
+                    got["plugin_taste"] = grant
         if "strategy" in got:
             got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
+
+    @handle("storyboard show")
+    async def storyboard_plugin_ep(request: Request) -> Response:
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Preview this plugin on the computer running Rushes.", "Open the storyboard there.")
+        prof = profile_of(request.query_params.get("profile"))
+        take, run = run_dir(request.path_params["take"], prof)
+        async with heavy:
+            png = await anyio.to_thread.run_sync(story_mod.plugin_still, boards, take, run, prof, request.path_params["beat"])
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @handle("storyboard edit")
     async def storyboard_edits_ep(request: Request) -> Response:
@@ -1637,7 +1656,8 @@ def build_app(cfg: Config) -> Starlette:
                 raise _Answer(413, "usage", "This edit is too large.", "Send fewer changes at a time.")
         else:
             body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
+        edit = functools.partial(story_mod.edit, boards, t, run, prof, body, profile_dirs(), plugin_owner=_loopback(request))
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(edit))
 
     @handle("storyboard numbers")
     async def storyboard_numbers_ep(request: Request) -> Response:
@@ -2057,6 +2077,8 @@ def build_app(cfg: Config) -> Starlette:
                         "captionLock": lock,
                         "captions.mode": mode,
                         "picture.fit": fit,
+                        "camoverlay.style": values.get("camoverlay.style", "rounded"),
+                        "camoverlay.corner": values.get("camoverlay.corner", "auto"),
                     }
                     kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | extra)
                 out[name] = dict(kept[1])
@@ -2104,6 +2126,8 @@ def build_app(cfg: Config) -> Starlette:
             raise taken from None
         if not created and not exist_ok:
             raise taken
+        if created:
+            await anyio.to_thread.run_sync(start_mod.seed, path)
         return _ok("serve take new", {"take": name, "path": str(path), "created": created}, 201 if created else 200)
 
     def open_take(take: str) -> home.Folder:
@@ -2411,7 +2435,7 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("locked", f"{SAMPLE_TAKE} is a link", fix=f"remove {root / SAMPLE_TAKE} and try again")
 
         def copy() -> bool:
-            home.mkdir_beneath(root, SAMPLE_TAKE)
+            new = home.mkdir_beneath(root, SAMPLE_TAKE)
             with home.Folder(root, SAMPLE_TAKE) as folder:
                 if folder.regular("take.mp4"):
                     record, own = src / "take.mp4.json", root / SAMPLE_TAKE / "take.mp4"
@@ -2421,6 +2445,8 @@ def build_app(cfg: Config) -> Starlette:
                 for name in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md"):
                     if (src / name).is_file() and not folder.lexists(name):
                         home.copy_new(folder, src / name, name)
+                if new:
+                    start_mod.seed(root / SAMPLE_TAKE)
                 return True
 
         try:
@@ -2549,11 +2575,19 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve setup")
     async def setup_ep(request: Request) -> Response:
-        from .. import settings  # noqa: PLC0415
+        projects = bool(await anyio.to_thread.run_sync(_takes, root, runs))
+        status = await anyio.to_thread.run_sync(first_setup.status, projects, _loopback(request))
+        if request.query_params.get("version") != "1":
+            status = {key: status[key] for key in ("first", "done")}
+        return _ok("serve setup", status)
 
-        done = settings.exists()
-        # `first`: the studio opens the setup by itself, without waiting for anything else
-        return _ok("serve setup", {"done": done, "first": not done and not await anyio.to_thread.run_sync(_takes, root, runs)})
+    @handle("serve setup")
+    async def setup_storage_ep(request: Request) -> Response:
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Check folders on the computer running Rushes.", "Open Setup there.")
+        if await _small_body(request):
+            raise RushesError("usage", "The projects folder is set when Rushes starts.")
+        return _ok("serve setup", await anyio.to_thread.run_sync(first_setup.storage, root))
 
     @handle("serve setup")
     async def setup_tools_ep(request: Request) -> Response:
@@ -2568,6 +2602,8 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("serve setup", await anyio.to_thread.run_sync(tools.best_plan))
         if await _small_body(request):
             raise RushesError("usage", "setup tools takes no options", fix="send {}")
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Only the owner can install tools.", "Open Setup on that computer.")
         argv = ["tools", "install", "best", "--yes"]
         run = await anyio.to_thread.run_sync(runs.start, "setup", "tools", tools.user_data_dir() / "install", argv, False)
         return _ok("serve setup", run.view(), 202)
@@ -2576,10 +2612,18 @@ def build_app(cfg: Config) -> Starlette:
     async def setup_done_ep(request: Request) -> Response:
         from .. import settings  # noqa: PLC0415
 
-        if body := await _small_body(request):
-            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
-        await anyio.to_thread.run_sync(settings.write, {})  # skipped steps write nothing: every default stands
-        return _ok("serve setup", {"done": True})
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Only the owner can save setup.", "Open Setup on that computer.")
+        body = await _small_body(request)
+        if not body:  # Original studio client. Do not replace any of the owner's choices.
+            await anyio.to_thread.run_sync(settings.write, {})
+            state = await anyio.to_thread.run_sync(first_setup.read_state)
+            body = {"revision": state["revision"], "step": state["step"], "finish": True, "source": "legacy"}
+        try:
+            result = await anyio.to_thread.run_sync(first_setup.save, body)
+        except first_setup.Stale:
+            raise _Answer(409, "locked", "Setup changed in another window.", "Review the newer choices and try again.") from None
+        return _ok("serve setup", {"done": True} if body.get("source") == "legacy" else result)
 
     @handle("telemetry status")
     async def telemetry_ep(request: Request) -> Response:
@@ -2684,6 +2728,8 @@ def build_app(cfg: Config) -> Starlette:
     async def local_models_ep(request: Request) -> Response:
         if not local_models.available(_loopback(request)):
             raise _Answer(403, "usage", "Choose local models on this computer.", "Open Settings on that computer.")
+        if request.method == "GET" and request.query_params.get("progress") == "setup":
+            return _ok("serve local models", local_models.progress(exports))
         if request.method == "GET" and request.query_params.get("progress") == "1":
             return _ok("serve local models", local_models.work.view())
         action = await _small_body(request) if request.method == "POST" else None
@@ -3279,6 +3325,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
+        Route("/api/setup/storage", setup_storage_ep, methods=["POST"]),
         Route("/api/setup/tools", setup_tools_ep, methods=["GET", "POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
         Route("/api/telemetry", telemetry_ep, methods=["GET", "POST"]),
@@ -3355,6 +3402,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/qa", qa_ep),
         Route("/api/takes/{take}/open", open_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/plugin/{beat}", storyboard_plugin_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
@@ -3400,9 +3448,14 @@ def build_app(cfg: Config) -> Starlette:
     looks = Looks(runs)
     signing = SignIn()
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file, signing)
+    from .plugins import routes as plugin_routes  # noqa: PLC0415
+    from .plugins import taste as plugin_taste
+    from .setup_movie import routes as movie_routes
     from .updates import routes as update_routes  # noqa: PLC0415
 
-    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
+    routes += movie_routes(handle, _small_body, _ok, _loopback, _Answer, _file, root, profile_dirs, local_models.work)
+    routes += plugin_routes(handle, _small_body, _ok, _loopback, _Answer, _file, root, runs, profile_dirs)
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going, runs)
 
     def downloads() -> int:
         there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]

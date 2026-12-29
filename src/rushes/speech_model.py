@@ -14,6 +14,7 @@ Invariants:
 - A file that is not the expected one is never used. Test: tests/test_speech_model.py::test_a_wrong_file_is_never_used
 - A failure is told without an address, a code or a program's own text. Test: tests/test_speech_model.py::test_a_refused_connection_is_told_in_plain_words
 - A missing model never makes a storyboard without words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- After a setup answer, a missing recogniser needs an explicit download. Test: tests/test_setup_downloads.py::test_missing_speech_after_setup_needs_a_new_explicit_request
 - Studio checks the model selected for the edit. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
 """
 
@@ -23,6 +24,7 @@ import contextlib
 import errno
 import math
 import os
+import secrets
 import socket
 import threading
 import time
@@ -111,7 +113,10 @@ def _serving() -> bool:
 def identity(model: str) -> dict[str, str]:
     """What the recogniser opens, including helpers. Never put a folder path in a record or key."""
     from .model_choices import revision  # noqa: PLC0415
+    from .versions import speech  # noqa: PLC0415
 
+    if updated := speech(model):
+        return {"model": model, "revision": updated[1]["version"], "digest": revision(updated[1])}
     if model in PACKAGES:
         return {"model": model, "revision": MODEL_REVISIONS[model], "digest": revision(entry(model))}
     files = []
@@ -124,7 +129,14 @@ def identity(model: str) -> dict[str, str]:
 
 
 def auto_fetch(model: str) -> bool:
-    return model in ("small", "small.en") and not _serving() and not origin.guarded()
+    from .first_setup import read_state  # noqa: PLC0415
+
+    if model not in ("small", "small.en") or _serving() or origin.guarded():
+        return False
+    # Once setup has offered a download, only the explicit installer may get it.
+    # A cancelled job, a smaller model or a deferral must not trigger a second download.
+    state = read_state()
+    return not (state.get("dismissed") or state.get("choices", {}).get("speech"))
 
 
 def _only_reviewed(folder: Path, record: dict) -> bool:
@@ -148,6 +160,22 @@ def _snapshot(repo: Path, record: dict) -> Path | None:
 
 
 def _folder(model: str) -> Path | None:
+    from .versions import speech  # noqa: PLC0415
+
+    if updated := speech(model):
+        root, record = updated
+        if not _only_reviewed(root, record):
+            raise RushesError("missing_tool", "The tested files have changed. Check Settings, Updates.")
+        return root
+    return _original(model)
+
+
+def original_cached(model: str) -> bool:
+    """Settings can offer a replacement even when the original revision has been withdrawn."""
+    return _original(model) is not None
+
+
+def _original(model: str) -> Path | None:
     repo = repo_of(model)
     if repo is None:
         # A local profile can name its own folder. Missing tokenizers trigger a separate library download.
@@ -373,6 +401,7 @@ class _Job:
     total: int = 0
     over: bool = False
     paused: bool = False
+    key: str = field(default_factory=lambda: secrets.token_hex(8))
     message: str = ""
     reason: str = ""
     stopped: threading.Event = field(default_factory=threading.Event)
@@ -412,6 +441,42 @@ class Fetch:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._job: _Job | None = None
+
+    def transfer(self) -> dict | None:
+        """Observe a download from another view, independently of the current taste."""
+        with self._lock:
+            job = self._job
+            if not job or job.over and not job.paused:
+                return None
+            return dict(
+                id=job.key,
+                model=job.model,
+                state="paused" if job.paused else "downloading",
+                done=job.done,
+                size=job.total or SIZES.get(job.model),
+            )
+
+    def control(self, key: str, action: str) -> None:
+        """A late click cannot pause a different profile's download."""
+        with self._lock:
+            job = self._job
+            if not job or job.key != key or (job.over and not job.paused):
+                raise ValueError
+            if action == "cancel":
+                job.end()
+                self._job = None
+            elif action == "pause":
+                job.paused = True
+                job.end()
+            elif action == "resume" and job.paused:
+                self._begin(job.model)
+            else:
+                raise ValueError
+
+    def _begin(self, model: str) -> None:
+        job = self._job = _Job(model)
+        job.thread = threading.Thread(target=self._run, args=(job,), name="speech-model", daemon=True)
+        job.thread.start()
 
     def view(self, prof: Any, take: Path | None = None) -> dict:
         """``state``, or ``{state: downloading, done, total, left}`` (``total`` None until it is known, ``left`` in seconds or
@@ -454,9 +519,7 @@ class Fetch:
                 selected = (getattr(prof, "model_decisions", None) or {}).get("speech", {}).get("computer")
                 if model not in PACKAGES or origin.guarded() or (automatic and (selected or not auto_fetch(model))):
                     return {**now, "state": "failed", "message": CHOOSE, "reason": "other"}
-                job = self._job = _Job(model)
-                job.thread = threading.Thread(target=self._run, args=(job,), name="speech-model", daemon=True)
-                job.thread.start()
+                self._begin(model)
         return self.view(prof)
 
     def downloading(self) -> bool:

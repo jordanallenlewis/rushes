@@ -3,7 +3,7 @@
 The desktop app updates itself (desktop/src-tauri/src/update.rs) and then ``method()`` is ``menu``: this module never asks
 GitHub in that case. Every other installation is updated by its package manager, so Rushes only says that there is a newer
 version and names the one command. It asks GitHub when the person presses Check for updates, or once a day while the
-studio is open if they switched that on. It is off at first. The request says nothing about the person or their videos.
+studio is open if they switched that on. Package installs start with manual checks. The request says nothing about the person or their videos.
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def state() -> dict[str, Any]:
         "method": how,
         "how": text,
         "command": command,
-        "auto": saved.get("auto") is True,
+        "auto": saved.get("auto", False) is True,
         "checked": checked if isinstance(checked, int | float) else None,
         "newest": newest,
         "newer": bool(newest and newer(newest)),
@@ -207,17 +207,20 @@ def check(auto: bool = False) -> dict[str, Any]:
     now = state()
     if now["method"] == "menu":
         return now  # the app looks for itself: latest.json of the newest release, whose files are signed (the list is not)
-    if auto and (not now["auto"] or (now["checked"] and 0 <= time.time() - now["checked"] < AUTO_EVERY_S)):
-        return now
+    if auto:
+        last = _saved().get("failed_at") or now["checked"]
+        if not now["auto"] or (last is not None and time.time() - last < AUTO_EVERY_S):
+            return now
     try:
         found = _ask()
         version = str(found["tag_name"]).removeprefix("v")
         if key(version) is None:
             raise ValueError(f"a release called {version!r}")
     except (OSError, ValueError, KeyError, TypeError) as e:
+        _save({"failed_at": int(time.time())})
         log(f"no update check: {e}")
         limited = isinstance(e, urllib.error.HTTPError) and e.code in (403, 429)
         why = "GitHub asks to wait. Try again in an hour." if limited else "GitHub could not be reached."
         return now | {"why": why}
-    _save({"checked": int(time.time()), "newest": version, "summary": summary(found.get("body") or "")})
+    _save({"failed_at": None, "checked": int(time.time()), "newest": version, "summary": summary(found.get("body") or "")})
     return state()

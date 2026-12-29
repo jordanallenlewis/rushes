@@ -176,6 +176,14 @@ def test_status_without_cinetic_is_unavailable_with_the_upstream_fix(tmp_path, m
     assert gc.UPSTREAM in st["fix"] and "rushes[cinetic]" in st["fix"]
 
 
+def test_existing_private_install_without_override(stand_in, monkeypatch):
+    monkeypatch.delenv(gc.ENV_DIR, raising=False)
+    monkeypatch.setenv("RUSHES_DATA", str(stand_in.parent.parent))
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
+    assert gc.cinetic_status()["dir"] == str(stand_in)
+    assert gc.cinetic.probe("cpu")
+
+
 def test_status_names_the_missing_extra(stand_in, monkeypatch):
     real = gc._find_spec
     monkeypatch.setattr(gc, "_find_spec", lambda m: None if m == "uharfbuzz" else real(m))
@@ -290,6 +298,7 @@ def test_cards_render_exact_frames_with_alpha_and_exit(stand_in, monkeypatch, tm
     req = GraphicsReq(resolve(template), params, 1.5, 30.0, w, h)
     res = gc.cinetic.run(req, _ctx(tmp_path))
     assert res.frames == 45 and count_frames(res.clip) == 45
+    assert "kinetic" not in sys.modules and "lettering" not in sys.modules
     first, mid, last = _rgba(res.clip, 0), _rgba(res.clip, 25), _rgba(res.clip, 44)
     assert first[..., 3].max() < 255  # it arrives
     assert mid[..., 3].max() == 255 and (mid[..., 3] == 0).any()  # a card on a transparent box
@@ -377,8 +386,7 @@ def test_engine_without_cinetic_is_unavailable(tmp_path, monkeypatch):
 
 @ffmpeg_only
 @pytest.mark.skipif(not gc.cinetic_status()["ok"], reason="Cinetic Studio is not installed on this machine")
-def test_real_cinetic_install_renders_a_lower_third(tmp_path, monkeypatch):
-    monkeypatch.delenv(gc.ENV_DIR, raising=False)
+def test_real_cinetic_install_renders_a_lower_third(tmp_path):
     _font()
     req = GraphicsReq(resolve("lower-third/clean"), {"title": "Ana Diaz", "subtitle": "Host"}, 1.0, 30.0, 640, 200)
     res = gc.cinetic.run(req, _ctx(tmp_path))

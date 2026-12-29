@@ -248,7 +248,7 @@ def install(
         file = {"name": w["url"].rsplit("/", 1)[1], **{k: w[k] for k in ("url", "sha256", "size")}}
         wheel = root / file["name"]
         if w["name"] not in done:
-            if not models._intact(wheel, file, deep=True):  # noqa: SLF001
+            if not models._intact(wheel, file, deep=True, root=root):  # noqa: SLF001
                 once = functools.partial(models._download, file, wheel, ID, progress, resume=True)  # noqa: SLF001
                 retry_download(once, f"{ID}: {w['name']}")
             _unpack(wheel, root, lambda n=file["name"], s=w["size"]: progress(ID, n, s, s))

@@ -151,6 +151,7 @@ def _option(m: Model, d: dict, backend: str, languages: tuple[str, ...], english
         "where": d["name"],
         "backend": backend,
         "licence": m.licence,
+        "source": m.source,
         "installed": installed,
         "can_try": local or d["paired"],
         "size": m.size,

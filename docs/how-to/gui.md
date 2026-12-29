@@ -45,10 +45,59 @@ In **Saved**, bookmarks on this computer stay separate from website saves.
 You can make a taste, edit and export without an account. To see website saves or recover a published taste,
 [sign in](account.md) from the sidebar and confirm once in your browser.
 
+## Choose plugins
+
+In **Settings → Plugins**, play a short example, try **Without plugin** or turn on sound. The examples are
+[real renders](../../src/rushes/data/plugin-samples/MANIFEST.md) supplied with the studio. They work offline.
+With reduced motion you see a still until you press Play.
+
+**Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and
+return to the same progress bar in Setup or Hardware. Use **Details** to see what happened if the test fails.
+Try a Cinetic title, words timed to speech with HyperFrames or [three layers in 3D](plugins.md#show-three-layers-in-3d)
+with Bloodshot. A plain edit needs no plugins.
+
+**Update** opens the [list of tested versions](plugins.md#check-for-updates). **Remove** shows projects under the open folder
+that use the plugin, the space recovered and which shared programs stay. Remove a Rushes copy only when idle.
+An approved project keeps its choice if the plugin is missing. Reinstall it to draw that scene again.
+**Keep my copy** leaves an earlier personal installation in place. **Disconnect my copy** stops Rushes using it
+without deleting its files. You can also install a verified copy alongside it.
+
+On the storyboard, select a part to see [what a plugin could add](plugins.md#choose-what-helps-on-one-part).
+Compare the example with the recording, choose a plugin for this part or hide the suggestion. Check what
+appears in the finished picture in **Review**.
+
+## Set up Rushes
+
+On a new computer, the local studio opens setup over Projects. An update leaves existing projects alone.
+**Set up everything suggested** saves the choices shown and starts the listed local downloads.
+Expand **See what’s included** first to check the sizes, licences and computers.
+Setup never signs you in, pairs a computer, grants a plugin access to a video or turns on reports for you.
+
+Choose **Step by step** to change any answer. Use the step list or the menu on a phone to jump ahead.
+
+1. Keep English menus and choose how Rushes listens. It can [detect each recording](languages.md) separately.
+2. Check the processor, memory, graphics and video tools. [Add a device](two-computers.md) only if you want it to
+   help. A job on another computer may copy whole files. Each owner chooses whether to share.
+3. Check the projects folder and choose how often to review the edit. In a browser this folder belongs to the
+   computer running Rushes. [Sign in](account.md) if you want to load website saves. Projects stay here.
+4. Preview your taste. Changes go to a private copy for new projects. Existing edits keep their choices.
+5. Review [speech and local models](../models.md#local-models). Choose **Change** to compare models or search
+   Hugging Face. A gated model needs permission on the downloading computer. Built-in writing works offline.
+6. Try the [plugin examples](plugins.md). The download line follows the work while you continue.
+   Leave setup and find the same jobs in Tasks.
+7. Review [updates](plugins.md#check-for-updates), notices and usage reports. The desktop keeps your earlier answer.
+   Other installs check manually unless you enable daily checks.
+8. Play the short edit. **Example only** can mean the example used its transcript. Open **All checks and choices**
+   to see what worked and what still needs attention. Pick a recording or open the example project to try your first edit.
+
+**Back** returns to the previous step. **Skip for now** on the first screen takes you to Projects.
+Escape closes the open choices, then leaves setup. **Finish setup** opens your saved place.
+Use **Run setup again** in Settings → Advanced, Help or command search at any time.
+
 ## Start a new project
 
-Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
-up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
+Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. You can do this
+even if you skipped setup. With
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
 it, or press **New project** (or `N`).
 
@@ -68,7 +117,7 @@ you make them, and **Finish later** keeps the project in the list, with or witho
 an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
 
 The first storyboard needs a speech model once, about 486 MB for multilingual `small` on a CPU. The page offers it beforehand.
-Otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+Unless you deferred it, **Make storyboard** can fetch it on first use. Without a network, **Use my own transcript** takes
 an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
 **Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
@@ -408,7 +457,9 @@ close the page, with what you can still do about them. What is going on right no
 **Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared tastes. What went
 wrong always shows.
 
-The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
+Click the version at the foot of the sidebar for **Settings → Updates**. This page covers Rushes, plugins,
+local models and supporting programs. A quiet notice tells you when an update is ready. Use **Update**
+for one item or **Update all** for the eligible items. See [how checks and undo work](plugins.md#check-for-updates).
 
 ## If the page says the studio is missing
 

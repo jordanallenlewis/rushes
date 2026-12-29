@@ -16,7 +16,9 @@
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
+  import { tools } from '../lib/tools.svelte';
+  import OptionalTools from '../components/OptionalTools.svelte';
+  import InstallStatus from '../components/InstallStatus.svelte';
   import { managed } from '../lib/managed.svelte';
   import ManagedInstalls from '../components/ManagedInstalls.svelte';
   import ThinBar from '../components/ThinBar.svelte';
@@ -624,6 +626,14 @@
           {/if}
           {#if sharing.paired}<p class="note ok about" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A device'} paired with this device. {newPair(sharing.paired)}</p>{/if}
         </section>
+      {/if}
+      {#if app.caps.setup}
+        <div class="srow">
+          <span class="what">Plugins</span>
+          <div class="says">See what this computer can draw.</div>
+          <a class="btn" href="#/settings/plugins">Open Plugins</a>
+        </div>
+        {#if !managed.parts || !showTools}<div class="pad"><InstallStatus /></div>{/if}
       {/if}
       {#if managed.parts && app.caps.setup}
         <details class="pad optional" bind:open={showTools}>

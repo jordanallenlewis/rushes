@@ -57,7 +57,16 @@ def load(path: Path | None = None) -> list[dict]:
     """The registry's ``models:`` list. Each call returns its own copy (the parse is kept: ``deps.load_models``)."""
     from .deps import load_models  # noqa: PLC0415
 
-    return load_models(path)
+    rows = load_models(path)
+    if path is None:
+        # The stage key includes the selected content in pipeline.cache_key. It need not
+        # include the installer, release checks and unrelated plugin inventory.
+        versions = importlib.import_module(".versions", __package__)
+        for row in rows:
+            if installed := versions.selected("model/" + row["id"], listing=True):
+                root, release = installed
+                row.update(files=release["files"], version=release["version"], _installed=str(root))
+    return rows
 
 
 def _entry(id: str, registry: list[dict] | None) -> dict:
@@ -69,6 +78,8 @@ def _entry(id: str, registry: list[dict] | None) -> dict:
 
 
 def _files(m: dict) -> list[Path]:
+    if "_installed" in m:
+        return [Path(m["_installed"]) / f["name"] for f in m["files"]]
     # Two tools use the same landmarker. Keep old installs usable in either location.
     mid = m["id"]
     if mid in ("face-landmarker", "mediapipe-face-landmarker"):
@@ -78,13 +89,13 @@ def _files(m: dict) -> list[Path]:
     return [models_dir() / mid / f["name"] for f in m["files"]]
 
 
-def _safe(p: Path) -> bool:
+def _safe(p: Path, root: Path | None = None) -> bool:
     """A managed file must stay under the model store, without links to personal files."""
     try:
-        rel = p.relative_to(models_dir())
+        at = root or models_dir()
+        rel = p.relative_to(at)
         if not rel.parts or ".." in rel.parts:
             return False
-        at = models_dir()
         for part in rel.parts:
             at = at / part
             if at.is_symlink() or getattr(at, "is_junction", lambda: False)():
@@ -127,9 +138,11 @@ def _stamp(p: Path) -> Path:
     return p.with_name(p.name + ".sha256")
 
 
-def _intact(p: Path, f: dict, *, deep: bool) -> bool:
+def _intact(p: Path, f: dict, *, deep: bool, root: Path | None = None) -> bool:
     """Check both the verification stamp and content. A deep check bypasses the process hash cache."""
-    if not p.is_file() or not _safe(p) or not _safe(_stamp(p)) or p.stat().st_size != f["size"]:
+    if root is None and not p.is_relative_to(models_dir()):
+        root = importlib.import_module(".update_catalogue", __package__).folder() / "versions"
+    if not p.is_file() or not _safe(p, root) or not _safe(_stamp(p), root) or p.stat().st_size != f["size"]:
         return False
     try:
         if _stamp(p).read_text(encoding="utf-8").strip() != f["sha256"]:
@@ -182,10 +195,16 @@ def listing(registry: list[dict] | None = None) -> list[dict]:
 def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
     """The verified local file (the folder for a multi-file model); offline."""
     m = _entry(id, registry)
+    if registry is None:
+        catalogue = importlib.import_module(".update_catalogue", __package__)
+        if why := catalogue.withdrawal("model/" + id, m.get("version", m["files"][0]["sha256"])):
+            raise RushesError("missing_tool", why)
+    files = _files(m)
+    if m.get("_installed"):
+        importlib.import_module(".versions", __package__).verify_files(files[0].parent, m["files"])
     if status(m) != "fetched":
         raise RushesError("missing_tool", f"model {id} is not downloaded", fix=f"rushes models fetch {id}")
-    files = _files(m)
-    return files[0] if len(files) == 1 else models_dir() / m["id"]
+    return files[0] if len(files) == 1 else files[0].parent
 
 
 def remaining(id: str, *, registry: list[dict] | None = None) -> int:
@@ -265,6 +284,15 @@ def _publish(dest: Path, f: dict) -> None:
 
 
 def _download(
+    f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False, offline: bool = False
+) -> None:
+    """Single-file installers own their store. Publish only after every check on this file passes."""
+    _download_part(f, dest, mid, progress, resume=resume, offline=offline, identity=_pin({"id": mid}, f), root=dest.parent)
+    if resume:
+        _publish(dest, f)
+
+
+def _download_part(
     f: dict,
     dest: Path,
     mid: str,
@@ -272,14 +300,16 @@ def _download(
     *,
     resume: bool = False,
     response: Callable[[Any], None] | None = None,
-    identity: str = "",
+    identity: str,
+    offline: bool = False,
+    root: Path | None = None,
     authorize: Callable[[urllib.request.Request], None] | None = None,
 ) -> None:
     """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
     _check_url(f["url"])
     headers = {"user-agent": "rushes-models"}
     part = dest.with_name(dest.name + ".part")
-    if not all(map(_safe, (dest, part, _identity(part), _stamp(dest)))):
+    if not all(_safe(p, root) for p in (dest, part, _identity(part), _stamp(dest))):
         raise RushesError(
             "usage", "The model folder contains a link or an unexpected file.", fix="Choose a separate model folder."
         )
@@ -306,6 +336,8 @@ def _download(
             _stamp(dest).unlink()
         if part.exists() and not held:
             part.unlink()
+    if offline:
+        raise RushesError("locked", "This download is incomplete. Connect to the internet to finish it.")
     if held >= f["size"]:
         part.unlink()
         held = 0
@@ -416,12 +448,22 @@ def fetch(
             "engine_unavailable", f"{id}: upstream removed this file; the registry marks it unavailable", fix="use another model"
         )
     if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
+        if m.get("_installed"):
+            raise RushesError("missing_tool", "This model has changed. Restore the previous version in Settings, Updates.")
         with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
             verified = []
             for p, f in zip(_files(m), m["files"], strict=True):
                 if not _intact(p, f, deep=True):
                     download = partial(
-                        _download, f, p, id, progress, resume=True, response=response, identity=_pin(m, f), authorize=authorize
+                        _download_part,
+                        f,
+                        p,
+                        id,
+                        progress,
+                        resume=True,
+                        response=response,
+                        identity=_pin(m, f),
+                        authorize=authorize,
                     )
 
                     def once(run: Callable = download) -> None:

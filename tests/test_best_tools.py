@@ -48,6 +48,9 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
     from rushes import hardware, toolreport
 
     monkeypatch.setattr(tools.shutil, "which", lambda _: "installed")
+    monkeypatch.setattr(tools, "_platform", lambda: "linux-x64")
+    monkeypatch.setattr(hardware, "free_memory_bytes", lambda: 6 << 30)
+    monkeypatch.setattr("rushes.copies.disk_room", lambda _: (10 << 30, 1 << 30))
 
     monkeypatch.setattr(hardware, "gpu_vram_gb", lambda _: 0)
     monkeypatch.setattr(
@@ -59,6 +62,7 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
                 "DeepFilterNet",
                 "HyperFrames",
                 "Cinetic",
+                "Bloodshot",
                 "earshot",
                 "ffmpeg-normalize",
                 "BiRefNet cut-out",
@@ -72,6 +76,7 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
         "deepfilternet",
         "hyperframes",
         "cinetic",
+        "bloodshot",
         "earshot",
         "ffmpeg-normalize",
         "birefnet-general-lite",
@@ -85,6 +90,15 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
     plan = tools.best_plan()
     assert "flux2-klein" not in {i["id"] for i in plan["items"]}
     assert "needs a machine with 8 GB of system memory and this one has 4.0 GB" in str(plan["guides"])
+
+
+def test_setup_uses_the_same_film_installer(monkeypatch):
+    from rushes import plugin_install
+
+    installed = []
+    monkeypatch.setattr(plugin_install, "install", installed.append)
+    tools._install_best_item("bloodshot")
+    assert installed == ["graphics/bloodshot"]
 
 
 @pytest.mark.parametrize("yes", [True, False])
@@ -177,8 +191,8 @@ def test_desktop_install_without_path_tools(tmp_path, monkeypatch):
     )
     plan = tools.best_plan()
     assert [i["id"] for i in plan["items"]] == ["ffmpeg-normalize"]
-    for name in ("Cinetic", "earshot"):
-        assert any(name in g and "Git" in g for g in plan["guides"])
+    assert any("earshot" in g and "Git" in g for g in plan["guides"])
+    assert any("Cinetic" in g and ("FFmpeg" in g or "no tested build" in g) for g in plan["guides"])
     assert tools.install_best(plan) == {}
     argv = args.read_text().splitlines()
     assert argv[:4] == ["pip", "install", "--python", str(python)]

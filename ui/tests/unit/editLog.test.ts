@@ -64,6 +64,25 @@ it('names the large words of a part, and refuses an empty change to them', () =>
   expect(() => addUp({}, [bad])).toThrow();
 });
 
+it.each(['graphics/cinetic', 'graphics/hyperframes', 'graphics/bloodshot'])('replays %s choices by part, rejects unknown actions and lets the same undo restore the choice', (id) => {
+  const entry = 'beats/a/plugin';
+  const choice = { id, decision: 'use', fallback: 'stop' };
+  const row = (op: string, to: unknown) => ({ ...operations.show, op, set: [{ entry, to }] });
+  const stamped = { ...choice, files_sha256: 'a'.repeat(64), offer_sha256: 'b'.repeat(64) };
+  expect(addUp({}, [row('saved', stamped)]).entries[entry]).toEqual(stamped);
+  expect(() => addUp({}, [row('bad', { ...stamped, files_sha256: '' })])).toThrow();
+  expect(plain(entry, { a: 'Opening' })).toBe('the plugin in “Opening”');
+  for (const decision of ['scene', 'video', 'always']) {
+    const keep = { ...choice, decision };
+    const rows = [row('use', choice), row('decline', keep)];
+    expect(addUp({}, rows).entries[entry]).toEqual(keep);
+    expect(addUp({}, [...rows, { ...operations.u, undo: 'decline' }]).entries[entry]).toEqual(choice);
+  }
+  for (const bad of [{ id: 'other' }, { decision: 'install' }, { fallback: 'other' }, { extra: true }]) {
+    expect(() => addUp({}, [row('invalid', { ...choice, ...bad })])).toThrow();
+  }
+});
+
 it('knows the same entries as the server: one it does not know makes the page show no edit at all', () => {
   expect(ENTRY.source.replaceAll('\\/', '/')).toBe(schema.$defs.entry.pattern);
   const row = { file: 'a.mp4', t: 1, until: 2, scene: { data: {} } };

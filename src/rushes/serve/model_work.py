@@ -64,12 +64,20 @@ class Task:
     done: int = 0
     manual: bool = False
     active: bool = True
+    setup: bool = False
 
     def view(self) -> dict:
         return dict(
             id=self.key,
             job=self.model.job,
             model=self.model.model,
+            revision=self.model.revision,
+            download=self.download,
+            extra=(
+                0
+                if self.device["installed"].get(self.model.model) == self.model.revision
+                else self.device.get("remaining", {}).get(self.model.model, self.model.size)
+            ),
             computer=self.device["id"],
             where=self.device["name"],
             name=self.model.name,
@@ -80,6 +88,7 @@ class Task:
             done=self.done,
             size=self.model.size,
             manual=self.manual,
+            setup=self.setup,
         )
 
 
@@ -127,9 +136,9 @@ class Work:
         intent, picks = action.get("intent"), action.get("picks")
         if (
             set(action) != {"intent", "picks"}
-            or intent not in ("use", "measure", "install")
+            or intent not in ("use", "measure", "install", "setup")
             or not isinstance(picks, list)
-            or not 1 <= len(picks) <= (len(model_choices.JOBS) if intent == "install" else 1)
+            or not 1 <= len(picks) <= (len(model_choices.JOBS) if intent in ("install", "setup") else 1)
         ):
             raise ValueError
         choices = model_choices.catalogue()
@@ -139,8 +148,10 @@ class Work:
         for pick in picks:
             if (
                 not isinstance(pick, dict)
-                or set(pick) != {"job", "model", "computer", "revision"}
-                or not all(isinstance(v, str) for v in pick.values())
+                or set(pick) != {"job", "model", "computer", "revision"} | ({"extra", "use"} if intent == "setup" else set())
+                or not all(isinstance(pick[k], str) for k in ("job", "model", "computer", "revision"))
+                or intent == "setup"
+                and (type(pick["extra"]) is not int or type(pick["use"]) is not bool)
             ):
                 raise ValueError
             job, mid, wid = pick["job"], pick["model"], pick["computer"]
@@ -164,7 +175,13 @@ class Work:
             disk.setdefault(wid, {})[m.revision] = option["disk"]
             if sum(disk[wid].values()) > d["disk"] - d.get("edit_bytes", 0):
                 raise RushesError("locked", "These models need more space together.", fix="Skip a job or free some space.")
-            tasks[job] = Task(m, d, option["backend"], intent)
+            action_for_job = intent
+            if intent == "setup":
+                # A partial file vanished or the target changed after the summary was shown.
+                if option["extra"] > pick["extra"]:
+                    raise RushesError("usage", "The download size changed.", fix="Review the new size and try again.")
+                action_for_job = "use" if pick["use"] else "install"
+            tasks[job] = Task(m, d, option["backend"], action_for_job, setup=intent == "setup")
             groups.setdefault(wid, []).append(tasks[job])
         with self.lock:
             if any(t.active for t in self.tasks.values()):
@@ -243,6 +260,7 @@ class Work:
                         t.state = "cancelled" if t.cancel.is_set() else "failed"
                         t.message = error
                     else:
+                        t.done = t.model.size
                         t.state, t.message = "queued", "Waiting for the sample test."
         for t in tasks:
             if t.active:

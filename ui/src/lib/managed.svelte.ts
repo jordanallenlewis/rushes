@@ -1,6 +1,7 @@
 // Only the desktop window knows which extras its current managed engine can safely add.
 // It owns the work, so leaving Hardware or reloading the studio cannot lose a download.
 import { app } from './app.svelte';
+import { network, onNetworkChange } from './connection';
 import { bytes, ofBytes } from './noticeModel';
 import { notices } from './notices.svelte';
 import { chrome, os } from './platform';
@@ -33,9 +34,8 @@ interface Bridge { __RUSHES_UPDATES__?: string; __RUSHES_PARTS__?: (parts: Parts
 
 // Tell the desktop before it starts a download. Some webviews expose only onLine.
 function greeting(): PartAction {
-  if (navigator.onLine === false) return 'hello-offline';
-  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; metered?: boolean } };
-  return connection?.saveData || connection?.metered ? 'hello-metered' : 'hello';
+  const { offline, metered } = network();
+  return offline ? 'hello-offline' : metered ? 'hello-metered' : 'hello';
 }
 
 class Managed {
@@ -55,8 +55,13 @@ class Managed {
     // The window can miss a navigation while the page is opening. The desktop
     // keeps the same job if it receives this greeting twice.
     this.timer = setTimeout(() => updates.part(greeting()), 3000);
-    updates.part(greeting());
-    return () => { clearTimeout(this.timer); delete bridge.__RUSHES_PARTS__; };
+    let last = greeting();
+    updates.part(last);
+    const stop = onNetworkChange(() => {
+      const next = greeting();
+      if (next !== last) updates.part(last = next);
+    });
+    return () => { stop(); clearTimeout(this.timer); delete bridge.__RUSHES_PARTS__; };
   }
 
   ask(action: PartAction) {

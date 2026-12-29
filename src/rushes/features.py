@@ -112,6 +112,13 @@ def collect(outdir: Path, *, after_qa: bool = True) -> dict:
     pre = [str(f) for f in _l(picture.get("pre"))]
     intro, outro = _bookends(master, edl)
     cap_mode = str(captions.get("mode") or ("running" if cues else "off"))
+    choices = [r for r in _l(graphics.get("plugins")) if isinstance(r, dict)]
+    if choices and after_qa:
+        checked = _l(_d(_d(_load(outdir, "out/qa.json", "qa")).get("info")).get("plugin_choices"))
+        if len(checked) == len(choices) and all(
+            all(_d(result).get(k) == v for k, v in choice.items()) for result, choice in zip(checked, choices)
+        ):
+            choices = checked
     return {
         "schema": SCHEMA,
         "moves": _counts(_l(moves.get("moves")), "kind"),
@@ -123,6 +130,7 @@ def collect(outdir: Path, *, after_qa: bool = True) -> dict:
         },
         "cards": len(_l(cards.get("cards"))),
         "graphics": _counts(_l(graphics.get("cues")), "kind"),
+        **({"plugin_choices": choices} if choices else {}),
         "chapter_strip": len(_l(strip.get("overlays"))),
         "layout": {"screen": len(timeline), "appearances": len(_l(layout.get("appearances")))},
         "camoverlay": len(_l(cam.get("overlays"))),

@@ -1,0 +1,1 @@
+Settings checks for updates to plugins and local models once a day. Choose what to install, undo an update or keep a version. Approved videos keep their versions. Ask for 3D on the storyboard to try a Bloodshot scene showing three layers on Linux x64.

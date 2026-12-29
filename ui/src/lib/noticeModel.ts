@@ -12,7 +12,7 @@ export type Tone = 'info' | 'ok' | 'error';
 /** The kinds a person can switch off (Settings, Notices). `app` is the answer to what they just did: always shown. */
 export const TOPICS = [
   { id: 'runs', label: 'Edits', about: 'One finished, stopped or needs your answer.' },
-  { id: 'updates', label: 'Updates', about: 'A new version of Rushes is ready.' },
+  { id: 'updates', label: 'Updates', about: 'New versions of Rushes, plugins and local models.' },
   { id: 'models', label: 'Downloads that help', about: 'A missing part would make your edit better.' },
   { id: 'devices', label: 'Devices', about: 'A paired device came or went, asks for something or gets no answer.' },
   { id: 'storage', label: 'Storage', about: 'Little space is left for the project you opened.' },

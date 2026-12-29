@@ -59,6 +59,10 @@ export interface Capabilities {
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
+  first_setup?: boolean;
+  /** Presence of local privacy tools, disclosed only on the host. */
+  scan_ocr?: boolean;
+  scan_gitleaks?: boolean;
   /** GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports. */
   telemetry?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
@@ -359,12 +363,23 @@ export interface Source {
 
 export type RunState = 'running' | 'paused' | 'checking' | 'waiting' | 'done' | 'failed' | 'cancelled';
 
+export interface Plugin {
+  id: string; name: string; description: string; version: string; licence: string; terms: string;
+  state: 'ready' | 'install' | 'update' | 'unavailable' | 'unverified'; reason: string;
+  ready: boolean; installable: boolean; managed: boolean; personal: boolean; kept: boolean; disconnected: boolean;
+  installed_bytes: number; installed_estimate_bytes: number; installed_version: string; download_bytes: number;
+  systems: string[]; mem_gb: number; temp_bytes: number; shared: string[]; dependencies: string[];
+  sample: boolean; sample_version?: string; projects: string[]; busy: boolean; hidden: boolean;
+}
+
 export interface Run {
   run_id: string;
   state: RunState;
   take: string;
   profile: string;
   argv?: string[];
+  plugin?: { id: string; action: 'install' | 'update' };
+  catalogue?: { id: string; action: 'update' | 'undo'; revision: string };
   pid?: number | null;
   started?: number;
   ended?: number | null;

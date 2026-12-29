@@ -2,12 +2,13 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-42 of 42 components that Rushes calls have an invocation contract (100%). See [invocation contracts](../explanation/invocation-contracts.md).
+43 of 43 components that Rushes calls have an invocation contract (100%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | auto-editor | contract | rushes.stages.cut:auto_editor_pieces |
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
+| bloodshot | contract | rushes.engines.bloodshot:command |
 | cinetic | contract | rushes.engines.graphics_cinetic:render_brief |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
@@ -110,6 +111,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | vid-stab | none | not called by Rushes: no vidstabdetect/vidstabtransform in src |
 | video-use-packed-transcript-hard-rules | none | vendored into Rushes and tested as its own code |
 | video-use-rules-timeline-view | none | vendored into Rushes and tested as its own code |
+| wgpu-native | none | Linked only in the optional Bloodshot test executable on the release machine. |
 | whisperx | none | not called by Rushes: no import |
 | youtube-analytics-api-reporting-api | none | not called by Rushes: no analytix/Analytics API call (publish/youtube.py is upload only) |
 | youtube-audio-library | none | not called by Rushes: asset download only, no call |

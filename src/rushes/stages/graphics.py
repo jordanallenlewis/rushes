@@ -60,6 +60,9 @@ interval credited footage is on screen, drawn whether or not any card is; qa's `
 them.
 
 Invariants:
+- An approved plugin never falls back to another renderer. Test: tests/test_plugin_choices.py::test_no_silent_substitution
+- Losing a plugin stops the job unless the recording was agreed. Test: tests/test_plugin_choices.py::test_missing_plugin
+- Bloodshot receives the approved layer settings without the recording or fonts. Test: tests/test_plugin_choices.py::test_layer_request
 - Keep credits inside the safe edges. Test: tests/test_credit.py::test_the_credit_fits_inside_the_platform_edges
 - Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
@@ -109,10 +112,10 @@ from ..phrases import frequencies
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
-from ..storyboard import pins
+from ..storyboard import pins, plugin_draw
 from ..storyboard.follow import Clock, answers
 from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
-from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
+from ..templates.lint import brand_colors, lint_template
 from ..timeline import Piece, from_dicts, master_runtime, output_fps, to_output, to_take, words_in_pieces
 from ..util import log, put_in_place, run
 from .captions import NUMBER_WORDS
@@ -365,6 +368,14 @@ def _board_cards(ctx: Ctx, edl: dict, fps: float) -> dict[str, list[dict]] | Non
             continue
         rows = clock.stretches(a)
         t = None if not rows else (rows[0][2] if a["at"] is None else clock.frame(rows, a["at"])) / fps
+        if t is not None and (choice := a.get("plugin")) and choice.get("anchors"):
+            # A cut between two words can invalidate a previously measured entrance.
+            onsets = [float(x) for x in choice["params"]["onsets"].split(",")]
+            times = a.get("word_times") or [w[1] for w in choice["anchors"]]
+            for onset, delta in zip(times, onsets, strict=True):
+                if abs(clock.frame(rows, onset) - (t + delta) * fps) > 1.01:
+                    t = None
+                    break
         out.setdefault(a["kind"], []).append({**a, "t": t, "src": a["at"] if a["at"] is not None or not rows else rows[0][0]})
     return out
 
@@ -382,6 +393,10 @@ def _follow_board(ctx: Ctx, doc: dict) -> None:
         cue = next((c for c in doc["cues"] if c.get("ask") == a["key"]), None)
         if cue is None:
             why = next((s["reason"] for s in doc["skipped"] if s.get("ask") == a["key"]), doc.get("reason") or "it was not drawn")
+            if "plugin" in a:
+                agreed = any(s.get("ask") == a["key"] and s.get("fallback") == "recording" for s in doc["skipped"])
+                odd[a["key"]] = ("adjusted", f"{why} Kept the recording as agreed.") if agreed else ("not_possible", why)
+                continue
             hidden, why = (
                 "hidden by edits.json" in why,
                 why.removeprefix("approved card: ").removeprefix("end: ").removeprefix("opening title: "),
@@ -411,7 +426,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     brand_templates = _brand_templates(ctx)
     board = _board_cards(ctx, edl, fps)  # with an approved storyboard its cards, and no others of their kinds
     extra = bool(ctx.p("graphics.enabled", False))  # what the storyboard does not show follows the profile
-    ask: dict[str, str] = {}
+    ask: dict[str, Any] = {}
 
     def add(
         kind: str,
@@ -429,12 +444,12 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         if t0 is None:
             skipped.append({"kind": kind, "reason": f"{why}: not in the edit"})
             return False
-        ov = _override(overrides, kind, anchor) or {}
+        ov = {} if "plugin" in ask else (_override(overrides, kind, anchor) or {})
         if ov.get("hide"):  # consumed: a hidden link card does not wait for the link's next mention
             skipped.append({"kind": kind, "reason": f"{why}: hidden by edits.json", "t": round(t0, 3)})
             return True
         params = {**params, **(ov.get("params") or {})}
-        tdir = resolve(template, brand_templates)
+        tdir = resolve(template, () if "plugin" in ask else brand_templates)
         spec = load_spec(tdir)
         voice = None
         if "time" in ov:
@@ -506,6 +521,8 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     def add_asked(card: dict, *args: Any, **kwargs: Any) -> bool:
         ask["ask"] = card["key"]
+        if "plugin" in card:
+            ask["plugin"] = card["plugin"]
         n = len(skipped)
         try:
             return add(*args, **kwargs)
@@ -516,7 +533,25 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     title_end = 0.0  # where the title card ends (0 without one): lower_third.at = "after_title" waits for it
     tc = ctx.p("graphics.title_card") or {}
-    asked = next(iter(board["title-card"]), None) if board else None
+    for cards in (board or {}).values():
+        for card in cards:
+            if not (choice := card.get("plugin")):
+                continue
+            if (
+                add_asked(
+                    card,
+                    card["kind"],
+                    choice["template"],
+                    choice["params"],
+                    card["t"],
+                    "approved 3D scene" if choice["job"] == "3d-scene" else "approved card",
+                    {"t": card["src"]} if card["src"] is not None else None,
+                    cue_hold=choice["duration"],
+                )
+                and card["kind"] == "title-card"
+            ):
+                title_end = float(out[-1]["out1"])
+    asked = next((a for a in board["title-card"] if not a.get("plugin")), None) if board else None
     if board is not None:
         tc = {} if asked is None else {"template": f"title-card/{style}", **tc, "title": asked["text"], "subtitle": asked["sub"]}
     opening = float((edl.get("cold_open") or {}).get("end") or 0.0)  # the video proper starts after a cold open
@@ -718,7 +753,10 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         else:
             add("subscribe", "subscribe/clean", {}, picked["t"], why, picked["anchor"])
 
-    if extra and ctx.p("graphics.phrase_cards", False):
+    explicit = board is not None and any(
+        a.get("plugin_phrases") or a.get("kind") == "phrase-card" for a in pins.asks(ctx, "graphics")
+    )
+    if not explicit and extra and ctx.p("graphics.phrase_cards", False):
         _phrase_cards(ctx, add, out, skipped, edl, ow, sents, pieces, f"phrase-card/{style}", opening)
 
     out.sort(key=lambda c: (c["f0"], c["kind"]))
@@ -1003,32 +1041,7 @@ def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log, *, accen
     brand = extra.get("colors") or {}
     if not brand:
         return extra
-    tdir = Path(c["template_dir"])
-    spec = load_spec(tdir).get("colors") or {}
-    surface = spec.get("surface", "")
-    colors: dict[str, str] = {}
-    card = brand.get("card")
-    if card:
-        alpha = surface[7:9] if len(surface) == 9 and len(card) == 7 else ""
-        worst = surface_contrast(spec.get("text", "#ffffff"), card + alpha)
-        if worst is not None and worst >= MIN_CONTRAST:
-            surface = colors["surface"] = card + alpha
-        else:
-            warn(
-                f"graphics: {c['id']}: brand card colour {card} leaves the text of {c['template']} too faint; template surface kept"
-            )
-    accent = brand.get("accent")
-    if accent:
-        worst = surface_contrast(accent, surface)
-        if not (accent_text or accent_is_text((tdir / "index.html").read_text(encoding="utf-8"))) or (
-            worst is not None and worst >= MIN_CONTRAST
-        ):
-            colors["accent"] = accent
-        else:
-            warn(
-                f"graphics: {c['id']}: brand accent {accent} is too faint as text on {c['template']} ({worst or 0:.2f}); "
-                "template accent kept"
-            )
+    colors = brand_colors(Path(c["template_dir"]), brand, c["id"], c["template"], warn, accent_text=accent_text)
     rest = {k: v for k, v in extra.items() if k != "colors"}
     return rest | ({"colors": colors} if colors else {})
 
@@ -1128,7 +1141,8 @@ def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> fl
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"select=eq(n\\,{int(frame)}),alphaextract,scale={w}:{h}:flags=area",
+                # Alpha is full-range even for limited-range ProRes colour. FFmpeg 6 inherits the colour range here.
+                f"select=eq(n\\,{int(frame)}),alphaextract,scale={w}:{h}:flags=area:in_range=full:out_range=full",
                 "-frames:v",
                 "1",
                 "-f",
@@ -1177,8 +1191,9 @@ def _record(ctx: Ctx, doc: dict) -> None:
     "graphics",
     pins=["graphics"],
     edits=("graphics", "overlays", "redact?"),
-    version=12,
+    version=13,
     reads=[
+        "plugins.allow",
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         "qa.overlay_margin",
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
@@ -1203,8 +1218,16 @@ def graphics(ctx: Ctx) -> None:
         doc["credit"] = rec
     if ctx.p("graphics.logos") and ctx.p("graphics.enabled", False):
         doc["logos"] = _logos(ctx)
+    stopped = plugin_draw.results(doc, pins.asks(ctx, "graphics"))
     _record(ctx, doc)
     _follow_board(ctx, doc)
+    if stopped:
+        raise StageFailed(
+            stopped[0],
+            kind="gate_failed",
+            fix="Retry or choose Keep the recording in the storyboard.",
+            detail="The approved plugin could not draw this part.",
+        )
 
 
 def _logo_home(ctx: Ctx) -> Path:
@@ -1481,9 +1504,11 @@ def _cards(ctx: Ctx) -> dict:
         return str(load_spec(Path(c["template_dir"])).get("kind") or ""), grouped
 
     cinetic_kinds = SUPPORTED_KINDS["graphics/cinetic"]
+    ordinary = [c for c in todo if not c.get("plugin")]
     eng = None
     try:
-        eng = ctx.engines.select("graphics")
+        if ordinary:
+            eng = ctx.engines.select("graphics")
     except EngineError as e:
         choice = ctx.p("graphics.engine", "auto") or "auto"
         if e.kind == "unavailable" and choice in CINETIC_CHOICES:
@@ -1503,10 +1528,10 @@ def _cards(ctx: Ctx) -> dict:
                 raise e from None  # another engine's problem: its own error, not HyperFrames'
 
             g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
-            msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
+            msg = f"graphics: off, {g['reason']}; {len(ordinary)} card(s) not drawn"
             log(f"WARNING: {msg}; run: {g['fix']}")
-            ctx.events.notice("warning", msg, fix=g["fix"], video_t=min(c["out0"] for c in todo))
-            for c in todo:
+            ctx.events.notice("warning", msg, fix=g["fix"], video_t=min(c["out0"] for c in ordinary))
+            for c in ordinary:
                 kind, grouped = card_type(c)
                 status = "unsupported" if grouped or kind not in cinetic_kinds else "unavailable"
                 skipped.append(
@@ -1518,7 +1543,9 @@ def _cards(ctx: Ctx) -> dict:
                         **_asked(c),
                     }
                 )
-            return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
+            todo = [c for c in todo if c.get("plugin")]
+            if not todo:
+                return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": min(W, H) / 1080}  # the short side: a portrait card is not drawn 1.8x
@@ -1534,7 +1561,9 @@ def _cards(ctx: Ctx) -> dict:
     done = []
     backdrops: dict = {}
     builtin: Any = None  # the built-in renderer, picked on the first card the chosen engine does not draw
-    face = face_problem(extra) if eng.manifest.id == "graphics/cinetic" else ""
+    face = ""
+    if eng and eng.manifest.id == "graphics/cinetic":
+        face = face_problem(extra, managed=True) if eng.manifest.isolation == "subprocess" else face_problem(extra)
     told: set[str] = set()
     colour_told: set[str] = set()
 
@@ -1547,7 +1576,21 @@ def _cards(ctx: Ctx) -> dict:
         ctx.events.notice("warning", msg, fix=fix, video_t=at)
 
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
+    default, default_face = eng, face
     for c in todo:
+        eng, face = default, default_face
+        if choice := c.get("plugin"):
+            try:
+                eng = plugin_draw.bind(ctx, choice)
+                face = face_problem(extra, managed=True) if eng.manifest.id == "graphics/cinetic" else ""
+                if face:
+                    raise EngineError("unavailable", f"The plugin cannot draw this font ({face}).")
+            except EngineError as exc:
+                if exc.kind != "unavailable":
+                    raise
+                skipped.append({"kind": c["kind"], "reason": exc.message, "unavailable": True, "t": c["out0"], **_asked(c)})
+                continue
+        assert eng is not None
         kind, grouped = card_type(c)
         unsupported = bool(face) or grouped or kind not in cinetic_kinds
         fix = heal.get(c["id"]) or {}
@@ -1568,7 +1611,7 @@ def _cards(ctx: Ctx) -> dict:
         avoid = bool(ctx.p("graphics.avoid_text", True))
         faces = _faces(ctx, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
         box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
-        if box is None and blocks and avoid:
+        if box is None and blocks and avoid and not choice:
             # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
             lo = float(load_spec(Path(c["template_dir"])).get("hold", {}).get("min", 1.0))
             win = clear_window(c["out0"], c["out1"], [(a, b) for a, b, _ in blocks], lo)
@@ -1590,7 +1633,11 @@ def _cards(ctx: Ctx) -> dict:
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
         typography = (ctx.p("graphics.type") or {}) if grouped else None
         accent_text = isinstance((typography or {}).get("accent"), int)
-        params = {**c["params"], **_extra_for(c, extra, partial(warn, at=c["out0"]), accent_text=accent_text)}
+        # An approved card uses the colours checked for its preview, even if the taste has since changed.
+        settings = {k: v for k, v in extra.items() if k != "colors"} if choice else extra
+        if choice and choice["job"] == "3d-scene":
+            settings = {}  # a film with no lettering never needs the maker's font folder
+        params = {**c["params"], **_extra_for(c, settings, partial(warn, at=c["out0"]), accent_text=accent_text)}
         screen = None
         if c.get("end_screen"):
             screen, bd = _end_screen(ctx, c, faces, fps, W, H, backdrops)
@@ -1608,7 +1655,7 @@ def _cards(ctx: Ctx) -> dict:
             params |= {k: c["params"][k] for k in ("band", "veil", "size")}
             if c.get("text_px") is not None:
                 c["text_px"] = float(c["text_px"]) * screen["text_fit"]["size"]
-        elif ctx.p("graphics.backdrop", "plain") == "lumen" and full_frame(c):
+        elif not choice and ctx.p("graphics.backdrop", "plain") == "lumen" and full_frame(c):
             bd = _backdrop(ctx, fps, W, H, backdrops)
         else:
             bd = None
@@ -1634,13 +1681,15 @@ def _cards(ctx: Ctx) -> dict:
             fps,
             round(box[2] * W),
             round(box[3] * H),
-            start_settled=c["kind"] == "title-card" and c["f0"] == 0,
+            start_settled=not choice and c["kind"] == "title-card" and c["f0"] == 0,
             end_settled=settled,
             typography=typography,
         )
         use = eng
         what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
-        if unsupported:
+        if choice and choice["job"] == "3d-scene":
+            status, reason = "unsupported", "Bloodshot selected for the approved 3D scene"
+        elif unsupported:
             status, reason = "unsupported", f"Cinetic does not draw {what}"
         elif eng.manifest.id == "graphics/cinetic":
             status, reason = "selected", "Cinetic selected"
@@ -1649,6 +1698,8 @@ def _cards(ctx: Ctx) -> dict:
         else:
             status, reason = "unavailable", "Cinetic unavailable"
         if face or (eng.manifest.id in SUPPORTED_KINDS and (grouped or kind not in SUPPORTED_KINDS[eng.manifest.id])):
+            if choice:
+                raise EngineError("bad_input", "The approved plugin does not support this card.")
             # The chosen engine does not draw this card kind or font: the built-in renderer does, and the run goes on.
             if builtin is None:
                 try:
@@ -1676,7 +1727,7 @@ def _cards(ctx: Ctx) -> dict:
                 else:
                     log(msg)
         try:
-            res, _backend, scratch = use.attempt(req, ctx)
+            res, backend, scratch = use.attempt(req, ctx)
             if use.manifest.id == "graphics/cinetic" and (
                 not getattr(res, "clip", None) or not res.clip.is_file() or not res.clip.stat().st_size
             ):
@@ -1684,7 +1735,18 @@ def _cards(ctx: Ctx) -> dict:
                     shutil.rmtree(scratch, ignore_errors=True)
                 raise EngineError("failed", "empty clip")
         except Exception as exc:  # noqa: BLE001 - a failed optional renderer must leave per-card evidence
-            if use.manifest.id != "graphics/cinetic" or ctx._shared.get("cancelled") or not getattr(exc, "fallback", True):
+            if isinstance(exc, EngineError) and (exc.kind in {"protocol", "bad_input"} or "cancelled" in exc.message):
+                raise
+            if ctx._shared.get("cancelled") or not getattr(exc, "fallback", True):
+                raise
+            if choice:
+                if not isinstance(exc, (EngineError, TimeoutError, subprocess.TimeoutExpired)):
+                    raise
+                unavailable = isinstance(exc, EngineError) and exc.kind == "unavailable"
+                why = exc.message if isinstance(exc, EngineError) else "The plugin took too long."
+                skipped.append({"kind": c["kind"], "reason": why, "unavailable": unavailable, "t": c["out0"], **_asked(c)})
+                continue
+            if use.manifest.id != "graphics/cinetic":
                 raise
             if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
                 why = "timeout"
@@ -1704,7 +1766,7 @@ def _cards(ctx: Ctx) -> dict:
                 )
                 continue
             use = builtin
-            res, _backend, scratch = use.attempt(req, ctx)
+            res, backend, scratch = use.attempt(req, ctx)
         network, why = getattr(res, "network", ""), getattr(res, "network_why", "")
         if network not in (closed.NAMESPACE, closed.SETTINGS):  # a program may say anything here: only what is known is kept
             network = why = ""
@@ -1787,6 +1849,7 @@ def _cards(ctx: Ctx) -> dict:
                 **{k: c[k] for k in keep if k in c},
                 "reason": c["why"],
                 "engine": use.manifest.id,
+                **({"backend": backend} if use.manifest.id == "graphics/bloodshot" else {}),
                 "cinetic_status": status,
                 "engine_reason": reason,
                 "version": getattr(use.manifest, "version", None),
@@ -1794,6 +1857,7 @@ def _cards(ctx: Ctx) -> dict:
                 "box": bx,
                 "clip": str(clip),
                 **closed.record(network, why),
+                **plugin_draw.proof(use, c, clip),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
                 **({"text_overlap": round(overlap, 4)} if overlap is not None else {}),
@@ -1811,7 +1875,8 @@ def _cards(ctx: Ctx) -> dict:
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
     probe = text.probe if text is not None else "none"
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
-    return {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe}
+    primary = default.manifest.id if default else (done[0]["engine"] if done else None)
+    return {"engine": primary, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe}
 
 
 class _BrollText:

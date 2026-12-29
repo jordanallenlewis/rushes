@@ -9,6 +9,7 @@ Invariants:
 - Typed and automatic names share the same list. Test: tests/test_start.py::test_typed_and_automatic_names_share_one_list
 - What the storyboard was made with is never overwritten by an older choice. Test: tests/test_start.py::test_words_changed_later_stay
 - Removing never deletes a recording. Test: tests/test_start.py::test_only_a_project_without_footage_is_removed
+- Setup choices are copied only at creation. Test: tests/test_setup_taste.py::test_defaults_are_a_snapshot
 """
 
 from __future__ import annotations
@@ -164,6 +165,33 @@ def _free_name(take: Path, name: str) -> str:
             return candidate
 
 
+def _defaults() -> dict:
+    """Only project choices. No account, permissions, paths or service details travel with a project."""
+    from .. import first_setup, languages  # noqa: PLC0415
+
+    saved = first_setup.read_state()["defaults"]
+    choices: dict = {}
+    if profiles.name_problem(saved.get("profile")) is None:
+        choices["style"] = saved["profile"]
+    if saved.get("subtitles") in SUBTITLES:
+        choices["subtitles"] = saved["subtitles"]
+    if code := languages.tag(saved.get("language")):
+        choices["language"] = code
+    return choices
+
+
+def seed(take: Path) -> None:
+    """For a newly copied example, leave any choices made in another window alone."""
+    choices = _defaults()
+    if not choices:
+        return
+    path = _path(take)
+    path.parent.mkdir(exist_ok=True)
+    with file_lock(path.with_suffix(".lock")):
+        if not path.exists() and _fresh(take, {"fresh": True}):
+            _write(take, {"schema": SCHEMA, "created": now(), "fresh": True, **choices})
+
+
 def create(root: Path, file: str) -> dict:
     """A new project for one recording. The first free folder wins, by the ``mkdir`` itself."""
     name = called(_text(file))
@@ -179,7 +207,8 @@ def create(root: Path, file: str) -> dict:
             continue
         with _names:
             shown = _free_name(root / folder, name or folder)
-            _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file", "fresh": True})
+            doc = {"schema": SCHEMA, "created": now(), "name": shown, "named": "file", "fresh": True}
+            _write(root / folder, doc | _defaults())
         return {"take": folder, "path": str(root / folder), "created": True, "name": shown}
     raise RushesError("locked", "There are too many projects with this name.", fix="Rename the recording and add it again.")
 

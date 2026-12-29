@@ -110,3 +110,16 @@ def test_every_port_names_the_type_of_its_result():
             made[f"{file.name}: {line}"] = re.match(r"\w+: Port\[\w+, (\w+)\] = Port\(.*\bresult=(\w+)[,)]", line)
     assert len(made) >= 11
     assert [line for line, m in made.items() if not m or m[1] != m[2]] == []
+
+
+def test_program_requires_a_result_contract_before_drawing(tmp_path, monkeypatch):
+    """The pre-1206 port omitted result=GraphicsRes. Stop before the program can render a file."""
+    from rushes.engines.ports import EngineCtx, Manifest
+    from rushes.engines.subprocess_adapter import SubprocessEngine
+
+    monkeypatch.setattr(GRAPHICS, "result", None)
+    engine = SubprocessEngine([sys.executable])
+    engine._manifest = Manifest("graphics/test", "graphics", "1", "MIT", "subprocess", ("cpu",), {})
+    monkeypatch.setattr(engine, "_call", lambda *_a, **_kw: pytest.fail("started an untyped job"))
+    with pytest.raises(EngineError, match="typed result contract"):
+        engine.run({}, EngineCtx("cpu", tmp_path, {}, lambda _: None))

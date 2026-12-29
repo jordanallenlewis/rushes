@@ -218,13 +218,14 @@ def start_flags() -> int:
     return _CREATE_SUSPENDED if WINDOWS else 0
 
 
-def put_in_job(proc: subprocess.Popen) -> None:
+def put_in_job(proc: subprocess.Popen, *, limits: tuple[int, int] | None = None) -> None:
     """Windows: put the suspended ``proc`` in a new kill-on-close Job Object (``proc._rushes_job``) and resume it.
-    On any failure the process is killed (it never ran) and OSError is raised. A no-op elsewhere."""
+    Optional limits apply to the whole job (processes, bytes). On any failure the process is killed (it never ran)
+    and OSError is raised. A no-op elsewhere."""
     if not WINDOWS:
         return
     api = _api()
-    job = api.create_job()
+    job = api.create_job(*limits) if limits else api.create_job()
     if not job:
         proc.kill()
         raise OSError("cannot create a Job Object for the plugin")
@@ -286,7 +287,7 @@ class _Win:
         nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
         self.k, self.nt = k, nt
 
-    def create_job(self) -> Any:
+    def create_job(self, processes: int = 0, memory: int = 0) -> Any:
         ct, wt = self.ct, self.wt
 
         class Basic(ct.Structure):
@@ -305,6 +306,10 @@ class _Win:
             return None
         info = Extended()
         info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if processes and memory:
+            info.BasicLimitInformation.LimitFlags |= 0x8 | 0x200  # ACTIVE_PROCESS and JOB_MEMORY
+            info.BasicLimitInformation.ActiveProcessLimit = processes
+            info.JobMemoryLimit = memory
         if not self.k.SetInformationJobObject(job, _JobObjectExtendedLimitInformation, ct.byref(info), ct.sizeof(info)):
             self.k.CloseHandle(job)
             return None

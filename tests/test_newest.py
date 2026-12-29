@@ -90,8 +90,9 @@ def test_a_check_is_kept(github):
 
 
 def test_automatic_checks_wait_for_the_switch_and_a_day(github):
+    newest.set_auto(False)
     newest.check(auto=True)
-    assert github.asked == 0  # off at first
+    assert github.asked == 0  # remember an opt-out
     newest.set_auto(True)
     newest.check(auto=True)
     newest.check(auto=True)

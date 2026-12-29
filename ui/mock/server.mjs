@@ -472,7 +472,13 @@ function takeSet(b) {
   if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of profile keys' };
   for (const [key, value] of Object.entries(set)) {
     if (key === 'review.level' && !LEVELS.includes(value)) return { error: `${key} must be one of ${LEVELS.filter(Boolean).join(', ')}` };
-    if (key !== 'review.level' && !MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
+    if (key === 'transcribe.language' && !['auto','en','es','pt','hi','ar','id','ru','ja','fr','ko','tr','zh','zh-Hans','zh-Hant','de','it'].includes(value)) return { error: 'Choose a supported spoken language.' };
+    if (key === 'platforms' && (typeof value !== 'string' || !value.split(',').every(p => ['youtube', 'shorts', 'tiktok', 'reels', 'vimeo', 'linkedin'].includes(p)))) return { error: 'Choose a listed platform.' };
+    if (key === 'qa.min_vmaf' && (typeof value !== 'number' || value < 90 || value > 100)) return { error: 'Choose a picture quality score from 90 to 100.' };
+    if (key === 'package.tags' && (typeof value !== 'string' || value.length > 500)) return { error: 'Keep tags on one line of up to 500 characters.' };
+    if (key === 'scan.on_hit' && !['fail', 'cut'].includes(value)) return { error: 'Stop the edit or cut the whole sentence.' };
+    if (key === 'scan.ocr' && (value !== true || !CAPS.scan_ocr)) return { error: 'Screen reading needs RapidOCR on this computer.' };
+    if (!['review.level', 'transcribe.language', 'platforms', 'qa.min_vmaf', 'scan.on_hit', 'scan.ocr'].includes(key) && !MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
     if (!['string', 'number', 'boolean'].includes(typeof value)) return { error: `${key} must be text, a number, or true or false` };
   }
   return { set, rest, error: null };
@@ -480,11 +486,14 @@ function takeSet(b) {
 /** The profile text with the set keys in their sections (a key the answers wrote is replaced). */
 function withSet(toml, set) {
   const lines = toml.replace(/\n$/, '').split('\n');
-  for (const [key, value] of Object.entries(set)) {
+  for (const [key, raw] of Object.entries(set)) {
+    const list = ['platforms', 'package.tags'].includes(key);
+    const value = list ? [...new Set(raw.split(',').map(part => part.trim()).filter(Boolean))] : raw;
+    if (key === 'platforms') { lines.splice(lines.findIndex(l => l.startsWith('extends =')) + 1, 0, 'platforms = ' + JSON.stringify(value)); continue; }
     const dot = key.indexOf('.');
     const section = key.slice(0, dot);
     const name = key.slice(dot + 1);
-    const line = `${name} = ${typeof value === 'string' ? JSON.stringify(value) : String(value)}`;
+    const line = `${name} = ${typeof value === 'string' || list ? JSON.stringify(value) : String(value)}`;
     const at = lines.indexOf(`[${section}]`);
     if (at < 0) { lines.push('', `[${section}]`, line); continue; }
     let end = at + 1;
@@ -592,6 +601,11 @@ route('GET', '/api/profiles', (req, res) => {
   const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'picture.fit': /screen|gameplay/.test(name) ? 'pad' : 'crop', 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
   send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
+const setupDefaults = {};
+const setupStart = () => ({
+  ...(setupDefaults.profile ? { style: setupDefaults.profile } : {}),
+  ...(setupDefaults.subtitles ? { subtitles: setupDefaults.subtitles } : {}),
+});
 function freeName(name, self) {
   const used = new Set([...created].filter(([take]) => take !== self).flatMap(([take, c]) => [take, c.start?.name ?? take]).map((n) => n.toLowerCase()));
   let shown = name;
@@ -606,19 +620,19 @@ route('POST', '/api/takes', async (req, res) => {
     const called = b.file.replace(/\.[^.]*$/, '').trim(); const plain = called.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._]+$/g, '') || `Video ${new Date().toISOString().slice(0, 10)}`;
     let n = 1; while (takeExists(n === 1 ? plain : `${plain} ${n}`)) n++;
     const take = n === 1 ? plain : `${plain} ${n}`; const name = freeName(called || plain, take);
-    created.set(take, { files: new Map(), start: { name, named: 'file', fresh: true }, at: Date.now() / 1000 });
+    created.set(take, { files: new Map(), start: { name, named: 'file', fresh: true, ...setupStart() }, at: Date.now() / 1000 });
     return send(res, 201, env('serve take new', { take, path: path.join(SHOWN, take), created: true, name }));
   }
   const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
   if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
-  created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
+  created.set(b.name, { ...(CAPS.first_setup ? { start: { ...setupStart() } } : {}), files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
 });
 route('POST', '/api/takes/example', async (req, res) => {
   if (!CAPS.example) return fail(res, 501, 'serve example', 'usage', 'the bundled example is not available', 'add a project folder');
   const action = (await body(req))?.interview;
   if (action === 'progress') return send(res, 200, env('serve example', { done: 0, total: 0 }));
   if (action === 'cancel') return send(res, 200, env('serve example', { cancelled: true }));
-  if (EMPTY && !created.has('sample-take')) created.set('sample-take', { files: new Map([['take.mp4', { name: 'take.mp4', size: 922378, mtime: Date.now() / 1000, kind: 'video' }]]) });
+  if (EMPTY && !created.has('sample-take')) created.set('sample-take', { ...(CAPS.first_setup ? { start: { fresh: true, ...setupStart() } } : {}), files: new Map([['take.mp4', { name: 'take.mp4', size: 922378, mtime: Date.now() / 1000, kind: 'video' }]]) });
   send(res, created.has('sample-take') ? 201 : 200, env('serve example', { take: 'sample-take', path: path.join(SHOWN, 'sample-take'), created: created.has('sample-take'), ...(action === 'start' ? { fallback: true } : {}) }));
 });
 route('GET', '/api/takes/{take}/files', (req, res, p) => {
@@ -900,8 +914,71 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
   if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
   send(res, 200, env(command, answer(b)));
 });
-setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
-setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
+CAPS.first_setup = CAPS.setup && argv.includes('--first-setup');
+if (!CAPS.first_setup) {
+  setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
+  setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
+} else {
+  CAPS.scan_ocr = argv.includes('--ocr');
+  CAPS.scan_gitleaks = argv.includes('--gitleaks');
+  const journal = { version: 1, revision: 0, step: 'language', done: setupDone, owner: true, dismissed: false, choices: {}, defaults: setupDefaults, writer: null };
+  // The same reviewed samples are available offline. This fixture never installs a plugin.
+  const plugins = [
+    ['Cinetic', 'Bring the words of a title into place one at a time.', '3.0.0', 'MIT', 50000000],
+    ['HyperFrames', 'Show each word of a phrase as the speaker says it.', '0.10.63', 'Apache-2.0', 250000000],
+    ['Bloodshot', 'Show how three layers fit together in 3D.', '0.1.0', 'MIT', 697205],
+  ].map(([name, description, version, licence, download_bytes]) => ({
+    id: 'graphics/' + name.toLowerCase(), name, description, version, licence, download_bytes, sample: true,
+    installable: true, state: 'install', reason: '', systems: [], mem_gb: 0, temp_bytes: 0, installed_estimate_bytes: download_bytes,
+    dependencies: [], shared: [], projects: [], busy: false, ready: false,
+  }));
+  setupRoute('GET', '/api/plugins', 'serve plugins', () => ({ owner: false, plugins }));
+  Object.assign(MIME, { '.webm': 'video/webm', '.webp': 'image/webp' });
+  route('GET', '/api/plugins/samples/{name}', (req, res, { name }) => {
+    if (!/^(before|cinetic|bloodshot|hyperframes)\.(webp|webm)$/.test(name)) return fail(res, 404, 'serve plugins', 'usage', 'Missing sample.', '');
+    sendFile(req, res, path.join(REPO, 'src', 'rushes', 'data', 'plugin-samples', name));
+  });
+  const status = () => ({ ...journal, first: !journal.dismissed && !journal.done && !listTakes().length });
+  setupRoute('GET', '/api/setup', 'serve setup', status);
+  route('POST', '/api/setup', async (req, res) => {
+    const patch = await body(req);
+    if (patch?.revision !== journal.revision) return fail(res, 409, 'serve setup', 'locked', 'Setup changed in another window.', 'Check the saved answers.');
+    const revision = ++journal.revision;
+    for (const [id, state] of Object.entries(patch.choices ?? {})) journal.choices[id] = { state, source: patch.source ?? 'person', revision };
+    if (patch.choices?.speech) {
+      journal.jobs = patch.jobs ?? [];
+      journal.skipped = patch.skipped ?? [];
+    }
+    Object.assign(journal.defaults, patch.defaults);
+    if (patch.builtin_writer && !journal.writer) journal.writer = 'none';
+    if (patch.choices?.extras) journal.features = patch.features ?? [];
+    journal.step = patch.step;
+    journal.dismissed ||= !!(patch.leave || patch.finish);
+    journal.done ||= !!patch.finish;
+    send(res, 200, env('serve setup', status()));
+  });
+  setupRoute('POST', '/api/setup/storage', 'serve setup', () => ({
+    desktop: false, ram: 12,
+    disks: ['Projects, work and exports', 'Models', 'Cache', 'Temporary files', 'Settings'].map((label, i) => ({
+      label, path: i ? label : 'Videos/Rushes', free: 90e9, reserve: 10e9, disk: 1, ok: true,
+    })),
+  }));
+  // Use the same CC0 master as the rest of the mock. A mock never certifies a recogniser.
+  const examples = new Set();
+  setupRoute('POST', '/api/setup/movie', 'serve setup movie', b => {
+    if (b.release) { examples.delete(b.release); return {}; }
+    const key = crypto.randomBytes(16).toString('hex');
+    examples.add(key);
+    return { key, seconds: 51.033333, ready: false, rows: [
+      { what: 'Speech', where: hardware.name, state: 'skipped', text: 'The example uses a transcript.', step: 'speech' },
+      { what: 'Example', where: hardware.name, state: 'ok', text: 'The example has sound.', step: 'video' },
+    ] };
+  });
+  route('GET', '/api/setup/movie/{key}', (req, res, p) => {
+    if (!examples.has(p.key)) return fail(res, 404, 'serve setup movie', 'usage', 'The example closed.', 'Make it again.');
+    sendFile(req, res, path.join(REPO, 'examples', 'sample-take', 'take.mp4'), { 'Cache-Control': 'no-store' });
+  });
+}
 // Like serve: the anonymous usage reports. Nobody collects them yet; `--reports` is a serve with an address, on which
 // the notice is due. In memory only, and nothing is ever sent.
 CAPS.telemetry = CAPS.setup;
@@ -1011,7 +1088,7 @@ function hostOf(text) {
 const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, machine: hardware.worker.machine, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
-localModels({ route, send, env, fail, body, caps: CAPS, hardware, offline: () => !!workerOffline });
+localModels({ route, send, env, fail, body, caps: CAPS, hardware, setupDefaults, offline: () => !!workerOffline });
 // the page says that it drew (only the desktop app asks)
 let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));

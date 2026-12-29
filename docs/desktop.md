@@ -242,6 +242,10 @@ On Windows, once Rushes exits, Windows Installer shows progress while it replace
 switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
 foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
 
+The same switch covers the [signed list](reference/updates.md) for plugins, local models and supporting programs.
+Rushes checks it at the first idle moment and once a day while open. Automatic checks wait for an unmetered connection.
+[Update all](how-to/plugins.md#check-for-updates) tests these items together. The app keeps its own installer and restart.
+
 A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
 the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
 

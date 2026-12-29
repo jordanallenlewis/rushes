@@ -13,15 +13,23 @@ A port may prepare a request before it goes out (``Port(prepare=...)``): the mat
 When the engine's port declares a typed result (``Port(result=MatteRes)``), ``res`` is turned into it: every field
 must be present (or have a default), and a ``Path`` field must name a file inside the job's scratch folder.
 
+For a reviewed adapter, ``expected`` is the complete manifest shipped by Rushes. All three operations then use a
+private home, closed networking and resource limits. This is for reviewed code only, not a general native sandbox.
+
 Invariants:
 - Classify malformed manifest and run responses as protocol errors. Test: tests/test_engines.py::test_subprocess_protocol_garbage_is_protocol_error
 - Pass PATH to plugins while excluding unlisted environment variables. Test: tests/test_engines.py::test_subprocess_env_is_scrubbed
+- Refuse a managed program unless its whole manifest agrees. Test: tests/test_plugin_launcher.py::test_mismatched_manifest
+- A managed plugin grant never runs a program found on PATH. Test: tests/test_plugin_selection.py::test_no_path_substitute
+- Stop the job and its children on cancellation. Test: tests/test_plugin_launcher.py::test_cancel_stops_children
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -36,12 +44,18 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .. import procs, util
+import jsonschema
+
+from .. import hardware, procs, util
 from ..util import log
 from .ports import ENGINE_ERROR_KINDS, PORTS, EngineCtx, EngineError, Manifest, port, validate_manifest_fields
 
+# Only the reviewed graphics adapters use this network policy. The graphics stage keys it directly.
+closed = importlib.import_module("rushes.closed")
+
 PROTOCOL = 1
 DEFAULT_IDLE_TIMEOUT_S = 600.0
+MAX_MESSAGE = 1024 * 1024
 POSIX = os.name == "posix"
 ENV_KEEP = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "LD_LIBRARY_PATH", "VK_ICD_FILENAMES"}
 # What a program needs to start on Windows (no secrets): the system folders, temp, the user profile folders, PATHEXT,
@@ -87,9 +101,59 @@ def _jsonable(obj: Any) -> Any:
     return obj
 
 
+@dataclasses.dataclass(frozen=True)
+class JobLimits:
+    """Managed jobs only. The deadline is absolute even while a program reports progress."""
+
+    seconds: float = 1800
+    bytes: int = 4 * 1024**3
+    memory: int = 4 * 1024**3
+    processes: int = 64
+
+
+def _over_budget(proc: subprocess.Popen, limits: JobLimits, folders: list[Path]) -> str:
+    """Sample the group on POSIX. Windows sets process and memory limits on the job before it starts."""
+    if POSIX:
+        if sys.platform.startswith("linux"):
+            pids = []
+            for name in os.listdir("/proc"):
+                if name.isdigit():
+                    with contextlib.suppress(OSError):
+                        if os.getpgid(int(name)) == proc.pid:
+                            pids.append(int(name))
+        else:
+            groups = subprocess.check_output(["ps", "-axo", "pid=,pgid="], text=True, timeout=2)
+            pids = [int(pid) for pid, group in (line.split() for line in groups.splitlines()) if int(group) == proc.pid]
+        if len(pids) > limits.processes:
+            return "too many processes"
+        if hardware.rss_mb(pids) * 1e6 > limits.memory:
+            return "memory limit exceeded"
+    return _output_limit(folders, limits.bytes)
+
+
+def _output_limit(folders: list[Path], remaining: int) -> str:
+    for folder in folders:
+        for directory, _, names in os.walk(folder):
+            for name in names:
+                with contextlib.suppress(FileNotFoundError):  # renderer removed a temporary file
+                    remaining -= (Path(directory) / name).lstat().st_size
+                    if remaining < 0:
+                        return "output limit exceeded"
+    return ""
+
+
+def _managed_env(home: str, port: int) -> dict[str, str]:
+    # The intersection omits Python/Node search paths, credentials and plugin-specific settings.
+    env = closed.page_env(scrubbed_env()) | closed.node_env(port)
+    for name in ("HOME", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA"):
+        env[name] = home
+    env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    return env
+
+
 class SubprocessEngine:
-    """An out-of-process engine. ``timeout`` bounds manifest and probe; a run may take any time but must print a
-    progress or result line at least every ``idle_timeout_s`` seconds (manifest field, default 600)."""
+    """An out-of-process engine. ``timeout`` bounds manifest and probe. A run must print a progress or result
+    line every ``idle_timeout_s`` seconds (default 600). Reviewed programs also have an absolute deadline."""
 
     def __init__(
         self,
@@ -98,8 +162,20 @@ class SubprocessEngine:
         env_allow: Sequence[str] = (),
         env_prefixes: Sequence[str] = (),
         timeout: float = 60.0,
+        expected: Manifest | None = None,
+        request_type: type | None = None,
+        limits: JobLimits = JobLimits(),
     ):
         self.cmd = [str(c) for c in cmd]
+        if expected is not None:
+            expected.check()
+            if not Path(self.cmd[0]).is_absolute() or expected.isolation != "subprocess":
+                raise ValueError("a managed plugin requires a fixed program and subprocess isolation")
+            if not isinstance(request_type, type) or not dataclasses.is_dataclass(request_type):
+                raise ValueError("a managed plugin requires a typed request")
+        self.expected = expected
+        self.request_type = request_type
+        self.limits = limits
         self.env_allow = tuple(env_allow)
         self.env_prefixes = tuple(env_prefixes)
         self.timeout = timeout
@@ -108,15 +184,24 @@ class SubprocessEngine:
 
     @property
     def name(self) -> str:
-        return Path(self.cmd[-1]).name
+        return self.expected.id if self.expected is not None else Path(self.cmd[-1]).name
 
     @property
     def manifest(self) -> Manifest:
+        return self._load_manifest()
+
+    def _load_manifest(self, cancelled: Callable[[], bool] | None = None) -> Manifest:
         if self._manifest is None:
-            r = self._call({"op": "manifest"}, timeout=self.timeout)
+            r = self._call({"op": "manifest"}, timeout=self.timeout, cancelled=cancelled)
             m = r.get("manifest")
             if not isinstance(m, dict):
                 raise EngineError("protocol", f"{self.name}: manifest reply without a manifest object")
+            if self.expected is not None:
+                # Compare the wire form, including adapter-specific fields. In Python True == 1.
+                if json.dumps(m, sort_keys=True) != json.dumps(_jsonable(self.expected), sort_keys=True):
+                    raise EngineError("protocol", f"{self.name}: manifest differs from the reviewed version")
+                self._manifest = self.expected
+                return self._manifest
             raw: dict[str, Any] = {"params_schema": {"type": "object", "properties": {}}, **m, "isolation": "subprocess"}
             try:
                 validate_manifest_fields(raw)
@@ -152,8 +237,17 @@ class SubprocessEngine:
             return False
 
     def run(self, req: Any, ctx: EngineCtx) -> Any:
+        if ctx.cancelled():
+            raise EngineError("failed", f"{self.name}: cancelled")
+        if self.expected is not None:
+            if type(req) is not self.request_type or ctx.backend not in self.expected.backends:
+                raise EngineError("bad_input", f"{self.name}: unexpected request type or backend")
+            if not jsonschema.Draft202012Validator(self.expected.params_schema).is_valid(ctx.params):
+                raise EngineError("bad_input", f"{self.name}: invalid engine parameters")
+            if _result_type(self.expected.family) is None:
+                raise EngineError("protocol", f"{self.name}: no result contract for this family")
         ctx.scratch.mkdir(parents=True, exist_ok=True)
-        m = self.manifest  # loads idle_timeout_s
+        m = self._load_manifest(ctx.cancelled)  # loads idle_timeout_s
         _result_type(m.family)  # imports the core ports in a fresh process
         prepare = PORTS[m.family].prepare if m.family in PORTS else None
         if prepare is not None:
@@ -161,7 +255,9 @@ class SubprocessEngine:
         idle = self.idle_timeout_s
         payload = {**_jsonable(req), "out_dir": str(ctx.scratch.resolve())}
         msg = {"op": "run", "req": payload, "backend": ctx.backend, "params": _jsonable(ctx.params)}
-        r = self._call(msg, timeout=idle, on_progress=lambda p: ctx.log(f"progress {p}"), timeout_kind="failed")
+        r = self._call(
+            msg, timeout=idle, on_progress=lambda p: ctx.log(f"progress {p}"), timeout_kind="failed", cancelled=ctx.cancelled
+        )
         if "res" not in r:
             raise EngineError("protocol", f"{self.name}: result without res")
         return typed_result(self.manifest.family, r["res"], ctx.scratch, self.name)
@@ -173,89 +269,151 @@ class SubprocessEngine:
         timeout: float,
         on_progress: Callable[[Any], None] | None = None,
         timeout_kind: str = "unavailable",
+        cancelled: Callable[[], bool] | None = None,
     ) -> dict:
         """One request in, lines out until the result. ``timeout`` is the longest silence allowed on stdout."""
         name = self.name
-        with tempfile.TemporaryFile() as err:
+        if cancelled and cancelled():
+            raise EngineError("failed", f"{name}: cancelled")
+        managed = self.expected is not None
+        try:
+            request = json.dumps({"rushes_engine": PROTOCOL, **msg}, allow_nan=not managed) + "\n"
+        except (ValueError, TypeError) as exc:
+            raise EngineError("bad_input", f"{name}: invalid JSON request") from exc
+        if managed and len(request) > MAX_MESSAGE:
+            raise EngineError("bad_input", f"{name}: request too large")
+        with contextlib.ExitStack() as stack:
+            err = stack.enter_context(tempfile.TemporaryFile())
+            command = self.cmd
+            env = scrubbed_env(self.env_allow, self.env_prefixes)
+            home = None
+            folders = []
+            if managed:
+                home = stack.enter_context(tempfile.TemporaryDirectory(prefix="rushes-job-"))
+                folders = [Path(home)]
+                if msg["op"] == "run":
+                    folders.append(Path(msg["req"]["out_dir"]))
+                env = _managed_env(home, stack.enter_context(closed.closed_proxy()))
+                command = stack.enter_context(closed.closed_command(command)).command
 
             def tail() -> str:
-                err.seek(0)
-                t = err.read()[-500:].decode(errors="replace").strip()
+                err.seek(max(0, os.fstat(err.fileno()).st_size - 500))
+                t = err.read(500).decode(errors="replace").strip()
                 return f"; stderr: {t}" if t else ""
 
             try:
                 with _LIVE_LOCK:  # started and registered as one step: kill_live never misses a plugin
                     proc = subprocess.Popen(  # noqa: S603 - the command comes from an opted-in plugin
-                        _launch(self.cmd),
+                        _launch(command),
                         stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,
                         stderr=err,
-                        env=scrubbed_env(self.env_allow, self.env_prefixes),
+                        env=env,
+                        cwd=home,
                         encoding="utf-8",
                         errors="replace",
                         start_new_session=POSIX,
                         creationflags=procs.start_flags(),  # Windows: suspended until it is in its Job Object
                     )
                     try:
-                        procs.put_in_job(proc)  # Windows: the plugin and what it starts go together
+                        limits = (self.limits.processes, self.limits.memory) if managed else None
+                        procs.put_in_job(proc, limits=limits)  # Windows: the plugin and what it starts go together
                     except OSError:
                         proc.wait()
                         raise
                     _LIVE.add(proc)
             except OSError as e:
                 raise EngineError("unavailable", f"{name}: cannot start: {e}") from e
-            last = [time.monotonic()]
-            timed_out = threading.Event()
+            start = last = time.monotonic()
+            stopped = ""
             done = threading.Event()
 
             def watchdog() -> None:
-                while not done.wait(min(1.0, timeout / 4)):
-                    if time.monotonic() - last[0] > timeout:
-                        timed_out.set()
+                nonlocal stopped
+                while not done.wait(min(0.2, timeout / 4)):
+                    now = time.monotonic()
+                    if cancelled and cancelled():
+                        stopped = "cancelled"
+                    elif now - last > timeout:
+                        stopped = f"no output for {timeout:g} s"
+                    elif managed and now - start > (self.limits.seconds if msg["op"] == "run" else timeout):
+                        stopped = "time limit exceeded"
+                    elif managed:
+                        try:
+                            stopped = _over_budget(proc, self.limits, folders)
+                            if os.fstat(err.fileno()).st_size > MAX_MESSAGE:
+                                stopped = "too much diagnostic output"
+                        except (OSError, ValueError, subprocess.SubprocessError):
+                            stopped = "could not check resource limits"
+                    if stopped:
                         _kill(proc)
                         return
 
-            threading.Thread(target=watchdog, daemon=True).start()
+            watcher = threading.Thread(target=watchdog, daemon=True)
+            watcher.start()
             result: dict | None = None
             try:
                 assert proc.stdin and proc.stdout
                 try:
-                    proc.stdin.write(json.dumps({"rushes_engine": PROTOCOL, **msg}) + "\n")
+                    proc.stdin.write(request)
                     proc.stdin.close()
                 except BrokenPipeError as e:
                     raise EngineError("protocol", f"{name}: closed stdin before reading the request{tail()}") from e
-                for line in proc.stdout:
-                    last[0] = time.monotonic()
+                remaining = MAX_MESSAGE
+                while line := proc.stdout.readline(remaining + 1 if managed else -1):
+                    last = time.monotonic()
+                    if managed:
+                        remaining -= len(line)
+                        if remaining < 0 or result is not None:
+                            raise EngineError("protocol", f"{name}: excessive or unexpected output")
                     if not line.strip():
                         continue
                     try:
                         obj = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (ValueError, RecursionError):
                         obj = None
                     if not isinstance(obj, dict):
                         raise EngineError("protocol", f"{name}: not a JSON object on stdout: {line[:200]!r}{tail()}")
                     if "ok" not in obj:
+                        if managed:
+                            progress = obj.get("progress")
+                            if set(obj) != {"progress"} or type(progress) not in (float, int) or not 0 <= progress <= 1:
+                                raise EngineError("protocol", f"{name}: expected progress or one result")
                         if "progress" in obj and on_progress:
                             on_progress(obj["progress"])
                         continue
                     result = obj
-                    break
+                    if not managed:
+                        break
             finally:
                 done.set()
+                watcher.join()
                 _kill(proc)
                 proc.wait()
+                if proc.stdout:
+                    proc.stdout.close()
                 procs.close_job(proc)  # Windows: release the job handle (anything left in it ends too)
                 with _LIVE_LOCK:
                     _LIVE.discard(proc)
-            if timed_out.is_set() and result is None:
-                raise EngineError(timeout_kind, f"{name}: no output for {timeout:g} s during {msg['op']}; killed{tail()}")
+            if stopped == "cancelled" or (cancelled and cancelled()):
+                raise EngineError("failed", f"{name}: cancelled")
+            if managed and not stopped:
+                stopped = _output_limit(folders, self.limits.bytes)
+                if os.fstat(err.fileno()).st_size > MAX_MESSAGE:
+                    stopped = "too much diagnostic output"
+            if stopped:
+                raise EngineError(timeout_kind, f"{name}: {stopped} during {msg['op']}; killed{tail()}")
             if result is None:
                 raise EngineError("protocol", f"{name}: exited ({proc.returncode}) without a result{tail()}")
             if result.get("ok") is True:
+                if managed and set(result) != {"ok", {"run": "res", "manifest": "manifest", "probe": "available"}[msg["op"]]}:
+                    raise EngineError("protocol", f"{name}: unexpected result fields")
                 return result
             e = result.get("error")
             e = e if isinstance(e, dict) else {"message": str(e) if e is not None else ""}
-            kind = str(e.get("kind")) if e.get("kind") in ENGINE_ERROR_KINDS else "protocol"
+            kind = str(e.get("kind"))
+            if kind not in ENGINE_ERROR_KINDS:
+                kind = "protocol"
             raise EngineError(kind, f"{name}: {e.get('message') or 'failed without a message'}{tail()}")
 
 
@@ -265,6 +423,9 @@ def _result_type(family: str) -> type | None:
 
         builtin_ports()
     p = PORTS.get(family)
+    if p is not None and p.core and p.result is None:
+        # No process should finish a costly draw only to hand a dictionary to a typed stage (#1206).
+        raise EngineError("protocol", f"{family} has no typed result contract")
     return p.result if p is not None else None
 
 
@@ -293,9 +454,16 @@ def typed_result(family: str, res: Any, scratch: Path, name: str = "plugin") -> 
         v = res[k]
         if Path in (hints.get(k), *typing.get_args(hints.get(k))) and (v is not None or hints.get(k) is Path):
             try:  # an absolute path stays as it is; none at all is the folder, no file
-                p = (root / str(v or "")).resolve()
-                inside = p.is_relative_to(root) and p.is_file()
-            except (OSError, ValueError):  # no name a file can have
+                p = root / v
+                inside = (
+                    p.is_relative_to(root)
+                    and ".." not in p.parts
+                    and p.is_file()
+                    and p.stat().st_nlink == 1
+                    and p.resolve() == p
+                    and not p.is_symlink()
+                )
+            except (OSError, ValueError, TypeError, RuntimeError):  # no name a file can have
                 inside = False
             if not inside:
                 raise EngineError("protocol", f"{name}: result {k} must be a file in the job folder, got {v!r}")
@@ -403,10 +571,14 @@ def discover(allow: set[str], *, path: str | None = None, via: str | None = "plu
     found is announced (`announce`: its licence banner, and its terms the first time on this machine) as opted in via
     ``via``; ``via=None`` loads it silently (a worker process of a command that already announced it).
     """
+    # Discovery excludes managed names. The graphics renderer imports the catalogue
+    # directly for its fingerprint, independently of unrelated engine selection.
+    managed = importlib.import_module("..plugin_catalogue", __package__).JOBS
+
     found = []
     for eid in sorted(allow):
         family = eid.split("/")[0]
-        if eid in port(family).engines():
+        if (family == "graphics" and eid.removeprefix("graphics/") in managed) or eid in port(family).engines():
             continue
         exe = shutil.which(f"rushes-engine-{eid.split('/')[-1]}", path=path)
         if not exe:

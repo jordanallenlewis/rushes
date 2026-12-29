@@ -280,12 +280,17 @@ pub fn launch(app: &AppHandle) {
         let Ok(_only_one) = shared.starting.try_lock() else {
             return;
         };
-        shared.failed.store(false, Ordering::SeqCst);
-        show(&shared, Screen::busy("Opening Rushes", ""));
-        window::show_start_page(&app);
-        shared.stop_engine();
-        start(&app, &shared);
+        restart(&app, &shared);
     });
+}
+
+/// The caller holds `shared.starting` across the last idle check and the switch.
+pub(crate) fn restart(app: &AppHandle, shared: &Shared) {
+    shared.failed.store(false, Ordering::SeqCst);
+    show(shared, Screen::busy("Opening Rushes", ""));
+    window::show_start_page(app);
+    shared.stop_engine();
+    start(app, shared);
 }
 
 pub(crate) fn start(app: &AppHandle, shared: &Shared) {
@@ -506,6 +511,7 @@ fn open_current(
     };
     let base = base
         .env("RUSHES_UPDATE_METHOD", updates)
+        .env("RUSHES_DESKTOP_STATE", shared.state_path.as_os_str())
         .env("RUSHES_MANAGED", "1");
     let engines = &shared.engines;
     let version = &bundle.version;

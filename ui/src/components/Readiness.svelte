@@ -84,7 +84,7 @@
     {#if problem || report?.message}
       {problem || report?.message} {report?.step ?? ''}
       {#if report?.can_update}
-        <a class="btn" href="#/settings/updates">Check for updates</a>
+        <a class="btn" href={app.caps.first_setup ? '#/setup/updates' : '#/settings/updates'}>Check for updates</a>
       {/if}
       <button class="btn sm" disabled={busy} onclick={() => refresh()}>Retry</button>
     {:else if !report}Checking what this computer can do…
@@ -109,6 +109,9 @@
       {/if}
     {/if}
   </div>
+  {#if here && finish.length && !active && app.caps.first_setup}
+    <a class="btn sm" href={finish.some(p => ['ffmpeg', 'nvidia-cuda-libraries'].includes(p.id)) ? '#/setup/computers' : '#/setup/speech'}>Finish setup</a>
+  {/if}
   {#if here && (job?.state === 'downloading' || job?.state === 'paused') && !problem}
     <div class="acts">
       {#if job.manual || (job.state === 'downloading' && (!job.total || job.done < job.total))}

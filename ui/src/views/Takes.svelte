@@ -44,8 +44,7 @@
   const recall = readPref;
   const keep = writePref;
 
-  // Nothing comes before the first video (#1149): Rushes picks the hardware and the AI by itself, and the settings have
-  // both. The set-up sheet opens only when somebody asks for it.
+  // A reports-only upgrade must never interrupt the first setup.
   let known = $state(false); // whether the first run is done is known
   onMount(() => { app.client.setup().then(() => { known = true; }).catch(() => undefined); }); // an older serve has none
   onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
@@ -54,7 +53,7 @@
   let notice = $state(false);
   $effect(() => { if (app.caps.telemetry && !behind) app.client.telemetry().then((s) => (notice = s.notice_due)).catch(() => undefined); });
   $effect(() => {
-    if (behind || !known || !notice || !takes || !takes.length || recall('rushes.reports')) return;
+    if (behind || app.setupSection !== null || !known || !notice || !takes || !takes.length || recall('rushes.reports')) return;
     keep('rushes.reports', 'shown');
     app.go({ view: 'setup', take: null, section: 'reports' });
   });
@@ -162,7 +161,7 @@
   const listMenu = $derived([
     ...(canSelect ? [{ label: selecting ? 'Stop selecting' : 'Select', icon: 'check', run: () => (selecting ? stopSelecting() : (selecting = true)) }] : []),
     ...(app.caps.example && !hasSample && !trying ? [{ label: 'Try the example', icon: 'film', run: tryExample }] : []),
-    ...(app.caps.setup ? [{ label: 'Set up Rushes', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
+    ...(app.caps.setup ? [{ label: app.setupPending ? 'Finish setup' : 'Run setup again', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
   ]);
   onMount(() => commands.register([
     { id: 'projects.select-all', title: 'Select every project', group: 'Projects', keys: 'Mod+A', icon: 'check', aliases: ['multi-select', 'delete several'], when: () => !behind && canSelect, run: () => selectAll() },
@@ -237,7 +236,7 @@
   {:else if takes?.length === 0 && behind}
     <!-- the first-run sheet lies over an empty shell -->
   {:else if takes?.length === 0 && app.caps.new_take && app.caps.upload}
-    <div class="start"><DropZone>{#snippet more()}{#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}{/snippet}</DropZone></div>
+    <div class="start"><DropZone>{#snippet more()}{#if app.setupPending}<a class="btn ghost" href="#/setup">Finish setup</a>{/if}{#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}{/snippet}</DropZone></div>
   {:else if takes?.length === 0}
     <section class="first enter" aria-labelledby="first-title">
       {#if app.caps.new_take}

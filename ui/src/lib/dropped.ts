@@ -36,7 +36,6 @@ export async function projectFromFiles(files: File[]): Promise<void> {
     const take = await named(lead.name);
     uploads.add(take, good);
     app.go({ view: 'new', take, section: undefined });
-    void app.client.setupDone().catch(() => undefined); // whoever starts a project needs no first-run page any more
   } catch (e) { app.error(e, 'The project could not be started'); } finally { starting = false; }
 }
 

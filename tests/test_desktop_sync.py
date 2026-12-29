@@ -80,6 +80,19 @@ def test_the_studio_gets_no_access_to_the_app():
     assert files["boot"]["permissions"] == ["allow-boot-state", "allow-boot-action"]
 
 
+def test_native_setup_actions_match_the_studio():
+    menu = rust("src-tauri/src/menu.rs")
+    window = rust("src-tauri/src/window.rs")
+    studio = (ROOT / "ui/src/views/Setup.svelte").read_text(encoding="utf-8")
+    assert 'item("setup", "Run setup again"' in menu
+    assert '"setup" => window::go(app, "/setup")' in menu
+    route = "/desktop/setup/folder"
+    assert route + "?key=" in studio
+    action = window.split(f'is_studio(&goes, url) && url.path() == "{route}"', 1)[1].split("return false;", 1)[0]
+    assert "if crate::update::from_page(&goes, url)" in action and "setup_folder(&goes)" in action
+    assert 'Some("/setup/projects".into())' in window
+
+
 def test_the_start_page_has_the_studios_colours():
     # ui/src/lib/tokens.ts computes the palette (OKLCH), so the values themselves are compared where it runs:
     # ui/tests/unit/desktop-start-page.test.ts. Here: the page keeps every colour in its three blocks (the system's dark

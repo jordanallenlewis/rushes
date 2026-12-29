@@ -3,8 +3,12 @@
     "rev": 1
   },
   "features": {
-    "rev": 22,
+    "rev": 23,
     "watch": "58d43e4a63e9ceeb4de10005bc5b9b20625fba97cc2ad833490379079062fafb"
+  },
+  "plugins": {
+    "rev": 2,
+    "watch": "74fabf9747c9352efe5d99bb701b18b0ddc7e8ac010b353e1c98cdd0fa2944be"
   },
   "readme_before_after": {
     "rev": 1,

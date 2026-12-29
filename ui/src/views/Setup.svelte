@@ -1,317 +1,554 @@
 <script lang="ts">
-  // The first run, as a sheet over the project list: hardware, AI, then footage. Every step has a working default, so
-  // "Continue" to the end is a complete setup. Once usage reports are collected they are a step too, and after an update
-  // the only one (#/setup/reports): nothing is sent before it was seen. Escape closes the sheet and the empty list still offers it; "Skip setup"
-  // ends the first run for good.
-  import { onMount, tick } from 'svelte';
-  import { managed } from '../lib/managed.svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
-  import { choiceBody, currentChoice, estimateText, hasGpu, setupSteps, type SetupStep } from '../lib/setup';
-  import { projectFromFiles } from '../lib/dropped';
-  import AddWorker from '../components/AddWorker.svelte';
+  import { ApiError } from '../lib/api';
+  import { entry, languages, steps, type FirstSetup, type SetupPatch, type SetupStorage, type Step } from '../lib/firstSetup';
+  import { choiceBody, currentChoice } from '../lib/setup';
+  import { downloads } from '../lib/setupDownloads.svelte';
+  import { setupTaste as taste } from '../lib/setupTaste.svelte';
+  import { hub } from '../lib/hub.svelte';
+  import { updates } from '../lib/updates.svelte';
+  import { tools } from '../lib/tools.svelte';
+  import { refusedFile } from '../lib/uploads.svelte';
+  import { bytes } from '../lib/noticeModel';
+  import type { Hardware, HardwareChoice as Choice, PairedWorker, Plugin, TelemetryStatus } from '../lib/types';
   import AiChoice from '../components/AiChoice.svelte';
-  import EmptyState from '../components/EmptyState.svelte';
-  import ExampleDownload from '../components/start/ExampleDownload.svelte';
-  import HardwareChoice from '../components/HardwareChoice.svelte';
+  import Appearance from '../components/Appearance.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
-  import type { DoctorAnswer } from '../lib/doctor';
+  import HardwareChoice from '../components/HardwareChoice.svelte';
+  import Icon from '../components/Icon.svelte';
   import LocalModels from '../components/LocalModels.svelte';
   import ManagedInstalls from '../components/ManagedInstalls.svelte';
-  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
-  import Icon from '../components/Icon.svelte';
-  import { hub } from '../lib/hub.svelte';
-  import SignIn from '../components/styles/SignIn.svelte';
+  import NoticeSettings from '../components/NoticeSettings.svelte';
+  import OptionalTools from '../components/OptionalTools.svelte';
+  import PluginSettings from '../components/PluginSettings.svelte';
+  import Shortcuts from '../components/Shortcuts.svelte';
+  import UpdateSettings from '../components/UpdateSettings.svelte';
   import UsageReports from '../components/UsageReports.svelte';
+  import SignIn from '../components/styles/SignIn.svelte';
+  import Privacy from '../components/setup/Privacy.svelte';
+  import Mesh from '../components/setup/Mesh.svelte';
+  import Downloads from '../components/setup/Downloads.svelte';
+  import FirstVideo from '../components/setup/FirstVideo.svelte';
+  import TasteFrame from '../components/setup/TasteFrame.svelte';
+  import Taste from '../components/setup/Taste.svelte';
 
-  const only = app.route.section === 'reports';
-  let collecting = $state(false); let reports = $state(true);
-  const steps = $derived(setupSteps(collecting, only));
-
+  let { section }: { section: string } = $props();
+  let journal = $state.raw<FirstSetup>({ done: false });
+  let step = $state<Step>('language');
+  let change = $state(false);
+  let busy = $state(false);
+  let problem = $state('');
+  let loaded = $state(false);
   let adding = $state(false);
-  let paired = $state('');
-  async function useWorker(name: string) {
-    adding = false;
-    paired = `Paired with ${name}.`;
-    busy = true;
-    check = null;
-    try {
-      hw = await app.client.chooseHardware({ worker: true });
-      choice.worker = true;
-      paired += ' Runs stop if no chosen device answers.';
-    } catch (e) { app.error(e, 'Paired, but could not save the choice'); }
-    finally { busy = false; }
+  let sheet: HTMLElement;
+  let title = $state<HTMLHeadingElement>();
+  let body: HTMLDivElement;
+  let video = $state<ReturnType<typeof FirstVideo>>();
+  let storage = $state.raw<SetupStorage>();
+  let checkingFolder = $state(false);
+  let waitingFiles = $state.raw<File[]>([]);
+  let hw = $state.raw<Hardware>();
+  let failed = $state(false);
+  let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
+  let workers = $state.raw<PairedWorker[]>([]);
+  let plugins = $state.raw<Plugin[]>([]);
+  let features = $state<string[]>([]);
+  let privacy = $state.raw<TelemetryStatus>();
+  let reports = $state(false);
+  let ai = $state<string | null>(null);
+  let changedAI = $state(false);
+  let alive = true;
+  let checks: Promise<unknown>;
+
+  const folderKey = (window as Window & { __RUSHES_UPDATES__?: string }).__RUSHES_UPDATES__;
+  const at = $derived(steps.findIndex(s => s.id === step));
+  const current = $derived(steps[at]);
+  const owner = $derived(journal.owner === true);
+  const root = $derived(storage?.disks[0]);
+  const blocked = $derived(!storage || storage.disks.some(d => !d.ok || d.free < (d.reserve ?? 0)));
+  const own = $derived(!!app.caps.new_take && !!app.caps.upload);
+  const gpu = $derived(hw?.gpu.chosen && hw.gpu.available && !hw.gpu.missing ? hw.gpus.find(g => g.usable) : undefined);
+  const postponed = $derived(journal.choices?.speech && journal.choices.speech.state !== 'saved');
+  const spoken = $derived(languages.find(([code]) => taste.language === code)?.[1] ?? taste.language);
+  const writer = $derived(ai || (journal.writer && journal.writer !== 'none' ? journal.writer : 'Built-in writing'));
+  const updateLine = $derived(updates.auto ? updates.byApp ? 'App every six hours · Parts daily' : 'Daily checks' : 'Manual checks');
+  const speechAction = $derived(!downloads.rows.selected.length && downloads.rows.blocked.length ? 'Continue with the example' : downloads.count && !downloads.offline
+    ? `Get ${downloads.count} ${downloads.count === 1 ? 'tool' : 'tools'} · ${downloads.size}` : 'Use these tools');
+  const action = $derived(step === 'video' && !own ? app.caps.example ? 'Try the example' : 'Open Projects'
+    : step === 'video' && waitingFiles.length ? 'Open recording' : step === 'speech' ? speechAction : step === 'extras' && features.length ? 'Continue' : current.action);
+  const reasons = $derived({
+    language: 'Rushes can listen to each recording so your captions match what you say.',
+    computers: gpu ? 'Your graphics card can speed up the edit while your recordings stay here.' : 'Your processor can do the edit. It will take longer.',
+    projects: 'Keep each recording and its finished video together so you can find them later.',
+    taste: 'A natural pace and clear captions make it easy to follow without sound.',
+    speech: !downloads.rows.selected.length && downloads.rows.blocked.length
+      ? 'You can try the example with its transcript while speech tools are missing.'
+      : 'Get these tools once so you can edit offline.',
+    extras: 'Built-in tools can cut your video and add captions without plugins.',
+    privacy: 'With reports off, details about your edits stay here.',
+    video: 'Start with one recording so you can review the cut before exporting.',
+  });
+
+  async function checkFolder() {
+    checkingFolder = true;
+    try { storage = await app.client.setupStorage(); }
+    catch { storage = undefined; }
+    finally { checkingFolder = false; }
   }
-
-  let step = $state<SetupStep>(only ? 'reports' : 'hardware'); let testing = $state(false); // the check of the choices, shown in place of the AI step
-  let sheet = $state<HTMLElement | null>(null); let title = $state<HTMLHeadingElement | null>(null); let go = $state<HTMLButtonElement | null>(null);
-  let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' }); let failed = $state(false);
-  let ai = $state<string | null>(null); let busy = $state(false); let check = $state<SetupCheck | null>(null);
-  let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
-  let doctor = $state<ReturnType<typeof DoctorCheck> | null>(null); let blocking = $state<DoctorAnswer['error']>(null); let toolsLine = $state('');
-  const at = $derived(steps.findIndex((s) => s.id === step));
-  const cpuOnly = $derived(!managed.parts?.mb && hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
-  const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
-  const estimate = $derived(check ? estimateText(check) : null);
-  const canUpload = $derived(!!app.caps.new_take && !!app.caps.upload);
-  $effect(() => { document.title = only ? 'Usage reports · Rushes' : `Set up: ${steps[at].label} · Rushes`; });
-  // the capabilities can arrive after the sheet, when the page opens on it
-  $effect(() => { if (app.caps.telemetry) app.client.telemetry().then((s) => { collecting = s.collecting; reports = s.enabled; }).catch(() => undefined); });
-  $effect(() => { void ai; check = null; }); // a result is about the service chosen then
-
-  async function load() {
+  async function devices() {
     failed = false;
-    try { hw = await app.client.hardware(); choice = currentChoice(hw); } catch (e) { failed = true; app.error(e, 'Could not look at this computer’s hardware'); }
+    try { hw = await app.client.hardware(); choice = currentChoice(hw); }
+    catch { failed = true; }
   }
+  async function load() {
+    problem = '';
+    loaded = false;
+    try {
+      journal = await app.client.setup();
+      if (!journal.owner) { loaded = true; return; }
+      checks = Promise.all([devices(), checkFolder()]);
+      if (app.caps.workers) void app.client.pairedWorkers().then(data => workers = data.workers).catch(() => undefined);
+      if (app.caps.telemetry) void app.client.telemetry().then(data => {
+        privacy = data; reports = data.sending;
+      }).catch(() => undefined);
+      if (app.caps.hub) void hub.load();
+      void app.client.plugins().then(data => plugins = data.plugins).catch(() => undefined);
+      await taste.load(journal.defaults ?? {});
+      downloads.restore(journal);
+      features = journal.features ?? [];
+      if (!alive) return;
+      loaded = true;
+      await show(entry(section, journal), !!section && !['language', 'video'].includes(section));
+    } catch { problem = 'Could not load your choices. Try again or return to Projects.'; }
+  }
+  $effect(() => {
+    if (!owner || !loaded) return;
+    const profile = taste.profile, draft = taste.draft;
+    untrack(() => void downloads.plan(profile, draft));
+  });
+  $effect(() => {
+    const id = tools.plugin?.id;
+    if (id && step === 'extras' && tools.busy && !features.includes(id)) features = [...features, id];
+  });
+  const callerTitle = document.title;
+  $effect(() => { document.title = current.label + ' · Set up Rushes'; });
+
   onMount(() => {
-    if (!only) void load();
-    // the list behind the sheet is out of reach while it is open
+    const opener = document.activeElement as HTMLElement | null;
     const behind = document.querySelector('.app');
     behind?.setAttribute('inert', '');
-    title?.focus();
-    return () => { behind?.removeAttribute('inert'); };
+    sheet.focus();
+    void load();
+    return () => {
+      alive = false;
+      if (document.title.endsWith(' · Set up Rushes')) document.title = callerTitle;
+      behind?.removeAttribute('inert');
+      if (opener?.isConnected) requestAnimationFrame(() => opener.focus());
+    };
   });
-  async function show(next: SetupStep, check = false) { step = next; testing = check; await tick(); title?.focus(); }
-  async function saveHardware(): Promise<boolean> {
-    if (!hw || !changed) return true;
-    try { hw = await app.client.chooseHardware(choiceBody(hw, choice)); choice = currentChoice(hw); check = null; return true; } catch (e) { app.error(e, 'Could not save the hardware choice'); return false; }
+
+  async function show(next: Step, editing = false) {
+    step = next;
+    change = editing;
+    problem = '';
+    await tick();
+    if (!alive) return;
+    body.scrollTop = 0;
+    title?.focus({ preventScroll: true });
   }
-  async function runCheck() {
+
+  async function persist(patch: Omit<SetupPatch, 'revision'>) {
+    const saved = await app.client.saveSetup({ revision: journal.revision ?? 0, ...patch });
+    journal = { ...journal, ...saved };
+    app.setupPending = !journal.done;
+  }
+
+  async function attempt(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
-    try { check = await app.client.setupCheck(); } catch (e) { app.error(e, 'The check did not run'); } finally { busy = false; }
-    await tick();
-    if (testing) go?.focus(); // the pressed button was disabled meanwhile
+    problem = '';
+    try { await fn(); }
+    catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const latest = await app.client.setup().catch(() => null);
+        if (latest) {
+          journal = latest;
+          await taste.load(journal.defaults ?? {});
+          downloads.restore(journal);
+          features = journal.features ?? [];
+          await devices();
+        }
+        problem = 'Setup changed in another window. Check the choices and try again.';
+      } else problem = e instanceof Error ? e.message : 'Could not save your choice. Please try again.';
+    } finally { busy = false; }
   }
-  /** Leaving the setup, finished or skipped, ends the first run. Not being able to note that must not hold anyone up. */
-  async function leave(to: () => void) {
-    await app.client.setupDone().catch(() => undefined);
-    to();
-  }
-  const projects = () => app.go({ view: 'takes', take: null });
-  async function next() {
-    if (busy) return;
-    if (step === 'hardware') {
-      busy = true;
-      const saved = await saveHardware();
-      busy = false;
-      if (saved) void show('ai');
-    } else if (step === 'reports') {
-      busy = true;
-      try { await app.client.setTelemetry({ enabled: reports, seen: true }); } catch (e) { app.error(e, 'Could not save the choice'); return; } finally { busy = false; }
-      if (only) projects(); else void show('footage');
-    } else if (step === 'ai') void show(steps[at + 1].id);
-    else {
-      busy = true;
-      await leave(() => (files.length ? void projectFromFiles(files) : app.caps.new_take ? app.go({ view: 'new', take: null }) : projects()));
-      busy = false;
-    }
-  }
-  let example = $state<ReturnType<typeof ExampleDownload>>();
-  function dropFiles(e: DragEvent) { e.preventDefault(); over = false; files = [...(e.dataTransfer?.files ?? [])]; }
 
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); projects(); return; }
-    if (e.key === 'Tab' && sheet) {
-      const all = [...sheet.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, summary, [tabindex="0"]')].filter((el) => !el.hasAttribute('disabled') && el.tabIndex >= 0 && el.getClientRects().length);
-      const here = document.activeElement;
-      if (e.shiftKey && (here === all[0] || here === sheet || here === title)) { e.preventDefault(); all.at(-1)?.focus(); }
-      else if (!e.shiftKey && here === all.at(-1)) { e.preventDefault(); all[0]?.focus(); }
-    }
-    if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); // a bare key is not a command while the sheet is open
+  function leave(showCaller?: () => void, skip = false) {
+    return attempt(async () => {
+      if (owner && loaded && !journal.unreadable) {
+        const finish = step === 'video' && !!showCaller && !skip;
+        await persist({ step, leave: true, finish, choices: finish ? { video: 'saved' } : skip ? { [step]: 'deferred' } : {} });
+      }
+      app.closeSetup();
+      showCaller?.();
+    });
   }
-  const LOOKING = 'Looking at this computer: its graphics card, its processor, and which video encoders work. The first time can take a minute. You can continue meanwhile.';
-  const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
+
+  async function next(all = false, skip = false) {
+    if (step === 'video' && !skip) { video?.choose(); return; }
+    if (skip && (step === 'language' || step === 'video')) return leave(undefined, true);
+    const target = all ? 'video' : steps[at + 1].id;
+    const approve = (!all || !postponed) && !skip && (all || step === 'speech');
+    const selection = approve ? downloads.approval(!all) : [];
+    await attempt(async () => {
+      const choices: SetupPatch['choices'] = {};
+      const defaults: SetupPatch['defaults'] = {};
+      if (all) {
+        // A quick press may beat the encoder check. Let it finish without sending the person back through Computers.
+        if (!hw || checkingFolder) await Promise.race([checks, new Promise(resolve => setTimeout(resolve, 5000))]);
+        for (const s of steps.slice(0, -1)) {
+          if (!journal.choices?.[s.id] || journal.choices[s.id]?.state === 'saved') choices[s.id] = 'saved';
+        }
+        choices.language = 'saved';
+        if (blocked) choices.projects = 'deferred';
+        if (!hw || failed || hw.gpu.missing) choices.computers = 'deferred';
+      } else choices[step] = skip ? 'deferred' : 'saved';
+      if (approve && (!app.caps.local_models || !downloads.advice || (!downloads.rows.selected.length && downloads.rows.blocked.length))) choices.speech = 'deferred';
+      if (choices.computers === 'saved' && hw && JSON.stringify(currentChoice(hw)) !== JSON.stringify(choice)) {
+        hw = await app.client.chooseHardware(choiceBody(hw, choice));
+      }
+      if (choices.language === 'saved') defaults.language = taste.language;
+      if (choices.projects === 'saved') defaults.review = taste.review;
+      if (choices.taste === 'saved') {
+        if (await taste.save() === false) choices.taste = 'deferred';
+        else { defaults.profile = taste.profile; defaults.subtitles = taste.subtitles; }
+      }
+
+      if (!all && choices.privacy === 'saved' && privacy?.collecting && (reports !== privacy.enabled || privacy.notice_due)) {
+        privacy = await app.client.setTelemetry({ enabled: reports, seen: true });
+      }
+      if (!skip && step === 'projects' && blocked) throw new Error('Check the folder or skip this step for now.');
+      await persist({
+        step: target, choices, defaults, source: all ? 'suggestion' : 'person',
+        ...(approve && !journal.writer && !changedAI ? { builtin_writer: true } : {}),
+        ...(choices.extras === 'saved' ? { features } : {}),
+        ...(approve && choices.speech === 'saved' ? downloads.references(selection) : {}),
+      });
+      if (choices.projects === 'saved') taste.saveReview();
+      if (choices.extras === 'deferred') features = [];
+      if (approve) void downloads.start(selection, taste.profile);
+      else if (step === 'speech' || all) downloads.defer();
+      await show(target);
+    });
+  }
+  function back() { if (at === 0) void leave(); else void show(steps[at - 1].id); }
+  function suggest() {
+    if (step === 'language') taste.language = 'auto';
+    if (step === 'computers' && hw) choice = { ...currentChoice(hw), gpu: hw.gpu.available, reserve: 'run' };
+    if (step === 'projects') taste.review = 'guided';
+    if (step === 'taste') taste.reset();
+    if (step === 'speech') { downloads.skipped = []; downloads.picks = {}; void downloads.refresh(); }
+    if (step === 'extras') features = [];
+    if (step === 'privacy') reports = false;
+    void show(step);
+  }
+  function holdFiles(e: DragEvent) {
+    e.preventDefault();
+    if (!owner || !own || adding || !e.dataTransfer?.files.length) return;
+    const files = [...e.dataTransfer.files];
+    problem = files.map(refusedFile).filter(Boolean).join(' ');
+    if (!problem) waitingFiles = files;
+  }
+  function key(e: KeyboardEvent) {
+    e.stopPropagation();
+    if (adding || e.defaultPrevented) return;
+    const inner = (e.target as HTMLElement).closest('[role="dialog"]');
+    if (inner && inner !== sheet) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      const nested = (e.target as HTMLElement).closest('details[open]');
+      if (nested) { nested.removeAttribute('open'); nested.querySelector('summary')?.focus(); }
+      else if (change) void show(step);
+      else void leave();
+    }
+    if (e.key !== 'Tab') return;
+    const all = [...sheet.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, summary, video[controls], [tabindex="0"]')]
+      .filter(el => !el.matches(':disabled') && el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert]'));
+    const here = document.activeElement;
+    if (e.shiftKey && (here === all[0] || here === sheet || here === title)) { e.preventDefault(); all.at(-1)?.focus(); }
+    else if (!e.shiftKey && here === all.at(-1)) { e.preventDefault(); all[0]?.focus(); }
+  }
 </script>
 
-<div class="smoke scrim" role="presentation" onmousedown={projects}></div>
-<div inert={adding} class="sheet dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="setup-name" bind:this={sheet} onkeydown={key}>
-  <aside class="side">
-    <h1 id="setup-name">{only ? 'Usage reports' : 'Set up Rushes'}</h1>
-    {#if !only}<nav aria-label="Setup steps">
-      <ol class:many={steps.length > 3}>
-        {#each steps as s, i (s.id)}
-          <li class:done={i < at} aria-current={s.id === step ? 'step' : undefined}>
-            <button onclick={() => show(s.id)}><span class="mark num">{#if i < at}<Icon name="check" size={12} /><span class="sr-only">Done:</span>{:else}{i + 1}{/if}</span>{s.label}</button>
-          </li>
-        {/each}
-      </ol>
-    </nav>{/if}
-    <button class="btn ghost skip" onclick={() => (only ? projects() : void leave(projects))}>{only ? 'Decide later' : 'Skip setup'}</button>
+{#snippet row(icon: string, label: string, value: string)}
+  <div class="answer"><Icon name={icon} /><span>{label}</span><strong dir="auto">{value}</strong></div>
+{/snippet}
+
+<div class="smoke scrim" role="presentation"></div>
+<div class="sheet dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="setup-name" bind:this={sheet} onkeydown={key}
+  ondragover={e => e.preventDefault()} ondrop={holdFiles}>
+  <aside inert={adding}>
+    <h1 id="setup-name">Set up Rushes</h1>
+    {#if owner}
+      <nav aria-label="Setup steps">
+        <ol>
+          {#each steps as s, i (s.id)}
+            {@const decision = journal.choices?.[s.id]?.state}
+            <li aria-current={s.id === step ? 'step' : undefined}>
+              <button disabled={busy || !loaded} onclick={() => show(s.id)}>
+                <span class="num">{#if decision === 'saved'}<Icon name="check" size={13} /><span class="sr-only">Saved</span>{:else if decision}–<span class="sr-only">Deferred</span>{:else}{i+1}{/if}</span>
+                {s.label}
+              </button>
+            </li>
+          {/each}
+        </ol>
+      </nav>
+      <select class="input compact" aria-label="Setup step" value={step} disabled={busy} onchange={e => show(e.currentTarget.value as Step)}>
+        {#each steps as s, i}<option value={s.id}>{i + 1} / 8 · {s.label}</option>{/each}
+      </select>
+    {/if}
+    <button class="btn ghost quit" disabled={busy} onclick={() => leave()} aria-label="Finish later"><Icon name="x" /><span>Finish later</span></button>
   </aside>
 
   <section class="pane">
-    <div class="body">
-      {#if step === 'hardware'}
-        <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will use the processor' : 'Choose the hardware Rushes may use'}</h2>
-        <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No supported graphics card was found. The processor can run the models, though it takes longer.' : 'You can change these choices later in Hardware.'}</p>
-        <ManagedInstalls />
-        {#if blocking && !managed.parts?.ffmpeg}
-          <div class="blocking" role="alert">
-            <h3><Icon name="warn" size={14} />{toolsLine}</h3>
-            <p>{blocking.message}</p>
-            <p>{blocking.fix}</p>
-            <button class="btn" onclick={() => doctor?.check()}>Check again</button>
+    <div class="body" bind:this={body}>
+      {#if !loaded}
+        {#if !problem}<p role="status">Reading your choices…</p>{:else}<button class="btn" onclick={load}>Try again</button>{/if}
+      {:else if !owner}
+        <h2>Set up on the host computer</h2><p class="lede">Open Help there and choose Run setup again. You can still work on projects here.</p>
+      {:else}
+        {#if journal.unreadable}<p role="alert">The setup file could not be read. Check the file beside your settings before saving.</p>{/if}
+        <header inert={adding}>
+          <div class="eyebrow">Step {at + 1} of {steps.length}</div>
+          <h2 tabindex="-1" bind:this={title} aria-label={`Step ${at+1} of ${steps.length}. ${current.question}`}>{current.question}</h2>
+          <p class="lede">{reasons[step]}</p>
+          {#if waitingFiles.length}
+            <p class="note" role="status">{waitingFiles.length === 1 ? waitingFiles[0].name : waitingFiles.length + ' recordings'} · Waiting here until you open {waitingFiles.length === 1 ? 'it' : 'them'}.
+              <button class="btn ghost sm" onclick={() => waitingFiles = []}>Remove</button>
+            </p>
+          {/if}
+        </header>
+        {#if step === 'language'}
+          <div class="answers">
+            {@render row('globe', 'Menus and buttons', 'English')}
+            <label class="answer"><Icon name="sound" /><span>Spoken language</span>
+              <select class="input" bind:value={taste.language} aria-label="Spoken language">
+                {#each languages as [code, name]}<option value={code} lang={code}>{name}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <div class="summary">
+            <button class="thumbnail" aria-label="Preview your taste" onclick={() => show('taste')}>
+              <TasteFrame name={taste.profile} facts={taste.facts} />
+            </button>
+            <h3>Suggested for you</h3>
+            <p>{hw?.name || (failed ? 'This computer' : 'Checking this computer…')} · {taste.review === 'guided' ? 'Guided review' : taste.review} · {taste.label}</p>
+            <p>{root?.path ?? 'Projects folder'} · {hub.signedIn ? hub.label : 'No account needed'}</p>
+            <p>{writer} · {updateLine} · {privacy?.sending ? 'Reports on' : 'Reports off'}</p>
+            {#if blocked && !checkingFolder}<p>Check the projects folder before adding a recording.</p>{/if}
+            {#if workers.length}<p>Paired with {workers.map(w => w.name).join(', ')}. No new sharing.</p>{/if}
+            <p>{taste.subtitles === 'off' ? 'Captions off' : taste.subtitles === 'shorts' ? 'Captions on Shorts' : 'Captions on'} · Built-in effects</p>
+            {#if features.length}<p>Sample checks · {plugins.filter(p => features.includes(p.id)).map(p => p.name).join(', ')}</p>{/if}
+            {#if postponed}<p>Speech downloads are left for later.</p>{:else}<Downloads summary />{/if}
+          </div>
+          {#if change}
+            <p class="note">If the language is unclear, choose it on the storyboard. Automatic word cuts work in English.</p>
+            <Appearance />
+            <details><summary>Keyboard shortcuts</summary><Shortcuts /></details>
+          {/if}
+        {:else if step === 'computers'}
+          {#if hw}
+            <div class="answers">
+              {@render row('chip', hw.name || 'This computer', hw.cpu.cores + ' threads' + (storage?.ram ? ' · ' + storage.ram + ' GB memory' : ''))}
+              {@render row('monitor', gpu?.name || 'Processor', gpu?.does_text || hw.cpu.does_text)}
+              {#if root}{@render row('folder', 'Free space', bytes(root.free))}{/if}
+            </div>
+          {:else if failed}<p role="alert">Could not check this computer.</p><button class="btn" onclick={devices}>Try again</button>
+          {:else}<p role="status">Checking the processor and video encoders…</p>{/if}
+          {#if change && hw}<HardwareChoice {hw} bind:choice pairs={!!app.caps.workers} />{/if}
+          {#if app.caps.workers}<Mesh address={hw?.address} bind:workers bind:adding refresh={() => { void devices(); void downloads.refresh(); }} />{/if}
+          <ManagedInstalls />
+          {#if app.caps.doctor}<details open={change}><summary>Video tools</summary><DoctorCheck auto /></details>{/if}
+        {:else if step === 'projects'}
+          <div class="answers">
+            {@render row('folder', hw?.name || 'Projects folder', root?.path ?? (checkingFolder ? 'Checking…' : 'Check the folder'))}
+            {@render row('film', 'First cut', taste.review === 'guided' ? 'Guided review' : taste.review)}
+            {@render row('person', 'Rushes account', hub.signedIn ? hub.label || 'Signed in' : 'Signed out')}
+          </div>
+          <p class="note">{root?.ok ? bytes(root.free) + ' free. ' : ''}Your original stays intact. Files chosen in a browser are copied here.</p>
+          {#if blocked && !checkingFolder}<p role="alert">Check free space and write access. You can skip this step.</p>{/if}
+          {#if change || blocked}
+            {#if folderKey}<button class="btn" onclick={() => location.assign('/desktop/setup/folder?key=' + encodeURIComponent(folderKey))}>Choose folder…</button>
+            {:else}<p class="note">For a different folder, restart Rushes on this computer with <code>rushes serve --root "FOLDER"</code>.</p>{/if}
+            <details open={blocked}><summary>Storage checks</summary>
+              {#each storage?.disks ?? [] as d}<p class="note">{d.label} · {d.path} · {d.ok ? bytes(d.free) + ' free' : 'Cannot write here'}</p>{/each}
+              <button class="btn sm" disabled={checkingFolder} onclick={checkFolder}>Check again</button>
+            </details>
+            <label class="answer"><span>Review</span><select class="input" bind:value={taste.review}>
+              <option value="hands-off">Hands-off · Run through</option><option value="guided">Guided · Review the storyboard</option><option value="hands-on">Hands-on · Approve each stage</option>
+            </select></label>
+            {#if app.caps.imports}
+              <details><summary>Google Drive and Dropbox</summary>
+                <p class="note">Choose Import in a new project. Allow the browser to open the file picker. Only selected files are copied to this computer. Check their size before you start.</p>
+              </details>
+            {/if}
+          {/if}
+          {#if app.caps.hub && hub.state?.enabled && !hub.elsewhere}
+            <details open={hub.signing || change}>
+              <summary>{hub.signedIn ? 'Your account' : 'Sign in for saved tastes'} · Optional</summary>
+              {#if hub.signedIn}
+                <p class="note">Your projects stay here. You choose which tastes to keep.</p>
+                {#if hub.webSaves}<button class="btn sm" disabled={hub.fetching} onclick={() => hub.readLibrary('saved')}>Load saved tastes</button>
+                  {#if hub.libraryError}<p role="alert">{hub.libraryError}</p>{:else if hub.library}<p role="status">Choose a saved taste in the next step.</p>{/if}
+                {/if}
+                <button class="btn ghost sm" onclick={() => hub.signOut()}>Sign out</button>
+              {:else}<SignIn plain aside why="No account needed to edit. Sign in to load tastes you saved online." />{/if}
+            </details>
+          {/if}
+        {:else if step === 'taste'}
+          <Taste {change} />
+        {:else if step === 'speech'}
+          <div class="answers">
+            {@render row('sound', 'Spoken language', spoken)}
+            {@render row('pencil', 'Writing', writer)}
+          </div>
+          {#if app.caps.local_models}<Downloads speech />
+          {:else}<p class="note">This installation can use the example transcript. To manage speech tools, open Rushes on the host computer.</p>{/if}
+          {#if change}
+            {#if app.caps.local_models}<LocalModels profile={taste.profile} highlight={app.repairJob} setup />{/if}
+            {#if app.caps.ai_services}
+              <details><summary>Writing services and spending limits</summary><AiChoice setup bind:current={ai} onchange={data => { if (data.provider !== 'auto' || journal.writer) changedAI = true; }} /></details>
+            {/if}
+          {/if}
+        {:else if step === 'extras'}
+          {#if change}
+            <PluginSettings bind:checks={features} onupdates={() => show('privacy', true)} />
+            <details><summary>Sound, pictures and more</summary><OptionalTools /></details>
+          {:else}
+            <div class="plugins">
+              {#each plugins as p (p.id)}
+                <button class="plugin" onclick={() => show('extras', true)}>
+                  {#if p.sample}<img src={app.client.pluginSample(p.id, 'webp')} alt={p.description} />{/if}
+                  <strong>{p.name}</strong><small>{p.ready ? 'Installed' : p.installable ? bytes(p.download_bytes) : p.reason}</small>
+                </button>
+              {/each}
+            </div>
+            <p class="note">Choose Change to play real examples. Installing a plugin still leaves you in control of which scenes use it.</p>
+          {/if}
+        {:else if step === 'privacy'}
+          <div class="answers">
+            {@render row('download', 'Updates', updateLine)}
+            {@render row('lock', 'Usage reports', privacy?.collecting ? reports ? 'On' : 'Off' : 'No collector · Off')}
+            {@render row('eye', 'Spoken privacy checks', 'On by default')}
+          </div>
+          <p class="note">Downloads contact their publishers. Sign-in and saved tastes use the Rushes website. Your files stay here unless you choose to share them.</p>
+          {#if change}
+            {#if updates.shown}<UpdateSettings />{/if}
+            {#if privacy}
+              <details><summary>Usage reports</summary>
+                <UsageReports setup review bind:on={reports} />
+              </details>
+            {/if}
+            <Privacy />
+            <details><summary>Notices</summary><NoticeSettings /></details>
+          {/if}
+        {:else}
+          <FirstVideo bind:this={video} {waitingFiles} {journal} {features} {blocked} {own} {leave} repair={s => show(s, true)} />
+        {/if}
+        {#if step !== 'video'}
+          <div class="controls" inert={adding}>
+            <button class="btn sm ghost" aria-expanded={change} onclick={() => show(step, !change)}><Icon name="sliders" size={14} />{change ? 'Hide choices' : 'Change'}</button>
+            {#if change}<button class="btn sm ghost" onclick={suggest}>Use suggestion</button>{/if}
           </div>
         {/if}
-        {#if hw}
-          <HardwareChoice {hw} bind:choice pairs={!!app.caps.workers} />
-        {:else if failed}
-          <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={load}>Try again</button></EmptyState>
-        {:else}
-          <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
-        {/if}
-        <p role="status">{paired}</p>
-        {#if app.caps.workers}
-          <details class="fold">
-            <summary>Use another computer too</summary>
-            <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add device</button> Find devices on this network or type an address.</p>
-          </details>
-        {/if}
-        <details class="fold">
-          <summary>Tools on this computer<small>{tools.status || toolsLine}</small></summary>
-          <OptionalTools />
-          {#if app.caps.doctor}<DoctorCheck bind:this={doctor} again="Check this computer again" auto={!!hw || failed} bind:blocking bind:line={toolsLine} />{/if}
-        </details>
-      {:else if step === 'ai' && !testing}
-        <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>
-        <p class="lede">Rushes edits without AI. A service can suggest titles, chapters and cuts; Rushes still checks every suggestion.</p>
-        <h3 class="sr-only">Services</h3>
-        <AiChoice setup bind:current={ai} />
-        {#if app.caps.local_models}
-          <details class="fold"><summary>Local models</summary><LocalModels /></details>
-        {/if}
-      {:else if step === 'ai'}
-        <h2 tabindex="-1" bind:this={title}>Check that it works</h2>
-        <p class="lede">Try a first cut on the sample take with its transcript, then check export speed separately.</p>
-        <div aria-live="polite" aria-busy={busy}>
-          {#if check}
-            {#if check.edit}<p><strong>Sample edit · {check.edit.where}</strong> {check.edit.text}</p>{/if}
-            <ul class="rows">
-              {#each check.rows as r (r.what)}
-                <li data-check={r.state}><span class="mark"><Icon name={STATE[r.state].icon} size={16} /><span class="sr-only">{STATE[r.state].text}:</span></span><div><p><strong>{r.what}</strong><span class="dim">{' · '}{r.where}</span></p><p class="dim">{r.text.replace(/`([^`]+)`/g, '“$1”')}</p></div></li>
-              {/each}
-            </ul>
-            {#if estimate}<p class="note">{estimate}</p>{/if}
-            {#if !check.ok}<p class="note">Something did not work. You can continue now and come back to it later.</p>{/if}
-          {:else if busy}<p class="note">Testing. This can take a minute or two on a slow computer.</p>{/if}
-        </div>
-        <p class="tools"><button class="btn" disabled={busy} onclick={runCheck}>{busy ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button><button class="btn ghost" onclick={() => show('ai')}>Back to the services</button></p>
-      {:else if step === 'reports'}
-        <h2 tabindex="-1" bind:this={title}>Help make Rushes faster</h2>
-        <p class="lede">A small anonymous report after each run shows which steps are slow or fail, and on what kind of computer. Nothing is sent before you have answered this. Continue saves what the switch says, and you can change it any time in Settings.</p>
-        <UsageReports setup bind:on={reports} />
-      {:else}
-        <h2 tabindex="-1" bind:this={title}>Add your footage</h2>
-        <p class="lede">Start with one recording. Rushes makes a first edit and shows every decision, so you can change it.</p>
-        {#if canUpload}
-          <button class="zone" class:over data-testid="setup-drop" onclick={() => picker?.click()} ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={dropFiles}>
-            <Icon name="upload" size={20} />
-            {#if files.length}
-              <span class="big">{files.length === 1 ? files[0].name : `${files.length} files`} ready</span>
-              <span class="dim">Continue starts a project with {files.length === 1 ? 'it' : 'them'}. Choose again to change.</span>
-            {:else}
-              <span class="big">Drop a recording here</span>
-              <span class="dim">or choose files from this computer</span>
-            {/if}
-          </button>
-          <input class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" accept="video/*,audio/*,.mkv,.mts" bind:this={picker} onchange={(e) => { files = [...(e.currentTarget.files ?? [])]; }} />
-        {:else if !app.caps.new_take}
-          <p class="note">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in the list.</p>
-        {/if}
-        {#if app.caps.example}
-          <p class="or"><button class="btn ghost" disabled={busy} onclick={() => example?.open()}>or try the example project</button></p>
-          <ExampleDownload bind:this={example} bind:busy {leave} />
-        {/if}
-        {#if app.caps.hub && hub.state?.enabled && !hub.elsewhere}
-          {#if hub.signedIn}<p class="note" role="status">Signed in as {hub.label}.</p>
-          {:else}<details class="fold account"><summary>Rushes account<small>Optional</small></summary><SignIn plain aside why="No account needed. Sign in for website saves and sharing, now or later in Settings." /></details>{/if}
-        {/if}
-        <p class="note">You can change your choices any time in <a href="#/settings" onclick={(e) => { e.preventDefault(); void leave(() => app.go({ view: 'settings', take: null })); }}>Settings</a>.</p>
       {/if}
     </div>
-    <footer>
-      {#if step === 'ai' && !testing}<button class="btn ghost test" onclick={() => show('ai', true)}>Test these choices</button>{/if}
-      <button class="btn primary" bind:this={go} disabled={busy} onclick={next}>Continue</button>
+    {#if problem}
+      <div class="problem"><span role="alert">{problem}</span>
+        <button class="btn ghost sm" onclick={() => app.closeSetup()}>Leave without saving</button>
+      </div>
+    {/if}
+    {#if owner}<div class="progress"><Downloads /></div>{/if}
+    <footer inert={adding}>
+      <button class="btn ghost back" disabled={busy} onclick={back}><Icon name="back" size={14} />Back</button>
+      {#if loaded && owner}
+        <button class="btn ghost" disabled={busy} onclick={() => next(false, true)}>Skip for now</button>
+        {#if step === 'language'}<button class="btn" disabled={busy} onclick={() => next()}>Step by step</button>{/if}
+        <button class="btn primary" disabled={busy || (step === 'language' || step === 'speech') && downloads.checking} onclick={() => next(step === 'language')}>{busy ? 'Saving…' : action}</button>
+      {/if}
     </footer>
   </section>
 </div>
 
-{#if adding}
-  <div class="pairing">
-    <AddWorker ownAddress={hw?.address} onclose={() => (adding = false)} onadded={(worker) => void useWorker(worker.name || worker.address)} />
-  </div>
-{/if}
-
 <style>
-  .pairing { position: relative; z-index: 72; }
   .scrim { z-index: 70; }
-  .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(720px, calc(100vw - 2 * var(--s-6))); height: min(520px, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
-  .side { display: flex; flex-direction: column; min-height: 0; padding: var(--s-7) var(--s-5) var(--s-5); border-right: 1px solid var(--c-line); background: var(--c-surface); }
-  h1 { padding: 0 var(--s-4); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
-  ol { list-style: none; margin: var(--s-7) 0 0; padding: 0; display: grid; gap: var(--s-1); }
-  ol button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-md); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); text-align: left; }
-  ol button:hover { color: var(--c-text); }
-  li[aria-current] button { background: var(--c-hover); color: var(--c-text); font-weight: 550; }
-  ol .mark { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); }
-  li[aria-current] .mark { background: var(--c-text); color: var(--c-bg); }
-  li.done .mark { color: var(--c-success); }
-  .skip { margin-top: auto; align-self: start; color: var(--c-muted); }
-  .skip:hover { color: var(--c-text); }
-
-  .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .body { flex: 1; min-height: 0; overflow: auto; padding: var(--s-7) var(--s-8) var(--s-6); }
-  h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); outline: none; }
-  .lede { margin: var(--s-2) 0 var(--s-4); color: var(--c-muted); }
-  footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-4); padding: var(--s-5) var(--s-8); border-top: 1px solid var(--c-line); }
-  .test { margin-right: auto; margin-left: calc(-1 * var(--s-5)); color: var(--c-muted); }
-  .tall { height: 160px; border-radius: var(--r-md); }
-  .rows { list-style: none; margin: 0; padding: 0; }
-  .rows li { display: flex; gap: var(--s-5); padding: var(--s-4) 0; }
-  .rows li + li { border-top: 1px solid var(--c-line); }
-  .rows p { overflow-wrap: anywhere; }
-  .rows .mark { flex: none; margin-top: 2px; color: var(--c-muted); }
-  [data-check='ok'] .mark { color: var(--c-success); }
-  [data-check='failed'] .mark { color: var(--c-danger); }
-  .dim, .note { color: var(--c-muted); }
-  .note { margin-top: var(--s-5); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .note a { color: var(--c-text); }
-  .fold { border-top: 1px solid var(--c-line); }
-  .fold summary { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--s-3); min-height: var(--h-sm); font-weight: 550; list-style: none; cursor: pointer; }
-  .fold summary::-webkit-details-marker { display: none; }
-  .fold summary::after { content: '▾'; color: var(--c-muted); font-size: var(--fs-sm); }
-  .fold[open] summary::after { content: '▴'; }
-  .fold summary small { order: 1; margin-left: auto; color: var(--c-muted); font-weight: var(--fw-md); }
-  .fold[open] { padding-bottom: var(--s-5); }
-  .fold .note { margin-top: 0; }
-  .account { margin-top: var(--s-5); border-bottom: 1px solid var(--c-line); }
-  .account[open] :global(.signin) { padding-top: var(--s-3); }
-  .blocking { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-4); padding: var(--s-5); border-radius: var(--r-md); background: var(--c-danger-tint); }
-  .blocking h3 { display: flex; align-items: center; gap: var(--s-3); color: var(--c-danger); font-size: var(--fs-md); }
-  .blocking p { overflow-wrap: anywhere; }
-  .tools { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-6); }
-  /* the one drop zone */
-  .zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; height: 160px; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease); }
-  .zone:hover, .zone.over { background: var(--c-hover); }
-  .zone .big { max-width: 90%; overflow: hidden; color: var(--c-text); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-  .zone .dim { font-size: var(--fs-sm); }
-  .or { margin-top: var(--s-2); text-align: center; }
-  .or .btn { color: var(--c-muted); }
-  .or .btn:hover { color: var(--c-text); }
-
-  @media (pointer: coarse) { ol button, .fold summary { min-height: var(--h-touch); } }
-  @media (max-width: 600px) {
-    .sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; }
-    .side { flex-direction: row; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-right: 0; border-bottom: 1px solid var(--c-line); }
-    h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    nav { flex: 1; min-width: 0; }
-    ol { margin: 0; grid-auto-flow: column; grid-auto-columns: 1fr; }
-    ol button { justify-content: center; padding: 0; }
-    /* four names and "Skip setup" fit one line when only the open step shows its number */
-    ol.many { grid-auto-columns: auto; }
-    .many li:not([aria-current]) .mark { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    .skip { margin: 0; }
+  .sheet { position: fixed; z-index: 71; inset: 0; margin: auto; display: grid; grid-template-columns: 214px minmax(0, 1fr); width: min(900px, calc(100vw - 2 * var(--s-6))); height: min(640px, calc(100dvh - 2 * var(--s-6))); border-radius: var(--r-lg); overflow: hidden; outline: none; background: var(--c-surface); }
+  aside { min-height: 0; display: flex; flex-direction: column; padding: var(--s-7) var(--s-4) var(--s-5); background: var(--c-bg); border-inline-end: 1px solid var(--c-line); }
+  h1 { padding-inline: var(--s-4); }
+  nav { overflow: auto; padding: var(--s-2); margin: var(--s-6) calc(-1 * var(--s-2)); }
+  ol { display: grid; gap: var(--s-1); padding: 0; margin: 0; list-style: none; }
+  li button { display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: var(--h-touch); padding-inline: var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); text-align: start; }
+  li button:hover { color: var(--c-text); background: var(--c-hover); }
+  li[aria-current] button { background: var(--c-raised); color: var(--c-text); font-weight: 550; }
+  .num { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--c-line-strong); border-radius: 50%; font-size: var(--fs-sm); }
+  li[aria-current] .num { color: var(--c-bg); background: var(--c-text); }
+  .compact { display: none; }
+  .quit { margin-top: auto; align-self: start; color: var(--c-muted); }
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .body { flex: 1; overflow: auto; overscroll-behavior: contain; min-height: 0; padding: var(--s-8) var(--s-9) var(--s-5); overflow-wrap: anywhere; }
+  header { margin-block-end: var(--s-6); }
+  .eyebrow { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; margin-bottom: var(--s-3); }
+  h2 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); letter-spacing: -0.025em; outline: none; }
+  .lede { color: var(--c-muted); margin-block-start: var(--s-3); font-size: var(--fs-lg); line-height: var(--lh-lg); }
+  h3 { margin-bottom: var(--s-3); }
+  .answer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); padding-block: var(--s-4); min-height: var(--h-touch); }
+  .answer > :global(svg) { flex: none; color: var(--c-muted); }
+  .answer > strong, .answer > select { margin-inline-start: auto; font-weight: 500; max-width: 66%; overflow-wrap: anywhere; }
+  .answer + .answer { border-block-start: 1px solid var(--c-line); }
+  .answers { padding-inline: var(--s-5); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
+  .summary { margin-top: var(--s-7); display: flow-root; }
+  .thumbnail { float: inline-end; width: 29%; aspect-ratio: 16/9; padding: 0; border: 0; background: transparent; border-radius: var(--r-sm); margin-inline-start: var(--s-4); }
+  .thumbnail:hover { outline: 1px solid var(--c-text); }
+  .summary p, .note { color: var(--c-muted); margin: var(--s-2) 0; }
+  .note { margin-block: var(--s-4); }
+  .plugins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-4); }
+  .plugin { padding: 0; border: 0; text-align: start; display: flex; flex-direction: column; gap: var(--s-2); background: transparent; min-width: 0; }
+  .plugin img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); margin-block-end: var(--s-2); }
+  .plugin:hover img { outline-color: var(--c-text); }
+  .plugin small { color: var(--c-muted); }
+  details { margin-top: var(--s-4); border-top: 1px solid var(--c-line); padding-top: var(--s-3); }
+  summary { cursor: pointer; min-height: var(--h-md); align-content: center; font-weight: 550; }
+  .controls { display: flex; gap: var(--s-4); margin-top: var(--s-5); margin-inline-start: calc(-1 * var(--s-3)); }
+  .progress, .problem { padding-inline: var(--s-9); }
+  .problem, [role="alert"] { color: var(--c-warning); }
+  .problem { max-height: 6lh; overflow: auto; padding-bottom: var(--s-3); }
+  footer { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; justify-content: flex-end; flex: none; padding: var(--s-5) var(--s-7); border-block-start: 1px solid var(--c-line); }
+  .back { margin-inline-end: auto; }
+  .back, footer .ghost { color: var(--c-muted); }
+  .ghost:hover { color: var(--c-text); }
+  @media (max-width: 840px) {
+    .sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    aside { flex-direction: row; padding: var(--s-4) var(--s-5); justify-content: space-between; align-items: center; border: none; border-bottom: 1px solid var(--c-line); }
+    .compact { display: block; min-width: 0; }
+    h1, nav, .quit span { display: none; }
     .body { padding: var(--s-6); }
-    footer { padding: var(--s-5) var(--s-6); }
+    .progress, .problem { padding-inline: var(--s-6); }
+    footer { padding: var(--s-4); }
+  }
+  @media (max-width: 600px) {
+    .sheet { width: 100%; height: 100dvh; border-radius: 0; }
+    .body, .progress, .problem { padding-inline: var(--s-5); }
+    .eyebrow { display: none; }
+    .answer { gap: var(--s-2); }
+    .answer > strong, .answer > select { max-width: 100%; }
+    .answer > select { width: 100%; }
+    .thumbnail { width: 35%; }
+    .plugins { gap: var(--s-3); }
+    .plugin strong { font-size: var(--fs-sm); }
+    footer { gap: var(--s-2); }
+    footer .btn { min-height: var(--h-touch); padding-inline: var(--s-3); }
+    footer .primary { width: 100%; }
+    .body :global(.set-row) { flex-wrap: wrap; gap: var(--s-3); }
   }
 </style>

@@ -256,7 +256,7 @@ def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monk
             assert saved.status_code == 200
             path = Path(saved.json()["data"]["path"])
             assert path == tmp_path / "home" / ".config" / "rushes" / "profiles" / "my-channel.toml"
-            assert os.name == "nt" or path.stat().st_mode & 0o777 == 0o644  # no file modes on Windows
+            assert os.name == "nt" or path.stat().st_mode & 0o777 == 0o600  # private tastes on POSIX
             again = await c.post("/api/profile/save", json={"answers": answers}, headers=AUTH)
             assert again.status_code == 409 and again.json()["error"]["kind"] == "locked"
             overwritten = await c.post("/api/profile/save", json={"answers": answers, "overwrite": True}, headers=AUTH)
@@ -336,6 +336,21 @@ def test_profile_builder_endpoints_require_the_normal_token(root):
 
 
 # ------------------------------------------------------------------------------------------------ confinement
+
+
+def test_named_project_inherits_setup_only_on_creation(root, monkeypatch):
+    from rushes import first_setup  # noqa: PLC0415
+
+    monkeypatch.setattr(first_setup, "read_state", lambda: {"defaults": {"profile": "vlog", "subtitles": "off"}})
+    c = make_client(root)
+    assert c.post("/api/takes", headers=AUTH, json={"name": "new"}).status_code == 201
+    view = c.get("/api/takes/new/start", headers=AUTH).json()["data"]
+    assert view["fresh"] and view["style"] == "vlog" and view["subtitles"] == "off"
+    assert c.post("/api/takes", headers=AUTH, json={"name": "take1", "exist_ok": True}).status_code == 200
+    assert c.get("/api/takes/take1/start", headers=AUTH).json()["data"]["style"] is None
+    rows = c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    camera = next(row["facts"] for row in rows if row["name"] == "screen-tutorial")
+    assert camera["camoverlay.style"] and camera["camoverlay.corner"]
 
 
 def test_take_outside_root_refused(tmp_path, root):
@@ -503,8 +518,12 @@ def test_contract_serve_section(root, capsys):
     paths = {(e["method"], e["path"]) for e in sv["endpoints"]}
     assert ("GET", "/api/takes/{take}/status") in paths and ("WS", "/api/events/{take}") in paths
     c = make_client(root, client=("169.254.1.30", 5000), host="169.254.1.20")
-    assert c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["open_folder"] is False
+    remote = c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]
+    assert remote["open_folder"] is False
+    assert "scan_ocr" not in remote and "scan_gitleaks" not in remote
     c = make_client(root)
+    local = c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]
+    assert isinstance(local["scan_ocr"], bool) and isinstance(local["scan_gitleaks"], bool)
     assert c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["open_folder"] is True
     assert c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["signoff"] is True
 

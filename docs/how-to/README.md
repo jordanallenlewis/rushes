@@ -11,6 +11,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Work in the browser studio | [gui.md](gui.md) |
 | Sign in and find my website saves | [account.md](account.md) |
 | Get a first taste from a few questions, or from a video I like | [first-run-profile.md](first-run-profile.md) |
+| Choose and test a plugin for titles or timed words | [plugins.md](plugins.md) |
 | Edit my recordings in the look of a finished video | [copy-a-look.md](copy-a-look.md) |
 | Start from a finished taste | [../styles/README.md](../styles/README.md) |
 | Add optional parts | [add-ons.md](add-ons.md) |

@@ -21,7 +21,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import caption_fonts, exposure_match, made_facts, mezzanine, nle
+from .. import caption_fonts, exposure_match, made_facts, mezzanine, nle, plugin_proof
 from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
@@ -404,6 +404,7 @@ def window_path(
             for run in held_runs(p.f0, ing["cam"], source_frame(p.src0, co, fps), p.frames, p.cam_hold, cam_tail)
         ]
     overlays = load_overlays(ctx)
+    drawings = plugin_proof.overlays(overlays)
     vs = video_stream(probe(ing["main"])) or {}
     src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
@@ -635,12 +636,15 @@ def window_path(
                 )
     if used is None:
         raise last or StageFailed("delivery encode failed", detail="The finished video could not be saved.")
+    if drawings != plugin_proof.overlays(overlays):
+        raise StageFailed("A drawing changed during the render.", kind="gate_failed", fix="Run graphics and render again.")
     ctx.events.progress(fraction=1.0, frames=frames, message="delivery encode")
     result = {
         "encoder": used,
         "path": "windows",
         "windows": planned,
         "overlay_ids": sorted(shown),
+        "overlay_proof": {k: v for k, v in drawings.items() if k in shown},
         "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
         "mezzanine_writer": writer,

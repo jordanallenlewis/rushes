@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import shutil
 from pathlib import Path
 
 # The version of this API: the routes, the ready line and the supervised start. A program that runs the server for its
@@ -31,6 +33,12 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/studio/choices", None),
     ("GET", "/api/setup", None),
     ("POST", "/api/setup", None),
+    ("POST", "/api/setup/storage", None),
+    ("POST", "/api/setup/movie", None),
+    ("GET", "/api/setup/movie/{key}", None),
+    ("GET", "/api/plugins", None),
+    ("POST", "/api/plugins", None),
+    ("GET", "/api/plugins/samples/{name}", None),
     ("GET", "/api/setup/tools", None),
     ("POST", "/api/setup/tools", None),
     ("POST", "/api/setup/check", None),
@@ -115,6 +123,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/updates", None),
     ("POST", "/api/updates", None),
     ("POST", "/api/updates/check", None),
+    ("GET", "/api/updates/catalogue", "updates"),
+    ("POST", "/api/updates/catalogue", "updates"),
+    ("POST", "/api/updates/catalogue/check", "updates"),
     ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
     ("GET", "/api/takes/{take}/start", None),
@@ -156,6 +167,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/data/{name}", None),
     ("POST", "/api/takes/{take}/open", None),
     ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
+    ("GET", "/api/takes/{take}/storyboard/plugin/{beat}", None),
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/numbers", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
@@ -196,6 +208,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
 FEEDBACK_LIVE = True  # R3 (rushes feedback): show, save and apply are wired in
 
 
+def screen_reader_installed() -> bool:
+    """Availability only. The scan and final quality check still require real coverage."""
+    return all(importlib.util.find_spec(module) is not None for module in ("rapidocr", "onnxruntime"))
+
+
 def capabilities(parser) -> dict:  # noqa: ANN001
     """Feature flags the UI reads: feedback (R3) and the draft tier (R1) are live only once they are merged and wired.
     ``parser`` is ``rushes.cli.build_parser()``, passed in: the CLI must stay out of every stage fingerprint."""
@@ -232,6 +249,9 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "copilot": "--copilot" in run_flags and FEEDBACK_LIVE,
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
+        "scan_ocr": screen_reader_installed(),  # local privacy choices, omitted from remote responses
+        "scan_gitleaks": bool(shutil.which("gitleaks")),
+        "first_setup": True,  # versioned setup answers, storage and private sample movie
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
         "telemetry": True,  # GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports
         # POST /api/profile/draft and /save take "set": reviewed keys (SAFE_SET_KEYS) written after the answers (#723)

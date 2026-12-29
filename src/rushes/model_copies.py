@@ -14,13 +14,19 @@ def _busy() -> None:
 
 
 def _entry(m: model_choices.Model) -> dict:
-    return speech_model.entry(m.model) if m.job == "speech" else models._entry(m.model, None)
+    if m.job == "speech":
+        from .versions import selected  # noqa: PLC0415
+
+        if updated := selected("speech/" + m.model, listing=True):
+            return {**updated[1], "_installed": str(updated[0])}
+        return speech_model.entry(m.model)
+    return models._entry(m.model, None)
 
 
 def _files(entry: dict) -> list[Path]:
     from .engines.matte_birefnet import managed_conversions  # noqa: PLC0415
 
-    if models.status(entry) != "fetched":
+    if "_installed" in entry or models.status(entry) != "fetched":
         return []
     targets = models._files(entry)
     # The other registry name owns the same physical file. Neither tool may delete it independently.

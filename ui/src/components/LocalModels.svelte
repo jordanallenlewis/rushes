@@ -1,16 +1,26 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { downloads } from '../lib/setupDownloads.svelte';
   import { amount, keyOf, pick, picked, selection, totals, type Advice, type ModelRow, type ModelAction, type Picks } from '../lib/localModels';
   import ThinBar from './ThinBar.svelte';
   import ModelHub from './ModelHub.svelte';
   import Icon from './Icon.svelte';
   import ModelComparison from './ModelComparison.svelte';
 
-  let { profile = 'talking-head', highlight = '' }: { profile?: string; highlight?: string } = $props();
+  let { profile = 'talking-head', highlight = '', setup = false }: { profile?: string; highlight?: string; setup?: boolean } = $props();
   let advice = $state<Advice>();
   let picks = $state<Picks>({});
   let skipped = $state<string[]>([]);
+  function publish() {
+    if (!setup) return;
+    downloads.picks = { ...picks };
+    downloads.skipped = [...skipped];
+  }
+  function skipJob(job: string) {
+    skipped = skipped.includes(job) ? skipped.filter(j => j !== job) : [...skipped, job];
+    publish();
+  }
   let open = $state('');
   let busy = $state(false);
   const active = $derived(advice?.work?.some(t => t.active) ?? false);
@@ -31,6 +41,7 @@
   function choose(job: string, key: string) {
     picks[job] = key;
     skipped = skipped.filter(j => j !== job);
+    publish();
   }
   async function refresh(action?: ModelAction) {
     busy = true;
@@ -40,7 +51,9 @@
       if (action && 'reset' in action) {
         delete picks[action.reset];
         skipped = skipped.filter(j => j !== action.reset);
+        publish();
       }
+      if (setup) downloads.accept(advice);
     } catch (e) { problem = e instanceof Error ? e.message : 'Could not check these models. Try again.'; }
     finally { busy = false; }
   }
@@ -63,7 +76,12 @@
     return () => { stopped = true; clearTimeout(timer); };
   });
   onMount(async () => {
-    await refresh();
+    if (setup) {
+      picks = { ...downloads.picks };
+      skipped = [...downloads.skipped];
+    }
+    if (setup && downloads.advice) advice = downloads.advice;
+    else await refresh();
     await tick();
     list?.querySelector<HTMLElement>('[data-highlight]')?.focus();
   });
@@ -99,7 +117,7 @@
       </div>
     </details>
     {#each advice.rows.filter(r => r.enabled) as row (row.job)}
-      {@const o = picked(row, picks)}
+      {@const o = setup && !skipped.includes(row.job) ? downloads.rows.selected.find(s => s.job === row.job)?.option ?? null : picked(row, picks)}
       {@const manual = row.options.find(v => v.model === row.saved.model && v.revision === row.saved.revision && v.computer === row.saved.computer)}
       {@const skip = skipped.includes(row.job)}
       {@const task = advice.work?.find(t => t.job === row.job)}
@@ -107,7 +125,7 @@
         <div class="heading">
           <h4 id="{uid}-{row.job}">{row.title}</h4>
           <div class="actions">
-            <button class="btn sm ghost" disabled={locked} aria-pressed={skip} aria-label="{skip ? 'Include' : 'Skip'} {row.title}" onclick={() => skipped = skip ? skipped.filter(j => j !== row.job) : [...skipped, row.job]}>{skip ? 'Include' : 'Skip'}</button>
+            <button class="btn sm ghost" disabled={locked} aria-pressed={skip} aria-label="{skip ? 'Include' : 'Skip'} {row.title}" onclick={() => skipJob(row.job)}>{skip ? 'Include' : 'Skip'}</button>
             <button class="btn sm" aria-expanded={open === row.job} aria-label="Change {row.title}" onclick={() => { open = open === row.job ? '' : row.job; compare = false; }}>Change</button>
           </div>
         </div>
@@ -120,7 +138,7 @@
         {#if task}
           <div class="progress">
             <p role="status">{#if !o || skip || o.model !== task.model || o.computer !== task.computer}<strong>{task.name} · {task.where}</strong><br />{/if}{task.message}</p>
-            {#if task.active}
+            {#if task.active && !setup}
               {@const download = ['waiting', 'downloading', 'paused'].includes(task.state)}
               {@const paused = task.state === 'paused'}
               {@const transferring = task.state === 'downloading' || paused}
@@ -188,6 +206,7 @@
         {/if}
       </section>
     {/each}
+    {#if !setup}
     <div role="status" aria-live="polite" class="totals">
       {#if !computers.some(d => d.online)}<p>No jobs are selected.</p>{/if}
       {#each computers as d (d.id)}
@@ -202,6 +221,7 @@
         onclick={() => refresh({ intent: 'install', picks: selected })}>Install the suggested models</button>
       <p>Rushes installs and tests the selected models. Your saved choices stay the same.</p>
     </div>
+    {/if}
     {#if advice.copies?.length}
       <details>
         <summary>Installed on this computer</summary>

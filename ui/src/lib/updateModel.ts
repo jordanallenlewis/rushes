@@ -2,6 +2,23 @@
 import { REPO_URL } from './home';
 import { ofBytes } from './noticeModel';
 
+export interface CatalogueItem {
+  id: string; name: string; kind: 'plugin' | 'model' | 'tool';
+  installed: string | null; version: string | null; previous: string | null;
+  notes: string; reason: string; download_bytes: number;
+  update: boolean; later: boolean; pinned: boolean;
+}
+export interface Catalogue {
+  owner: boolean;
+  /** Binds an installation to the signed offers and local versions the owner saw. */
+  revision: string;
+  /** Unix seconds. A failed attempt delays the next check without replacing the verified list. */
+  checked: number | null; attempted: number | null; why: string | null;
+  items: CatalogueItem[];
+}
+export type UpdatePreference = 'keep' | 'later' | 'resume';
+export const offered = (item: CatalogueItem) => item.update && !item.pinned && !item.later;
+
 /** GET /api/updates: the engine that runs, and what it last heard about newer ones. */
 export interface VersionState {
   version: string; build: string; system: string;
@@ -25,7 +42,7 @@ export interface Told {
 }
 /** GET /api/going: everything that a restart would end now. The app asks the same before it installs. */
 export interface Going { busy: boolean; closed: boolean; work: { kind: string; count: number }[] }
-const WORK: Record<string, { it: string; when: string }> = {
+export const WORK: Record<string, { it: string; when: string }> = {
   edit: { it: 'your edit', when: 'this edit finishes' },
   storyboard: { it: 'the storyboard', when: 'the storyboard is made' },
   upload: { it: 'the files you are adding', when: 'the files are here' },

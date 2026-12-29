@@ -31,9 +31,14 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None, decisions: d
     from .engines.asr_model import profile_model  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .mediapipe_runtime import mediapipe_available  # noqa: PLC0415
+    from .plugin_inventory import status
     from .util import find_deep_filter  # noqa: PLC0415
 
     cin, hf = cinetic_status(), tools.hyperframes_status()
+    grants = set(cfg("plugins.allow", []) or [])
+    for key, availability in (("graphics/cinetic", cin), ("graphics/hyperframes", hf)):
+        if key in grants and (row := status(key))["managed"]:
+            availability["ok"] = row["ready"]
     generators = {p["id"]: p for p in generate.provider_status(section("generate") if section else cfg("generate", {}) or {})}
 
     def gen(*names: str, how: str) -> tuple[bool, str]:
@@ -69,6 +74,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None, decisions: d
         ),
         "Cinetic": (bool(cin["ok"]), "rushes tools install best"),
         "HyperFrames": (bool(hf["ok"]), tools.INSTALL_CMD),
+        "Bloodshot": (status("graphics/bloodshot")["ready"], "rushes plugins install graphics/bloodshot --yes"),
         "earshot": gen("earshot", how="rushes tools install best"),
         "DeepFilterNet": (find_deep_filter() is not None, "rushes tools install deepfilternet"),
         "BiRefNet cut-out": (
@@ -96,12 +102,13 @@ def _row(job: str, best: str, used: str | None, status: str, why: str = "", fix:
     return {"job": job, "best": best, "used": used, "status": status, "why": why, "fix": fix}
 
 
-ENGINE_NAMES = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames"}
+ENGINE_NAMES = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames", "graphics/bloodshot": "Bloodshot"}
 
 
 def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best, doc = "motion graphics", "Cinetic", _load(outdir, "work/graphics.json")
-    cues = doc.get("cues") or []
+    approved = {r["ask"] for r in doc.get("plugins") or []}
+    cues = [c for c in doc.get("cues") or [] if c.get("ask") not in approved]
     ids = _load(outdir, "out/master.json").get("overlay_ids")
     delivered = [c for c in cues if ids is None or c.get("id") in ids]
     engines = {str(c.get("engine") or doc.get("engine")) for c in delivered}
@@ -112,6 +119,7 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     lost = [
         s
         for s in doc.get("skipped", [])
+        if s.get("ask") not in approved
         if s.get("cinetic_status") in ("blank", "failed", "unavailable")
         or (
             "cinetic_status" not in s
@@ -147,6 +155,43 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         "; ".join(failed + accepted),
         fix,
     ) | {"version": version, **({"at": min(at)} if (at := [t for t in gone if t is not None]) else {})}
+
+
+def _plugin_rows(outdir: Path) -> list[dict]:
+    """An approved first choice belongs to its own cue, independent of the profile's graphics setting."""
+    doc = _load(outdir, "work/graphics.json")
+    if not doc.get("plugins"):
+        return []
+    master = _load(outdir, "out/master.json")
+    cues = {c["ask"]: c for c in doc.get("cues") or [] if c.get("ask")}
+    rows = []
+    for item in doc["plugins"]:
+        key = item["ask"]
+        preferred = item["suggested"]
+        best = ENGINE_NAMES.get(preferred, preferred)
+        cue = cues.get(key, {})
+        ran = cue.get("receipt") or {}
+        used = item.get("used") or None
+        why = item.get("why") or ""
+        if used and used != "recording":
+            read = (master.get("overlay_proof") or {}).get(cue.get("id")) or {}
+            if cue.get("id") not in (master.get("overlay_ids") or []):
+                why, used = f"{key} did not reach the master", None
+            elif ran.get("id") != used or not read or read.get("clip_sha256") != ran.get("clip_sha256"):
+                why, used = "The drawing has no matching plugin receipt.", None
+        status = "best" if used == preferred else "fallback"
+        fix = "Check the plugin and run graphics and render again." if status == "fallback" else ""
+        row = _row("motion graphics", best, ENGINE_NAMES.get(used, used), status, why, fix)
+        rows.append(
+            {
+                **row,
+                "ask": key,
+                "version": ran.get("version"),
+                "ready": bool(item["ready"]),
+                **({"at": cue["out0"]} if "out0" in cue else {}),
+            }
+        )
+    return rows
 
 
 def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
@@ -478,13 +523,13 @@ def preflight(cfg: Cfg, ready: Ready, stages: list[str]) -> list[str]:
 def unexpected(rows: list[dict], cfg: Cfg) -> list[dict]:
     """Keep deliberate alternatives in the audit trail, quiet in the UI and QA."""
     wanted = {(job, tool) for _, job, tool in requests(cfg, after_qa=any(r["job"] == "thumbnails" for r in rows))}
-    return [r for r in rows if r["status"] == "fallback" and (r["job"], r["best"]) in wanted]
+    return [r for r in rows if r["status"] == "fallback" and (r.get("ask") or (r["job"], r["best"]) in wanted)]
 
 
 def collect(
     outdir: Path, cfg: Cfg, ready: Ready | None = None, section: Callable[[str], dict] | None = None, *, after_qa: bool = True
 ) -> list[dict]:
-    """One row per job. QA must never read a concurrent or stale thumbnail artifact."""
+    """One row per job or approved graphics cue. QA must never read a concurrent or stale thumbnail artifact."""
     have = machine(cfg, section) if ready is None else ready
     rows = []
     jobs = (*JOBS, _loudness) if cfg("audio.chain", "voice") == "simple" else JOBS
@@ -492,6 +537,10 @@ def collect(
         if job is thumbnail_row and not after_qa:
             continue
         row = job(Path(outdir), cfg, have)
+        if job is _graphics and (choices := _plugin_rows(Path(outdir))):
+            rows.extend(choices)
+            if row["status"] in {"idle", "off"}:
+                continue
         ok, how = have[row["best"]]
         if row["status"] == "fallback" and not row["fix"]:
             row["fix"] = how

@@ -52,7 +52,7 @@ def fingerprint(m: Model, device: dict, backend: str) -> str:
         {"depth": 32, "align": (20, 1), "speech": (10, "en", 16000, 42)}.get(m.job, 1),
     ]
     if m.job == "speech":
-        identity.append(model_choices.revision(speech_model.entry(m.model)))
+        identity.append(speech_model.identity(m.model)["digest"])
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 

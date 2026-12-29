@@ -10,9 +10,9 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Repo:** https://github.com/Leonxlnx/cinetic  **Home:** https://github.com/Leonxlnx/cinetic
 - **Install:** `user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)`
 - **Used by:** motion  **Formats:** all  **Hardware:** cpu
-- **Fallback:** HyperFrames (the built-in renderer)
+- **Fallback:** HyperFrames when available
 
-Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user's install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
+The plugin process loads kinetic.py and lettering.py from a verified copy or a personal install ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
 
 ## LUMEN (generative shader backdrops)
 
@@ -37,6 +37,30 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 - **Fallback:** Remotion (plugin), ffmpeg drawtext/overlay
 
 HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with rushes doctor). Not yet benchmarked inside Rushes.
+
+## Bloodshot (optional three-layer film, graphics/bloodshot)
+
+- **Tier:** core (flags: attribution)
+- **Licence:** MIT
+- **Pinned:** `0.1.0`  **Update source:** `github:anomalyco/bloodshot`
+- **Repo:** https://github.com/anomalyco/bloodshot  **Home:** https://github.com/anomalyco/bloodshot
+- **Install:** `rushes plugins install graphics/bloodshot --yes`
+- **Used by:** motion  **Formats:** all  **Hardware:** cpu
+- **Fallback:** Keep the recording if approved, otherwise stop for review.
+
+One reviewed film using the native Scene3D tracer in a separate process. No compiler or linked FFmpeg. Include the MIT licence and third-party notices with the film. The upstream WGSL tracer skips the overlay mask.
+
+## wgpu-native (Bloodshot card test build only)
+
+- **Tier:** reference (flags: attribution)
+- **Licence:** MIT OR Apache-2.0
+- **Pinned:** `v29.0.1.1`  **Update source:** `manual:gfx-rs/wgpu-native`
+- **Repo:** https://github.com/gfx-rs/wgpu-native  **Home:** https://github.com/gfx-rs/wgpu-native
+- **Install:** `See docs/reference/bloodshot.md for the release machine.`
+- **Used by:** motion  **Formats:** all  **Hardware:** gpu
+- **Fallback:** The processor film needs no card runtime.
+
+The optional test build selects MIT and keeps that licence alongside the executable. Review the linked dependencies and verify the coverage pass on real hardware before distribution.
 
 ## Node.js (a private runtime for HyperFrames)
 
