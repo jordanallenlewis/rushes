@@ -1131,7 +1131,7 @@ def apply(
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
         value = base if n.get("scope") == "always" and base else current
-        r = notes.resolve(n, pack, sentences, value, bounds or (lambda k: (None, None)))
+        r = notes.resolve(n, pack, sentences, value, bounds or _bounds)
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
@@ -1549,7 +1549,7 @@ def apply_to_run(
         locks = set(base_profile.get("locks") or [])
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
-            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
+            sentences=sentences, base=base_profile.get, locks=locks, scoped=decisions is not None,
             by=by, prior_notes=prior_notes,
         )  # fmt: skip
         if take_choice:

@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from .cache import atomic_write, hashes_memo, rush_hashes
 from .contract import RushesError
-from .util import jload, jsave
+from .util import jload
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
+
+# Older runs may lack a producer for ingest. Draft placeholders and reports are written outside stages.
+_UNTRACKED = {
+    "work/ingest.json",
+    "work/draft/draft.json",
+    "work/draft/review.json",
+    "work/draft/work/overlays/graphics.json",
+}
 
 # Only file references, never captions, titles, prompts, or paths written in a person's settings.
 _PATHS = {
@@ -52,15 +62,20 @@ def _rewrite(path: Path, roots: dict[PurePath, Path]) -> bool:
             if line.startswith("file '") and line.endswith("'"):
                 src = line[6:-1].replace("'\\''", "'")
                 lines[i] = "file '" + _move(src, roots, "file").replace("'", "'\\''") + "'"
-        with atomic_write(path) as tmp:
-            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return True
-    if path.suffix in (".json", ".otio"):
+        text = "\n".join(lines) + "\n"
+    elif path.suffix in (".json", ".otio"):
         doc = _read(path)
-        if doc and (updated := _move(doc, roots)) != doc:
-            jsave(path, updated)
-            return True
-    return False
+        if not doc or (updated := _move(doc, roots)) == doc:
+            return False
+        text = json.dumps(updated, indent=1, ensure_ascii=False)
+    else:
+        return False
+    # Review compares the dates of the edit, draft and master to decide which is current.
+    before = path.stat()
+    with atomic_write(path) as tmp:
+        tmp.write_text(text, encoding="utf-8")
+        os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
+    return True
 
 
 def _check_recordings(ctx: Ctx, old: PurePath, ing: dict) -> None:
@@ -105,21 +120,40 @@ def before_run(ctx: Ctx, *, check: bool) -> None:
     if check and isinstance(ing, dict):
         _check_recordings(ctx, old, ing)
     roots = {old: ctx.take}
+    root = ctx.outdir.resolve()
+
+    def local(path: Path) -> bool:
+        return not path.is_symlink() and path.resolve().is_relative_to(root)
+
+    snapshot = p._snapshot(ctx)
+    files = dict(state.get("files") or {})
+    states = [(p.state_path(ctx), state)]
+    # A draft has its own producers, even for files linked from the full run. Replacing one leaves the other behind.
+    draft_path = ctx.w("draft/state.json")
+    if "work/draft/state.json" in snapshot and local(draft_path):
+        try:
+            draft = p.read_artifact(draft_path, "state")
+        except (OSError, RushesError):
+            draft = {}  # A damaged draft must not block the full run.
+        if draft.get("take") == state["take"]:
+            files.update({f"work/draft/{rel}": rec for rel, rec in (draft.get("files") or {}).items()})
+            states.insert(0, (draft_path, draft))
     # Update a producer's file identity only if it still matched before we rewrote the paths.
-    for rel, before in p._snapshot(ctx).items():
-        if not rel.endswith((".json", ".otio")) and rel != "work/clips/clips.txt":
+    for rel, before in snapshot.items():
+        if not rel.endswith((".json", ".otio", "work/clips/clips.txt")):
             continue
-        rec = state.get("files", {}).get(rel)
-        if not rec and rel != "work/ingest.json":
+        rec = files.get(rel)
+        if not rec and rel not in _UNTRACKED:
             continue
         path = ctx.outdir / rel
-        if path.is_symlink() or not path.resolve().is_relative_to(ctx.outdir.resolve()):
+        if not local(path):
             continue
         if _rewrite(path, roots) and rec and rec["id"] == before:
             rec["id"] = p._file_id(path)
-    state["take"] = str(ctx.take)
-    state["stages"] = _move(state["stages"], roots)
-    p.write_artifact(p.state_path(ctx), "state", state)
+    for path, record in states:
+        record["take"] = str(ctx.take)
+        record["stages"] = _move(record["stages"], roots)
+        p.write_artifact(path, "state", record)
 
 
 def restored(ctx: Ctx, manifest: dict, folder: Path, files: list[str]) -> dict | None:

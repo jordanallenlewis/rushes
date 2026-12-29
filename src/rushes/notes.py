@@ -134,11 +134,15 @@ def intent(text: str) -> str | None:
 
 
 # Only a time written in the request limits a setting. Every note has a playhead time.
+_DIGITS = r"\d+(?:\.\d+)?"
+_UNIT = r"(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)"
+_EDGE = r"(?:the )?(?:first|last)"
+# A digit can touch its unit ("1m30s"). A word needs a space, or "as" reads as "a second".
+_DURATION = rf"(?:(?:{_DIGITS} ?|(?:{'|'.join(_NUMBER)}) ){_UNIT})+"
 _TIME = re.compile(
-    r"\b(?:(?:from|to|at|around|near|after|before|until|for|during|between|and|in) )?"
-    r"(?:(?:the )?(?:first|last) )?"
-    r"(?:\d+:\d\d(?::\d\d)?(?:\.\d+)?|(?:\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten)"
-    r" ?(?:s|secs?|seconds?|mins?|minutes?)|from \d+(?:\.\d+)? to \d+(?:\.\d+)?)\b"
+    rf"\b(?:from {_DIGITS} to {_DIGITS}|between {_DIGITS} and {_DIGITS})(?: ?{_UNIT})?\b"
+    r"|\b(?:(?:from|to|at|around|near|after|before|until|for|during|between|and|in) )?"
+    rf"(?:\d+:\d\d(?::\d\d)?(?:\.\d+)?|{_EDGE} (?:second|minute|hour)|(?:{_EDGE} )?{_DURATION})\b"
 )
 _WHOLE = {
     "captions_bigger": "make the captions bigger",
@@ -166,7 +170,7 @@ def timed_style(text: str) -> dict | None:
     if i not in STYLE:
         return None
     proposal = _WHOLE[i]
-    why = f"Rushes can {proposal} for the whole video only. Do that?"
+    why = f"Rushes can {proposal} for the whole video only. Would you like that?"
     return {"intent": i, "status": "needs_pick", "why": why, "options": [{"text": proposal}]}
 
 

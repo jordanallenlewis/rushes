@@ -328,15 +328,15 @@ def parse(
     # as a whole first: "could you remove the last sentence?", and quoted words may hold an "and"
     if got := _sentence(text, pack, at, selected, sentences, ids):
         return asks(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
-    if question:
-        if ask := _which(text, pack, at, sentences):
-            return asks(ask)
-        return no(f"“{text.strip()}” reads as a question, not a direction")
+    if question and (ask := _which(text, pack, at, sentences)):
+        return asks(ask)
     if match := _CAPTION.fullmatch(" ".join(text.split())):
         got = _caption_text(match, pack, at, selected)
         return no(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
     if offer := notes.timed_style(text):
         return {**asks(offer["why"]), "options": offer["options"]}
+    if question:
+        return no(f"“{text.strip()}” reads as a question, not a direction")
     if selected and (
         match := re.fullmatch(r"remove (zoom|camera move|dissolve|all music|background sound)(?: at [0-9]+:[0-5][0-9])?", s)
     ):

@@ -603,3 +603,10 @@ def test_a_request_about_something_else_cuts_no_sentence(text):
     said = [{"id": 0, "t0": 0.0, "t1": 4.0, "text": "Hello and welcome."}]
     got = notes.resolve({"text": text, "t": 1.0}, {"cuts": [row | {"text": "Hello and welcome."}]}, said, lambda key: None)
     assert got["status"] == "not_understood" and not got.get("cut")
+
+
+@pytest.mark.parametrize("text", ["Remove this 🎵", "Drop this + please!", "Cut this ♥."])
+def test_a_symbol_can_be_the_object_of_a_request(text):
+    assert notes.intent(text) is None
+    got = notes.resolve({"text": text, "t": 3.0}, PACK, SENTENCES, lambda key: None)
+    assert got["status"] == "needs_pick" and "cut" not in got

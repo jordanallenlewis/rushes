@@ -119,7 +119,8 @@ def normal(text: str) -> str:
         return ""
     s = " ".join(str(text).lower().replace("\u2019", "'").replace("\u2018", "'").split())
     s = re.sub(r"(?<![\w])'([^']+\s[^']+)'(?![\w])", r'"\1"', s)  # 'the whole idea' in single marks
-    while (t := re.sub(r"(?:[^\w\"“”]+|[\s,]+(?:please|thanks|thank you|now))$", "", s)) != s:
+    # A trailing symbol or emoji can be the object of "remove this".
+    while (t := re.sub(r"(?:[\s.,:;!?…。，！？)]+|[\s,]+(?:please|thanks|thank you|now))$", "", s)) != s:
         s = t
     return s
 

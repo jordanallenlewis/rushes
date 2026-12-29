@@ -531,6 +531,7 @@ def test_pause_note_reports_the_clamped_limit_or_names_the_missing_setting():
     ("text", "key", "start", "first", "second"),
     [
         ("bigger captions", "captions.size", 0.12, 0.138, 0.1587),
+        ("bigger captions", "captions.size", 0.17, 0.1955, 0.2),
         ("smaller captions", "captions.size", 0.06, 0.051, 0.0433),
         ("captions higher", "captions.position", 0.7, 0.67, 0.64),
         ("captions lower", "captions.position", 0.94, 0.97, 0.98),
@@ -546,7 +547,7 @@ def test_relative_notes_use_each_current_video_value(text, key, start, first, se
     base = profiles.load("talking-head").get
     assert base(key) != start
     doc = _doc(notes=[_n(text), _n(text)])
-    got = fb.apply({}, doc, {"profile": {key: start}}, base=base, bounds=fb._bounds)
+    got = fb.apply({}, doc, {"profile": {key: start}}, base=base)
     assert [r["value"] for r in got["notes"]] == [first, second]
     assert got["edits"]["profile"][key] == second
 
@@ -580,6 +581,28 @@ def test_timed_setting_offers_only_a_whole_video_note(text):
     assert notes.intent(proposal) == notes.intent(text)
     accepted = fb.apply({}, _doc(notes=[_n(proposal)]), {}, base=profiles.load("talking-head").get)
     assert accepted["notes"][0]["status"] in ("applied", "already")
+
+
+@pytest.mark.parametrize(
+    ("text", "intent"),
+    [
+        ("Move the captions higher for the first minute", "captions_higher"),
+        ("In the last second, smaller captions", "captions_smaller"),
+        ("Quieter music from 1m30s to 2m", "music_quieter"),
+        ("Remove filler words from 1 to 2 seconds", "remove_fillers"),
+        ("Cut the dead air between 5 and 10 seconds", "tighter"),
+    ],
+)
+def test_settings_with_a_time_in_words_or_units_wait_for_confirmation(text, intent):
+    got = fb.apply({}, _doc(notes=[_n(text)]), {}, base=profiles.load("talking-head").get)
+    assert not got["changes"] and not got["edits"] and not got["always"]
+    (row,) = got["notes"]
+    assert row["status"] == "needs_pick" and "whole video" in row["why"]
+    assert notes.intent(row["options"][0]["text"]) == intent
+
+
+def test_a_word_ending_in_s_is_not_a_time():
+    assert notes.timed_style("Bigger captions as usual") is None
 
 
 def test_retry_keeps_the_step_taken_after_an_explicit_setting():

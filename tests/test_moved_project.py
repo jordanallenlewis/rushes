@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from rushes import stage_store
+from rushes import draft, stage_store
 from rushes.pipeline import Ctx, _record_produced, _snapshot, load_state, run, run_file_fp
 from rushes.profiles import load
 from rushes.util import jload, jsave
@@ -26,6 +26,12 @@ def test_finished_steps_follow_the_project(sample_take, tmp_path):
     jsave(ctx.o("meta.json"), {"video": str(ctx.o("master.mp4"))})
     jsave(ctx.o("timeline.otio"), {"media_reference": {"target_url": source}})
     _record_produced(ctx, "cut", "cut-key", snapshot)
+    draft.seed(ctx, draft.DraftCtx(ctx.take, ctx.w("draft"), draft.draft_profile(ctx.profile)))
+    # The draft record is written after the stages finish. Review compares its date with the edit's.
+    jsave(ctx.w("draft/draft.json"), {"video": {"file": str(ctx.w("draft/draft.mp4"))}})
+    jsave(ctx.w("draft/work/overlays/graphics.json"), {"overlays": [{"clip": str(ctx.w("draft/work/card.png"))}]})
+    jsave(ctx.w("draft/review.json"), {"graphics": [{"clip": str(ctx.w("graphic.mov"))}]})
+    dates = [ctx.w(name).stat().st_mtime_ns for name in ("edl.json", "draft/draft.json")]
     before = load_state(ctx)["stages"]
     edl_key = run_file_fp(ctx.outdir, {}, ctx.w("edl.json"))
     for dest in (tmp_path / "早い edit", tmp_path / "folder" / "早い edit", tmp_path / "copy"):
@@ -48,6 +54,14 @@ def test_finished_steps_follow_the_project(sample_take, tmp_path):
         assert jload(ctx.o("meta.json"))["video"] == str(ctx.o("master.mp4"))
         assert run_file_fp(ctx.outdir, state["files"], ctx.w("broll.json")) == "broll.json:cut:cut-key"
         assert jload(ctx.w("ingest.json"))["main"] == str(dest / "take.mp4")
+        assert jload(ctx.w("draft/draft.json"))["video"]["file"] == str(ctx.w("draft/draft.mp4"))
+        assert jload(ctx.w("draft/work/ingest.json"))["main"] == str(dest / "take.mp4")
+        child = jload(ctx.w("draft/state.json"))
+        assert child["take"] == str(dest)
+        assert run_file_fp(ctx.w("draft"), child["files"], ctx.w("draft/work/broll.json")) == "broll.json:cut:cut-key"
+        assert jload(ctx.w("draft/work/overlays/graphics.json"))["overlays"][0]["clip"] == str(ctx.w("draft/work/card.png"))
+        assert jload(ctx.w("draft/review.json"))["graphics"][0]["clip"] == str(ctx.w("graphic.mov"))
+        assert [ctx.w(name).stat().st_mtime_ns for name in ("edl.json", "draft/draft.json")] == dates
 
 
 def test_another_profile_reuses_moved_ingest(sample_take, tmp_path):

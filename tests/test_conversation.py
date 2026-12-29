@@ -395,7 +395,15 @@ def test_interrupted_relative_note_counts_once(ctx, monkeypatch, written):
     assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.size"] == 0.0897
 
 
-@pytest.mark.parametrize("text", ["Move the captions higher from 0:01 to 0:02", "At 1.5 seconds, captions higher"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Move the captions higher from 0:01 to 0:02",
+        "At 1.5 seconds, captions higher",
+        "Can you move the captions higher from 0:01 to 0:02?",
+        "Move the captions higher for the first minute",
+    ],
+)
 def test_timed_setting_waits_for_yes(ctx, text):
     reply = conversation.turn(ctx, "change", text, 1, None, None)["reply"]
     assert reply["status"] == "unchanged" and "whole video" in reply["text"] and "?" in reply["text"]
