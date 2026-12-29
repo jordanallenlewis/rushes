@@ -343,14 +343,25 @@ def play_rate(made: float, video: float) -> float:
     return video / n if video / n <= 1.5 * made else video / (n + 1)
 
 
-def cfr_filter(fps: float) -> str:
+def cfr_filter(fps: float, *, duration_only: bool = False) -> str:
     """The conform to constant frame rate, applied at the first decode that needs frames (render, picture stages).
 
     The rate is exact (``fps=30000/1001``), so the output timebase is one frame: after this filter a frame's PTS is
     its frame index, and ``trim=start_pts=a:end_pts=b`` cuts frames ``[a, b)`` exactly, with or without input seeking.
     """
     r = source_rate(fps)
-    return f"fps={r.numerator}/{r.denominator}"
+    rate = f"fps={r.numerator}/{r.denominator}"
+    if duration_only:
+        # At 60 -> 30 fps the last picture falls on the end boundary. It can be held there, but adds no playing time.
+        return rate
+
+    # FFmpeg can report EOF at the last picture's timestamp. Then fps drops it and tpad holds its predecessor.
+    # Round to the frame grid first, then use three ticks per frame. setpts also runs on EOF. Give a repeated
+    # timestamp one extra tick: fps still rounds pictures to the same frame, but eof_action=pass rounds EOF up.
+    return (
+        f"settb={r.denominator}/{r.numerator},settb=intb/3,setpts='if(lte(PTS,PREV_INPTS),PREV_INPTS+1,PTS)',"
+        f"{rate}:eof_action=pass"
+    )
 
 
 LEAST_SEEK_S = 1.0  # nearer to the start nothing is saved, and an AVI file may land on its second keyframe
@@ -586,7 +597,7 @@ def conformed_read(path: str | Path, f0: int, fps: float, preroll_s: float, tail
 
 
 def conformed_frame_count(path: str | Path, fps: float) -> int:
-    """Frames produced by the same CFR conform used by every picture renderer.
+    """Length on the render's frame grid, before any hold of the last picture.
 
     Decode timestamps are authoritative: a container duration can include a longer audio stream, and VFR frame
     timestamps do not in general reduce to ``round(stream_duration * fps)``.
@@ -601,7 +612,7 @@ def conformed_frame_count(path: str | Path, fps: float) -> int:
             "-map",
             "0:v:0",
             "-vf",
-            cfr_filter(fps),
+            cfr_filter(fps, duration_only=True),
             "-an",
             "-progress",
             "pipe:1",

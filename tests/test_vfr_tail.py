@@ -12,7 +12,7 @@ import pytest
 
 from rushes.artifacts import write_artifact
 from rushes.hardware import mezzanine_encoder
-from rushes.media import cfr_filter, count_frames, keyframe_gap_s, picture_end, probe
+from rushes.media import cfr_filter, conformed_frame_count, count_frames, keyframe_gap_s, picture_end, probe
 from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
 from rushes.render.compose import Source, WindowSources, compose_window
@@ -58,6 +58,28 @@ def window(path: Path, f0: int, n: int, dst: Path, tail_clone: int = 2) -> list[
     S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(path), f0, n, tail_clone))])
     compose_window(Window(0, n / FPS, 0, n, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), dst)
     return grey("-i", dst)
+
+
+@pytest.mark.parametrize("end_ms", [0, 200, 201])
+def test_the_last_picture_is_held_when_eof_is_at_or_before_its_frame(end_ms):
+    """The three pictures start at 0, 100 and 200 ms. Change only the end timestamp at 300 ms (#1303)."""
+    src = ("-f", "lavfi", "-i", f"color=s={W}x{H}:r=10:d=0.3,geq=lum=30+N*20:cb=128:cr=128")
+    first, second, last = grey(*src)
+    assert grey(*src, "-vf", cfr_filter(FPS)) == [first] * 3 + [second] * 3 + [last] * 3
+    early = f"settb=1/1000,setpts='if(gt(PTS,200),{end_ms},PTS)'"
+    vf = f"{early},{cfr_filter(FPS)}:start_time=0,tpad=stop_mode=clone:stop=12,trim=start_pts=2:end_pts=15"
+    assert grey(*src, "-vf", vf, "-fps_mode", "passthrough") == [first] + [second] * 3 + [last] * 9
+
+
+def test_a_faster_recording_keeps_its_length_and_its_last_picture_for_a_hold(tmp_path):
+    """At 30 fps picture 5 of the 60 fps recording rounds to frame 3, just outside the three-frame clip."""
+    rec = tmp_path / "fast.mp4"
+    src = f"color=s={W}x{H}:r=60:d=0.1,geq=lum=30+N*20:cb=128:cr=128"
+    _ff("-f", "lavfi", "-i", src, "-c:v", "libx264", rec)
+    pictures = grey("-i", rec)
+    assert count_frames(rec) == 6
+    assert conformed_frame_count(rec, FPS) == 3
+    assert window(rec, 0, 5, tmp_path / "held.mkv") == pictures[::2] + [pictures[-1]] * 2
 
 
 @pytest.mark.parametrize("name", ["screen.mp4", "screen.mkv"])
@@ -148,8 +170,8 @@ def test_the_warning_names_the_recording_that_ends_and_the_frames_it_is_held_in(
     S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, warn=told.append)
     enc = mezzanine_encoder("ffv1", "yuv420p")
     shown = grey("-copyts", "-start_at_zero", "-i", early, "-vf", f"{cfr_filter(FPS)}:start_time=0")
-    last = grey("-i", early)[-1]  # some versions of ffmpeg show the last picture for a moment, others never
-    end = shown.index(last) if last in shown else len(shown)
+    last = grey("-i", early, "-fps_mode", "passthrough")[-1]
+    end = shown.index(last)
     for f0, f1 in ((0, 250), (150, 200)):
         compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
     assert len(said) == 2 and all(f"early.mkv comes at {end / FPS:.2f} s" in s and "whole.mp4" not in s for s in said)
