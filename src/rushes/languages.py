@@ -7,6 +7,7 @@ region and script, even when the recogniser needs just the base language.
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import re
 from dataclasses import replace
@@ -91,8 +92,8 @@ def choices(take: Path) -> dict[str, str]:
 def using(ctx: Ctx, language: str) -> Ctx:
     """Keep the multilingual model that was offered for automatic recognition, so nothing more is downloaded. English is
     read by the English model when it is already here: it hears a doubled word the other one leaves out."""
-    from .speech_model import cached  # noqa: PLC0415
-
+    # loaded by name: which models are on this computer is no part of what the cut stage is made of
+    cached = importlib.import_module(".speech_model", __package__).cached
     out = copy.copy(ctx)
     get = ctx.profile.get
     english = (
