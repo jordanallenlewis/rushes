@@ -306,7 +306,8 @@ def check_face(scripts: Path, font: Path) -> str:
 
 
 def _probe_face(root: Path, font: Path, *, personal: bool) -> str:
-    from ..plugin_render import program  # noqa: PLC0415
+    # By name: the title cards share this module, and the plugin's own code re-keys no card (its version is in the engine's key).
+    program = importlib.import_module("..plugin_render", __package__).program
 
     engine = program("graphics/cinetic", root, personal=personal)
     try:
@@ -512,16 +513,16 @@ PARAMS = {
 
 def _personal(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     """Compatibility entry for existing profiles. The host only finds the personal installation."""
-    from ..plugin_render import check_output, program  # noqa: PLC0415
+    plugin_render = importlib.import_module("..plugin_render", __package__)
 
     st = cinetic_status()
     if not st["ok"]:
         raise EngineError("unavailable", f"Cinetic: {st['reason']}", fix=FIX)
     if folder := req.params.get("font_dir"):
         req = replace(req, params={**req.params, "font_dir": str(Path(folder).resolve())})
-    engine = program("graphics/cinetic", Path(st["dir"]), personal=True)
+    engine = plugin_render.program("graphics/cinetic", Path(st["dir"]), personal=True)
     result = engine.run(req, ctx)
-    check_output(req, result)
+    plugin_render.check_output(req, result)
     return result
 
 

@@ -316,6 +316,10 @@ def test_stage_fingerprints_leave_out_the_cli():
     assert "rushes.sdr" in names and len(names) <= 43
     assert not {"rushes.tools", "rushes.update_catalogue", "rushes.plugin_catalogue"} & set(names)
     assert {"rushes.plugin_catalogue", "rushes.plugin_render"} <= set(fingerprint_modules("rushes.stages.graphics"))
+    # Setting up, updating and choosing is no part of an edit: an update of Rushes must not make old edits again.
+    assert len(fingerprint_modules("rushes.stages.cards")) <= 75
+    chosen = {"rushes.first_setup", "rushes.model_choices", "rushes.plugin_install", "rushes.versions"}
+    assert not [s for s in stages if chosen & set(fingerprint_modules(f"rushes.stages.{s}"))]
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
     assert not {"rushes.roles", "rushes.draft_review", "rushes.relocate"} & set(fingerprint_modules("rushes.stages.ingest"))
     for stage in ("ingest", "audio"):
