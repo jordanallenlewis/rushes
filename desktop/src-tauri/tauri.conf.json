@@ -33,7 +33,7 @@
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
       "wix": {
-        "version": "0.4.2999",
+        "version": "0.4.3999",
         "upgradeCode": "64add410-750f-5205-9e73-1cd13c3ebc03",
         "template": "windows/main.wxs",
         "fragmentPaths": ["windows/setup.wxs", "setup/engine.wxs"]

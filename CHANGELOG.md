@@ -7,6 +7,22 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.3] - 2026-12-29
+
+Rushes 0.4.3 starts again after an update on Windows, and the example is now a real interview.
+
+    pip install -U rushes
+
+### Changed
+
+- The example project now opens a real NASA interview and uses the built-in recording if the download fails. ([#1300](https://github.com/jordanallenlewis/rushes/pull/1300))
+
+### Fixed
+
+- An edit that holds a screen recording past its end now always shows its last picture. ([#1303](https://github.com/jordanallenlewis/rushes/pull/1303))
+- Rushes starts again after an update on Windows. It could stop with "untrusted mount point" (os error 448) when the version before it had been opened by the installer. ([#1308](https://github.com/jordanallenlewis/rushes/pull/1308))
+
+
 ## [0.4.2] - 2026-12-28
 
 Rushes 0.4.2 now plays the storyboard in the Linux app and repairs ten more faults.
