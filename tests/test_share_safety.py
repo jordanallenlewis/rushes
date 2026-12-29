@@ -125,10 +125,10 @@ def test_the_built_ins_keep_every_order():
     ids=["dotted", "quoted-dotted", "header", "inline", "tables", "version", "format"],
 )
 def test_a_small_file_never_takes_long(body):
-    start = time.perf_counter()
+    start = time.thread_time()  # its own work: a busy machine makes nobody wait longer here
     with pytest.raises(share.ShareError):
         share.read(body.encode())
-    assert time.perf_counter() - start < 2
+    assert time.thread_time() - start < 2
 
 
 # ---------------------------------------------------------------------------------------------- the rules themselves

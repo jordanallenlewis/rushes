@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
 from .cache import read_text_shared
+from .engines.asr_model import ENGLISH_ONLY
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -88,9 +89,19 @@ def choices(take: Path) -> dict[str, str]:
 
 
 def using(ctx: Ctx, language: str) -> Ctx:
-    """Keep the multilingual model that was offered for automatic recognition."""
+    """Keep the multilingual model that was offered for automatic recognition, so nothing more is downloaded. English is
+    read by the English model when it is already here: it hears a doubled word the other one leaves out."""
+    from .speech_model import cached  # noqa: PLC0415
+
     out = copy.copy(ctx)
-    values = {**ctx.profile.values, "transcribe.language": language, "transcribe.english_only": False}
+    get = ctx.profile.get
+    english = (
+        base(language) == "en"
+        and bool(get("transcribe.english_only", True))
+        and (model := str(get("transcribe.model", "small") or "small")) in ENGLISH_ONLY
+        and cached(f"{model}.en")
+    )
+    values = {**ctx.profile.values, "transcribe.language": language, "transcribe.english_only": english}
     out.profile = replace(ctx.profile, values=values)
     return out
 

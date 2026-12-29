@@ -156,10 +156,14 @@ def speech_engine(ctx) -> str | None:  # noqa: ANN001
 
 def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | None = None) -> list[list]:  # noqa: ANN001
     """The master's speech as ``[[t0, t1, w]]`` in master time, from its own audio (16 kHz mono). ``span``: only these
-    seconds of it."""
+    seconds of it. In the language the take was heard in: guessing again would lose the prompt that keeps doubled words."""
+    from . import languages, speech_text  # noqa: PLC0415
     from .stages import transcribe as T  # noqa: PLC0415
     from .util import run  # noqa: PLC0415
 
+    lang = languages.confirmed(ctx)
+    if lang and str(ctx.p("transcribe.language", "en")) == "auto":
+        ctx = languages.using(ctx, lang)
     wav = ctx.w("qa_speech16.wav")
     start, part = (span[0], ["-ss", f"{span[0]:.3f}", "-t", f"{span[1] - span[0]:.3f}"]) if span else (0.0, [])
     run(["ffmpeg", "-v", "error", "-y", *part, "-i", master, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
@@ -169,7 +173,8 @@ def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | N
         if eng == "whisper.cpp":
             words = T.whisper_cpp(ctx, wav, prompt, context=context, dtw=True, stem="qa_whisper")
         else:
-            words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
+            words = T.faster_whisper(ctx, wav, prompt, context=context)
+            words = T.join_words(words) if languages.base(lang) in ("", "en") else speech_text.timed(words, lang)
     finally:
         wav.unlink(missing_ok=True)
     return [[float(w["t0"]) + start, float(w["t1"]) + start, str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
