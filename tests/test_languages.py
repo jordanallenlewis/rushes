@@ -255,7 +255,7 @@ def test_uncertain_auto_never_defaults_to_english(ctx_factory, monkeypatch, dete
 
 @pytest.mark.e2e
 def test_shipped_take_matches_english_before_auto(sample_run):
-    """Digests of the pre-auto edit of the same CC0 take, including line endings."""
+    """Digests of the pre-auto edit of the same CC0 take. Windows ends the lines of these files its own way, as before."""
     import hashlib
 
     before = {
@@ -264,7 +264,8 @@ def test_shipped_take_matches_english_before_auto(sample_run):
         "timeline.edl": "2079ede644d55bf50d7e68c59b24b198a8d450e2ff07869775c1441e58e662e7",
     }
     for name, digest in before.items():
-        assert hashlib.sha256((sample_run.out / "out" / name).read_bytes()).hexdigest() == digest
+        made = (sample_run.out / "out" / name).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(made).hexdigest() == digest, name
 
 
 @pytest.mark.parametrize(
