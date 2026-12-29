@@ -57,6 +57,7 @@
                 {#if (n.main && !n.answered) || n.link}
                   <div class="acts">
                     {#if n.main && !n.answered}<button class="btn sm" onclick={() => { close(false); notices.answer(n.id); }}>{n.main.label}</button>{/if}
+                    {#if n.patient && n.live && !n.leaving && !n.answered && n.later}<button class="btn sm ghost" onclick={() => { close(); notices.dismiss(n.id); }}>{n.later.label}</button>{/if}
                     {#if n.link}<a class="btn sm ghost" href={n.link.href} target="_blank" rel="noopener noreferrer">{n.link.label}</a>{/if}
                   </div>
                 {/if}

@@ -220,10 +220,10 @@ run the command once.
 
 ## Check for missing parts
 
-After **Pair**, Rushes says for both computers whether they are ready to help, and with what: "Partly ready. It can export
-video. Parts are missing to separate a person." **Hardware** shows the same under each computer.
-Each missing part is listed by what it does, with its size and licence. Open **Details** for every step and part.
-For example, a computer without a suitable graphics card can still finish the edges of a cutout on its processor.
+After **Pair**, Rushes checks what each computer can do. **Hardware** shows examples in each row.
+For instance, a computer without a suitable graphics card can still finish the edges of a cutout on its processor.
+If a download can enable another task, select the install link to review the parts, sizes and licences before downloading.
+You can also open **Details**, then **Tasks and licences**, to see every step and part.
 The check uses the default model choices. A project that asks for a different model still gets its own check before work starts.
 
 Clear any models you don't need. **Download what's missing** shows the combined size and asks the selected

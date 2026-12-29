@@ -6,6 +6,7 @@ Invariants:
 - A scene opens and ends on a picture. Test: tests/test_scenes_make.py::test_a_scene_never_opens_or_ends_on_an_empty_stage
 - The storyboard and the render get the same score for the same words. Test: tests/test_scenes_make.py::test_same_words_same_score
 - A table follows the video's colours and type unless its scenes have a look of their own. Test: tests/test_numbers_preview.py::test_numbers_follow_the_video
+- Lit bars fill the space above the captions in the preview and film. Test: tests/test_numbers_preview.py::test_bars_fill_the_available_height
 """
 
 from __future__ import annotations
@@ -164,13 +165,16 @@ def _made(
     return Made(f0, f1, s.doc, score, writer, check.smallest(score))
 
 
-def area_of(size: tuple[int, int], floor: float | None) -> tuple[float, float, float, float]:
+def area_of(size: tuple[int, int], floor: float | None, *, lit_bars: bool = False) -> tuple[float, float, float, float]:
     """Where a scene may write, in its own units: inside the margins and above the captions' strip."""
     tall = size[1] > size[0]
     w = 1080.0 if tall else 1920.0
     h = w * size[1] / size[0]
     mx, my = (0.075 * w, 0.07 * h) if tall else (0.06 * w, 0.08 * h)
-    return mx, my, w - mx, h - my if floor is None else min(h - my, (floor - AIR) * h)
+    # The lit chart has a fixed heading and axis. Give the plot the full height between them,
+    # allowing for the camera's 2.4% zoom and the gap below the axis labels.
+    my, air = (0.05 * h, 0.015) if lit_bars else (my, AIR)
+    return mx, my, w - mx, h - my if floor is None else min(h - my, (floor - air) * h)
 
 
 def _numbers(
@@ -181,7 +185,9 @@ def _numbers(
     if f1 - f0 < fps:
         raise Refused("it is shorter than a second")
     try:
-        score = numbers.build(s, part, f0, f1, fps, style, size, area_of(size, floor), text_px, take)
+        lit_bars = "cap" in style.palette and s.doc["data"].get("kind") == "bars"
+        area = area_of(size, floor, lit_bars=lit_bars)
+        score = numbers.build(s, part, f0, f1, fps, style, size, area, text_px, take)
     except ValueError as e:
         raise Refused(str(e)[:400]) from None
     return Made(f0, f1, {"data": s.doc["data"]}, score, {"by": "hand", "why": s.why}, check.smallest(score))

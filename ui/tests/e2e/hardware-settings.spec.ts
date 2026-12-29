@@ -57,6 +57,8 @@ test.describe('hardware', () => {
     const rows = devices(page).locator('[data-computer]');
     await expect(rows).toHaveCount(3);
     await expect(rows.last().getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+    await expect(rows.last().getByRole('status')).toHaveText('Can smooth skin and export video.');
+    await expect(rows.first().getByRole('button', { name: /Install/ })).toHaveCount(0);
     await expect(rows.last()).toBeInViewport({ ratio: 1 });
     await expect(rows.getByRole('checkbox')).toHaveCount(0);
     const button = rows.last().getByRole('button', { name: 'Details for Studio' });
@@ -64,6 +66,10 @@ test.describe('hardware', () => {
     await expect(rows.last().getByRole('switch')).toBeVisible();
     await button.press('Space');
     await expect(rows.last().getByRole('switch')).toBeHidden();
+    await rows.last().getByRole('button', { name: 'Install to separate a person…' }).press('Enter');
+    await expect(rows.last().getByRole('checkbox')).toBeFocused();
+    await expect(rows.last().getByRole('button', { name: /Download what's missing/ })).toBeVisible();
+    await expect(rows.last()).not.toContainText('Parts are missing');
   });
 
   test('the graphics filters are added, stopped and removed in Hardware', async ({ page }) => {

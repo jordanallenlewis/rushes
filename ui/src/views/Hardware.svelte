@@ -499,7 +499,7 @@
                 {/each}
               </div>
               {#if app.caps.readiness && group.id !== 'env' && !mismatch && !adding && (group.id === 'local' || group.state.tone === 'ready')}
-                <Readiness id={group.id} expanded={shown} />
+                <Readiness id={group.id} expanded={shown} oninstall={() => expanded[group.id] = true} />
               {:else}
                 <span class="now {group.state.tone}">{status}</span>
               {/if}

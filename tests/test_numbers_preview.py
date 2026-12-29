@@ -86,6 +86,27 @@ def test_the_storyboard_and_the_build_agree(both, name, values):
         )
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (1080, 1080)])
+@pytest.mark.parametrize("burn", [True, False])
+def test_bars_fill_the_available_height(both, size, burn):
+    from rushes.scenes import check, play
+
+    chart = {"title": "Global temperature", "note": "Annual difference from the 1951 to 1980 average", "marks": None}
+    (built, no), (shown, why) = both(size=size, change=chart, **{"captions.burn": burn})
+    assert built and shown and drawn.plain(built) == shown, (no, why)
+    frame = built["frames"] - 1
+    rows = check.boxes(play.ready(built), frame)
+    bars = [box for n, _, box in rows if n.get("fill") == "column"]
+    h = built["h"]
+    low = max(box[3] for box in bars)
+    assert low - min(box[1] for box in bars) > (0.42 if burn else 0.58) * h
+    assert low > (0.71 if burn else 0.88) * h
+    # The names under the bars still clear the caption strip after the camera moves in.
+    zoom = play.camera(built, frame)[2]
+    bottom = max((box[3] - h / 2) * zoom + h / 2 for _, _, box in rows)
+    assert bottom < (0.797 if burn else 0.98) * h
+
+
 def test_numbers_follow_the_video(both):
     from rushes import profiles
 

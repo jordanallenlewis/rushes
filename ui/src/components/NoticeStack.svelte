@@ -21,7 +21,9 @@
   let place = $state.raw<Place>({ left: 0, width: 360, top: 52, room: Infinity });
   let over = $state(false);
   let inside = $state(false);
-  const cards = $derived(notices.cards);
+  // Keep optional downloads in the bell while working on an item, even when the offer came from Run.
+  const editing = $derived(app.route.view === 'review' || app.route.view === 'outputs');
+  const cards = $derived(notices.cards.filter(n => !(editing && n.patient && n.topic === 'models')));
   const at = $derived(places(cards, heights, GAP));
   const height = $derived(cards.reduce((h, c) => (c.leaving ? h : Math.max(h, at[c.id] + (heights[c.id] ?? 0))), 0));
 

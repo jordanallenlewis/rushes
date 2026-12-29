@@ -67,6 +67,37 @@ test('a long project name: two lines at most, and nothing lies on anything else'
   await expect(page.getByRole('menu').getByText(LONG)).toBeVisible();
 });
 
+test('the run count and arrow stay clear of Storyboard with pending feedback', async ({ page }) => {
+  await page.route('**/api/contract*', async route => {
+    const response = await route.fetch();
+    const doc = await response.json();
+    doc.data.serve.capabilities.storyboard = true;
+    await route.fulfill({ response, json: doc });
+  });
+  await page.route('**/api/takes', async route => {
+    const response = await route.fetch();
+    const doc = await response.json();
+    const take = doc.data.find((t: { take: string }) => t.take === 'sample-take');
+    const run = take.runs.find((r: { profile: string }) => r.profile === 'talking-head');
+    take.runs = [run, { ...run, profile: 'vlog' }, { ...run, profile: 'gameplay' }];
+    await route.fulfill({ response, json: doc });
+  });
+  await named(page);
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  await page.locator('li.dec').nth(1).getByRole('button', { name: /^Reject/ }).click();
+  await expect(page.getByRole('button', { name: 'Apply 1 change', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Storyboard', exact: true })).toBeVisible();
+  for (const width of [1100, 1190, 1279, 1280, 1399, 1400, 1440, 1599, 1600, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    if (width >= 1400) await expect(page.getByText('3 runs', { exact: true })).toBeVisible();
+    await expect.poll(() => faults(page), { message: `Review at ${width}` }).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.getByRole('button', { name: 'Show the sidebar' }).click();
+  await expect(page.locator('.sidebar')).toHaveCSS('width', '232px');
+  await expect.poll(() => faults(page)).toEqual([]);
+});
+
 test('with text at 200 % the buttons go under the name', async ({ page }) => {
   await named(page);
   await page.setViewportSize({ width: 393, height: 852 });

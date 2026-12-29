@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('outputs: a thumbnail that needs a look says so on its picture, and why beside it', async ({ page }) => {
+test('outputs: reveal a rejected picture only on request and remake just the thumbnails', async ({ page }) => {
   await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: { items: [
     { file: '/srv/takes/sample-take/_rushes/talking-head/out/thumbnail_1.jpg', pass: true, needs_a_look: false },
     { file: '/srv/takes/sample-take/_rushes/talking-head/out/thumbnail_2.jpg', pass: true, needs_a_look: true, needs_a_look_reasons: ['No real frame: a drawn background was used'] },
@@ -8,11 +8,42 @@ test('outputs: a thumbnail that needs a look says so on its picture, and why bes
   ] } }));
   await page.goto('#/take/sample-take/talking-head/outputs');
   await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
-  const second = page.getByRole('button', { name: 'Thumbnail 2, needs a look' });
-  await expect(second.getByText('Needs a look')).toBeVisible();
+  const second = page.getByRole('button', { name: 'View thumbnail 2, Needs a look' });
+  await expect(page.locator('img[src*="thumbnail_2.jpg"]')).toHaveCount(0);
+  await expect(page.locator('.grid3 img')).toHaveCount(2);
   await expect(page.locator('.grid3').getByText('Needs a look')).toHaveCount(1);
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.peek img')).toHaveAttribute('src', /thumbnail_3.jpg/);
+  await page.keyboard.press('Escape');
   await second.click();
+  await expect(page.locator('.peek img')).toHaveAttribute('src', /thumbnail_2.jpg/);
+  await page.keyboard.press('Escape');
   await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
+  await expect(page.locator('img[src*="thumbnail_2.jpg"]')).toHaveCount(0);
+
+  await page.route('**/api/takes/sample-take/rerun', async route => {
+    await page.route(/\/file\/thumbnails\.json/, r => r.fulfill({ json: { items: Array(3).fill({ pass: true }) } }));
+    await route.fulfill({ json: { ok: true, data: {} } });
+  });
+  const request = page.waitForRequest('**/api/takes/sample-take/rerun');
+  await page.getByRole('button', { name: 'Make another' }).click();
+  expect((await request).postDataJSON()).toEqual({ profile: 'talking-head', stage: 'thumbnails' });
+  await expect(page.locator('.grid3 img')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Make another' })).toHaveCount(0);
+});
+
+test('outputs: when every picture failed, only the view button can open one', async ({ page }) => {
+  await page.route(/\/file\/thumbnails\.json/, route => route.fulfill({ json: { items: Array(3).fill({ pass: false }) } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.locator('button[data-output=thumbnails]').click();
+  await expect(page.getByRole('button', { name: 'Make another' })).toHaveCount(3);
+  await page.keyboard.press('Space');
+  await expect(page.locator('img[src*="thumbnail_"]')).toHaveCount(0);
+  await page.getByRole('button', { name: /View thumbnail 2/ }).press('Space');
+  await expect(page.locator('.peek img')).toHaveAttribute('src', /thumbnail_2.jpg/);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.peek img')).toHaveAttribute('src', /thumbnail_2.jpg/);
 });
 
 test('outputs: the words for the upload say what is generated in the video', async ({ page }) => {
@@ -43,7 +74,7 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   await expect(pane.locator('video')).toHaveAttribute('src', /preview\/out\/short_1\.mp4/);
 
   await row(/^Thumbnails/).click();
-  await expect(pane.locator('.grid3 img')).toHaveCount(3);
+  await expect(pane.locator('.grid3 img')).toHaveCount(2);
   await expect(pane).toContainText('Fails contrast');
   await expect(pane).toContainText('Passes checks');
   await expect(pane.getByText('Best', { exact: true })).toHaveCount(1);
@@ -105,6 +136,9 @@ for (const passes of [true, false]) {
     await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
     const grid = page.locator('.grid3');
     await expect(grid.getByText('Needs a look')).toBeVisible();
+    await expect(grid.locator('img')).toHaveCount(passes ? 2 : 0);
+    await expect(grid.getByRole('button', { name: 'Make another' })).toHaveCount(passes ? 1 : 3);
+    if (!passes) await expect(page.locator('.olist img[src*="thumbnail_"]')).toHaveCount(0);
     await expect(grid.getByText('Best', { exact: true })).toHaveCount(passes ? 1 : 0);
     await expect(grid.getByRole('button', { name: /best/ })).toHaveCount(passes ? 1 : 0);
     if (passes) {

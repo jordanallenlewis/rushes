@@ -155,7 +155,8 @@ export const shortText = (path: string): string => path.replace(/\.\w+$/, '.txt'
 export function outputItems(files: OutputFile[], draft = false, choose = false, checks: Record<string, ThumbnailInfo> = {}): OutputItem[] {
   const g = grouped(files);
   g.thumbnails?.sort((a, b) => rankThumbnails(checks[a.path], checks[b.path]));
-  const first = g.thumbnails?.[0]?.path ?? null;
+  // A run with no usable pictures gets the ordinary file icon, even in the Master row.
+  const first = g.thumbnails?.find(f => !gateLine(checks[f.path])?.bad)?.path ?? null;
   const items: OutputItem[] = [];
   const master = g.video?.find((f) => f.path === 'out/master.mp4');
   if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });

@@ -117,7 +117,8 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 the taste sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
 
-In **Outputs**, only a thumbnail that passes its checks can be **Best**. When you export the master,
+In **Outputs**, only a thumbnail that passes its checks can be **Best**. Select **View picture** to inspect a
+rejected thumbnail, or **Make another** to run the thumbnail step again. When you export the master,
 **Show in folder** opens the project copy on computers that support it. The browser saves a separate download.
 
 ## Finish in another editor

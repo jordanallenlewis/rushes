@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
+interface Board { numbers?: object; ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -55,6 +55,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
+      numbers: s.numbers,
       ...(s.pages && { pages: s.pages }),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
@@ -145,6 +146,29 @@ test('shows the video as parts with what is heard, seen and why', async ({ page 
   // no picture for a thumbnail and no other title are made up
   await expect(page.getByText('Thumbnail idea')).toHaveCount(0);
 });
+
+for (const [w, h] of [[1920, 1080], [1080, 1920], [1080, 1080]]) {
+  test(`the whole ${w} by ${h} chart fits the preview on desktop and phone`, async ({ page }) => {
+    const tables = [{ file: 'tide.csv', rows: 3, columns: [{ name: 'hour', kind: 'number' }, { name: 'metres', kind: 'number' }] }];
+    const row = { scene: { data: { kind: 'bars', file: 'tide.csv', title: 'High water', source: 'Harbour office', y: ['metres'] } } };
+    const camera = { x: [[0, 0]], y: [[0, 0]], z: [[0, 1]] };
+    const score = { w, h, fps: 30, frames: 1, palette: { paper: '#112233' }, camera, shapes: {}, nodes: [] };
+    await page.route('**/storyboard/numbers?**', (r) => r.fulfill({ json: { ok: true, data: { tables, row, scene: { score } } } }));
+    await open(page, { numbers: { tables, parts: {} } });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      if (width === 390) await page.locator('.line').first().click();
+      await page.getByRole('button', { name: 'Show numbers here' }).click();
+      await page.getByLabel('What should it show?').fill('Water level by hour');
+      await page.getByRole('button', { name: 'Make the picture' }).click();
+      const canvas = page.getByLabel('The picture as it will play');
+      await expect(canvas).toBeInViewport({ ratio: 0.99 });
+      const box = (await canvas.boundingBox())!;
+      expect(box.width / box.height).toBeCloseTo(w / h, 2);
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+  });
+}
 
 test('a dialog over the picture can be clicked', async ({ page }) => {
   await open(page);

@@ -1,0 +1,1 @@
+Keep the run selector clear of the project tabs and optional downloads in the bell while reviewing. Charts use the available frame in every shape. Hardware shows what each computer can do, and rejected thumbnails stay hidden until you choose to view them.

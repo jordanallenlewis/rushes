@@ -177,7 +177,7 @@
     <h2 id="numbers-title">Show numbers here</h2>
     <div class="cols">
       <div class="picture">
-        <div class="stage" class:wait={busy}>
+        <div class="stage" class:wait={busy} style:aspect-ratio={score ? `${score.w} / ${score.h}` : '16 / 9'}>
           {#if score}<canvas bind:this={canvas} width={score.w > score.h ? 1600 : 900} height={Math.round((score.w > score.h ? 1600 : 900) * score.h / score.w)} aria-label={msg('chart.preview')} aria-describedby="numbers-description"></canvas>
           {:else}<p class="muted">{busy ? 'Drawing' : 'The picture plays here.'}</p>{/if}
         </div>
@@ -332,7 +332,7 @@
   .cols { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 380px; gap: var(--s-8); min-height: 0; }
   .fields { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; overflow-y: auto; padding: 2px; }
   .picture { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
-  .stage { display: grid; place-items: center; min-height: 0; aspect-ratio: 16 / 9; border-radius: var(--r-md); background: var(--c-bg); overflow: hidden; }
+  .stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 100%; min-height: 0; border-radius: var(--r-md); background: var(--c-bg); overflow: hidden; }
   .preview-line { display: flex; gap: var(--s-4); align-items: center; justify-content: space-between; }
   .preview-line button { flex: none; }
   .stage.wait canvas { opacity: 0.5; }
@@ -367,7 +367,7 @@
     .cols { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; gap: var(--s-6); }
     .fields { overflow: visible; }
     .picture { position: sticky; top: 0; z-index: 1; padding-bottom: var(--s-4); background: var(--c-surface); }
-    .stage { flex: none; }
+    .stage { flex: none; max-height: 40svh; }
     .preview-line button { min-height: var(--h-touch); }
   }
 </style>

@@ -205,6 +205,7 @@ class Page:
         self.w = 1080.0 if self.tall else 1920.0
         self.h = round(self.w * size[1] / size[0], 3)
         self.area = area
+        self.foot = area[3]  # only a source at the foot of the page needs space below the plot
         self.nodes: list[dict] = []
         self.shapes: dict[str, Any] = {}
         self.palette = colours(style)
@@ -405,12 +406,8 @@ class Page:
         said = f"Source: {self.doc['source']}"
         small = min(SOURCE, SOURCE * (self.area[2] - x0) / self.wide(said, SOURCE))
         self.source = self.text(said, small, x0, y1 - 0.24 * SOURCE, "quiet")["id"]
+        self.foot = y1 - 2.0 * SOURCE
         return x0, y0, right, y + 0.3 * note
-
-    @property
-    def foot(self) -> float:
-        """The lowest line a picture may reach: above the source."""
-        return self.area[3] - 2.0 * SOURCE
 
     # -- values
     def format(self, column: str = "") -> dict:

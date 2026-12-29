@@ -288,13 +288,38 @@
   }
 
   // ---- Peek: the selected thumbnail (or picture) at full size
+  let making = $state(false);
+  async function makeAnother() {
+    if (making || live || readOnly) return;
+    making = true;
+    try {
+      await app.client.rerun(take, profile, 'thumbnails');
+      app.toast('ok', msg('thumb.making'));
+      await s.refreshRun();
+      await load();
+    } catch (error) {
+      app.error(error, msg('thumb.retryError'));
+    } finally {
+      making = false;
+    }
+  }
   let peek = $state(false);
   const pictures = $derived(current?.kind === 'thumbnails' || current?.kind === 'image' ? current.files : []);
+  const canPeek = $derived(!!pictures[sub] && !gateLine(thumbInfo[pictures[sub].path])?.bad);
   function peekKey(e: KeyboardEvent) {
     if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); peek = false; }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length; }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      // Browsing the good pictures must not reveal a rejected one along the way.
+      for (let i = 1; i < pictures.length; i++) {
+        const next = (sub + (e.key === 'ArrowRight' ? i : -i) + pictures.length) % pictures.length;
+        if (!gateLine(thumbInfo[pictures[next].path])?.bad) { sub = next; break; }
+      }
+    }
   }
   function stepThumb(e: KeyboardEvent) {
+    // Leave Space on the retry and view buttons to the button itself.
+    if (e.key === ' ' && (e.target as HTMLElement).closest('.rejected, .view')) e.stopPropagation();
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
     sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length;
@@ -314,7 +339,7 @@
       { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', icon: 'copy', when: () => !!file, run: () => void copyPath() },
       { id: 'outputs.copy-link', title: 'Copy a link to the selected output', group: 'Outputs', icon: 'link', when: () => !!file && canServe(file), run: () => void copyLink() },
       { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },
-      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek && !exporting, run: () => (peek = true) },
+      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => canPeek && !peek && !exporting, run: () => (peek = true) },
     ]);
     return () => { clearInterval(timer); off(); shell.slots = {}; };
   });
@@ -473,20 +498,31 @@
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
-              {@const look = thumbInfo[f.path]?.needs_a_look}
               {@const best = i === 0 && line?.bad === false}
               {@const number = f.path.match(/thumbnail_(\d+)/)?.[1] ?? i + 1}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label={msg(best ? 'thumb.top' : look ? 'thumb.inspect' : line?.bad ? 'thumb.failed' : 'thumb.number', { number, reason: line?.text ?? '' })} tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
-                  <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if look}<span class="chip look"><Icon name="warn" size={12} />{msg('thumb.look')}</span>{/if}
-                </button>
-                <p class="cap"><span>{msg('thumb.number', { number })}</span>{#if best}<strong class="best"><Icon name="check" size={12} />{msg('thumb.best')}</strong>{:else if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                {#if line?.bad}
+                  <div class="th rejected" class:selected={sub === i}>
+                    <span class="gate bad">{line.text}</span>
+                    {#if !readOnly}
+                      <button class="btn sm" disabled={making || live} title={msg('thumb.retry')} onclick={makeAnother}><Icon name="rerun" size={12} />{msg('thumb.again')}</button>
+                    {/if}
+                  </div>
+                  <div class="cap">
+                    <span>{msg('thumb.number', { number })}</span>
+                    <button class="view" aria-label={msg('thumb.viewLabel', { number, reason: line.text })} aria-pressed={sub === i} onclick={() => { sub = i; peek = true; }}>{msg('thumb.view')}</button>
+                  </div>
+                {:else}
+                  <button class="th" aria-pressed={sub === i} aria-label={msg(best ? 'thumb.top' : 'thumb.number', { number })} tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                    <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
+                  </button>
+                  <p class="cap"><span>{msg('thumb.number', { number })}</span>{#if best}<strong class="best"><Icon name="check" size={12} />{msg('thumb.best')}</strong>{:else if line}<span class="gate">{line.text}</span>{/if}</p>
+                {/if}
               </li>
             {/each}
           </ol>
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
-          <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
+          {#if canPeek}<p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>{/if}
         </div>
       {:else if current.kind === 'image' && file}
         <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
@@ -607,11 +643,14 @@
   .unmade:not(:empty) { padding: 0 var(--s-5) var(--s-4) var(--s-6); }
   .grid3 { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6); }
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
-  .th[aria-pressed='true'] { outline-color: var(--c-text); }
+  .th[aria-pressed='true'], .th.selected { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
   .best { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
-  .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
+  .rejected { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); aspect-ratio: 16 / 9; min-height: min-content; padding: var(--s-3); text-align: center; overflow-wrap: anywhere; }
+  .rejected .gate.bad { color: var(--c-muted); }
+  .rejected .btn { max-width: 100%; white-space: normal; height: auto; min-height: var(--h-sm); }
+  .view { padding: 0; border: none; background: transparent; color: var(--c-muted); font: inherit; text-decoration: underline; cursor: pointer; }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }
   .gate.bad { color: var(--c-danger); }
   .hint { margin-top: var(--s-8); font-size: var(--fs-sm); }
@@ -651,6 +690,7 @@
   .peekbar { position: absolute; left: 50%; bottom: var(--s-7); translate: -50% 0; display: flex; align-items: center; gap: var(--s-6); padding: var(--s-2) var(--s-5); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
 
   @media (pointer: coarse) {
+    .view, .rejected .btn { min-height: var(--h-touch); }
     .copy { opacity: 1; }
     .orow { margin-bottom: var(--s-4); }
     .checks summary { min-height: var(--h-touch); }
@@ -675,6 +715,7 @@
   }
   @media (max-width: 600px) {
     .grid3 { grid-template-columns: 1fr; }
+    .rejected { aspect-ratio: auto; flex-direction: row; justify-content: space-between; }
     .fname, .head .dim { display: none; }
     .emenu { width: min(320px, calc(100vw - 2 * var(--s-6))); }
     .peek { padding: var(--s-6) var(--s-4) var(--s-10); }

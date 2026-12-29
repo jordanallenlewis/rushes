@@ -132,7 +132,7 @@ def _record(
 
 @stage(
     "scenes",
-    version=3,  # 3: pictures of numbers follow the video's colours and type by default
+    version=4,  # 4: lit bars fill the available height above captions
     edits=("scenes",),
     reads=["scenes", "llm", "generate", "brand_values", "render.width", "render.height", "qa.min_text_px", *BAND_KEYS],
     inputs=_inputs,

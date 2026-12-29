@@ -305,3 +305,10 @@ it('ranks only checked passes, including when a stale best flag contradicts indi
   expect(outputItems(RUN, false, false, info)[0].thumb).toBe('out/thumbnail_2.jpg');
   expect(gateLine({})).toBeNull();
 });
+
+it('keeps rejected pictures out of both sidebar rows even if none passed', () => {
+  const checks = { 'out/thumbnail_1.jpg': { needs_a_look: true }, 'out/thumbnail_2.jpg': { gates: { contrast: false } } };
+  const items = outputItems(RUN, false, false, checks);
+  expect(items[0].thumb).toBeNull();
+  expect(items.find(i => i.kind === 'thumbnails')).toMatchObject({ thumb: null, files: [RUN[3], RUN[4]] });
+});
