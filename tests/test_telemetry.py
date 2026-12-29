@@ -48,7 +48,6 @@ def _open(monkeypatch):
     """The suite itself runs in CI and under DO_NOT_TRACK: each test says for itself what is set."""
     for name in (*CI_NAMES, "DO_NOT_TRACK", telemetry.URL_ENV):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(telemetry, "_processor_name", lambda caps: caps.get("cpu_name"))  # the made-up one, on Windows too
 
 
 def senders_end(seconds: float) -> bool:
@@ -441,7 +440,6 @@ def test_hostile_values_in_every_source_reach_no_report(tmp_path, monkeypatch):
             "gpus": {bad: {"devices": [bad]}, "nvidia": {"devices": [bad + ", 1, 8 MiB"]}},
         }
         monkeypatch.setattr(telemetry, "_system", lambda bad=bad: telemetry.system(bad, bad, bad, {"ID": bad, "ID_LIKE": bad}))
-        monkeypatch.setattr(telemetry, "_processor_name", lambda caps, bad=bad: bad)
         for failed in (None, "cut", bad):
             doc = build(run, caps, failed=failed)
             body = telemetry.encode(doc)

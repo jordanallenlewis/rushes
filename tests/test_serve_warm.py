@@ -1,10 +1,11 @@
-"""The first start of the studio in the desktop app: slow files are read in before the server says it is ready, once per
-installed version, and the page never waits for what is still being looked up."""
+"""Only a drawn desktop studio warms up slow files, once per engine and entirely in the background."""
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,6 +16,7 @@ from rushes.serve import warm
 @pytest.fixture
 def steps(monkeypatch):
     done: list[str] = []
+    monkeypatch.setattr(warm, "WINDOWS", False)
     monkeypatch.setattr(warm, "_libraries", lambda: done.append("libraries"))
     monkeypatch.setattr(warm, "_hardware", lambda: done.append("hardware"))
     return done
@@ -23,39 +25,71 @@ def steps(monkeypatch):
 def test_only_the_first_start_of_a_version_warms_up(steps, monkeypatch):
     warm.first_start().join(5)
     assert steps == ["libraries", "hardware"]
-    assert warm.first_start() is None and len(steps) == 2
+    warm.first_start().join(5)
+    assert len(steps) == 2
     monkeypatch.setattr(warm, "__version__", "9.9.9")  # an update brings new files
     warm.first_start().join(5)
     assert len(steps) == 4
 
 
-def test_the_libraries_are_loaded_before_it_returns_and_the_hardware_is_not_waited_for(steps, monkeypatch):
+def test_only_a_drawn_desktop_starts_work_and_the_page_never_waits(tmp_path, steps, monkeypatch):
+    from .test_serve_api import AUTH, make_client
+
+    launched = []
+    start = warm.first_start
+    monkeypatch.setattr(warm, "first_start", lambda: launched.append(start()))
     release = threading.Event()
-    monkeypatch.setattr(warm, "_hardware", lambda: release.wait(10))
+    monkeypatch.setattr(warm, "_libraries", lambda: release.wait(10))
+    url = "/api/studio/shown"
+    try:
+        assert make_client(tmp_path).post(url, headers=AUTH, json={}).status_code == 200
+        client = make_client(tmp_path, supervised=True)
+        assert client.get(url, headers=AUTH).json()["data"] == {"shown": False}
+        assert client.post(url, json={}).status_code == 401
+        assert client.post(url, headers=AUTH, json={"shown": True}).status_code == 400
+        assert not launched
+        for _ in range(2):
+            assert client.post(url, headers=AUTH, json={}).json()["data"] == {"shown": True}
+        assert len(launched) == 1 and launched[0].is_alive()
+    finally:
+        release.set()
+        for t in launched:
+            t.join(5)
+    assert steps == ["hardware"]
+
+
+def test_windows_native_libraries_load_in_a_hidden_child(steps, monkeypatch):
+    child = Mock()
+    monkeypatch.setattr(warm, "run_group", child)
+    monkeypatch.setattr(warm, "WINDOWS", True)
+    monkeypatch.setattr(warm.subprocess, "CREATE_NO_WINDOW", 123, raising=False)
+    warm.first_start().join(5)
+    child.assert_called_once_with([sys.executable, "-P", "-m", "rushes.serve.warm"], timeout=180, creationflags=123)
+    assert steps == []
+
+
+def test_only_a_finished_warmup_marks_the_engine(steps, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    monkeypatch.setattr(warm, "_hardware", lambda: entered.set() or release.wait(10))
     t = warm.first_start()
-    assert steps == ["libraries"] and t.is_alive()
-    assert warm.is_first()  # closed now, the next start does it again
-    release.set()
-    t.join(5)
+    try:
+        assert entered.wait(5)
+        assert steps == ["libraries"] and t.is_alive()
+        assert warm.is_first()  # closed now, the next start does it again
+    finally:
+        release.set()
+        t.join(5)
     assert not warm.is_first()
 
 
-def test_a_slow_or_broken_step_never_keeps_the_studio_from_opening(steps, monkeypatch):
-    release = threading.Event()
-    monkeypatch.setattr(warm, "_libraries", lambda: release.wait(10))
-    began = time.monotonic()
-    t = warm.first_start(wait_s=0.05)
-    assert time.monotonic() - began < 5
-    release.set()
-    t.join(5)
-
+def test_a_broken_step_does_not_stop_the_other_steps(steps, monkeypatch):
     def broken() -> None:
         raise ImportError("a file is blocked")
 
-    monkeypatch.setattr(warm, "__version__", "9.9.9")
     monkeypatch.setattr(warm, "_libraries", broken)
     warm.first_start().join(5)
-    assert steps == ["hardware", "hardware"]
+    assert steps == ["hardware"]
 
 
 def test_two_that_ask_which_encoders_work_share_one_probe(monkeypatch):

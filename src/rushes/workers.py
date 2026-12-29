@@ -355,16 +355,6 @@ def set_device(worker_id: str, backend: str, on: bool) -> dict[str, Any]:
 ENV_ID = "env"  # the worker RUSHES_REMOTE_URL names: listed, tested, never paired or removed here
 
 
-def _version_tuple(v: str) -> tuple[int, ...]:
-    out = []
-    for part in str(v).split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
-        if not digits:
-            break
-        out.append(int(digits))
-    return tuple(out)
-
-
 def update_side(theirs: str, ours: str | None = None) -> str | None:
     """Which computer to update when a worker runs another Rushes version: ``"this computer"``, ``"the other device"`` or
     None when they are the same."""
@@ -373,10 +363,12 @@ def update_side(theirs: str, ours: str | None = None) -> str | None:
     ours = ours or __version__
     if not theirs or theirs == ours:
         return None
-    a, b = newest.key(theirs), newest.key(ours)
-    if a and b and a != b:  # a beta comes before its release
-        return "this computer" if a > b else "the other device"
-    return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the other device"
+    # Compare the same release keys as Updates. Joining all digits of a component would rank
+    # 0.4.0b2 as 0.4.2 and could tell the owner to update the newer computer.
+    a, b = newest.key(theirs.strip()), newest.key(ours.strip())
+    if a and a == b:
+        return None
+    return "this computer" if a and b and a > b else "the other device"
 
 
 def host_name() -> str:
@@ -472,7 +464,9 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     state = st.state if st.state in ("ok", "busy", "off") else ("update" if st.state == "protocol" else "missing")
     why = st.reason
     if side and st.version:
-        state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
+        state = "update"
+        older = "This computer" if side == "this computer" else "The paired device"
+        why = f"This computer runs Rushes {__version__}. The paired device runs {st.version}. {older} needs an update."
     elif cfg.worker_id and st.mismatches:
         state, why = "update", st.mismatches[0]
     elif cfg.worker_id and st.state == "unreachable":

@@ -428,3 +428,17 @@ def test_a_recording_without_sound_needs_no_model(tmp_path, monkeypatch):
         check=True,
     )
     assert S.state(profiles.load("talking-head"), tmp_path)["state"] in ("missing", "none")
+
+
+def test_pause_and_resume(server):
+    server.pace = lambda sent: time.sleep(0.025)
+    fetch = S.Fetch()
+    fetch.start(EN)
+    _until(lambda: fetch.view(EN).get("done", 0) > 100000)
+    fetch.pause(EN, True)
+    _until(lambda: fetch._job.over)
+    assert fetch.view(EN)["paused"] and not fetch.downloading()
+    assert fetch.start(EN)["paused"]
+    fetch.pause(EN, False)
+    assert _ended(fetch)["state"] == "ready"
+    assert server.ask[1].startswith("bytes=")

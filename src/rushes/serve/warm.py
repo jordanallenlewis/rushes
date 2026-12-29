@@ -1,13 +1,8 @@
-"""The first start after an install or an update: read in what the first screens need while the app's start page still
-says that the engine is starting.
+"""Warm up once per engine after the studio has drawn.
 
-The system has none of it in memory yet: Python opens hundreds of new files, and a virus scanner reads each
-one, large native libraries too. On Windows no thread can start while such a library is loaded, so a request that needs
-one would hold up every other one, and the studio would stand still. So the native libraries are loaded before the
-server says that it is ready, for at most `WAIT_S`. What the setup step shows about the hardware is looked up after that,
-in the background; the page that asks for it meanwhile gets the same result.
-
-Later starts skip all of it: the files are known to the system by then, and the modules load when something needs them.
+On Windows a virus scanner can keep a new native library under the loader lock for
+seconds. A separate process warms the system file cache and the shared encoder
+probe cache there, so this work cannot hold the server's thread creation lock.
 """
 
 from __future__ import annotations
@@ -17,15 +12,15 @@ import importlib
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
 from .. import __version__
+from ..procs import WINDOWS, run_group
 from ..util import log, user_cache_dir
-
-WAIT_S = 45.0  # well within what the app gives the engine to start (desktop/core/src/engine.rs START_TIMEOUT)
 
 
 def _mark() -> Path:
@@ -66,23 +61,34 @@ def _try(what: str, step: Callable[[], None]) -> None:
         log(f"first start: the {what} could not be read in ({type(e).__name__}: {e})")
 
 
-def first_start(wait_s: float = WAIT_S) -> threading.Thread | None:
-    """Warm up once per installed version. Returns when the libraries are loaded, or after ``wait_s``; the thread goes on
-    with the hardware."""
+def _prepare() -> None:
+    _try("libraries", _libraries)
+    _try("hardware", _hardware)
+    with contextlib.suppress(OSError):
+        _mark().parent.mkdir(parents=True, exist_ok=True)
+        _mark().write_text(json.dumps(_this()), encoding="utf-8")
+
+
+def _warm() -> None:
     if not is_first():
-        return None
-    loaded = threading.Event()
+        return
+    if WINDOWS:
+        # run_group closes stdin and puts the process and its children in a kill-on-close job.
+        run_group(
+            [sys.executable, "-P", "-m", "rushes.serve.warm"],
+            timeout=180,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ).check_returncode()
+    else:
+        _prepare()
 
-    def run() -> None:
-        _try("libraries", _libraries)
-        loaded.set()
-        _try("hardware", _hardware)
-        with contextlib.suppress(OSError):
-            _mark().parent.mkdir(parents=True, exist_ok=True)
-            _mark().write_text(json.dumps(_this()), encoding="utf-8")
 
-    t = threading.Thread(target=run, daemon=True, name="rushes-first-start")
+def first_start() -> threading.Thread:
+    """The first valid studio drawn signal starts this thread. Even the cache check can wait."""
+    t = threading.Thread(target=_try, args=("first start", _warm), daemon=True, name="rushes-first-start")
     t.start()
-    if not loaded.wait(wait_s):
-        log("first start: this computer is slow to read the new files; the studio opens meanwhile")
     return t
+
+
+if __name__ == "__main__":
+    _prepare()

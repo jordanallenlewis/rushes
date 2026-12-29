@@ -3,8 +3,8 @@
     "rev": 1
   },
   "features": {
-    "rev": 19,
-    "watch": "cd78534ed15ad46912b71339d1417d0d043d8309c2b94415f3ed1b9d1fdfaed0"
+    "rev": 20,
+    "watch": "58d43e4a63e9ceeb4de10005bc5b9b20625fba97cc2ad833490379079062fafb"
   },
   "readme_before_after": {
     "rev": 1,
@@ -20,7 +20,7 @@
   },
   "studio": {
     "rev": 1,
-    "watch": "de1205450bc82b6697db2cf2e2a756ea6e4c4a196a79b95fcb5d08fb140009ae"
+    "watch": "df0407fff40f085a3f4553e839a685502b1fbe8956614e1cad819173351a3cbe"
   },
   "studio_interview": {
     "rev": 1,

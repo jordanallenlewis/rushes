@@ -71,8 +71,9 @@ about Venus and Jupiter. If the download fails, Rushes opens the built-in record
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)). The Mac app
-follows shortly; on a Mac the install above works now.
+The [**desktop app** for Windows and Linux](docs/desktop.md) opens the studio before optional downloads.
+In **Hardware**, you can install NVIDIA support while you edit on the processor. Rushes switches over
+between edits. On a Mac you can use the installation steps above.
 
 [Compare the command line, studio, desktop app and agent skill](docs/explanation/surfaces.md).
 

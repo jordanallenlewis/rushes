@@ -643,7 +643,9 @@ paths:
       tags: [serve]
       summary: >-
         Check local or a paired computer: whether it is ready and with what (`summary`), its missing parts by what they do
-        (`does`), and the download (`job.state`: waiting, downloading, paused with `need` bytes, done, failed or declined).
+        (`does`), and the download (`job.state` can be waiting, downloading, paused, done, cancelled, failed or declined).
+        A local job names its current part in `current`. A manual pause sets `manual` to true.
+        A disk pause gives the bytes needed in `need` and resumes when there is room.
         After a failure, `job.ids` lists the requested parts still missing, in order. Older workers may omit it.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -652,8 +654,8 @@ paths:
     post:
       tags: [serve]
       summary: >-
-        On loopback: request selected missing parts (`ids`); for the worker `local` also stop the download (`stop`) or
-        remove the graphics filters (`remove`). Send exactly one of the three
+        Request selected missing parts (`ids`) from loopback. For the worker `local` you can also pause or resume
+        (`pause` true or false), stop the download (`stop`) or remove graphics filters (`remove`). Send one action.
       requestBody:
         required: true
         content:
@@ -666,6 +668,7 @@ paths:
               properties:
                 ids: {type: array, items: {type: string}, minItems: 1, maxItems: 16, uniqueItems: true}
                 stop: {const: true}
+                pause: {type: boolean}
                 remove: {const: pytorch}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1606,7 +1609,7 @@ paths:
   /api/speech:
     get:
       tags: [serve]
-      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools, transcript, one, transcript_problem}. With a take, one says whether exactly one recording has sound. transcript names the .srt or .vtt in use and transcript_problem explains why a supplied file cannot be matched. tools: what this computer lacks altogether, in words, else empty"
+      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, paused, left, message, tools, transcript, one, transcript_problem}. With a take, one says whether exactly one recording has sound. transcript names the .srt or .vtt in use and transcript_problem explains why a supplied file cannot be matched. tools: what this computer lacks altogether, in words, else empty"
       parameters:
         - {name: profile, in: query, schema: {type: string}}
         - {name: take, in: query, schema: {type: string}, description: a transcript beside the recording makes the model unnecessary}
@@ -1616,7 +1619,7 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
     post:
       tags: [serve]
-      summary: "Fetch the speech model, or stop fetching it; what has arrived is kept. The answer is GET's"
+      summary: "Fetch, pause, resume or stop the speech model download. Rushes keeps partial files and returns the current state."
       requestBody:
         required: true
         content:
@@ -1626,7 +1629,9 @@ paths:
               additionalProperties: false
               properties:
                 profile: {type: string}
+                pause: {type: boolean, description: True pauses and false resumes the same model}
                 stop: {type: boolean}
+              not: {required: [pause, stop]}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
