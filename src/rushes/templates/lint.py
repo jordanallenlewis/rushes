@@ -168,7 +168,13 @@ def _spec(spec: dict, accent_text: bool = False) -> list[str]:
         return errs
     for name, sch in (spec.get("params") or {}).items():
         dv = sch.get("default") if isinstance(sch, dict) else None
-        if not isinstance(dv, str):
+        if isinstance(sch, dict) and sch.get("type") == "number":
+            low, high = _num(sch.get("minimum")), _num(sch.get("maximum"))
+            if low is None or high is None:
+                errs.append(f"params.json: params.{name} needs numeric bounds")
+            else:
+                _within(errs, f"params.{name} default", dv, low, high)
+        elif not isinstance(dv, str):
             errs.append(f"params.json: params.{name} needs a string default")
         elif "://" in dv:
             errs.append(f"params.json: params.{name} default {dv!r} must not carry a URL scheme")

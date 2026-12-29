@@ -286,7 +286,12 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
         got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
         old = load(run)
+        from .. import versions
+
         out = _frozen(got, old, prof, by)
+        selected = old.get("versions", {}) if old else versions.snapshot()
+        if selected:
+            out["versions"] = selected
         previous = {(p["id"], p["rev"]) for p in (old or {}).get("parts", [])}
         for p in out["parts"]:
             answer = entries.get(f"beats/{p['id']}/plugin") or {}

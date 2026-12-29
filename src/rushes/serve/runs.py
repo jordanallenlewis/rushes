@@ -94,6 +94,11 @@ class Run:
                 if len(self.argv) >= 3 and self.argv[0] == "plugins"
                 else {}
             ),
+            **(
+                {"catalogue": {"id": self.argv[2], "action": self.argv[1], "revision": self.argv[6]}}
+                if len(self.argv) >= 7 and self.argv[0] == "updates" and self.argv[5] == "--revision"
+                else {}
+            ),
             "pid": self.proc.pid if self.proc and not self.exited else None,
             "started": round(self.started, 3),
             "ended": None if self.ended is None else round(self.ended, 3),

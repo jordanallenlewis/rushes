@@ -1,0 +1,31 @@
+{
+  "name": "three-layers/clean",
+  "kind": "three-layers",
+  "licence": "Apache-2.0",
+  "description": "Three solid rings separate in order, then fit together again.",
+  "params": {
+    "order": {
+      "type": "string",
+      "default": "123",
+      "enum": ["123", "132", "213", "231", "312", "321"],
+      "description": "Front to back. Layer 1 uses the accent colour, 2 the light colour and 3 the surface colour."
+    },
+    "spacing": {
+      "type": "number",
+      "default": 0.45,
+      "minimum": 0.1,
+      "maximum": 0.6,
+      "description": "Maximum space between layers as a share of their radius."
+    }
+  },
+  "box": {"w": 0.34, "h": 0.48},
+  "anchors": ["top-right", "top-left", "center"],
+  "hold": {"min": 1, "max": 8},
+  "colors": {"accent": "#ffcf78", "surface": "#3c628e", "text": "#d5e5ed"},
+  "motion": {
+    "arrive": {"ease": "power4.out", "from": "below", "overlap_frames": 1, "delay": 0},
+    "exit": {"ease": "power4.in", "duration": 0.25},
+    "weights": {"normal": {"travel": 0.09, "duration": 0.25}},
+    "blur": {"text": 0, "surface": 0}
+  }
+}

@@ -64,6 +64,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
         ),
         "Cinetic": (bool(cin["ok"]), "rushes tools install best"),
         "HyperFrames": (bool(hf["ok"]), tools.INSTALL_CMD),
+        "Bloodshot": (status("graphics/bloodshot")["ready"], "rushes plugins install graphics/bloodshot --yes"),
         "earshot": gen("earshot", how="rushes tools install best"),
         "DeepFilterNet": (find_deep_filter() is not None, "rushes tools install deepfilternet"),
         "BiRefNet cut-out": (
@@ -91,7 +92,7 @@ def _row(job: str, best: str, used: str | None, status: str, why: str = "", fix:
     return {"job": job, "best": best, "used": used, "status": status, "why": why, "fix": fix}
 
 
-ENGINE_NAMES = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames"}
+ENGINE_NAMES = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames", "graphics/bloodshot": "Bloodshot"}
 
 
 def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:

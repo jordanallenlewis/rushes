@@ -82,7 +82,7 @@ info:
     a private LAN address. Every request carries the session token (Bearer header, `t` query or the `rushes_t_<port>`
     cookie). Host must be the bound address (or localhost on loopback) with the port; a request with an Origin must
     come from that same origin. No CORS. Usage reports are not collected. The internet is
-    used only by requests that say so: signing in to and testing AI services, downloads, /api/updates/check, and /api/hub
+    used only by requests that say so: signing in to and testing AI services, downloads, /api/updates/check, /api/updates/catalogue/check, and /api/hub
     (shared styles), and by what a run or a question to the agent uses by the profile's choice.
     A refusal of a /api/hub route carries data.code, a word that does not change: off, closed, unreachable, signed_out,
     no_key, no_index, expired, blocked, not_listed, not_found, bad_answer, bad_signature, old_index, agent, confirm,
@@ -510,7 +510,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Look for a newer release by itself, once a day while the studio is open (off at first); the answer is GET /api/updates's. Only from the device itself (403)"
+      summary: "Look for a newer release by itself, once a day while the studio is open (on for new installations); the answer is GET /api/updates's. Only from the device itself (403)"
       requestBody:
         required: true
         content:
@@ -540,6 +540,59 @@ paths:
               additionalProperties: false
               properties:
                 auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/catalogue:
+    get:
+      tags: [serve]
+      summary: Read the last verified list and compare installed versions on this computer without contacting a publisher
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: Save a local choice or start a supervised update of one item or all eligible items
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, id]
+              properties:
+                action: {type: string, enum: [update, undo, keep, later, resume]}
+                id: {type: string, description: "Installed ID or all for Update all"}
+                revision: {type: string, description: "Required for update and undo. The revision returned with the displayed list."}
+                offline: {type: boolean, description: "For update or undo, use only complete cached downloads."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/catalogue/check:
+    post:
+      tags: [serve]
+      summary: Check the public signed list without installing anything. Automatic checks wait for idle time and an unmetered connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto: {type: boolean}
+                offline: {type: boolean}
+                metered: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}

@@ -22,6 +22,7 @@
   rushes cache info|gc <take> [--dry-run]           a take's working files; gc clears what no project needs any more
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
   rushes telemetry status|show|on|off|reset         anonymous usage reports (not collected yet): see and decide
+  rushes updates [list|check|update|undo]          signed local update catalogue
   rushes plugins [list]                             offline plugin catalogue and readiness
   rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
@@ -1879,6 +1880,27 @@ def _offer_private_node(args: argparse.Namespace, why: str) -> None:
     tools.fetch_node(pin=pin, plat=plat)
 
 
+def cmd_updates(args: argparse.Namespace) -> int:
+    from . import update_catalogue, updates
+
+    if args.action in ("update", "undo"):
+        if not args.yes or not args.id:
+            raise RushesError("usage", "Choose an installed item and confirm with --yes.")
+        updates.apply(args.id, undo=args.action == "undo", expected=args.expected, offline=args.offline)
+    elif args.id or args.expected or args.revision or args.offline:
+        raise RushesError("usage", "List and check take no item id.")
+    elif args.action == "check":
+        update_catalogue.check()
+    result = updates.state()
+    lines = [result["why"]] if result["why"] else []
+    for item in result["items"]:
+        version = item["installed"] or "Cannot verify"
+        offered = f" → {item['version']}" if item["update"] else ""
+        lines.append(f"{item['id']} {version}{offered} {item['reason']}".rstrip())
+    _out(args, result, "\n".join(lines))
+    return 0
+
+
 def cmd_plugins(args: argparse.Namespace) -> int:
     from .plugin_inventory import inventory
 
@@ -1894,6 +1916,10 @@ def cmd_plugins(args: argparse.Namespace) -> int:
             raise RushesError("usage", f"{row['name']} ({row['licence']}). {row['terms']}", fix="Confirm with --yes.")
         if args.action == "remove":
             plugin_install.remove(args.id)
+        elif args.action == "update" and row["ready"]:
+            from . import updates
+
+            updates.apply(args.id)
         else:
             if args.action == "update" and row["state"] != "update":
                 raise RushesError("usage", "There is no reviewed update for this copy.")
@@ -3783,6 +3809,16 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("run", help="run folder to compare")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_examples)
+
+    p = sub.add_parser("updates", help="list, check, install or undo signed updates")
+    p.add_argument("action", nargs="?", choices=["list", "check", "update", "undo"], default="list")
+    p.add_argument("id", nargs="?", help="installed item id, or all for Update all")
+    p.add_argument("--yes", action="store_true", help="confirm installation or undo")
+    p.add_argument("--expected", help=argparse.SUPPRESS)
+    p.add_argument("--revision", help=argparse.SUPPRESS)
+    p.add_argument("--offline", action="store_true", help="install only from complete, verified downloads")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_updates)
 
     p = sub.add_parser("plugins", help="list, install, update or remove a reviewed plugin")
     p.add_argument("action", nargs="?", choices=["list", "install", "update", "remove"], default="list")

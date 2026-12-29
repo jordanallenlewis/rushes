@@ -87,6 +87,7 @@ Invariants:
 - Keep all speech findings. Test: tests/test_master_speech.py::test_full_speech_report_over_fifty
 - Check running caption text at cue start. Test: tests/test_master_speech.py::test_running_caption_uses_displayed_text_at_cue_start
 - Keep overlays below the top controls on vertical videos. Test: tests/test_qa_v2.py::test_vertical_overlays_stay_below_the_top_controls
+- Require a text measurement on cards but not the unlettered three-layer film. Test: tests/test_qa_overlay_plan.py::test_layers_have_no_text
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
 """
@@ -4219,6 +4220,8 @@ def overlay_text_gate(
     for o in ovs:
         px = o.get("text_px")
         tname = (templates or {}).get(str(o["id"]))
+        if px is None and tname == "three-layers/clean" and o.get("kind") == "graphic" and o.get("owner") == "graphics":
+            continue  # The reviewed 3D film has no lettering. Its picture still passes through the overlay checks.
         if px is None and tname:
             try:
                 px = template_text_px(resolve(tname), H / 1080)

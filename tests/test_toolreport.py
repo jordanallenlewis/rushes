@@ -18,6 +18,7 @@ NAMES = (
     "MediaPipe",
     "Cinetic",
     "HyperFrames",
+    "Bloodshot",
     "earshot",
     "DeepFilterNet",
     "BiRefNet cut-out",

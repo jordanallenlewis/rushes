@@ -369,6 +369,16 @@ def hyperframes_bin(d: Path) -> Path:
     return d / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
 
 
+def bundled_runtime(root: Path) -> dict:
+    """Self-contained signed releases carry their own copy of Node and Chrome."""
+    suffix = ".exe" if os.name == "nt" else ""
+    return {
+        "node": str(root / "runtime" / ("node" + suffix)),
+        "chrome": str(root / "runtime" / "browser" / ("chrome-headless-shell" + suffix)),
+        "lock_sha256": _sha256(root / "package-lock.json"),
+    }
+
+
 def hyperframes_status(directory: Path | None = None, *, recorded_node: bool = False) -> dict[str, Any]:
     """``{ok, reason, dir, node, version, chrome}``: whether the pinned HyperFrames can render on this machine."""
     d = directory or install_dir()
@@ -381,7 +391,11 @@ def hyperframes_status(directory: Path | None = None, *, recorded_node: bool = F
         "chrome": None,
         "pin": HYPERFRAMES_PIN,
     }
+    release = {}
     if recorded_node:
+        from .versions import release_at
+
+        release = release_at(d, "graphics/hyperframes")
         # A managed plugin can only use the Node tested at installation. No probe of PATH or personal installs.
         candidate = _manifest(d).get("node")
         node = candidate if candidate and Path(candidate).is_absolute() and Path(candidate).is_file() else None
@@ -405,11 +419,11 @@ def hyperframes_status(directory: Path | None = None, *, recorded_node: bool = F
     st["chrome"] = str(ch) if ch else None
     if node is None:
         st["reason"] = why
-    elif st["version"] != HYPERFRAMES_PIN or not hyperframes_bin(d).is_file():
+    elif st["version"] != release.get("version", HYPERFRAMES_PIN) or not hyperframes_bin(d).is_file():
         st["reason"] = f"HyperFrames {HYPERFRAMES_PIN} is not installed in {d}"
     elif ch is None:
         st["reason"] = f"the pinned headless browser (chrome-headless-shell {CHROME_PIN}) is not installed in {d}"
-    elif _manifest(d).get("lock_sha256") != _sha256(LOCK_DIR / "package-lock.json"):
+    elif _manifest(d).get("lock_sha256") != _sha256((d if release else LOCK_DIR) / "package-lock.json"):
         st["reason"] = f"the install in {d} was made from another lockfile: reinstall (rushes tools install hyperframes --force)"
     else:
         st["ok"] = True
@@ -614,10 +628,11 @@ def _packages(*requirements: str) -> None:
 
 def _install_best_item(key: str) -> None:
     from . import deps, models  # noqa: PLC0415
+    from .plugin_catalogue import JOBS
 
     if key == "deepfilternet":
         install_deepfilternet()
-    elif key in ("cinetic", "hyperframes"):
+    elif key in JOBS:
         from .plugin_install import install  # noqa: PLC0415
 
         install("graphics/" + key)

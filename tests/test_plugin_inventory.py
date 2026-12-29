@@ -36,7 +36,7 @@ def local(monkeypatch, tmp_path):
 
 def test_listing(tmp_path):
     rows = inv.inventory(work=tmp_path / "a project")
-    assert {r["id"] for r in rows} == {TITLE, WORDS}
+    assert {r["id"] for r in rows} == {TITLE, WORDS, "graphics/bloodshot"}
     for row in rows:
         assert row["installable"] and row["state"] == "install" and not row["ready"] and not row["managed"]
     for eid in ("cinetic", "graphics/unknown", "graphics/../../elsewhere"):
@@ -53,6 +53,9 @@ def test_personal(tmp_path):
     hf.parent.mkdir(parents=True)
     hf.write_bytes(b"unexpected")
     for row in inv.inventory():
+        if row["id"] == "graphics/bloodshot":
+            assert not row["personal"] and row["state"] == "install"
+            continue
         assert row["personal"] and row["installable"] and row["state"] == "unverified"
         assert not row["managed"] and not row["ready"] and not row["files_sha256"]
         assert str(tmp_path) not in json.dumps(row)

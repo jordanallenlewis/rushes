@@ -212,6 +212,19 @@ def test_approved_plugin_is_the_first_choice(drawing):
     assert entry["comparison"] == "Visible" and entry["why"] == ""
 
 
+def test_bloodshot_backend(drawing):
+    d = drawing
+    d.ran["backend"] = d.cue["backend"] = "gpu"
+    assert plugin_proof.receipt_problem(d.cue)  # the title and phrase renderers can only use the processor
+    d.ran["id"] = d.cue["engine"] = d.result["used"] = d.result["suggested"] = "graphics/bloodshot"
+    assert not plugin_proof.receipt_problem(d.cue)
+    _put(d.ctx.outdir, "work/graphics.json", d.doc)
+    (row,) = toolreport._plugin_rows(d.ctx.outdir)
+    assert row["used"] == row["best"] == "Bloodshot" and row["version"] == d.ran["version"]
+    d.cue["backend"] = "cpu"
+    assert plugin_proof.receipt_problem(d.cue)
+
+
 @pytest.mark.parametrize("ready", [False, True])
 def test_recording_requires_agreement_and_first_choice_gate(drawing, ready):
     d = drawing

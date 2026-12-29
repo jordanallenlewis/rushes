@@ -15,6 +15,7 @@ from .storyboard_look import TEXT, profile, spoken
 NOTES = "Add a title card. Show “the hull” as I say it."
 CINETIC = "graphics/cinetic"
 HYPERFRAMES = "graphics/hyperframes"
+BLOODSHOT = "graphics/bloodshot"
 
 
 @pytest.fixture(autouse=True)
@@ -273,3 +274,120 @@ def test_checked_brand_colours_in_the_choice(tmp_path):
     assert colors["accent"] == "#ffaa22" and colors["surface"].startswith("#001122")
     doc, _, _ = sketch(tmp_path, **{"brand_values.card_color": "#ffffff"})
     assert "surface" not in doc["beats"][0]["plugin_offer"]["params"]["colors"]
+
+
+def test_three_layers(tmp_path, monkeypatch, inventory):
+    edit_log.record(
+        tmp_path,
+        [
+            {
+                "schema": edit_log.SCHEMA,
+                "op": "brief",
+                "by": "person",
+                "at": "2026-01-01T00:00:00Z",
+                "set": [
+                    {"entry": "brief", "to": "Show how the three layers of the filter fit together in 3D. Front to back 3, 1, 2."}
+                ],
+            }
+        ],
+    )
+    doc, said, heard = sketch(tmp_path, "", text=[*TEXT[:3], "Here is the filter with three layers .", *TEXT[4:]])
+    (beat,) = [b for b in doc["beats"] if b.get("plugin_offer")]
+    assert "filter" in beat["heard"]["text"]
+    offer = beat["plugin_offer"]
+    assert offer["id"] == BLOODSHOT and offer["job"] == "3d-scene"
+    assert offer["reason"].count(".") == 1 and "3D" in offer["reason"] and "recording" in offer["alternative"]
+    assert offer["params"] == {"order": "312", "spacing": 0.45, "colors": {"accent": "#ffaa22"}}
+    assert offer["version"] == inventory[BLOODSHOT]["version"] and offer["licence"] == "MIT"
+    op = operation(beat)
+    edits.check(doc, said, op)
+    plugins.stamp(doc, {}, op, tmp_path)
+    entries = edit_log.add_up({}, [op])["entries"]
+    monkeypatch.setattr(approve, "current", lambda *_: (doc, "aabbccdd", entries, said, heard))
+    run = tmp_path / "run"
+    with origin.acting(origin.PERSON):
+        approve.approve(tmp_path, run, "talking-head")
+    approved = approve.load(run)
+    rows = bind.fit(approved, heard["talk.mp4"], {"main": "talk.mp4", "duration": 60})
+    _, pin = bind.pins_of(approved, rows)["graphics"]
+    choice = pin["plugin"]
+    assert pin["text"] == "" and pin["kind"] == "three-layers" and pin["at"] == beat["at"]["t0"]
+    assert choice["fallback"] == "recording" and choice["params"] == offer["params"]
+    for key in ("id", "version", "files_sha256", "template_sha256", "input_sha256"):
+        assert choice[key] == offer[key]
+    for extra in ({"order": "111"}, {"spacing": 5}, {"script": "run"}, {"title": "A title"}):
+        changed = choice | {"params": {**choice["params"], **extra}}
+        changed["input_sha256"] = plugins._input(changed)
+        with pytest.raises(RushesError, match="request has changed"):
+            plugins.verify(changed, tmp_path)
+
+
+@pytest.mark.parametrize("scope", ["scene", "video", "always"])
+def test_three_d_is_optional(tmp_path, inventory, scope):
+    inventory[BLOODSHOT].update(ready=False, installable=True, files_sha256="")
+    doc, _, _ = sketch(tmp_path, "Add 3D animations.")
+    beat = doc["beats"][0]
+    assert beat["plugin_offer"]["params"]["order"] == "123"
+    with pytest.raises(RushesError, match="Install"):
+        plugins.stamp(doc, {}, operation(beat), tmp_path)
+    op = operation(beat, scope)
+    plugins.stamp(doc, {}, op, tmp_path)
+    edit_log.record(tmp_path, [op])
+    inventory[BLOODSHOT].update(ready=True, installable=False, files_sha256="f" * 64)
+    fresh, _, _ = sketch(tmp_path, "Add 3D animations.")
+    assert not plugins.visible(fresh, edit_log.snapshot(tmp_path), tmp_path)
+    undo = {k: v for k, v in op.items() if k not in ("set", "op")} | {"op": "undo", "undo": op["op"]}
+    edit_log.record(tmp_path, [undo])
+    assert plugins.visible(fresh, edit_log.snapshot(tmp_path), tmp_path)[beat["id"]]["ready"]
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "",
+        "No 3D animations.",
+        "Don't show the filter in 3-D.",
+        "Only simple cuts. Add 3D.",
+        "A 3D animation without Bloodshot.",
+        "A 3D printer.",
+        "A talk about 3D.",
+        "Show four layers in 3D.",
+        "Show the layers in 3D. Layer order unknown.",
+        "3D animation. Layer order 1, 1, 2.",
+        "3D animation. Front to back 1, 2, 3, 4.",
+        "Show a single layer in 3D.",
+        'Add a title card saying "3D".',
+    ],
+)
+def test_no_unsupported_three_d(tmp_path, notes):
+    doc, _, _ = sketch(tmp_path, notes, text=[*TEXT, "Add a 3D animation here ."])
+    assert not any(o["id"] == BLOODSHOT for o in plugins.visible(doc, {}, tmp_path).values())
+
+
+def test_three_jobs_in_one_board(tmp_path):
+    doc, _, _ = sketch(tmp_path, NOTES + " I would like a three-dimensional animation.")
+    assert [b["plugin_offer"]["id"] for b in doc["beats"]] == [CINETIC, BLOODSHOT, HYPERFRAMES]
+
+
+def test_direct_request(tmp_path):
+    # The default taste leaves automatic cards off, even when notes mention 3D.
+    doc, _, _ = sketch(tmp_path, "Add 3D animation.", **{"graphics.enabled": False})
+    assert not plugins.visible(doc, {}, tmp_path)
+    edit_log.record(
+        tmp_path,
+        [
+            {
+                "schema": edit_log.SCHEMA,
+                "op": "brief",
+                "by": "person",
+                "at": "2026-01-01T00:00:00Z",
+                "set": [{"entry": "brief", "to": "Add 3D animation."}],
+            }
+        ],
+    )
+    doc, said, _ = sketch(tmp_path, **{"graphics.enabled": False})
+    (offer,) = plugins.visible(doc, {}, tmp_path).values()
+    assert offer["id"] == BLOODSHOT and not offer["accepted"]
+    assert not any("plugin" in part for part in approve.parts_of(doc, {}, said))
+    doc, _, _ = sketch(tmp_path, **{"graphics.enabled": False, "stages.skip": ["graphics"]})
+    assert not plugins.visible(doc, {}, tmp_path)

@@ -107,6 +107,7 @@ def _available(root: Path, runs: Runs, owner: bool) -> dict:
         eid = row["id"]
         key = eid.split("/")[1]
         row.update(
+            sample_version=plugin(eid)["version"],
             projects=sorted(affected.get(eid, [])),
             busy=active or plugin_install.busy(eid),
             sample=all(_sample(f"{key}.{ext}") for ext in ("webp", "webm"))

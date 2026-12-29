@@ -19,7 +19,6 @@
   import Icon from '../components/Icon.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
   import PluginSettings from '../components/PluginSettings.svelte';
-  import InstallStatus from '../components/InstallStatus.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
@@ -151,7 +150,7 @@
             <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
           </div>
           <div class="set-row">
-            <div class="set-what"><span>Plugins</span><small>Try animated titles and words timed to speech.</small></div>
+            <div class="set-what"><span>Plugins</span><small>Try animated titles, words timed to speech and 3D scenes.</small></div>
             <a class="btn" href="#/settings/plugins">Open Plugins</a>
           </div>
         </div>
@@ -172,7 +171,6 @@
 
       {:else if section === 'updates'}
         <UpdateSettings />
-        {#if app.has('setup')}<InstallStatus />{/if}
 
       {:else if section === 'notices'}
         <NoticeSettings />

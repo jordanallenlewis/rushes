@@ -10,6 +10,11 @@
     "at": { "type": "string" },
     "by": { "enum": ["person", "agent", "profile"] },
     "profile": { "type": "string" },
+    "versions": {
+      "description": "Signed release hashes selected when this video was approved. Missing entries use the original installation.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+    },
     "proposal": { "type": "string", "description": "The version of the proposal the storyboard was on." },
     "title": { "type": "string" },
     "thumbnail": {

@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .. import versions
 from ..contract import RushesError
 from ..engines.ports import BoundEngine, EngineError
 from ..engines.select import select
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from ..pipeline import Ctx
 
 
-def bind(ctx: Ctx, frozen: dict) -> BoundEngine:
+def bind(ctx: Ctx, frozen: dict, *, probe: bool = False) -> BoundEngine:
     from .plugins import verify
 
     try:
@@ -29,7 +30,8 @@ def bind(ctx: Ctx, frozen: dict) -> BoundEngine:
     # Scope the approved grant to this selection. Do not let another program or personal copy stand in for it.
     profile = replace(ctx.profile, values=ctx.profile.values | {"plugins.allow": [eid]})
     local = replace(ctx, profile=profile, apply_take_profile=False)
-    bound = select("graphics", local, choice=eid, remote="off")
+    with versions.using(versions.approved(frozen)):
+        bound = select("graphics", local, choice=eid, remote="off", probe=probe)
     if not isinstance(bound.engine, ManagedGraphics) or bound.engine.offer["files_sha256"] != frozen["files_sha256"]:
         raise EngineError("unavailable", "The plugin has changed since approval.")
     return bound
@@ -89,6 +91,7 @@ def results(doc: dict, asks: list[dict]) -> list[str]:
     return stopped
 
 
+@versions.job()
 def still(choice: dict, work: Path) -> bytes:
     """Draw a small local preview. Only the reviewed template and approved data can reach the runner."""
     import subprocess
@@ -100,12 +103,17 @@ def still(choice: dict, work: Path) -> bytes:
     from .plugins import verify
 
     verify(choice, work)
-    engine = ManagedGraphics(choice["id"])
+    with versions.using(versions.approved(choice)):
+        engine = ManagedGraphics(choice["id"])
     if engine.offer["files_sha256"] != choice["files_sha256"]:
         raise RushesError("missing_tool", "The plugin has changed. Review the suggestion again.")
-    phrase = choice["kind"] == "phrase-card"
-    params = {**choice["params"], "scale": 0.5}
-    req = GraphicsReq(resolve(choice["template"]), params, choice["duration"], 24, 576, 106 if phrase else 210)
+    if choice["job"] == "3d-scene":
+        # Only the layers and colours reach the film. The studio composites the recording locally.
+        req = GraphicsReq(resolve(choice["template"]), choice["params"], choice["duration"], 6, 288, 162)
+    else:
+        params = {**choice["params"], "scale": 0.5}
+        height = 106 if choice["kind"] == "phrase-card" else 210
+        req = GraphicsReq(resolve(choice["template"]), params, choice["duration"], 24, 576, height)
     with TemporaryDirectory() as folder:
         result = engine.run(req, EngineCtx("cpu", Path(folder), {}, lambda _line: None))
         return subprocess.check_output(

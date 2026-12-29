@@ -44,8 +44,10 @@ video with Shorts and thumbnails.
 
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
-- **Choose a plugin for a scene.** [Compare real examples](docs/how-to/plugins.md) of Cinetic titles and
-  HyperFrames timed words. The storyboard explains each suggestion. Review checks the finished video.
+- **Choose a plugin for a scene.** [Compare real examples](docs/how-to/plugins.md) of Cinetic titles,
+  HyperFrames timed words and a Bloodshot 3D scene. The storyboard explains each suggestion.
+  Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
+  keeps approved videos on the versions you chose.
 - **Your footage stays with you.** Rushes works on your own computer, with or without a graphics card. No account, no API
   key.
 - **Checked before it is called done:** sound level, sync, leftover pauses, captions, and passwords or keys that show on

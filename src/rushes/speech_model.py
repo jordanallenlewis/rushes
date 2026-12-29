@@ -120,6 +120,18 @@ def _root() -> Path:
 
 def cached(model: str) -> bool:
     """Whether the recogniser can load ``model`` (a name, a hub id or a folder) without a connection."""
+    from .versions import speech
+
+    if installed := speech(model):
+        from .models import _intact
+
+        root, row = installed
+        return all(_intact(root / f["name"], f, deep=False) for f in row["files"])
+    return original_cached(model)
+
+
+def original_cached(model: str) -> bool:
+    """The pinned Hub copy, including when Settings needs to show a replacement for a withdrawn revision."""
     if Path(model).is_dir():
         return True
     try:

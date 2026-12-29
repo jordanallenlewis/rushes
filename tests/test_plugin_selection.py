@@ -44,3 +44,10 @@ def test_plugin_changed_since_sample(ctx_factory, monkeypatch, tmp_path):
     ctx = ctx_factory(**{"graphics.engine": "cinetic", "plugins.allow": [EID]})
     with pytest.raises(EngineError):
         select("graphics", ctx, remote="off")
+
+
+def test_no_path_substitute(monkeypatch):
+    from rushes.engines import subprocess_adapter
+
+    monkeypatch.setattr(subprocess_adapter.shutil, "which", lambda *_a, **_kw: pytest.fail("looked for a personal copy"))
+    assert not subprocess_adapter.discover({"graphics/bloodshot"})

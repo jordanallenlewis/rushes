@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
 test.use({ launchOptions: { args: ['--disable-gpu', '--disable-software-rasterizer'] } });
 
-// Only installation is simulated. The player gets the same six offline files that ship in the wheel.
+// Only installation is simulated. The player gets the same offline files that ship in the wheel.
 const plugin = {
   id: 'graphics/cinetic', name: 'Cinetic', version: '3.0.0', description: 'Bring the words of a title into place one at a time.',
   licence: 'MIT', systems: ['linux-x64'], mem_gb: 0.5, temp_bytes: 250e6, shared: ['FFmpeg', 'Python'], dependencies: ['Python'],
@@ -13,20 +13,22 @@ const row = (page: Page) => page.getByRole('region', { name: 'Cinetic' });
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/plugins/samples/*', r => {
     const file = new URL(r.request().url()).pathname.split('/').at(-1)!;
-    expect(file).toMatch(/^(before|cinetic|hyperframes)\.web[mp]$/);
+    expect(file).toMatch(/^(before|cinetic|hyperframes|bloodshot)\.web[mp]$/);
     return r.fulfill({ path: resolve('../src/rushes/data/plugin-samples', file), contentType: file.endsWith('webm') ? 'video/webm' : 'image/webp' });
   });
 });
 
-test('both examples play muted, compare the shot, and respect reduced motion', async ({ page }) => {
+test('three examples play muted, identify an earlier version, compare the shot and respect reduced motion', async ({ page }) => {
   await page.route('**/api/plugins', r => r.fulfill(envelope({ owner: false, plugins: [
     plugin, { ...plugin, id: 'graphics/hyperframes', name: 'HyperFrames' },
+    { ...plugin, id: 'graphics/bloodshot', name: 'Bloodshot', version: '0.1.1', sample_version: '0.1.0', description: 'Show how three layers fit together in 3D.' },
   ] })));
   await page.goto('#/settings/plugins');
   const movie = row(page).locator('video');
   await expect.poll(() => page.locator('[data-plugin] video').evaluateAll(videos =>
     videos.filter(v => v instanceof HTMLVideoElement && v.muted && !v.paused && v.currentTime > 0 && v.loop).length,
-  )).toBe(2);
+  )).toBe(3);
+  await expect(page.getByText('Example made with Bloodshot 0.1.0.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Install' })).toHaveCount(0);
   await row(page).getByRole('button', { name: /Pause/ }).press('Enter');
   await expect(movie).toHaveJSProperty('paused', true);

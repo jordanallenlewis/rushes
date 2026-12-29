@@ -3378,7 +3378,7 @@ def build_app(cfg: Config) -> Starlette:
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += plugin_routes(handle, _small_body, _ok, _loopback, _Answer, _file, root, runs, profile_dirs)
-    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going, runs)
 
     def downloads() -> int:
         there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]

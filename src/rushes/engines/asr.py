@@ -232,7 +232,10 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     import soundfile as sf  # noqa: PLC0415
 
     device, ctype = ("cuda", "float16") if ctx.backend == "cuda" else ("cpu", "int8")
-    pin = MODEL_REVISIONS.get(req.model)
+    from ..versions import speech
+
+    updated = speech(req.model)
+    pin = updated[1]["version"] if updated else MODEL_REVISIONS.get(req.model)
     ctx.log(f"faster-whisper {req.model}{f'@{pin[:8]}' if pin else ' (unpinned)'} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
@@ -243,17 +246,17 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         set_random_seed(42)
     threads = {"cpu_threads": ctx.threads} if req.all_threads and device == "cpu" else {}
     loaded = _KEPT.get() if device == "cpu" else None
-    which = (req.model, *threads.values())
+    which = (req.model, pin, *threads.values())
     model = loaded.get(which) if loaded is not None else None
     if model is None:
         try:
             with _quiet_hub():
                 model = _aligned_model_class(WhisperModel)(
-                    req.model,
+                    str(updated[0]) if updated else req.model,
                     device=device,
                     compute_type=ctype,
                     download_root=os.environ.get("RUSHES_MODELS"),
-                    revision=MODEL_REVISIONS.get(req.model),
+                    revision=None if updated else pin,
                     **threads,
                 )
         except Exception as e:
@@ -289,7 +292,7 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
                 "initial_prompt": bool(opts["initial_prompt"]),
                 "hotwords": bool(opts["hotwords"]),
             }
-            ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
+            ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "revision": pin, "device": device,
                                      "compute_type": ctype, "flags": flags}})  # fmt: skip
         if clips:
             from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415

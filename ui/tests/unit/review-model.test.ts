@@ -10,7 +10,7 @@ describe('decision list', () => {
   const list = decisions(P);
 
   it('shows only the words on a plugin card, keeping a subtitle when present', () => {
-    const text = (template: string, params: Record<string, string>) => {
+    const text = (template: string, params: Record<string, unknown>) => {
       const graphics: ReviewPack['graphics'] = [{
         id: 'card', template, kind: template.split('/')[0], params, rev: 'v1', n: 1, anchor: 'out', key: 'a', stale: false,
         out0: 0, out1: 1, f0: 0, f1: 30, src: null,
@@ -20,6 +20,7 @@ describe('decision list', () => {
     expect(text('phrase-card/clean', { title: 'Long silences', onsets: '0.0,0.34', accent: '', entrance: 'words' })).toBe('Long silences');
     expect(text('title-card/clean', { title: 'Find your rhythm', subtitle: '' })).toBe('Find your rhythm');
     expect(text('title-card/clean', { title: 'Find your rhythm', subtitle: 'Part two' })).toBe('Find your rhythm · Part two');
+    expect(text('three-layers/clean', { order: '312', spacing: 0.45 })).toBe('Front to back · 3, 1, 2');
   });
 
   it('holds every entry of the pack once, sorted by output time', () => {

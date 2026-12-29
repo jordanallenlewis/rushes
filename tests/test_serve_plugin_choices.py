@@ -12,6 +12,7 @@ from rushes.contract import RushesError
 from rushes.profiles import load
 from rushes.storyboard import plugin_draw, plugins, steer
 
+from .test_plugin_proof import drawing  # noqa: F401
 from .test_serve_storyboard import URL, A, change, client, send, show, take  # noqa: F401
 from .test_storyboard_plugins import CINETIC, inventory, sketch  # noqa: F401
 
@@ -37,6 +38,7 @@ def test_decide_and_preview(project, client, monkeypatch):  # noqa: F811
     offer = first["plugins"][A]
     assert offer["ready"] and not offer["accepted"] and first["plugin_owner"]
     assert steer.view(*project)["parts"][0]["plugin_offer"] == offer
+    assert f"{CINETIC} {offer['version']}" in steer.text_of(steer.view(*project))
     url = f"{URL}/plugin/{A}"
     assert client.get(url).status_code == 400
     assert send(client, change("bad", ENTRY, {"id": "graphics/unlisted", "decision": "use"})).status_code == 400
@@ -91,3 +93,26 @@ def test_allow_in_my_taste(client, tmp_path, monkeypatch, inventory):  # noqa: F
     assert "# Keep this note." in file.read_text()
     assert load("mine").get("plugins.allow") == ["graphics/hyperframes", CINETIC]
     assert any(p.read_text() == original for p in (folder / ".history").rglob("*.toml"))
+
+
+def test_result_version(drawing):  # noqa: F811
+    from rushes.serve.storyboard import plugin_results
+
+    run = drawing.ctx.outdir
+    assert plugin_results(run)["scene"]["version"] == drawing.ran["version"]
+    drawing.result["used"] = "recording"
+    (run / "work/graphics.json").write_text(json.dumps(drawing.doc))
+    assert "version" not in plugin_results(run)["scene"]
+
+
+@pytest.mark.parametrize("file", ["active.json", "catalogue.json"])
+def test_refresh_on_update(project, client, inventory, file):  # noqa: F811
+    from rushes import update_catalogue
+
+    first = show(client)
+    assert first["plugins"][A]["ready"]
+    inventory[CINETIC].update(ready=False, installable=False)
+    folder = update_catalogue.folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / file).write_text("{}")
+    assert A not in show(client, stamp=first["stamp"])["plugins"]

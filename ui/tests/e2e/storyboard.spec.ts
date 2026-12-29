@@ -1136,6 +1136,38 @@ test.describe('plugin choices', () => {
     }
   });
 
+  test('Bloodshot stays optional, previews the layers and names the version that drew them', async ({ page }) => {
+    const scene = {
+      ...suggestion, id: 'graphics/bloodshot', name: 'Bloodshot', licence: 'MIT', version: '0.1.0',
+      reason: 'You asked for 3D, so Bloodshot can show three example layers coming apart.',
+      alternative: 'Keep the recording or add your own picture of the layers.', params: { order: '312', spacing: 0.45 },
+    };
+    const image = join(process.cwd(), '../src/rushes/data/plugin-samples/bloodshot.webp');
+    let draws = 0;
+    await page.route('**/api/plugins/samples/bloodshot.webp*', r => r.fulfill({ path: image, contentType: 'image/webp' }));
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => {
+      draws++;
+      return r.fulfill({ path: image, contentType: 'image/webp' });
+    });
+    const s = await open(page, { owner: true, plugins: { [key]: scene } });
+    const card = page.getByRole('region', { name: 'Bloodshot for this part' });
+    await expect(card).toContainText(scene.reason);
+    await expect(card).toContainText('Front to back · 3, 1, 2');
+    await expect(card).toContainText(scene.alternative);
+    await card.getByRole('button', { name: 'Keep the recording' }).click();
+    await expect(page.getByRole('region', { name: 'Plugin choice' })).toContainText('You hid Bloodshot for this scene.');
+    await page.getByRole('button', { name: 'Undo this choice' }).click();
+    await expect(card.getByText('Example', { exact: true })).toBeVisible();
+    expect(draws).toBe(0);
+    await card.getByRole('button', { name: 'Use Bloodshot' }).click();
+    await expect(card.getByText('Three layers in 3D')).toBeVisible();
+    expect(draws).toBe(1);
+    expect(choice(s)).toEqual({ id: scene.id, decision: 'use', fallback: 'stop' });
+    s.pluginResults = { [key]: { suggested: scene.id, used: scene.id, reason: scene.reason, version: scene.version, licence: scene.licence } };
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Plugin in the finished video' })).toContainText('Used Bloodshot 0.1.0 · MIT');
+  });
+
   test('a finished edit can explain a fallback without offering an unavailable plugin', async ({ page }) => {
     const why = 'The plugin could not finish drawing the title.';
     await open(page, {

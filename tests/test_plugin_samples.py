@@ -49,7 +49,7 @@ def test_word_anchors():
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-@pytest.mark.parametrize("name", ["before", "cinetic", "hyperframes"])
+@pytest.mark.parametrize("name", ["before", "cinetic", "hyperframes", "bloodshot"])
 def test_offline_comparison(name):
     video = SAMPLES / f"{name}.webm"
     info = media.probe(video)
@@ -67,6 +67,10 @@ def test_offline_comparison(name):
     ink = (frames[:, 98:170] > 190).sum(axis=(1, 2))
     if name == "before":
         assert ink.max() == 0
+    elif name == "bloodshot":
+        # The upper ring moves up as its layers separate, then returns to the middle.
+        upper = (frames[:, :72, 100:350] > 170).sum(axis=(1, 2))
+        assert upper[0] < 50 and upper[54] > 1000 and upper[-1] < 50
     else:
         assert ink[0] < ink[12] < ink[54]
         assert ink[54] > 2000

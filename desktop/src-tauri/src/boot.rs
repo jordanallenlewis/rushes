@@ -506,6 +506,7 @@ fn open_current(
     };
     let base = base
         .env("RUSHES_UPDATE_METHOD", updates)
+        .env("RUSHES_DESKTOP_STATE", shared.state_path.as_os_str())
         .env("RUSHES_MANAGED", "1");
     let engines = &shared.engines;
     let version = &bundle.version;

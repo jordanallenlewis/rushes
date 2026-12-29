@@ -1,4 +1,4 @@
-"""Exercise both real verified plugins through profile selection, stage output and overlay registration."""
+"""Exercise real verified plugins through profile selection, stage output and overlay registration."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from .test_graphics_phrase import _sent
 
 CINETIC = "graphics/cinetic"
 HYPERFRAMES = "graphics/hyperframes"
+BLOODSHOT = "graphics/bloodshot"
 
 
 def _bright_text(frame: np.ndarray) -> np.ndarray:
@@ -97,19 +98,28 @@ def test_managed_card(ctx_factory, eid):
     assert np.hsplit(_bright_text(settled), 2)[1].sum() > right.sum() + 100
 
 
-@pytest.mark.node
 @pytest.mark.e2e
-def test_two_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "plugins", [pytest.param([CINETIC, HYPERFRAMES], marks=pytest.mark.node), [BLOODSHOT]], ids=["cards", "layers"]
+)
+def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins):
     """From local sketch to the finished master, with no global plugin grant and no network or models."""
+    import os
     import shutil
     import socket
 
-    from rushes import origin
+    from rushes import origin, plugin_install, util
     from rushes.cli import main
 
     from .conftest import SAMPLE, SAMPLE_ARGS, _blocked
 
-    if not all(status(eid)["ready"] for eid in (CINETIC, HYPERFRAMES)):
+    if BLOODSHOT in plugins:
+        if not (film := os.getenv("RUSHES_TEST_BLOODSHOT")):
+            pytest.skip("needs the reviewed Linux film archive")
+        cached = util.user_data_dir() / "downloads/bloodshot/bloodshot-linux-x64.zip"
+        cached.parent.mkdir(parents=True)
+        shutil.copyfile(film, cached)
+    elif not all(status(eid)["ready"] for eid in plugins):
         pytest.skip("needs both verified copies in Settings → Plugins")
     take = tmp_path / "sample-take"
     take.mkdir()
@@ -123,17 +133,20 @@ def test_two_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(socket.socket, fn, refuse(fn))
     for fn in ("create_connection", "getaddrinfo"):
         monkeypatch.setattr(socket, fn, refuse(fn))
-    args = [
-        *SAMPLE_ARGS,
-        "--set",
-        "review.storyboard=ask",
-        "--set",
-        "graphics.enabled=true",
-        "--set",
-        'graphics.title_card={template="title-card/clean", title="Find your rhythm", hold=2.5}',
-        "--set",
-        "style.notes=Add a title card. Show “Long silences” as I say it.",
-    ]
+    args = [*SAMPLE_ARGS, "--set", "review.storyboard=ask"]
+    if BLOODSHOT in plugins:
+        # An explicit request for this take also works in the default taste, with automatic cards off.
+        plugin_install.install(BLOODSHOT)
+        args += ["--set", "style.notes=Add a 3D animation. Layer order 3, 1, 2."]
+    else:
+        args += [
+            "--set",
+            "graphics.enabled=true",
+            "--set",
+            'graphics.title_card={template="title-card/clean", title="Find your rhythm", hold=2.5}',
+            "--set",
+            "style.notes=Add a title card. Show “Long silences” as I say it.",
+        ]
 
     def check(*argv):
         capsys.readouterr()
@@ -149,17 +162,23 @@ def test_two_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys):
         for i, b in enumerate(proposal["beats"], 1)
         if b.get("plugin_offer")
     ]
-    assert [p["id"] for p in picks] == [CINETIC, HYPERFRAMES]
+    assert [p["id"] for p in picks] == plugins
     check("storyboard", "edit", str(take), "--profile", "talking-head", "--do", json.dumps(picks))
     check("storyboard", "approve", str(take), "--profile", "talking-head")
     check("run", str(take), *args)
     run = take / "_rushes" / "talking-head"
     qa = json.loads((run / "out/qa.json").read_bytes())
     evidence = qa["info"]["storyboard_match"]["plugins"]
-    assert [row["used"] for row in evidence] == [CINETIC, HYPERFRAMES]
+    assert [row["used"] for row in evidence] == plugins
     assert all(row["comparison"] == "Visible" and row["suggested"] == row["used"] for row in evidence)
     assert json.loads((run / "out/features.json").read_bytes())["plugin_choices"] == evidence
-    clips = [Path(c["clip"]) for c in read_artifact(run / "work/graphics.json", "graphics")["cues"]]
+    cues = read_artifact(run / "work/graphics.json", "graphics")["cues"]
+    if BLOODSHOT in plugins:
+        (cue,) = cues
+        assert cue["backend"] == cue["receipt"]["backend"] == "cpu"
+        assert cue["version"] == evidence[0]["version"] == status(BLOODSHOT)["version"]
+        assert cue["params"]["order"] == "312" and cue["frames"] == 90
+    clips = [Path(c["clip"]) for c in cues]
     times = [p.stat().st_mtime_ns for p in clips]
     check("run", str(take), *args)
     assert [p.stat().st_mtime_ns for p in clips] == times

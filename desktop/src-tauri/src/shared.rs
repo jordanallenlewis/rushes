@@ -50,7 +50,7 @@ pub struct Shared {
     pub home: Option<PathBuf>,
     /// Where projects go until the user picks a folder.
     pub default_root: PathBuf,
-    state_path: PathBuf,
+    pub(crate) state_path: PathBuf,
     pub state: Mutex<State>,
     pub engine: Mutex<Option<Engine>>,
     /// The running engine's version, for the saved state.

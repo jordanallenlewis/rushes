@@ -8,6 +8,7 @@ import type { NumbersAnswer } from './numbers';
 import type { Score } from './scenePlayer';
 import { fit, fitOf, heard as named, insertSaid, yearAt, type ClipFit, type InsertFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
+import { pluginNames } from './plugins';
 import type { SpeechModel } from './types';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -62,7 +63,8 @@ export interface PluginOffer {
   id: string; name: string; reason: string; alternative: string;
   ready: boolean; installable: boolean; download_bytes: number; accepted?: boolean;
   version: string; files_sha256: string; template: string; template_sha256: string;
-  params: { title: string }; duration: number; computer: 'local'; references: string[];
+  params: { title?: string; order?: string; spacing?: number }; duration: number; computer: 'local'; references: string[];
+  licence: string;
 }
 export interface PluginChoice {
   id: string; decision: 'use' | 'scene' | 'video' | 'always'; fallback: 'recording' | 'stop';
@@ -72,7 +74,7 @@ export interface PluginResult {
   suggested: string; used: string; why: string; reason: string; licence?: string; version?: string;
   part?: number; title?: string; comparison?: 'Visible' | 'Recording' | 'Different' | 'Could not tell'; similarity?: number | null;
 }
-export const pluginName = (id: string) => id === 'graphics/hyperframes' ? 'HyperFrames' : id === 'graphics/cinetic' ? 'Cinetic' : id;
+export const pluginName = (id: string) => pluginNames.get(id) ?? id;
 export interface BoardAnswer {
   plugins?: Record<string, PluginOffer>;
   plugin_owner?: boolean;

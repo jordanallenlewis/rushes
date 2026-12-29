@@ -72,6 +72,7 @@ def test_sample_files_are_checked(studio, monkeypatch, tmp_path):
 
     assert studio.get("/api/plugins/samples/cinetic.webm", headers={"range": "bytes=0-99"}).status_code == 206
     assert studio.get("/api/plugins/samples/hyperframes.webp").status_code == 200
+    assert studio.get("/api/plugins/samples/bloodshot.webp").status_code == 200
     monkeypatch.setattr(plugins, "SAMPLES", tmp_path)
     p = tmp_path / "before.webm"
     p.write_bytes(b"sample")

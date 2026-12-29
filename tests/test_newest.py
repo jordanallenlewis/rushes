@@ -77,7 +77,7 @@ def test_newer(theirs, ours, yes):
 def test_the_state_asks_nobody(github):
     s = newest.state()
     assert github.asked == 0
-    assert s["newest"] is None and s["newer"] is False and s["auto"] is False and s["checked"] is None
+    assert s["newest"] is None and s["newer"] is False and s["auto"] is True and s["checked"] is None
     assert s["version"] == newest.__version__ and s["command"].startswith("python -m pip install -U")
     assert Path.home().name not in s["system"].split() and re.fullmatch(r"[0-9a-f]{0,9}", s["build"])
 
@@ -90,8 +90,9 @@ def test_a_check_is_kept(github):
 
 
 def test_automatic_checks_wait_for_the_switch_and_a_day(github):
+    newest.set_auto(False)
     newest.check(auto=True)
-    assert github.asked == 0  # off at first
+    assert github.asked == 0  # remember an opt-out
     newest.set_auto(True)
     newest.check(auto=True)
     newest.check(auto=True)

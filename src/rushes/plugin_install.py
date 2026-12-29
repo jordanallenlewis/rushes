@@ -15,7 +15,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import cache, folders, plugin_inventory, tools, util
+from . import cache, folders, plugin_inventory, tools, update_catalogue, util, versions
 from .contract import RushesError
 from .plugin_catalogue import WHEEL_LOCK, plugin
 
@@ -25,7 +25,8 @@ def _in_use() -> None:
 
 
 def _lock(eid: str) -> Path:
-    root = plugin_inventory.managed_dir(eid)
+    plugin(eid)  # validate before deriving the lock name
+    root = plugin_inventory.original_dir(eid)
     path = root.parent / "use.lock"
     if not plugin_inventory._safe_root(root) or path.is_symlink():
         raise RushesError("usage", "Rushes cannot change a plugin through a link.")
@@ -52,11 +53,27 @@ def busy(eid: str) -> bool:
 
 def remove(eid: str) -> None:
     """Remove only the studio copy with an installation receipt. Never follow a personal path."""
-    with cache.file_lock(_lock(eid), waiting=_in_use):
+    path = _lock(eid)
+    with (
+        cache.file_lock(update_catalogue.folder() / "install.lock", waiting=_in_use),
+        versions.idle(),
+        cache.file_lock(path, waiting=_in_use),
+    ):
         if not plugin_inventory.status(eid)["managed"]:
             raise RushesError("usage", "Rushes has no copy of this plugin to remove.")
-        folders.remove_folder(plugin_inventory.managed_dir(eid))
-        plugin_inventory.receipt_path(eid).unlink(missing_ok=True)
+        records = versions.active()
+        previous = records.pop(eid, {})
+        roots = [plugin_inventory.original_dir(eid)]
+        for slot in set(previous.get("tested", {}).values()) - {""}:
+            root = versions.directory(slot) / "files"
+            if plugin_inventory._safe_root(root) and versions.release_at(root, eid):
+                roots.append(root)
+        for root in roots:
+            if plugin_inventory._safe_root(root) and plugin_inventory._read(eid, root):
+                folders.remove_folder(root)
+                (root.parent / "tested.json").unlink(missing_ok=True)
+        if previous:
+            versions.publish(records)
 
 
 def _download(url: str, digest: str, target: Path) -> None:
@@ -88,6 +105,10 @@ def _prepare(eid: str, dest: Path, root: Path) -> None:
     spec = plugin(eid)
     if eid == "graphics/cinetic":
         _cinetic(spec, dest)
+    elif eid == "graphics/bloodshot":
+        from .engines import bloodshot  # noqa: PLC0415
+
+        bloodshot.install(spec, dest)
     elif eid == "graphics/hyperframes":
         if not tools.find_node(dest)[0]:
             tools.fetch_node()
@@ -107,10 +128,13 @@ def install(eid: str) -> None:
     from .plugin_render import sample  # noqa: PLC0415
     from .plugin_samples import request  # noqa: PLC0415
 
-    with cache.file_lock(_lock(eid), waiting=_in_use):
+    path = _lock(eid)
+    with cache.file_lock(update_catalogue.folder() / "install.lock", waiting=_in_use), cache.file_lock(path, waiting=_in_use):
         offer = plugin_inventory.status(eid)
         if offer["ready"]:
             return
+        if versions.current(eid):
+            raise RushesError("missing_tool", "Restore the previous version in Settings, Updates or remove this plugin first.")
         if not offer["installable"]:
             raise RushesError("missing_tool", offer["reason"])
         root = plugin_inventory.managed_dir(eid)

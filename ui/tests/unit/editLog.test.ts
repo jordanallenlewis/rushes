@@ -64,9 +64,9 @@ it('names the large words of a part, and refuses an empty change to them', () =>
   expect(() => addUp({}, [bad])).toThrow();
 });
 
-it('replays plugin choices by part, rejects unknown actions and lets the same undo restore the choice', () => {
+it.each(['graphics/cinetic', 'graphics/hyperframes', 'graphics/bloodshot'])('replays %s choices by part, rejects unknown actions and lets the same undo restore the choice', (id) => {
   const entry = 'beats/a/plugin';
-  const choice = { id: 'graphics/cinetic', decision: 'use', fallback: 'stop' };
+  const choice = { id, decision: 'use', fallback: 'stop' };
   const row = (op: string, to: unknown) => ({ ...operations.show, op, set: [{ entry, to }] });
   const stamped = { ...choice, files_sha256: 'a'.repeat(64), offer_sha256: 'b'.repeat(64) };
   expect(addUp({}, [row('saved', stamped)]).entries[entry]).toEqual(stamped);

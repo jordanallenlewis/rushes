@@ -3,6 +3,8 @@
 Invariants:
 - A cached drawing needs its original evidence and bytes. Test: tests/test_plugin_proof.py::test_cache_requires_the_original_evidence
 - A different clip or an unapproved reference fails the check. Test: tests/test_plugin_proof.py::test_changed_drawing
+- Only a Bloodshot run can claim the graphics card, with a matching receipt. Test: tests/test_plugin_proof.py::test_bloodshot_backend
+- An approved scene keys on the device that drew it. Test: tests/test_bloodshot.py::test_devices
 """
 
 from __future__ import annotations
@@ -11,6 +13,12 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from .contract import RushesError
+
+if TYPE_CHECKING:
+    from .pipeline import Ctx
 
 PLACEMENT = ("box", "out0", "out1")
 STAGES = {"graphics", "render", "qa"}
@@ -46,12 +54,14 @@ def receipt_problem(cue: dict, master: dict | None = None) -> str:
     ):
         return "the plugin receipt is missing or incomplete"
     trim = cue.get("auto_trim") or {}
+    layers = ran.get("id") == "graphics/bloodshot"
     if (
         ran.get("id") != cue.get("engine")
         or ran.get("version") != cue.get("version")
         or ran.get("result") != "drawn"
         or ran.get("computer") != "local"
-        or ran.get("backend") != "cpu"
+        or ran.get("backend") != cue.get("backend", "cpu")
+        or (ran.get("backend") != "cpu" and not (layers and ran.get("backend") == "gpu"))
         or not ran.get("licence")
         or ran.get("ask") != cue.get("ask", "")
         or (not trim and not cue.get("backdrop") and ran["output_sha256"] != ran["clip_sha256"])
@@ -108,15 +118,42 @@ def recordings(run: Path, *, drawn: bool) -> list[str]:
     if drawn:
         doc = json.loads((run / "work/graphics.json").read_bytes())
         return sorted(r["ask"] for r in doc.get("plugins") or [] if r["used"] == "recording")
-    from .plugin_inventory import status  # noqa: PLC0415
+    from .plugin_inventory import for_choice  # noqa: PLC0415
 
-    here = {eid: status(eid, work=run / "work") for eid in {choice["id"] for choice in choices.values()}}
+    here = {key: for_choice(choice, run / "work") for key, choice in choices.items()}
     return sorted(
         key
         for key, choice in choices.items()
-        if choice["fallback"] == "recording"
-        and (not here[choice["id"]]["ready"] or here[choice["id"]]["files_sha256"] != choice["files_sha256"])
+        if choice["fallback"] == "recording" and (not here[key]["ready"] or here[key]["files_sha256"] != choice["files_sha256"])
     )
+
+
+def devices(ctx: Ctx, *, drawn: bool) -> dict[str, str]:
+    """Per-scene choices can use a different device from the primary graphics engine."""
+    path = ctx.work / "pins/graphics.json"
+    if not path.is_file():
+        return {}
+    asks = json.loads(path.read_bytes()).get("asks") or []
+    choices = {a["key"]: a["plugin"] for a in asks if (a.get("plugin") or {}).get("id") == "graphics/bloodshot"}
+    if not choices:
+        return {}
+    if drawn:
+        doc = json.loads((ctx.work / "graphics.json").read_bytes())
+        return {
+            cue["ask"]: ran["backend"]
+            for cue in doc.get("cues") or []
+            if cue.get("ask") in choices and (ran := cue.get("receipt")) and ran.get("id") == "graphics/bloodshot"
+        }
+    from .storyboard.plugin_draw import bind  # noqa: PLC0415
+
+    planned = {}
+    for ask, choice in choices.items():
+        try:
+            planned[ask] = bind(ctx, choice, probe=True).backend
+        except RushesError:
+            # The stage handles an unavailable version according to its approved fallback.
+            continue
+    return planned
 
 
 def stamp(run: Path, stage: str) -> str | None:

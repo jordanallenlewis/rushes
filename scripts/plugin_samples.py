@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Regenerate the offline comparisons from both tested installs. Run after installing in Settings → Plugins.
+"""Regenerate the offline comparisons from tested installs. Run after installing in Settings → Plugins.
 
 Run with `python scripts/plugin_samples.py` in a source checkout. Requires FFmpeg with libvpx-vp9 and libopus.
-Review the six outputs and their hashes together before shipping a new version.
+Review the outputs and their hashes together before shipping a new version.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from rushes.plugin_catalogue import digest, template_digest
+from rushes.plugin_catalogue import JOBS, digest, template_digest
 from rushes.plugin_install import use
 from rushes.plugin_inventory import status
 from rushes.plugin_render import sample
@@ -78,7 +78,7 @@ def main() -> None:
                 stream.write(dusk(frame))
         encode(folder, "before", background)
         renders = {}
-        for name in ("cinetic", "hyperframes"):
+        for name in JOBS:
             eid = f"graphics/{name}"
             with use(eid):
                 info = status(eid)

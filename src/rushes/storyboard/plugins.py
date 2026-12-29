@@ -4,6 +4,8 @@ Invariants:
 - A request comes from the maker. The spoken words can supply facts and timing only. Test: tests/test_storyboard_plugins.py::test_no_request_or_no_evidence
 - Only a local, tested copy can be accepted. Test: tests/test_storyboard_plugins.py::test_install_does_not_accept
 - Only the offered data can become a pin. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
+- One request for 3D offers one example, without inventing a real object's layer order. Test: tests/test_storyboard_plugins.py::test_three_layers
+- With automatic graphics off, only a direct request for 3D can offer one scene. Test: tests/test_storyboard_plugins.py::test_direct_request
 """
 
 from __future__ import annotations
@@ -38,6 +40,12 @@ _TITLE = re.compile(
     re.I,
 )
 _NO = re.compile(r"\b(no|never|don['’]t|not|avoid|skip|without)\b[^.!?;]*$", re.I)
+_THREE_D = re.compile(r"\b(?:3[ -]?d|three[ -]dimensional)\b(?![ -](?:print\w*|scan\w*|glasses)\b)", re.I)
+_DRAW = re.compile(
+    r"\b(?:add|use|show|include|draw|make|wants?|needs?|animate|render|create|in|like|asked for|request(?:ed)?|please)\b[^.!?;]*$",
+    re.I,
+)
+_ORDER = re.compile(r"\b(?:layer order|front to back)\s*[:=]?\s*([123])[,\s-]*([123])[,\s-]*([123])\b(?![,\s-]*\d)", re.I)
 _META = ("id", "name", "version", "licence", "adapter")
 _REQUEST = (
     "t",
@@ -82,7 +90,41 @@ def _spoken(words: list[list], wanted: list[list[str]]) -> list[list]:
     return []
 
 
-def _request(beat: dict, words: list[list], wanted: list[list[str]], prof: Any, opening: str) -> tuple[str, dict] | None:
+def _layers(notes: str, beats: list[dict], entries: dict) -> tuple[str, str] | None:
+    """Choose one place for the example. Words in the recording can locate it, never ask for it."""
+    notes = _TITLE.sub("", _PHRASE.sub("", notes))
+    if not any(
+        not _NO.search(notes[: m.start()])
+        and (_DRAW.search(notes[: m.start()]) or re.search(r"(?:^|[.!?;])\s*(?:an?\s+)?$", notes[: m.start()], re.I))
+        for m in _THREE_D.finditer(notes)
+    ):
+        return None
+    if any(_NO.search(notes[: m.start()]) for m in re.finditer(r"\bBloodshot\b", notes, re.I)):
+        return None
+    if re.search(r"\b(?:one|single|two|four|five|six|seven|eight|nine|ten|(?!3\b)\d+)[ -]layers?\b", notes, re.I):
+        return None
+    order = "123"  # the reviewed example's colours, never a claim about a particular filter
+    if re.search(r"\b(?:layer order|front to back)\b", notes, re.I):
+        if not (match := _ORDER.search(notes)) or len(set(match.groups())) != 3:
+            return None
+        order = "".join(match.groups())
+    candidates = [
+        b
+        for b in beats
+        if not b["cards"]
+        and (b.get("seen") or {}).get("kind") in _ORIGINAL
+        and b["plays"]["s"] >= 1
+        and entries.get(f"beats/{b['id']}/keep", {}).get("keep", True)
+    ]
+    if not candidates:
+        return None
+    at = next((b for b in candidates if re.search(r"\b(?:layers?|filters?)\b", b["heard"]["text"], re.I)), candidates[0])
+    return at["id"], order
+
+
+def _request(
+    beat: dict, words: list[list], wanted: list[list[str]], prof: Any, opening: str, layers: str = ""
+) -> tuple[str, dict] | None:
     """Match the most specific request with evidence. Never infer permission from the take."""
     if (beat.get("seen") or {}).get("kind") not in _ORIGINAL:
         return None  # the viewer needs to see this picture
@@ -94,13 +136,19 @@ def _request(beat: dict, words: list[list], wanted: list[list[str]], prof: Any, 
         title = prof.get("graphics.title_card") or {}
         if title.get("template") not in (None, "", "title-card/clean"):
             return None
-        params = {"title": card["text"], "subtitle": card.get("sub") or ""}
+        params: dict[str, Any] = {"title": card["text"], "subtitle": card.get("sub") or ""}
         duration = min(float(title.get("hold") or 2.5), beat["plays"]["s"], 8.0)
         if duration < max(2.0, len(" ".join(params.values()).split()) / 3):
             return None
         eid, t, anchors = "graphics/cinetic", beat["at"]["t0"], []
         purpose = "Introduce the subject"
         reason = "Cinetic can open with the title you asked for so viewers know what the video covers."
+    elif layers:
+        eid, t, anchors = "graphics/bloodshot", beat["at"]["t0"], []
+        duration = min(3.0, beat["plays"]["s"])
+        params = {"order": layers, "spacing": 0.45}
+        purpose = "Show how three layers fit together"
+        reason = "You asked for 3D, so Bloodshot can show three example layers coming apart."
     elif not beat["cards"] and wanted and style.get("entrance", "words") == "words" and style.get("where", "off") == "off":
         if prof.get("graphics.style") not in (None, "", "clean"):
             return None
@@ -165,11 +213,17 @@ def _valid(row: dict, spec: dict) -> bool:
         return False
     try:
         params = row["params"]
-        text = " ".join((params["title"], params.get("subtitle", "")))
-        if not params["title"].strip() or any(
-            (c.isalpha() and "LATIN" not in unicodedata.name(c, "")) or unicodedata.category(c) in ("Cc", "So") for c in text
-        ):
+        if not isinstance(params, dict):
             return False
+        if job == "3d-scene":
+            if not {"order", "spacing"} <= params.keys():
+                return False
+        else:
+            text = " ".join((params["title"], params.get("subtitle", "")))
+            if not params["title"].strip() or any(
+                (c.isalpha() and "LATIN" not in unicodedata.name(c, "")) or unicodedata.category(c) in ("Cc", "So") for c in text
+            ):
+                return False
         if params.keys() - (spec["jobs"][job]["params"].keys() | {"colors"}):
             return False
         req = GraphicsReq(templates.resolve(template), params, row["duration"], 30, 640, 144)
@@ -193,25 +247,38 @@ def _valid(row: dict, spec: dict) -> bool:
 
 
 def suggest(doc: dict, look: dict, prof: Any, about: str, entries: dict, work: Path) -> dict:
-    """At most one suggestion per kept part. These two jobs each have one reviewed template."""
+    """At most one suggestion per kept part. Each job has one reviewed template."""
     notes = f"{prof.get('style.notes') or ''}. {about}"
     for beat in doc["beats"]:
         beat.pop("plugin_offer", None)
         beat.pop("plugin_request", None)
         beat["plugin_reason"] = "The recording already shows what the viewer needs."
-    if not prof.get("graphics.enabled") or "graphics" in (prof.get("stages.skip") or []) or _PLAIN.search(notes):
+    graphics = prof.get("graphics.enabled")
+    if "graphics" in (prof.get("stages.skip") or []) or _PLAIN.search(notes) or (not graphics and not _THREE_D.search(about)):
         for beat in doc["beats"]:
             beat["plugin_reason"] = "This edit calls for simple cuts or has graphics switched off."
         return doc
-    wanted = _phrases(notes)
-    # Only a title supplied for this recording can stand in for a missing card.
-    opening = next((m[1] for m in _TITLE.finditer(about) if not _NO.search(about[: m.start()])), "")
-    said = edits.words_of(doc, {f["name"]: f.get("words") or [] for f in look["files"]}) if wanted else {}
+    requests = {}
+    if graphics:
+        wanted = _phrases(notes)
+        # Only a title supplied for this recording can stand in for a missing card.
+        opening = next((m[1] for m in _TITLE.finditer(about) if not _NO.search(about[: m.start()])), "")
+        said = edits.words_of(doc, {f["name"]: f.get("words") or [] for f in look["files"]}) if wanted else {}
+        for index, b in enumerate(doc["beats"]):
+            key = b["id"]
+            words = [w for w in said.get(key, {}).get("words", []) if not edits.taken_out(w[1], w[2], b["heard"]["trims"])]
+            if pair := _request(b, words, wanted, prof, "" if index else opening):
+                requests[key] = pair
+    # A 3D example has flexible timing. Never displace a title or words requested at a specific time.
+    # With automatic graphics off, the maker can still ask for this one scene in the brief.
+    scene = _layers(notes if graphics else about, [b for b in doc["beats"] if b["id"] not in requests], entries)
     available = {}
-    for index, b in enumerate(doc["beats"]):
+    for b in doc["beats"]:
         key = b["id"]
-        words = [w for w in said.get(key, {}).get("words", []) if not edits.taken_out(w[1], w[2], b["heard"]["trims"])]
-        if not (pair := _request(b, words, wanted, prof, "" if index else opening)):
+        pair = requests.get(key)
+        if scene and key == scene[0]:
+            pair = _request(b, [], [], prof, "", scene[1])
+        if not pair:
             continue
         eid, request = pair
         if eid not in available:
@@ -235,7 +302,7 @@ def suggest(doc: dict, look: dict, prof: Any, about: str, entries: dict, work: P
         }
         offer["input_sha256"] = _input(offer)
         if not _valid(offer, spec):
-            b["plugin_reason"] = "The text or timing does not fit this template."
+            b["plugin_reason"] = "The details or timing do not fit this template."
         elif (spec["ready"] or spec["installable"]) and not _hidden(entries, key, eid):
             b["plugin_offer"] = _live(offer, spec)
             del b["plugin_reason"]
@@ -270,9 +337,12 @@ def visible(doc: dict, entries: dict, work: Path) -> dict[str, dict]:
             or offer["t"] + offer["duration"] > end + 0.02
         ):
             continue
-        if eid not in seen:
-            seen[eid] = plugin_inventory.status(eid, work=work)
-        spec = seen[eid]
+        if using:
+            spec = plugin_inventory.for_choice(offer, work)
+        else:
+            if eid not in seen:
+                seen[eid] = plugin_inventory.status(eid, work=work)
+            spec = seen[eid]
         if _valid(offer, spec) and (using or spec["ready"] or spec["installable"]):
             out[key] = _live(offer, spec) | {"accepted": bool(chosen(beat, entries))}
     return out
@@ -335,7 +405,7 @@ def verify(frozen: dict, work: Path) -> None:
     """Check both the reviewed request and the local program just before approval or drawing."""
     if frozen.get("id") not in _IDS or frozen.get("fallback") not in ("stop", "recording"):
         raise RushesError("bad_input", "Unknown plugin or fallback.")
-    spec = plugin_inventory.status(frozen["id"], work=work)
+    spec = plugin_inventory.for_choice(frozen, work)
     if not _valid(frozen, spec):
         raise RushesError("bad_input", "The plugin request has changed.", fix="Review the suggestion again.")
     if not spec["ready"] or spec["files_sha256"] != frozen.get("files_sha256"):

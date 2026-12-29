@@ -2,6 +2,7 @@
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
+import { layerOrder } from './plugins';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
 
@@ -65,7 +66,8 @@ export function decisions(pack: ReviewPack): Decision[] {
     // The phrase card also carries word timings, colours and animation settings.
     const words = g.template === 'phrase-card/clean' || g.template === 'title-card/clean'
       ? [g.params?.title, g.params?.subtitle] : Object.values(g.params ?? {});
-    const p = words.filter((v) => typeof v === 'string' && v.trim()).join(' · ');
+    const p = g.template === 'three-layers/clean' ? layerOrder(g.params?.order)
+      : words.filter((v) => typeof v === 'string' && v.trim()).join(' · ');
     out.push({ id: g.id, rev: g.rev, kind: 'graphic', t0: g.out0, t1: g.out1, label: titleCase(g.kind), text: trim(p || g.template), stale: g.stale, votable: true });
   }
   for (const o of pack.overlays)

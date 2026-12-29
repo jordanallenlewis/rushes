@@ -785,6 +785,7 @@ COVERS |= {
             *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "setup", "setup/tools", "telemetry", "updates")),
             "GET /api/hardware/live", "POST /api/hardware/release", "POST /api/setup/check", "GET /api/telemetry/report",
             "POST /api/updates/check",
+            "GET /api/updates/catalogue", "POST /api/updates/catalogue", "POST /api/updates/catalogue/check",
         ),
         _HOUSE,
     ),

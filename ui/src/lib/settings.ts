@@ -7,7 +7,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'appearance', label: 'Appearance', icon: 'contrast', aliases: ['look', 'colours', 'colors'] },
   { id: 'ai', label: 'AI services', icon: 'spark', aliases: ['llm', 'model server', 'provider', 'agent programs', 'privacy'] },
   { id: 'models', label: 'Models', icon: 'chip', aliases: ['speed', 'check'] },
-  { id: 'plugins', label: 'Plugins', icon: 'grid', aliases: ['install', 'Cinetic', 'HyperFrames', 'motion graphics'] },
+  { id: 'plugins', label: 'Plugins', icon: 'grid', aliases: ['install', 'Cinetic', 'HyperFrames', 'Bloodshot', '3D', 'motion graphics'] },
   { id: 'updates', label: 'Updates', icon: 'download', aliases: ['version', 'about rushes', 'check for updates', 'new version', 'release notes'] },
   { id: 'notices', label: 'Notices', icon: 'bell', aliases: ['notifications', 'alerts', 'messages'] },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', aliases: ['rebind', 'key bindings', 'change a shortcut'] },

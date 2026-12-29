@@ -2,6 +2,7 @@
   import { app } from '../lib/app.svelte';
   import { bytes } from '../lib/noticeModel';
   import { tools } from '../lib/tools.svelte';
+  import { updates } from '../lib/updates.svelte';
   import type { Plugin } from '../lib/types';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
@@ -58,6 +59,7 @@
   {#if !inventory.owner}<p class="muted">Only the owner can change plugins on this computer.</p>{/if}
   <InstallStatus owner={inventory.owner} />
   {#each inventory.plugins as p (p.id)}
+    {@const update = updates.offers.find(o => o.id === p.id)}
     <section aria-label={p.name} data-plugin={p.id}>
       <PluginSample plugin={p} />
       <div class="info">
@@ -83,10 +85,12 @@
             <button class="btn" disabled={changing} onclick={() => change(p, 'reset')}>Suggest {p.name} again</button>
           {/if}
           <div class="actions">
-            {#if p.installable}
-              <button class="btn" disabled={busy || p.busy} onclick={() => tools.installPlugin(p.id, p.state === 'update' ? 'update' : 'install')}>
+            {#if update || (p.state === 'update' && p.installed_version !== p.version)}
+              <a class="btn" href="#/settings/updates"><Icon name="download" size={14} />Update{update?.version ? ` to ${update.version}` : ''}</a>
+            {:else if p.installable}
+              <button class="btn" disabled={busy || p.busy} onclick={() => tools.installPlugin(p.id)}>
                 <Icon name="download" size={14} />
-                {p.state === 'update' ? 'Update' : p.state === 'unverified' ? 'Install a verified copy' : 'Install'}
+                {p.state === 'unverified' ? 'Install a verified copy' : p.state === 'update' ? 'Reinstall' : 'Install'}
               </button>
             {/if}
             {#if p.personal}
@@ -99,7 +103,7 @@
         <details>
           <summary>Requirements and licence</summary>
           <p>{p.systems.map(s => s === 'linux-x64' ? 'Linux x64' : s).join(', ')} · {p.mem_gb} GB of memory · {bytes(p.temp_bytes)} of temporary space</p>
-          <p>Runs on the processor. No graphics card needed.</p>
+          <p>{p.id === 'graphics/bloodshot' ? 'Uses a tested graphics card when available. Drawing on the processor takes longer.' : 'Runs on the processor. No graphics card needed.'}</p>
           <p>Uses {p.dependencies.join(', ')}.</p>
           {#if p.installed_version}<p>Installed version {p.installed_version}</p>{/if}
           <p>{p.terms}</p>

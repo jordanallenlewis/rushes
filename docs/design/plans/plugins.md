@@ -4,6 +4,9 @@ Design proposal, 29 December 2026. Someone asks, “Show how the three layers of
 While they watch the first storyboard, they can see which computer could draw it, try a still and keep the original shot instead.
 After the edit they can see what actually drew it.
 
+For the implemented controls see [the plugin guide](../../how-to/plugins.md). Release stewards can
+follow [the signed list procedure](../../reference/updates.md) and [the film and hardware checks](../../reference/bloodshot.md).
+
 ## Settings → Plugins
 
 A **plugin** gives Rushes another way to do a job. That's the one word in the studio and guides.
@@ -33,7 +36,7 @@ The in-studio installer from [#1310](https://github.com/jordanallenlewis/rushes/
 Its shared job could take one plugin ID as well as the current group action. Leaving the page keeps progress. Failures open Details.
 Setup, Hardware, the storyboard and Updates all show that same job. The person can keep editing with the current versions.
 
-## What runs today
+## What ran before the proposal
 
 - [Cinetic](../../../src/rushes/engines/graphics_cinetic.py) already draws six kinds of card. Automatic selection prefers it when ready.
   Today Rushes imports two Python files from a private install or a skills folder. The plugin would move those imports into its own process.

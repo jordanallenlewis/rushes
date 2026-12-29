@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
-from . import media, plugin_catalogue
+from . import media, plugin_catalogue, versions
 from .engines.graphics import GraphicsReq, GraphicsRes, check_clip, expected_frames
 from .engines.ports import EngineCtx, EngineError
 from .engines.subprocess_adapter import PROTOCOL, SubprocessEngine
@@ -24,6 +24,8 @@ from .plugin_inventory import managed_dir, receipt_path, status
 def program(eid: str, root: Path, *, personal: bool = False) -> SubprocessEngine:
     """The install location is supplied by the owner process, never by the project."""
     contract = plugin_catalogue.manifest(eid)
+    if not personal:
+        contract = replace(contract, **versions.plugin_fields(root, eid))
     return SubprocessEngine(
         [
             sys.executable,
@@ -54,12 +56,23 @@ class ManagedGraphics:
     """A per-selection binding. Never mutate a global port when a single video opts in."""
 
     def __init__(self, eid: str):
-        self.manifest = plugin_catalogue.manifest(eid)
-        self.offer = status(eid)
+        self.slot = versions.current(eid)
+        with versions.using({eid: self.slot}):
+            self.manifest = replace(plugin_catalogue.manifest(eid), **versions.plugin_fields(managed_dir(eid), eid))
+            self.offer = status(eid)
         self.receipt: dict = {}
 
     def probe(self, backend: str) -> bool:
-        return self.offer["ready"] and backend == "cpu"
+        from .plugin_install import use
+
+        if not self.offer["ready"] or backend not in self.manifest.backends:
+            return False
+        if backend == "cpu":
+            return True
+        eid = self.manifest.id
+        with versions.using({eid: self.slot}), use(eid):
+            self._recheck()
+            return program(eid, managed_dir(eid)).probe(backend)
 
     def cache_material(self, backend: str) -> dict:
         return {
@@ -81,9 +94,14 @@ class ManagedGraphics:
         self.receipt = {}
         m = self.manifest
         plugin_catalogue.check_request(m, req)
-        with use(m.id):
+        with versions.using({m.id: self.slot}), use(m.id):
             self._recheck()
-            if folder := req.params.get("font_dir"):
+            if m.id == "graphics/bloodshot":
+                # This film needs no personal fonts or other brand assets.
+                req = replace(
+                    req, params={k: v for k, v in req.params.items() if k in ("order", "spacing", "colors")}, typography=None
+                )
+            elif folder := req.params.get("font_dir"):
                 fonts = ctx.scratch / "fonts"
                 fonts.mkdir()
                 for font in Path(folder).iterdir():
@@ -154,12 +172,14 @@ def _dispatch(msg: dict, root: Path, eid: str, *, personal: bool = False) -> dic
     from .engines import graphics, graphics_cinetic
 
     m = plugin_catalogue.manifest(eid)
+    if not personal:
+        m = replace(m, **versions.plugin_fields(root, eid))
     if msg.get("rushes_engine") != PROTOCOL:
         raise EngineError("protocol", "Unsupported protocol")
     if msg["op"] == "manifest":
         return {"manifest": asdict(m)}
-    if msg["backend"] != "cpu":
-        raise EngineError("bad_input", "Expected processor rendering")
+    if msg["backend"] not in m.backends:
+        raise EngineError("bad_input", "Unsupported graphics renderer.")
     if eid == "graphics/cinetic":
         scripts = root if personal else root / "scripts"
         if not personal:
@@ -169,6 +189,16 @@ def _dispatch(msg: dict, root: Path, eid: str, *, personal: bool = False) -> dic
         if msg["op"] == "probe" and available and msg.get("font"):
             if problem := graphics_cinetic.check_face(scripts, Path(msg["font"])):
                 raise EngineError("bad_input", problem)
+    elif eid == "graphics/bloodshot":
+        from . import plugin_inventory
+        from .engines import bloodshot
+
+        render = partial(bloodshot.render, root=root)
+        try:
+            pinned = plugin_inventory._pinned(asdict(m), plugin_inventory._files(root)[0], root)
+        except (OSError, ValueError):
+            pinned = False
+        available = not personal and pinned and bloodshot.available(root, msg["backend"])
     else:
         render = partial(graphics._render_hyperframes, managed_dir=root)
         available = tools.hyperframes_status(root, recorded_node=True)["ok"]
@@ -182,7 +212,7 @@ def _dispatch(msg: dict, root: Path, eid: str, *, personal: bool = False) -> dic
     req = GraphicsReq(**data)
     if not personal:
         plugin_catalogue.check_request(m, req)
-    result = render(req, EngineCtx("cpu", scratch, msg["params"], lambda s: print(s, file=sys.stderr)))
+    result = render(req, EngineCtx(msg["backend"], scratch, msg["params"], lambda s: print(s, file=sys.stderr)))
     return {"res": asdict(result)}
 
 

@@ -29,6 +29,7 @@ minor release.
 | `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
 | `showcase` | beta | `run` | `--json` `--layers` `--length` `--out` | build a deterministic layer-by-layer reel from a passed run |
 | `examples` | beta | `action` `slug` `run` | `--json` | reproducible examples: list, fetch public media by hash, or check a run |
+| `updates` | beta | `action` `id` | `--json` `--offline` `--yes` | list, check, install or undo signed updates |
 | `plugins` | beta | `action` `id` | `--json` `--yes` | list, install, update or remove a reviewed plugin |
 | `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | install or inspect tools (best lists all missing first choices) |
 | `skills` | beta | `action` `names` | `--agent` `--dest` `--dry-run` `--force` `--json` | the bundled agent skills: list them, or install (copy) them into an agent's skills folder; vendored skills only when named, with their LICENSE; never overwrites without --force |

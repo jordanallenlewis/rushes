@@ -62,6 +62,7 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
                 "DeepFilterNet",
                 "HyperFrames",
                 "Cinetic",
+                "Bloodshot",
                 "earshot",
                 "ffmpeg-normalize",
                 "BiRefNet cut-out",
@@ -75,6 +76,7 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
         "deepfilternet",
         "hyperframes",
         "cinetic",
+        "bloodshot",
         "earshot",
         "ffmpeg-normalize",
         "birefnet-general-lite",
@@ -88,6 +90,15 @@ def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
     plan = tools.best_plan()
     assert "flux2-klein" not in {i["id"] for i in plan["items"]}
     assert "needs a machine with 8 GB of system memory and this one has 4.0 GB" in str(plan["guides"])
+
+
+def test_setup_uses_the_same_film_installer(monkeypatch):
+    from rushes import plugin_install
+
+    installed = []
+    monkeypatch.setattr(plugin_install, "install", installed.append)
+    tools._install_best_item("bloodshot")
+    assert installed == ["graphics/bloodshot"]
 
 
 @pytest.mark.parametrize("yes", [True, False])

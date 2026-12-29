@@ -57,6 +57,28 @@
         "typography": null
       },
       "clip_sha256": "7ed64107810455104e26a91640049fe3f444112b3d6e9f8c7b93dbe0fa5b92e9"
+    },
+    "graphics/bloodshot": {
+      "version": "0.1.0",
+      "adapter": 1,
+      "revision": "c39a3753b79a424d3648876a668f4be4cad7d021",
+      "template_sha256": "49bd1d8692aee2b47d832d9949b0fd6ec88cfe0d156cfc76bec30c4943cb7248",
+      "request": {
+        "template": "three-layers/clean",
+        "params": {
+          "order": "123",
+          "spacing": 0.53
+        },
+        "duration": 2.5,
+        "fps": 30,
+        "width": 260,
+        "height": 260,
+        "assets": {},
+        "start_settled": false,
+        "end_settled": false,
+        "typography": null
+      },
+      "clip_sha256": "e7df16bbb1d39d7448561328606eb633da88173653abd509aad75e776606e4dc"
     }
   },
   "files": {
@@ -65,6 +87,8 @@
     "cinetic.webm": "f2f0ff0218a182bd6b01a6887f0d270781463244c8eff504a2cee4c893d1b3fd",
     "cinetic.webp": "de5aa1f35574e39e357a39ac18cd74b6b6203658f5ad6a3f78ff780e42d5bc6a",
     "hyperframes.webm": "96f4e9a0f7afc228a0da6ca3e479e70249042df6dfadfcf6bccccfe8a9e72756",
-    "hyperframes.webp": "1afc514972f73203dd2abcae601de4f7890a62e55191d6a3ea2f5bde8d2dd141"
+    "hyperframes.webp": "1afc514972f73203dd2abcae601de4f7890a62e55191d6a3ea2f5bde8d2dd141",
+    "bloodshot.webm": "a4dc8356b5d813845c0b1bfe4f90e4862b7bb5e1a1b355122bec176ea4ed5d89",
+    "bloodshot.webp": "4feede248cd4f28779288eb68139a8c6eb61670718a871cb319b6119f8effeab"
   }
 }

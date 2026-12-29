@@ -1431,6 +1431,68 @@ components:
     folders: {HYPERFRAMES_CONFIG_DIR: config, HYPERFRAMES_CACHE_DIR: cache, HYPERFRAMES_HISTORY_ROOT: cache/history}
     # at install: the pinned headless Chrome, through the @puppeteer/browsers that the lock file brings
     browser: {install: "chrome-headless-shell@{chrome}", --path: "{dir}"}
+- id: bloodshot
+  studio_plugin:
+    name: Bloodshot
+    description: Show how three layers fit together in 3D.
+    jobs: {3d-scene: three-layers/clean}
+    adapter: 1
+    systems: [linux-x64]
+    mem_gb: 1.0
+    download_bytes: 697205
+    installed_estimate_bytes: 696889
+    temp_bytes: 250000000
+    dependencies: [GNU C Library 2.27+, Python, NumPy, FFmpeg]
+    revision: c39a3753b79a424d3648876a668f4be4cad7d021
+    files:
+      archive_sha256: 6441cfbbb0789ebf0e6dfc0383ec1ddd7d93e71faf04e186694380d7815b7de4
+      contents:
+        film: eabad783a2b28f46a4032b76301f13084b53e485ae36435881df0472ca727b2a
+        LICENSE: b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021
+        THIRD-PARTY-NOTICES.md: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
+    terms: Keep the MIT licence, copyright and third-party notices with copies of the software.
+  stage: motion
+  name: Bloodshot (optional three-layer film, graphics/bloodshot)
+  repo: https://github.com/anomalyco/bloodshot
+  homepage: https://github.com/anomalyco/bloodshot
+  licence: MIT
+  licence_flags: [attribution]
+  licence_fit_for_core: core
+  pinned_version: "0.1.0"
+  auto_bump: false
+  update_source:
+    type: github
+    id: anomalyco/bloodshot
+  install: rushes plugins install graphics/bloodshot --yes
+  used_by: [motion]
+  fallback: Keep the recording if approved, otherwise stop for review.
+  format_coverage: [all]
+  hardware_profiles: [cpu]
+  notes: 'One reviewed film using the native Scene3D tracer in a separate process. No compiler or linked FFmpeg. Include the MIT licence and third-party notices with the film. The upstream WGSL tracer skips the overlay mask.'
+  invocation:
+    entry: rushes.engines.bloodshot:command
+    checked: "2026-12-29"
+    argv: {"--backend": "{backend}", "--params-json": "{params}"}
+- id: wgpu-native
+  stage: motion
+  name: wgpu-native (Bloodshot card test build only)
+  repo: https://github.com/gfx-rs/wgpu-native
+  homepage: https://github.com/gfx-rs/wgpu-native
+  licence: MIT OR Apache-2.0
+  licence_flags: [attribution]
+  licence_fit_for_core: reference
+  pinned_version: v29.0.1.1
+  auto_bump: false
+  update_source:
+    type: manual
+    id: gfx-rs/wgpu-native
+  install: See docs/reference/bloodshot.md for the release machine.
+  used_by: [motion]
+  fallback: The processor film needs no card runtime.
+  format_coverage: [all]
+  hardware_profiles: [gpu]
+  contract: {none: "Linked only in the optional Bloodshot test executable on the release machine."}
+  notes: 'The optional test build selects MIT and keeps that licence alongside the executable. Review the linked dependencies and verify the coverage pass on real hardware before distribution.'
 - id: node
   stage: motion
   name: Node.js (a private runtime for HyperFrames)

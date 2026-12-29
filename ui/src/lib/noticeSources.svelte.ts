@@ -10,6 +10,7 @@ import { readJsonPref, writeJsonPref } from './prefs';
 import { projectName } from './projects';
 import type { RunRow } from './runs';
 import { shell } from './shell.svelte';
+import { tools } from './tools.svelte';
 import { BEFORE_AN_EDIT, hush, suggestion, type Hushed, type Suggestion } from './suggest';
 import type { Preparation, Run } from './types';
 import { updates } from './updates.svelte';
@@ -23,6 +24,7 @@ const now = () => Date.now() / 1000;
 let before: Run[] = [];
 function runsChanged(runs: Run[]): void {
   for (const n of endedSince(before, runs)) {
+    if (n.run.catalogue) continue; // an update has no video to watch
     const { take, profile } = n.run;
     const row = shell.takes.find((t) => t.take === take)?.runs.find((r) => r.profile === profile) as RunRow | undefined;
     const here = app.route.take === take && app.route.profile === profile && !document.hidden;
@@ -139,6 +141,9 @@ export const suggestions = new Suggestions();
 export function watchHappenings(): void {
   $effect(() => updates.start());
   $effect(() => updates.tell());
+  $effect(() => {
+    if (tools.revision) untrack(() => void updates.refreshCatalogue());
+  });
   $effect(() => managed.start());
   $effect(() => {
     const parts = managed.parts;

@@ -19,7 +19,7 @@ FPS = 30
 
 
 def request(eid: str) -> GraphicsReq:
-    """Draw a real title or timed phrase. No project or recording is needed for the test."""
+    """Draw a real title, timed phrase or 3D scene without a project or recording."""
     spec = manifest(eid)
     template = next(iter(spec.jobs.values()))["template"]
     if eid == "graphics/cinetic":
@@ -35,6 +35,9 @@ def request(eid: str) -> GraphicsReq:
             "colors": {"surface": "#0e1835d9", "accent": "#ffcf78"},
         }
         width, height = 448, 80
+    elif eid == "graphics/bloodshot":
+        params = {"order": "123", "spacing": 0.53}
+        width, height = 260, 260
     else:
         raise ValueError(f"No reviewed sample for {eid!r}")
     req = GraphicsReq(templates.resolve(template), params, DURATION, FPS, width, height)

@@ -18,7 +18,11 @@ from .engines.subprocess_adapter import PROTOCOL
 
 # Dispatch is closed even if another component has the same job, licence or executable name.
 WHEEL_LOCK = Path(__file__).resolve().parent / "data" / "cinetic-requirements.txt"
-JOBS = {"cinetic": ("kinetic-text", "title-card/clean"), "hyperframes": ("timed-phrase", "phrase-card/clean")}
+JOBS = {
+    "cinetic": ("kinetic-text", "title-card/clean"),
+    "hyperframes": ("timed-phrase", "phrase-card/clean"),
+    "bloodshot": ("3d-scene", "three-layers/clean"),
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,11 +81,16 @@ def _manifest(c: dict) -> PluginManifest:
     if spec.pop("jobs") != {job: template} or spec["adapter"] != 1:
         raise ValueError(f"Unsupported plugin contract for {key}")
     version = c["pinned_version"].removeprefix("v")
+    scene = key == "bloodshot"
     if key == "cinetic":
         revision = spec.pop("revision")
         files = spec.pop("scripts")
         spec["wheel_lock_sha256"] = digest(WHEEL_LOCK)
         kinds = KINDS
+    elif scene:
+        revision = spec.pop("revision")
+        files = spec.pop("files")
+        kinds = ("three-layers",)
     else:
         if version != tools.HYPERFRAMES_PIN:
             raise ValueError("HyperFrames does not match the locked installation")
@@ -107,6 +116,7 @@ def _manifest(c: dict) -> PluginManifest:
         licence=c["licence"],
         isolation="subprocess",
         backends=("cpu",),
+        explicit_only=scene,
         preferred=key == "cinetic",
         params_schema={"type": "object", "properties": PARAMS if key == "cinetic" else {}, "additionalProperties": False},
         protocol=PROTOCOL,
@@ -120,11 +130,11 @@ def _manifest(c: dict) -> PluginManifest:
             job: {
                 "template": template,
                 "params": params,
-                "scripts": ["Latin"],
+                "scripts": [] if scene else ["Latin"],
                 "assets": [],
                 "check": "graphics.check_clip",
                 "sample": key,
-                "alternative": "Keep the recording.",
+                "alternative": "Keep the recording or add your own picture of the layers." if scene else "Keep the recording.",
             }
         },
         output={
@@ -132,10 +142,10 @@ def _manifest(c: dict) -> PluginManifest:
             "alpha": "straight",
             "colour": "sRGB",
             "audio": False,
-            "width_px": [2, 8192],
-            "height_px": [2, 8192],
+            "width_px": [16, 4096] if scene else [2, 8192],
+            "height_px": [16, 4096] if scene else [2, 8192],
             "fps": [1, 120],
-            "duration_s": [0.01, 60],
+            "duration_s": [1, 8] if scene else [0.01, 60],
         },
         **spec,
     )
@@ -198,6 +208,12 @@ def check_request(m: PluginManifest, req: object) -> None:
         isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", v) for v in colors.values()
     ):
         raise bad("invalid colours")
+    if m.id == "graphics/bloodshot":
+        gap = req.params.get("spacing")
+        if not isinstance(gap, (int, float)) or not math.isfinite(gap) or req.params.get("order") is None:
+            raise bad("expected layer order and spacing")
+        if colors.keys() - spec["colors"].keys():
+            raise bad("unknown layer colour")
     scale = req.params.get("scale", 1)
     if type(scale) not in (float, int) or not 0 < scale <= 16:
         raise bad("invalid scale")

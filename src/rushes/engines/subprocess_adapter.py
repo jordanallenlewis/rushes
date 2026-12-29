@@ -20,6 +20,7 @@ Invariants:
 - Classify malformed manifest and run responses as protocol errors. Test: tests/test_engines.py::test_subprocess_protocol_garbage_is_protocol_error
 - Pass PATH to plugins while excluding unlisted environment variables. Test: tests/test_engines.py::test_subprocess_env_is_scrubbed
 - Refuse a managed program unless its whole manifest agrees. Test: tests/test_plugin_launcher.py::test_mismatched_manifest
+- A managed plugin grant never runs a program found on PATH. Test: tests/test_plugin_selection.py::test_no_path_substitute
 - Stop the job and its children on cancellation. Test: tests/test_plugin_launcher.py::test_cancel_stops_children
 """
 
@@ -570,10 +571,12 @@ def discover(allow: set[str], *, path: str | None = None, via: str | None = "plu
     found is announced (`announce`: its licence banner, and its terms the first time on this machine) as opted in via
     ``via``; ``via=None`` loads it silently (a worker process of a command that already announced it).
     """
+    from ..plugin_catalogue import JOBS  # noqa: PLC0415
+
     found = []
     for eid in sorted(allow):
         family = eid.split("/")[0]
-        if eid in port(family).engines():
+        if (family == "graphics" and eid.removeprefix("graphics/") in JOBS) or eid in port(family).engines():
             continue
         exe = shutil.which(f"rushes-engine-{eid.split('/')[-1]}", path=path)
         if not exe:

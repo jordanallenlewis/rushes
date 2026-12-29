@@ -1002,8 +1002,15 @@ def cache_key(
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
+    if selected := importlib.import_module(".versions", __package__).for_run(ctx.outdir):
+        if used := {k: v for k, v in selected.items() if v and not k.startswith("graphics/")}:
+            values["installed_versions"] = used
     if st.name == "graphics" and (recordings := plugin_proof.recordings(ctx.outdir, drawn=drawn)):
         values["plugin_recordings"] = recordings
+    if st.name == "graphics" and st.name not in (ctx.p("stages.skip") or []):
+        # An explicit scene still draws when this taste disables automatic graphics.
+        if devices := plugin_proof.devices(ctx, drawn=drawn):
+            values["plugin_devices"] = devices
     return stage_key(
         st.name,
         st.version,
@@ -1230,8 +1237,10 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
     prev_running = running_stage()
     _RUNNING.stage = st.name
     try:
-        with importlib.import_module(".reply_cache", __package__).using(
-            ctx._shared.get("reply_cache")
+        versions = importlib.import_module(".versions", __package__)
+        with (
+            versions.using(versions.for_run(ctx.outdir)),
+            importlib.import_module(".reply_cache", __package__).using(ctx._shared.get("reply_cache")),
         ):  # model replies recorded / replayed (rushes run --replay)
             return _run_stage(ctx, st, force, lane)
     finally:
@@ -1608,7 +1617,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         raise
     try:
         # the take's edits.json, shared with every profile: no feedback apply rewrites it while this run reads it
-        with _edits_lock(ctx):
+        with importlib.import_module(".versions", __package__).job(), _edits_lock(ctx):
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             restore_replaced(ctx.outdir)
@@ -1725,7 +1734,8 @@ def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
             owner = lease.open_run(ctxs[0]).owner
             for ctx in ctxs[1:]:
                 lease.open_run(ctx, owner=owner)
-        yield lock
+        with importlib.import_module(".versions", __package__).job():
+            yield lock
     finally:
         _release_when_done(lock, list(ctxs))
 

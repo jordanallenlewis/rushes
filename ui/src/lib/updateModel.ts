@@ -2,6 +2,23 @@
 import { REPO_URL } from './home';
 import { ofBytes } from './noticeModel';
 
+export interface CatalogueItem {
+  id: string; name: string; kind: 'plugin' | 'model' | 'tool';
+  installed: string | null; version: string | null; previous: string | null;
+  notes: string; reason: string; download_bytes: number;
+  update: boolean; later: boolean; pinned: boolean;
+}
+export interface Catalogue {
+  owner: boolean;
+  /** Binds an installation to the signed offers and local versions the owner saw. */
+  revision: string;
+  /** Unix seconds. A failed attempt delays the next check without replacing the verified list. */
+  checked: number | null; attempted: number | null; why: string | null;
+  items: CatalogueItem[];
+}
+export type UpdatePreference = 'keep' | 'later' | 'resume';
+export const offered = (item: CatalogueItem) => item.update && !item.pinned && !item.later;
+
 /** GET /api/updates: the engine that runs, and what it last heard about newer ones. */
 export interface VersionState {
   version: string; build: string; system: string;

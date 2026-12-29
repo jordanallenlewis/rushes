@@ -163,7 +163,7 @@
               "output_sha256", "backend", "computer", "frames", "result", "clip_sha256", "f0", "f1", "ask", "references"],
             "properties": {
               "id": {"type": "string"}, "version": {"type": "string"}, "licence": {"type": "string"},
-              "adapter": {"type": "integer"}, "computer": {"const": "local"}, "backend": {"const": "cpu"},
+              "adapter": {"type": "integer"}, "computer": {"const": "local"}, "backend": {"enum": ["cpu", "gpu"]},
               "frames": {"type": "integer"}, "result": {"const": "drawn"}, "ask": {"type": "string"},
               "references": {"type": "array"}, "f0": {"type": "integer"}, "f1": {"type": "integer"},
               "files_sha256": {"$ref": "#/$defs/hash"}, "template_sha256": {"$ref": "#/$defs/hash"},
@@ -197,6 +197,7 @@
           "cinetic_status": {"type": "string"},
           "engine_reason": {"type": "string"},
           "engine": {"type": "string", "description": "The engine that drew this card (a card kind the chosen engine does not draw goes to another)."},
+          "backend": {"enum": ["cpu", "gpu"], "description": "The processor or graphics card that drew a Bloodshot scene."},
           "version": {"type": ["string", "null"], "description": "Version of the rendering engine for this cue."},
           "network": {"enum": ["namespace", "settings"], "description": "How the card's page was kept off the network while it was drawn: in a Linux network namespace that has none, or by the renderer's own settings alone (Windows, macOS, or a Linux that allows no namespace). Absent for an engine that draws no page."},
           "network_why": {"type": "string", "description": "With settings: why there was no namespace."},

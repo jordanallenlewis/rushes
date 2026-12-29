@@ -88,7 +88,16 @@ def deep_filter_path() -> Path:
 
 def find_deep_filter() -> str | None:
     """Resolve the executable offline, including in a process started before installation."""
+    from . import versions
+
+    if installed := versions.selected("tool/deepfilternet3"):
+        return str(installed[0] / deep_filter_path().name)
     exe = deep_filter_path()
+    if exe.is_file():
+        from . import tools, update_catalogue
+
+        if update_catalogue.withdrawal("tool/deepfilternet3", tools.deepfilternet_pin()["version"]):
+            return None
     return str(exe) if exe.is_file() and os.access(exe, os.X_OK) else shutil.which("deep-filter")
 
 

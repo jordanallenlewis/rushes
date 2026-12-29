@@ -62,6 +62,7 @@ them.
 Invariants:
 - An approved plugin never falls back to another renderer. Test: tests/test_plugin_choices.py::test_no_silent_substitution
 - Losing a plugin stops the job unless the recording was agreed. Test: tests/test_plugin_choices.py::test_missing_plugin
+- Bloodshot receives the approved layer settings without the recording or fonts. Test: tests/test_plugin_choices.py::test_layer_request
 - Keep credits inside the safe edges. Test: tests/test_credit.py::test_the_credit_fits_inside_the_platform_edges
 - Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
@@ -543,7 +544,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                     choice["template"],
                     choice["params"],
                     card["t"],
-                    "approved card",
+                    "approved 3D scene" if choice["job"] == "3d-scene" else "approved card",
                     {"t": card["src"]} if card["src"] is not None else None,
                     cue_hold=choice["duration"],
                 )
@@ -1634,6 +1635,8 @@ def _cards(ctx: Ctx) -> dict:
         accent_text = isinstance((typography or {}).get("accent"), int)
         # An approved card uses the colours checked for its preview, even if the taste has since changed.
         settings = {k: v for k, v in extra.items() if k != "colors"} if choice else extra
+        if choice and choice["job"] == "3d-scene":
+            settings = {}  # a film with no lettering never needs the maker's font folder
         params = {**c["params"], **_extra_for(c, settings, partial(warn, at=c["out0"]), accent_text=accent_text)}
         screen = None
         if c.get("end_screen"):
@@ -1684,7 +1687,9 @@ def _cards(ctx: Ctx) -> dict:
         )
         use = eng
         what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
-        if unsupported:
+        if choice and choice["job"] == "3d-scene":
+            status, reason = "unsupported", "Bloodshot selected for the approved 3D scene"
+        elif unsupported:
             status, reason = "unsupported", f"Cinetic does not draw {what}"
         elif eng.manifest.id == "graphics/cinetic":
             status, reason = "selected", "Cinetic selected"
@@ -1722,7 +1727,7 @@ def _cards(ctx: Ctx) -> dict:
                 else:
                     log(msg)
         try:
-            res, _backend, scratch = use.attempt(req, ctx)
+            res, backend, scratch = use.attempt(req, ctx)
             if use.manifest.id == "graphics/cinetic" and (
                 not getattr(res, "clip", None) or not res.clip.is_file() or not res.clip.stat().st_size
             ):
@@ -1761,7 +1766,7 @@ def _cards(ctx: Ctx) -> dict:
                 )
                 continue
             use = builtin
-            res, _backend, scratch = use.attempt(req, ctx)
+            res, backend, scratch = use.attempt(req, ctx)
         network, why = getattr(res, "network", ""), getattr(res, "network_why", "")
         if network not in (closed.NAMESPACE, closed.SETTINGS):  # a program may say anything here: only what is known is kept
             network = why = ""
@@ -1844,6 +1849,7 @@ def _cards(ctx: Ctx) -> dict:
                 **{k: c[k] for k in keep if k in c},
                 "reason": c["why"],
                 "engine": use.manifest.id,
+                **({"backend": backend} if use.manifest.id == "graphics/bloodshot" else {}),
                 "cinetic_status": status,
                 "engine_reason": reason,
                 "version": getattr(use.manifest, "version", None),

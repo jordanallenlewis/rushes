@@ -11,6 +11,8 @@ Invariants:
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
 - The player and stills share the recording's grade with the live edit. Test: tests/test_sdr.py::test_storyboard_brightness_matches_the_render
+- A drawing shows the version that made it, even after an update. Test: tests/test_serve_plugin_choices.py::test_result_version
+- An update or withdrawal refreshes choices on an open board. Test: tests/test_serve_plugin_choices.py::test_refresh_on_update
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -41,6 +43,7 @@ from ..footage import sources
 from ..scenes.numbers import T
 from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, plugins, read, strategy
 from ..storyboard import pages as named
+from ..update_catalogue import folder as updates_folder
 from ..util import jsonable, log, now
 from . import guard
 
@@ -407,6 +410,7 @@ def view(
     changes = [_ident(run / "work/graphics.json"), _ident(plugin_preferences._path()), taste]
     if any(b.get("plugin_offer") or b.get("plugin_request") for b in new[0]["beats"]):
         changes += [_ident(util.user_data_dir() / "plugins" / name / "tested.json") for name in plugin_catalogue.JOBS]
+        changes += [_ident(updates_folder() / name) for name in ("active.json", "catalogue.json")]
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None, changes]))
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables])
     if stamp == now_:
@@ -474,7 +478,15 @@ def plugin_results(run: Path) -> dict:
     path = run / "work/graphics.json"
     if path.is_file() and not path.is_symlink():
         with contextlib.suppress(OSError, ValueError, RushesError):
-            return {r["ask"].removesuffix("/plugin"): r for r in read_artifact(path, "graphics").get("plugins", [])}
+            doc = read_artifact(path, "graphics")
+            receipts = {c["ask"]: c["receipt"] for c in doc.get("cues", []) if c.get("ask") and c.get("receipt")}
+            results = {}
+            for row in doc.get("plugins", []):
+                receipt = receipts.get(row["ask"])
+                if receipt and receipt.get("id") == row["used"] and receipt.get("version"):
+                    row = {**row, "version": receipt["version"]}
+                results[row["ask"].removesuffix("/plugin")] = row
+            return results
     return {}
 
 

@@ -56,7 +56,15 @@ def load(path: Path | None = None) -> list[dict]:
     """The registry's ``models:`` list. Each call returns its own copy (the parse is kept: ``deps.load_models``)."""
     from .deps import load_models  # noqa: PLC0415
 
-    return load_models(path)
+    rows = load_models(path)
+    if path is None:
+        from . import versions
+
+        for row in rows:
+            if installed := versions.selected("model/" + row["id"], listing=True):
+                root, release = installed
+                row.update(files=release["files"], version=release["version"], _installed=str(root))
+    return rows
 
 
 def _entry(id: str, registry: list[dict] | None) -> dict:
@@ -68,7 +76,7 @@ def _entry(id: str, registry: list[dict] | None) -> dict:
 
 
 def _files(m: dict) -> list[Path]:
-    root = models_dir() / m["id"]
+    root = Path(m["_installed"]) if "_installed" in m else models_dir() / m["id"]
     return [root / f["name"] for f in m["files"]]
 
 
@@ -120,9 +128,17 @@ def listing(registry: list[dict] | None = None) -> list[dict]:
 def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
     """The verified local file (the folder for a multi-file model); offline."""
     m = _entry(id, registry)
+    from .update_catalogue import withdrawal
+
+    if registry is None and (why := withdrawal("model/" + id, m.get("version", m["files"][0]["sha256"]))):
+        raise RushesError("missing_tool", why)
     if status(m) != "fetched":
         raise RushesError("missing_tool", f"model {id} is not downloaded", fix=f"rushes models fetch {id}")
     files = _files(m)
+    if m.get("_installed"):
+        from .versions import verify_files
+
+        verify_files(files[0].parent, m["files"])
     return files[0] if len(files) == 1 else files[0].parent
 
 
@@ -191,7 +207,9 @@ def _partial(part: Path) -> Iterator[Path]:
     os.replace(part, part.with_suffix(""))
 
 
-def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False) -> None:
+def _download(
+    f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False, offline: bool = False
+) -> None:
     """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
     _check_url(f["url"])
     headers = {"user-agent": "rushes-models"}
@@ -205,6 +223,8 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                     os.replace(part, dest)
                 _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
                 return
+    if offline:
+        raise RushesError("locked", "This download is incomplete. Connect to the internet to finish it.")
     if held >= f["size"]:
         part.unlink()
         held = 0
@@ -278,6 +298,8 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
             "engine_unavailable", f"{id}: upstream removed this file; the registry marks it unavailable", fix="use another model"
         )
     if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
+        if m.get("_installed"):
+            raise RushesError("missing_tool", "This model has changed. Restore the previous version in Settings, Updates.")
         with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
             for p, f in zip(_files(m), m["files"], strict=True):
                 if not _intact(p, f, deep=True):

@@ -41,9 +41,10 @@ With reduced motion you see a still until you press Play.
 
 **Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and
 return to the same progress bar in Setup or Hardware. Use **Details** to see what happened if the test fails.
-Installing leaves the choice of what to draw open. A plain edit needs neither plugin.
+Try a Cinetic title, words timed to speech with HyperFrames or [three layers in 3D](plugins.md#show-three-layers-in-3d)
+with Bloodshot. A plain edit needs no plugins.
 
-**Update** installs the version tested with this release of Rushes. **Remove** shows projects under the open folder
+**Update** opens the [list of tested versions](plugins.md#check-for-updates). **Remove** shows projects under the open folder
 that use the plugin, the space recovered and which shared programs stay. Remove a Rushes copy only when idle.
 An approved project keeps its choice if the plugin is missing. Reinstall it to draw that scene again.
 **Keep my copy** leaves an earlier personal installation in place. **Disconnect my copy** stops Rushes using it
@@ -413,7 +414,9 @@ close the page, with what you can still do about them. What is going on right no
 **Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
 wrong always shows.
 
-The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
+Click the version at the foot of the sidebar for **Settings → Updates**. This page covers Rushes, plugins,
+local models and supporting programs. A quiet notice tells you when an update is ready. Use **Update**
+for one item or **Update all** for the eligible items. See [how checks and undo work](plugins.md#check-for-updates).
 
 ## If the page says the studio is missing
 

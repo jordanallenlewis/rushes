@@ -33,6 +33,9 @@
     {/if}
   </div>
   {#if plugin.sample}
+    {#if plugin.sample_version && plugin.sample_version !== plugin.version}
+      <p class="muted">Example made with {plugin.name} {plugin.sample_version}.</p>
+    {/if}
     <div class="controls">
       {#if !failed}
         <button class="btn sm ghost icon" aria-label="{paused ? 'Play' : 'Pause'} the {plugin.name} example" onclick={toggle}><Icon name={paused ? 'play' : 'pause'} size={14} /></button>

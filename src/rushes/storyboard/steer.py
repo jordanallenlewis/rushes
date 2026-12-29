@@ -508,7 +508,7 @@ def text_of(d: dict) -> str:
         ]
         if offer := p.get("plugin_offer"):
             state = "Ready" if offer["ready"] else "Install here" if offer["installable"] else "Unavailable"
-            lines.append(f"       {offer['id']} · {state}. {offer['reason']} {offer['alternative']}")
+            lines.append(f"       {offer['id']} {offer['version']} · {state}. {offer['reason']} {offer['alternative']}")
         if decision := p.get("plugin_decision"):
             lines.append(f"       {decision['id']} · {decision['decision']}")
         lines += [f"       {r['data']['kind']} from {r['data']['file']}: {r['data']['title']}" for r in p.get("numbers", [])]

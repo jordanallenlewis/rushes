@@ -1,4 +1,6 @@
 /** In-memory replay of rushes.edit_log/1. Shared cases live in tests/data/edit-log-examples.json. */
+import { pluginNames } from './plugins';
+
 export type Entries = Record<string, unknown>;
 export type Change = { entry: string } & ({ to: unknown } | { drop: true });
 export type Operation = {
@@ -46,7 +48,7 @@ function checkValue(k: string, value: unknown) {
   const section = k.split('/', 1)[0];
   function valid() {
     if (/^beats\/[^/]+\/plugin$/.test(k)) {
-      if (row.id !== 'graphics/cinetic' && row.id !== 'graphics/hyperframes') return false;
+      if (typeof row.id !== 'string' || !pluginNames.has(row.id)) return false;
       if (!['use', 'scene', 'video', 'always'].includes(row.decision as string)) return false;
       if ('fallback' in row && row.fallback !== 'recording' && row.fallback !== 'stop') return false;
       // A choice being sent has no hashes. The server supplies both when it accepts Use.

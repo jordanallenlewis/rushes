@@ -364,7 +364,7 @@ export interface Plugin {
   ready: boolean; installable: boolean; managed: boolean; personal: boolean; kept: boolean; disconnected: boolean;
   installed_bytes: number; installed_estimate_bytes: number; installed_version: string; download_bytes: number;
   systems: string[]; mem_gb: number; temp_bytes: number; shared: string[]; dependencies: string[];
-  sample: boolean; projects: string[]; busy: boolean; hidden: boolean;
+  sample: boolean; sample_version?: string; projects: string[]; busy: boolean; hidden: boolean;
 }
 
 export interface Run {
@@ -374,6 +374,7 @@ export interface Run {
   profile: string;
   argv?: string[];
   plugin?: { id: string; action: 'install' | 'update' };
+  catalogue?: { id: string; action: 'update' | 'undo'; revision: string };
   pid?: number | null;
   started?: number;
   ended?: number | null;

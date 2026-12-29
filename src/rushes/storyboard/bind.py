@@ -295,7 +295,7 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         if choice := p.get("plugin"):
             card = {
                 "kind": choice["kind"],
-                "text": choice["params"]["title"],
+                "text": choice["params"].get("title", ""),
                 "sub": choice["params"].get("subtitle", ""),
                 "at": r["at"][choice["t"]],
                 "plugin": choice,

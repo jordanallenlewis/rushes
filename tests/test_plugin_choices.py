@@ -88,3 +88,50 @@ def test_program_changed_after_approval(pin):
     save(ctx, ask)
     with pytest.raises(RushesError, match="request has changed"):
         graphics.graphics(ctx)
+
+
+def test_layer_request(ctx_factory, tmp_path, monkeypatch):
+    doc, _, _ = sketch(tmp_path, "Use a 3D animation.")
+    beat = doc["beats"][0]
+    op = operation(beat)
+    plugins.stamp(doc, {}, op, tmp_path)
+    choice = plugins.chosen(beat, {op["set"][0]["entry"]: op["set"][0]["to"]})
+    ctx = _ctx(
+        ctx_factory,
+        runtime=10,
+        **{
+            "graphics.enabled": False,
+            "graphics.engine": "auto",
+            "brand_values.font": "Project",
+            "brand_values.font_dir": str(tmp_path),
+        },
+    )
+    ask = {
+        "id": beat["id"],
+        "key": beat["id"] + "/plugin",
+        "kind": choice["kind"],
+        "at": 0,
+        "words": [],
+        "spans": [[0, 5]],
+        "plugin": choice,
+        "text": "",
+        "sub": "",
+    }
+    save(ctx, ask)
+    requests = []
+
+    class Renderer:
+        manifest = plugins.plugin_catalogue.manifest("graphics/bloodshot")
+
+        def attempt(self, req, ctx):
+            requests.append(req)
+            raise EngineError("failed", "Bloodshot ran out of memory.")
+
+    monkeypatch.setattr(plugin_draw, "bind", lambda *_: Renderer())
+    graphics.graphics(ctx)
+    (req,) = requests
+    assert req.params == choice["params"] and not req.assets and not req.typography
+    assert req.duration == choice["duration"] and req.fps == 30
+    (result,) = read_artifact(ctx.w("graphics.json"), "graphics")["plugins"]
+    assert result["suggested"] == "graphics/bloodshot" and result["used"] == "recording"
+    assert result["why"] == "Bloodshot ran out of memory."

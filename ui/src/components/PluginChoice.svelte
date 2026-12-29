@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { bytes } from '../lib/noticeModel';
+  import { layerOrder } from '../lib/plugins';
   import { tools } from '../lib/tools.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { pluginName, type PluginChoice } from '../lib/storyboard';
@@ -26,6 +27,7 @@
   const mayChoose = $derived(owner && !readOnly);
   const editable = $derived(mayChoose && !b.busy && b.settled);
   const camera = $derived(offer ? b.poster(id) : null);
+  const subject = $derived(offer?.params.title ? `“${offer.params.title}”` : 'Three layers in 3D');
   const scopes = {
     scene: ['Just this scene', 'Hide this suggestion for this part.'],
     video: ['For this video', 'Hide this plugin throughout this video.'],
@@ -89,14 +91,15 @@
   </section>
 {:else if offer && (!result?.used || !accepted || !offer.ready) && (accepted || offer.ready || offer.installable)}
   <section aria-label="{offer.name} for this part">
-    <p><strong>{offer.name}</strong> <span>{offer.version} · This computer · No estimate yet</span></p>
+    <p><strong>{offer.name}</strong> <span>{offer.version}{offer.licence ? ` · ${offer.licence}` : ''} · This computer · No estimate yet</span></p>
     <p>{offer.reason}</p>
+    {#if offer.params.order && offer.params.order !== '123'}<p>{layerOrder(offer.params.order)}</p>{/if}
     <div class="stills">
       {#if camera}
         <figure><img src={camera.src} style:filter={camera.filter} alt="This part of the recording" /><figcaption>Recording</figcaption></figure>
       {/if}
       {#if !accepted}
-        <figure><img src={b.client.pluginSample(offer.id, 'webp')} alt="A sample drawn by {offer.name}" /><figcaption>Example</figcaption></figure>
+        <figure><img src={b.client.pluginSample(offer.id, 'webp')} alt={offer.id === 'graphics/bloodshot' ? 'Three layers shown apart in 3D' : `A sample drawn by ${offer.name}`} /><figcaption>Example</figcaption></figure>
       {:else if preview}
         <figure>
           {#if broken}
@@ -105,9 +108,9 @@
           {:else}
             <div class="composite">
               {#if camera}<img src={camera.src} style:filter={camera.filter} alt="" />{/if}
-              <img src={preview} alt="{offer.name} drawing of {offer.params.title}" onload={() => loaded = true} onerror={() => broken = true} />
+              <img src={preview} alt="{offer.name} drawing of {subject}" onload={() => loaded = true} onerror={() => broken = true} />
             </div>
-            <figcaption>{loaded ? `“${offer.params.title}”` : 'Drawing…'}</figcaption>
+            <figcaption>{loaded ? subject : 'Drawing…'}</figcaption>
           {/if}
         </figure>
       {/if}

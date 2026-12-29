@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import stat
@@ -18,7 +19,8 @@ from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
 
-from . import copies, hardware, tools, util
+from . import copies, hardware, tools, update_catalogue, util, versions
+from .contract import RushesError
 from .plugin_catalogue import catalogue, plugin
 
 
@@ -28,7 +30,13 @@ def managed_dir(eid: str) -> Path:
 
 
 def _root(spec: dict) -> Path:
-    name = spec["id"].split("/")[1]
+    if slot := versions.current(spec["id"]):
+        return versions.directory(slot) / "files"
+    return original_dir(spec["id"])
+
+
+def original_dir(eid: str) -> Path:
+    name = eid.split("/")[1]
     return util.user_data_dir() / "plugins" / name / "files"
 
 
@@ -37,6 +45,9 @@ def receipt_path(eid: str) -> Path:
 
 
 def _personal(eid: str) -> bool:
+    if eid == "graphics/bloodshot":
+        # The upstream CLI is a viewer. Only the reviewed film can draw this overlay.
+        return False
     if eid == "graphics/cinetic":
         from .engines.graphics_cinetic import NEEDED, candidate_dirs  # noqa: PLC0415
 
@@ -93,6 +104,21 @@ def _files(root: Path) -> tuple[dict[str, str], int]:
 
 def _pinned(spec: dict, files: dict, root: Path) -> bool:
     pins = spec["files"]
+    if spec["id"] == "graphics/bloodshot":
+        from .engines.bloodshot import FILES, PROGRAM  # noqa: PLC0415
+
+        if not FILES <= files.keys() or not os.access(root / PROGRAM, os.X_OK):
+            return False
+        if "tree_sha256" not in pins:
+            return files == pins["contents"]
+    if "tree_sha256" in pins:
+        if spec["id"] == "graphics/cinetic" and not {"scripts/kinetic.py", "scripts/lettering.py", "LICENSE"} <= files.keys():
+            return False
+        if spec["id"] == "graphics/hyperframes":
+            if util.jload(root / tools.MANIFEST) != tools.bundled_runtime(root):
+                return False
+            files = {k: v for k, v in files.items() if k != tools.MANIFEST}
+        return _digest(files) == pins["tree_sha256"]
     if spec["id"] == "graphics/cinetic":
         return all(files.get(f"scripts/{name}") == digest for name, digest in pins.items())
     man = util.jload(root / tools.MANIFEST)
@@ -118,7 +144,9 @@ def _helpers(eid: str, root: Path) -> dict[str, str]:
     """Shared runtimes stay on the machine. Bind readiness to the bytes used by the installer test."""
     from .fonts import BOLD, MEDIUM, REGULAR  # noqa: PLC0415
 
-    files = {"python": _file(Path(sys.executable)), **{p.name: _file(p) for p in (REGULAR, MEDIUM, BOLD)}}
+    files = {"python": _file(Path(sys.executable))}
+    if eid != "graphics/bloodshot":
+        files.update({p.name: _file(p) for p in (REGULAR, MEDIUM, BOLD)})
     for name in ("ffmpeg", "ffprobe"):
         path = shutil.which(name)
         if not path:
@@ -131,7 +159,9 @@ def _helpers(eid: str, root: Path) -> dict[str, str]:
         files["node"] = _file(node)
     else:
         # Private wheels under files/python are part of the full file inventory.
-        shared = ("numpy",) if (root / "python").is_dir() else ("skia-python", "uharfbuzz", "numpy")
+        shared = (
+            ("numpy",) if eid == "graphics/bloodshot" or (root / "python").is_dir() else ("skia-python", "uharfbuzz", "numpy")
+        )
         for name in shared:
             parts = metadata.files(name)
             if not parts:
@@ -153,7 +183,7 @@ def record_test(eid: str, sample: Path) -> None:
     if not _safe_root(root) or not sample.is_file() or not sample.stat().st_size:
         raise ValueError("Missing plugin or sample")
     files, _ = _files(root)
-    spec = plugin(eid)
+    spec = plugin(eid) | versions.plugin_fields(root, eid)
     if not _pinned(spec, files, root):
         raise ValueError("The plugin does not match the reviewed release")
     receipt = {
@@ -232,6 +262,15 @@ def _status(spec: dict, work: Path | None) -> dict:
     eid = spec["id"]
     root = _root(spec)
     personal = _personal(eid)
+    problem = ""
+    if versions.current(eid):
+        try:
+            release = versions.release_at(root, eid)
+            if not release or any(release[k] != spec[k] for k in ("adapter", "licence", "terms")):
+                raise ValueError
+            spec = spec | versions.plugin_fields(root, eid)
+        except (ValueError, OSError, RushesError):
+            problem = "This version is missing or could not be verified. Check Settings, Updates."
     receipt = _read(eid, root) if _safe_root(root) else {}
     installed = 0
     state, reason = "install", ""
@@ -253,7 +292,7 @@ def _status(spec: dict, work: Path | None) -> dict:
     elif personal or root.exists():
         state, reason = "unverified", "Rushes has not verified this copy."
     verified = state == "ready"
-    if why := _why(spec, root, verified, work):
+    if why := problem or update_catalogue.withdrawal(eid, spec["version"]) or _why(spec, root, verified, work):
         state, reason = "unavailable", why
     # HyperFrames records absolute browser and Node paths in its local install record.
     # That file must match here, but those paths do not identify the runtime on another machine.
@@ -274,6 +313,11 @@ def _status(spec: dict, work: Path | None) -> dict:
         "tested_at": receipt.get("tested_at", "") if verified else "",
         "shared": ["FFmpeg", "Python", "Node" if eid == "graphics/hyperframes" else "NumPy"],
     }
+
+
+def for_choice(choice: dict, work: Path) -> dict:
+    with versions.using(versions.approved(choice)):
+        return status(choice["id"], work=work)
 
 
 def inventory(*, work: Path | None = None) -> list[dict]:
