@@ -970,6 +970,10 @@ class Client:
                     raise
             time.sleep(min(3.0, max(0.1, deadline - time.monotonic())))
 
+    def model_health(self) -> dict:
+        """Only the model chooser asks the worker to verify its model inventory. Never reuse a saved answer."""
+        return self._ask_health(live=True, models=True)
+
     def live_health(self) -> dict:
         """Ask once for optional meters. Never wake a worker or cache its readings."""
         return self._health_once(0, live=True)
@@ -1006,9 +1010,11 @@ class Client:
             h["checking"] = [c for c in checking(h) if c != "engines"]
         return h
 
-    def _ask_health(self, wait_s: int = 0, *, live: bool = False) -> dict:
+    def _ask_health(self, wait_s: int = 0, *, live: bool = False, models: bool = False) -> dict:
         path = "/v1/health?partial=1" + ("&live=1" if live else "")
-        timeout = min(1.5, self.cfg.probe_timeout) if live else self.cfg.probe_timeout
+        if models:
+            path += "&models=1"
+        timeout = min(1.5, self.cfg.probe_timeout) if live and not models else self.cfg.probe_timeout
         with self._req("GET", path, timeout=timeout, wait_s=wait_s) as r:
             try:
                 raw = r.read()

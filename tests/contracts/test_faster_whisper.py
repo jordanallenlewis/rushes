@@ -44,6 +44,7 @@ def capture(monkeypatch, tmp_path):
         "faster_whisper",
         types.SimpleNamespace(WhisperModel=WhisperModel, BatchedInferencePipeline=BatchedInferencePipeline),
     )
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setattr(asr, "speech_clips", lambda samples: [{"start": 0.0, "end": 0.1}])
     monkeypatch.setattr(asr, "release_model", lambda m: None)
     wav = tmp_path / "a.wav"

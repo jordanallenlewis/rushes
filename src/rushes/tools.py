@@ -623,22 +623,14 @@ def _install_best_item(key: str) -> None:
         if not (status := cin.cinetic_status())["ok"]:
             raise RuntimeError(status["reason"])
     elif key == "flux2-klein":
-        import sys  # noqa: PLC0415
-
-        from .generate.scene import MODEL  # noqa: PLC0415
+        from . import picture_models  # noqa: PLC0415
 
         _packages("diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10")
-        _run(
-            [
-                sys.executable,
-                "-P",
-                "-c",
-                "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1])",
-                MODEL,
-            ],
-            Path.home(),
-            closed.install_env("huggingface"),
-        )
+        try:
+            with picture_models.verified(key):
+                return
+        except (OSError, RuntimeError):
+            models.fetch(key, registry=[picture_models.entry(key)])
     else:
         raise ValueError(key)
 

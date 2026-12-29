@@ -68,6 +68,7 @@ export interface Capabilities {
   /** GET/POST /api/workers and /api/workers/{id}/test|device|remove: pair with workers by a code, test, switch, remove. */
   workers?: boolean;
   readiness?: boolean;
+  local_models?: boolean;
   /** GET/POST /api/sharing: share this computer on the local network. */
   sharing?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */

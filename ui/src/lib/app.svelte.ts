@@ -15,6 +15,7 @@ export interface Route {
   /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
   /** styles: nothing for the list, `saved` for the ones somebody keeps, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
   section?: string;
+  modelJob?: string;
 }
 
 /** The address of the list, of one style (`handle/name`) or of a person (`@handle`). */
@@ -40,6 +41,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
+  if (parts[0] === 'settings' && parts[1] === 'models' && parts[2]) return { view: 'settings', take: null, profile: parts[3] || 'talking-head', section: 'models', modelJob: parts[2] };
   if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
   if (parts[0] === 'take' && parts[1]) {
     const view = (['storyboard', 'review', 'outputs'] as const).find((v) => v === parts[3]) ?? 'run';

@@ -59,8 +59,6 @@ OUTBOUND = {
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.speech_model:<module>": "no connection: http.client is imported only for the names of its errors",
-    "rushes.speech_model:_fetch": "no take data: downloads the speech model's small files",
-    "rushes.speech_model:_weights": "no take data: downloads the speech model's weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
     "rushes.tools:install_deepfilternet": "no take data: downloads a tool",
     # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered
@@ -90,10 +88,11 @@ OUTBOUND = {
     # every request to the hub, shared styles and the account: ``hub._on`` refuses while shared styles are off, except to
     # end a sign-in the person ended (that one token or code is all it sends). A publish is shown and confirmed first.
     "rushes.hub:_ask_once": "no take data: shared styles and the account, when the user asks; off: rushes profile hub off",
+    "rushes.paired_trial:<module>": "no connection: imports http.client for its exception type",
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",
-    "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
+    "rushes.workers:_post": "no take data: pairing, preparation and built-in model test requests to a selected computer",
 }
 
 

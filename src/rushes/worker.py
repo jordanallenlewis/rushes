@@ -33,6 +33,7 @@ Invariants:
 - A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
 - A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
 - Removing a pair or switching sharing off ends its work. Test: tests/test_lan_sharing.py::test_removing_a_pair_or_switching_sharing_off_ends_its_work
+- A pending child load reserves memory before another worker may use it. Test: tests/test_room.py::test_workers_share_pending_reservations
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ from .engines.remote import (
     safe_relpath,
     type_name,
 )
-from .engines.room import Gate
+from .engines.room import Claim, Gate, reservations
 from .engines.room import need_mib as need_mib_of
 from .events import relay
 
@@ -94,6 +95,7 @@ STOP_JOIN_S = 5.0  # ... then this long for the terminated child to end, and aga
 ABORT_MAX_S = CANCEL_GRACE_S + 2 * STOP_JOIN_S
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
+MODEL_PATHS = {"/v1/prepare", "/v1/prepare-models", "/v1/model-test", "/v1/model-control"}
 MAX_CHUNK = 256 << 20
 PIECE_AFTER_S = 5.0  # footage comes in pieces, then the job that needs it: with one of them on its way, nothing is in between
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
@@ -802,11 +804,13 @@ class Worker:
         self.cpu_jobs = processor_jobs()
         self.processor = threading.BoundedSemaphore(self.cpu_jobs)  # jobs for this machine's processor, beside the GPU's
         self.active: dict[str, JobControl] = {}
+        from .paired_trial import Trials  # noqa: PLC0415
         from .readiness import Preparation  # noqa: PLC0415
 
         self.preparation = Preparation(self)
         self.preparation.audit = _log
         self.active_lock = self.preparation.lock
+        self.trials = Trials(self)
         self.pending_cancel: dict[str, float] = {}
         self._job_started = threading.Event()
         self._machine: str | None = None
@@ -842,6 +846,7 @@ class Worker:
 
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
+        self.trials.stop(pair_id)
         self.preparation.cancel(pair_id, keep=pair_id is None)
         with self.active_lock:
             jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
@@ -950,7 +955,7 @@ class Worker:
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
             "version": __version__,
-            "busy": self.busy_check() or False,
+            "busy": self.busy_check() or self.trials.busy(),
             "machine": machine,
             "computer": workers.local_name(machine),
             "components": probed.get("components", []),
@@ -1110,6 +1115,8 @@ class Worker:
         with self.active_lock:
             if self._closed:  # the watcher ends with the last job: nobody would end the lease of a new one
                 raise EngineError("unavailable", "the worker is stopping")
+            if self.trials.busy():
+                raise EngineError("unavailable", "Testing a local model. Try again shortly.")
             if self.preparation.job.get("state") == "downloading":
                 raise EngineError("unavailable", "Downloading missing parts. Try again shortly.")
             if jid in self.active:
@@ -1159,7 +1166,8 @@ class Worker:
         while not self.children.acquire(timeout=0.25):
             control.check()
         try:
-            return self._isolated_run_child(*args, must_fit=must_fit)
+            with reservations.worker(args[2]) as claim:
+                return self._isolated_run_child(*args, must_fit=must_fit, claim=claim)
         finally:
             self.children.release()
 
@@ -1304,23 +1312,32 @@ class Worker:
         job_warn: Callable[[object], None],
         job_diagnostics: Callable[[dict], None],
         vram: dict,
+        claim: Claim,
         provider_retry: bool = False,
         must_fit: bool = False,
     ) -> Any:
         """Run one GPU job in a reusable isolated child while watching cancellation and VRAM."""
         key = self._warm_key(eid, backend, params)
 
-        def admit() -> str | None:
+        def admit(warm: bool = False) -> str | None:
             return self.room.admit(
                 need_mib_of(eid, params, backend),
                 backend,
-                others=self._others_hold_memory,
-                must_fit=must_fit,
+                others=(lambda: False) if warm else self._others_hold_memory,
+                must_fit=must_fit and not warm,
                 check=control.check,
                 log=job_log,
+                claim=claim,
             )
 
         child, reused = self._take_warm_child(key, eid, backend, params, admit)
+        if reused:  # The selected child already holds memory. Check competing loads before sending more work.
+            try:
+                admit(warm=True)
+            except BaseException:
+                self._release_warm_child(child)
+                raise
+        claim.pid = child.process.pid
         parent, cancelled, process = child.conn, child.cancel, child.process
         before = self.sessions.probe(backend)
         vram["before"] = before
@@ -1449,6 +1466,7 @@ class Worker:
                         job_warn,
                         job_diagnostics,
                         vram,
+                        claim=claim,
                         provider_retry=True,
                         must_fit=must_fit,
                     )
@@ -1698,6 +1716,7 @@ class Worker:
     def close(self) -> None:
         """End every isolated child so none can outlive the worker."""
         self.tidier.stop()
+        self.trials.stop()
         self.preparation.cancel(keep=True)
         with self._warm_lock:
             if self._closed:
@@ -1874,15 +1893,25 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 doc["paired"] = False
             self._json(401, doc)
 
-        def _prepare(self, body: dict | None = None) -> None:
+        def _prepare(self, body: dict | None = None, path: str = "") -> None:
             if not self.pair_id or not worker.lan_only or not lan.private(self.client_address[0]):
                 return self._err(403, EngineError("unavailable", "Pair on this network first."))
             try:
                 if body is None:
                     return self._json(200, worker.preparation.poll(self.pair_id))
+                if path == "/v1/model-test":
+                    return self._json(200, worker.trials.answer(self.pair_id, body))
+                if path == "/v1/model-control":
+                    from .serve.model_work import control_download  # noqa: PLC0415
+
+                    control_download(worker.preparation, body, self.pair_id)
+                    return self._json(200, {"ok": True})
                 if set(body) != {"ids"}:
                     raise ValueError("Send only model ids.")
-                worker.preparation.request(body["ids"], self.pair_id)
+                if path == "/v1/prepare-models":
+                    worker.preparation.request(body["ids"], self.pair_id, choices=True)
+                else:
+                    worker.preparation.request(body["ids"], self.pair_id)
                 return self._json(200, worker.preparation.report(self.pair_id))
             except TimeoutError as e:
                 return self._err(429, EngineError("unavailable", str(e)))
@@ -1902,8 +1931,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 body = None
             if not isinstance(body, dict):
                 return self._json(400, {"ok": False, "error": {"kind": "bad_input", "message": "body is not a JSON object"}})
-            if path == "/v1/prepare":
-                return self._prepare(body)
+            if path in MODEL_PATHS:
+                return self._prepare(body, path)
             try:
                 if path == HERE_PATH:
                     return self._json(200, worker.pairing.here(self.bearer, self.client_address[0], body))
@@ -1974,6 +2003,10 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                     sample = meters()
                     backends = {b for e in health["engines"].values() for b in e.get("backends", [])}
                     health["meters"] = {b: sample.get(meter_id(b), {}) for b in backends | {"cpu"}}
+                if query.get("models") == ["1"]:
+                    from . import model_devices  # noqa: PLC0415
+
+                    health["local_models"] = model_devices.worker_reading(health["engines"])
                 return self._json(200, health)
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/files/(.+)", path)
             if not m:
@@ -2025,7 +2058,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if not self._gate():
                 return
             path, _ = self._route()
-            if (path in PAIR_PATHS or path in ("/v1/prepare", HERE_PATH, OFFER_PATH)) and worker.pairing is not None:
+            if (path in PAIR_PATHS or path in MODEL_PATHS or path in (HERE_PATH, OFFER_PATH)) and worker.pairing is not None:
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
@@ -2361,6 +2394,8 @@ class Sharing:
         while not self.watching.wait(self.WATCH_S):
             with self.worker.active_lock:
                 working = set(self.worker.owners.values())
+                if trial := self.worker.trials.owner():
+                    working.add(trial)
             job = self.worker.preparation.snapshot()
             if job.get("state") in ("waiting", "downloading", "paused"):
                 working.add(job["pair"])

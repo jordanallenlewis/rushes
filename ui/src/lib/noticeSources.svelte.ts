@@ -4,6 +4,7 @@ import { untrack } from 'svelte';
 import { managed } from './managed.svelte';
 import { app } from './app.svelte';
 import { devicesSince, endedSince, ownerNotices, runNotice, type Seen } from './happenings';
+import { modelLink } from './localModels';
 import { bytes, ofBytes } from './noticeModel';
 import { notices } from './notices.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
@@ -95,6 +96,7 @@ class Suggestions {
   private show(s: Suggestion, project: string): void {
     notices.post({
       key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
+      link: app.caps.local_models ? { label: 'Compare local models', href: modelLink(s.ids[0], app.route.profile) } : undefined,
       main: { label: 'Download', run: () => void this.download(s) },
       later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids.map(id => tag(project, id)), now())) },
     });

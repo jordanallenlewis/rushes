@@ -41,6 +41,7 @@ def _fake(monkeypatch, tmp_path):
             return iter([types.SimpleNamespace(words=[w])]), types.SimpleNamespace(language="en")
 
     fw = types.SimpleNamespace(WhisperModel=WhisperModel, BatchedInferencePipeline=BatchedInferencePipeline)
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", fw)
     monkeypatch.setattr(asr, "speech_clips", lambda samples: [{"start": 0.0, "end": 1.5}])
 
@@ -97,7 +98,10 @@ def test_a_five_minute_take_runs_batched_with_the_real_library(tmp_path):
         check=True,
     )  # fmt: skip
     samples, _ = sf.read(wav, dtype="float32")
-    model = fw.WhisperModel("tiny", device="cpu", compute_type="int8", download_root=os.environ.get("RUSHES_MODELS"))
+    from rushes.speech_model import fetch_reviewed
+
+    folder = fetch_reviewed("tiny")
+    model = fw.WhisperModel(str(folder), device="cpu", compute_type="int8", local_files_only=True)
     with pytest.raises(RuntimeError, match="No clip timestamps"):
         fw.BatchedInferencePipeline(model).transcribe(samples, vad_filter=False)
     res = ASR.engines()["asr/faster-whisper"].fn(

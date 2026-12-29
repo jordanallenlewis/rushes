@@ -1,6 +1,6 @@
 <script lang="ts">
   // The speech model, before it is needed: its size, its download, and one sentence when it cannot be had. Nothing is
-  // shown for an existing model. "Make storyboard" fetches it by itself, so nobody has to press anything on this line.
+  // shown for an existing model. "Make storyboard" can fetch the reviewed default on first use.
   import { onMount } from 'svelte';
   import { app } from '../../lib/app.svelte';
   import { fmtBytes } from '../../lib/home';
@@ -8,6 +8,7 @@
   import type { SpeechModel } from '../../lib/types';
   import ThinBar from '../ThinBar.svelte';
   import Icon from '../Icon.svelte';
+  import { modelLink } from '../../lib/localModels';
   import OwnTranscript from './OwnTranscript.svelte';
 
   let { take, profile, one, hardware = false, blocked = $bindable('') }: {
@@ -79,9 +80,12 @@
       <p role="alert"><span class="icon"><Icon name="warn" size={14} /></span>{got.message}</p>
       <div class="acts"><button class="btn sm" disabled={pressed} onclick={fetch_}>Try again</button>{#if got.one ?? one}<OwnTranscript {take} onused={look} />{/if}</div>
     {:else}
-      <p><b>{hardware ? got.name : 'Rushes needs its speech model once'}{size ? `, ${size}` : ''}</b><small>It turns what is said into words, on this computer. The default English model uses the MIT licence. {hardware ? 'It can also download with your first transcription.' : '“Make storyboard” gets it first.'}</small></p>
+      <p><b>{hardware ? got.name : 'Rushes needs its speech model once'}{size ? `, ${size}` : ''}</b><small>It turns speech into text on this computer. The default model uses the MIT licence and can download on first use. Choose other models before you start.</small></p>
       <button class="btn sm" disabled={pressed} onclick={fetch_}>{hardware ? 'Install' : 'Get it now'}</button>
       {#if got.one ?? one}<div class="acts own"><OwnTranscript {take} onused={look} /></div>{/if}
+    {/if}
+    {#if app.caps.local_models && got.state !== 'downloading'}
+      <div class="acts own"><a class="btn sm ghost" href={modelLink('speech', profile)}>Compare local models</a></div>
     {/if}
   </div>
 {/if}

@@ -777,7 +777,7 @@ COVERS |= {
     ),
     **dict.fromkeys(
         (
-            *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "setup", "setup/tools", "telemetry", "updates")),
+            *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "local-models", "setup", "setup/tools", "telemetry", "updates")),
             "GET /api/hardware/live", "POST /api/hardware/release", "POST /api/setup/check", "GET /api/telemetry/report",
             "POST /api/updates/check",
         ),

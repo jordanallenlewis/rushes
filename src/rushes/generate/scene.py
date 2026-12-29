@@ -1,8 +1,8 @@
 """Optional local scene generator: FLUX.2 [klein] 4B (Apache-2.0 weights) through diffusers.
 
 Pulled from upstream, never vendored: the ``generate-local`` extra installs diffusers, torch, transformers and
-accelerate, and the weights come from the model's own Hugging Face repository, fetched once by the user with
-``hf download``. Rushes never downloads them on its own (``local_files_only``): with no weights on disk the provider
+accelerate, and the weights come from the model's own Hugging Face repository, fetched once with
+``rushes tools install best``. Rushes never downloads them on its own (``local_files_only``): with no weights on disk the provider
 is unavailable and says what to run.
 
 It needs a CUDA (or ROCm) GPU with 10 GB and little system memory: the weights are 15 GB, but they go from the files
@@ -14,6 +14,7 @@ Invariants:
   tests/test_generate_scene.py::test_the_halves_of_the_model_are_never_in_memory_together
 - A machine without the memory is told so before the download and before a run. Test:
   tests/test_generate_scene.py::test_too_little_system_memory_is_said_before_anything_is_loaded
+- The loader sees only verified data. Test: tests/test_picture_models.py::test_a_bad_helper_blocks_loading
 """
 
 from __future__ import annotations
@@ -23,13 +24,13 @@ import importlib
 import importlib.util
 import os
 import threading
-from pathlib import Path
 from typing import Any
 
+from .. import picture_models
 from ..hardware import mem_headroom_bytes, total_ram_gb
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 
-MODEL = "black-forest-labs/FLUX.2-klein-4B"
+MODEL = picture_models.entry(picture_models.FLUX)["name"]
 PIPELINE = "Flux2KleinPipeline"
 MIN_GPU_GB = 10.0
 MIN_RAM_GB = 8.0  # of system memory in the machine
@@ -46,20 +47,6 @@ PAINTS = ("transformer", "vae")
 def _forget(torch: Any) -> None:
     gc.collect()
     torch.cuda.empty_cache()
-
-
-def _fetch_hint(model: str) -> str:
-    return f"fetch the weights once with: hf download {model}"
-
-
-def _weights_on_disk(model: str) -> bool:
-    if Path(model).is_dir():
-        return (Path(model) / "model_index.json").is_file()
-    try:
-        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415 - comes with diffusers
-    except ImportError:
-        return False
-    return isinstance(try_to_load_from_cache(model, "model_index.json"), str)
 
 
 def _gpu_gb() -> float:
@@ -117,8 +104,8 @@ class SceneProvider(Provider):
                 return reason
             if short := memory_reason():
                 return short
-            if not _weights_on_disk(model):
-                return f"the {model} weights are not on this machine; {_fetch_hint(model)}"
+            if not picture_models.present(picture_models.FLUX, model):
+                return f"the reviewed {MODEL} files are missing or incomplete. Install them with rushes tools install best."
         except Exception:  # noqa: BLE001 - optional native libraries and lazy imports can fail during discovery
             return f"the scene model runtime could not be loaded: {INSTALL}"
         return None
@@ -146,12 +133,22 @@ class SceneProvider(Provider):
     @staticmethod
     def _part(model: str, *without: str) -> Any:
         """The pipeline without some of its parts, its weights read from the files straight into the card's memory."""
-        os.environ.setdefault("USE_HUB_KERNELS", "NO")  # transformers would fetch code from the Hub for the card
+        os.environ["USE_HUB_KERNELS"] = "NO"  # transformers would fetch code from the Hub for the card
         torch = importlib.import_module("torch")
         pipeline = getattr(importlib.import_module("diffusers"), PIPELINE)
         parts = dict.fromkeys(without)
         _forget(torch)  # what an earlier part or picture left
-        return pipeline.from_pretrained(model, dtype=torch.bfloat16, device_map="cuda", local_files_only=True, **parts)
+        pipe = pipeline.from_pretrained(
+            model,
+            dtype=torch.bfloat16,
+            device_map="cuda",
+            local_files_only=True,
+            use_safetensors=True,
+            trust_remote_code=False,
+            **parts,
+        )
+        picture_models.prepare_pipeline(pipe)
+        return pipe
 
     @classmethod
     def _words(cls, model: str, prompt: str) -> Any:
@@ -193,9 +190,9 @@ class SceneProvider(Provider):
         # the model works in multiples of 16 px; generate.image fits the result to the requested size
         width, height = (max(256, round(side / 16) * 16) for side in request.size)
         seed = request.seed if request.seed is not None else 1
-        with _LOCK:
-            image = self._paint(model, request.prompt, (width, height), seed)
+        with _LOCK, picture_models.verified(picture_models.FLUX, model) as folder:
+            image = self._paint(str(folder), request.prompt, (width, height), seed)
         request.output.parent.mkdir(parents=True, exist_ok=True)
         image.save(request.output, format="PNG")
         version = getattr(importlib.import_module("diffusers"), "__version__", None)
-        return Generated(request.output, model=model, version=version)
+        return Generated(request.output, model=MODEL, version=version)

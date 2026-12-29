@@ -10,6 +10,7 @@ Invariants:
 - A full disk pauses a download, keeps what arrived and goes on by itself. Test: tests/test_readiness.py::test_a_full_disk_pauses_and_goes_on
 - A pause chosen here waits for Resume or Cancel and releases the download lock. Test: tests/test_readiness.py::test_studio_pause
 - Nothing is downloaded for another computer before the owner of this one allowed it here. Test: tests/test_readiness.py::test_allowed_once_is_enough_to_try_again
+- Explicit choices are checked on the destination and wait for its own work. Test: tests/test_choice_preparation.py::test_approval_waits_for_the_destination
 """
 
 from __future__ import annotations
@@ -22,18 +23,22 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import secrets
 import sys
 import threading
 import time
 import urllib.error
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import __version__, deps, filters, hardware, models, workers
 from .cache import RunLock
 from .contract import RushesError
 from .util import log
+
+if TYPE_CHECKING:
+    from .model_choices import Model
 
 TASKS = {
     "matte/birefnet": "Separate a person",
@@ -448,7 +453,7 @@ def available() -> int:
     return max(0, free - keep)
 
 
-def validate(ids: Any) -> None:
+def _ids(ids: Any) -> None:
     if (
         not isinstance(ids, list)
         or not 1 <= len(ids) <= 16
@@ -456,9 +461,62 @@ def validate(ids: Any) -> None:
         or len(set(ids)) != len(ids)
     ):
         raise ValueError("Choose one or more different models.")
+
+
+def validate(ids: Any) -> None:
+    _ids(ids)
     allowed = {m["id"] for m in models.load() if m["tier"] == "core" and not m.get("unavailable")} | {filters.ID}
     if not set(ids) <= allowed:
         raise ValueError(SAY["unknown"])
+
+
+def choice_id(m: Model) -> str:
+    """An installer ID. All aliases of one speech release use its pinned ID."""
+    from . import speech_model  # noqa: PLC0415
+
+    return speech_model.entry(m.model)["id"] if m.job == "speech" else m.model
+
+
+def _choices(ids: Any, *, paired: bool) -> dict[str, Model]:
+    from . import model_choices  # noqa: PLC0415
+    from .engines.ports import is_permissive  # noqa: PLC0415
+
+    _ids(ids)
+    known = {choice_id(m): m for m in model_choices.catalogue() if (not paired or m.family) and is_permissive(m.licence)}
+    if not set(ids) <= known.keys():
+        raise ValueError(SAY["unknown"])
+    return {mid: known[mid] for mid in ids}
+
+
+def _choice_parts(ids: list[str], worker: Any) -> list[dict]:
+    """Use the destination's own engine offers, memory allowance and verified files. No address travels."""
+    from . import model_advice, model_choices, model_devices, origin, settings  # noqa: PLC0415
+
+    if origin.guarded():
+        raise ValueError(SAY["unknown"])
+    selected = _choices(ids, paired=worker is not None)
+    device = model_devices.worker_reading(worker.health()["engines"]) if worker else model_devices.local(settings.read())
+    parts = []
+    for mid, m in selected.items():
+        backends = [b for b in device.get("engines", {}).get(m.engine, []) if model_advice.fits(m, device, b)]
+        if not backends or m.model in device["installed"]:
+            raise ValueError(SAY["choose"])
+        part = dict(id=mid, name=m.name, does=model_choices.JOBS[m.job], size=m.size, licence=m.licence, download=True)
+        if m.job == "speech":
+            part["speech"] = m.model
+        elif m.engine == "matte/birefnet" and backends == ["cuda"]:
+            part["workspace"] = m.size
+        parts.append(part)
+    return parts
+
+
+def _kept(part: dict) -> dict[str, int]:
+    """Resume progress includes complete helper files as well as any interrupted one."""
+    from . import speech_model  # noqa: PLC0415
+
+    mid = part["id"]
+    entry = speech_model.entry(part["speech"]) if "speech" in part else models._entry(mid, None)
+    return {f["name"]: f["size"] - models.remaining(mid, registry=[{**entry, "files": [f]}]) for f in entry["files"]}
 
 
 class Refused(ValueError):
@@ -611,13 +669,17 @@ class Preparation:
             job = self.snapshot()
             if job.get("state") and job["pair"] == pair:
                 result["job"] = {k: job[k] for k in ("state", "message", "done", "total", "need")}
+                if job.get("choices"):
+                    result["job"].update(key=job["key"], files=dict(job["files"]))
+                    if job.get("manual") and job["state"] == "paused":
+                        result["job"]["manual"] = True
                 if not pair:
                     result["job"]["manual"] = job.get("manual", False)
                     result["job"]["current"] = job.get("current", "")
                     if job.get("cancelled"):
                         result["job"]["state"] = "cancelled"
                         result["job"]["message"] = SAY["cancelled"]
-                if job["state"] == "failed":
+                if job["state"] == "failed" and not job.get("choices"):
                     missing = {p["id"] for p in result["parts"] if p["download"]}
                     result["job"]["ids"] = [i for i in job["ids"] if i in missing]
         return result
@@ -638,20 +700,25 @@ class Preparation:
             self.job.update(state=state, message=message, need=need)
             self.audit(f"Preparation {state} for {self.job['pair'] or 'local'}: {self.job['ids']} {message}")
 
-    def _check(self) -> None:
+    def _check(self, *, queue: bool = False) -> None:
         if self.worker:
             if self.worker._closed or self.job["pair"] not in {p["id"] for p in self.worker.pairing.pairs()}:
                 raise Refused(SAY["gone"])
-            if self.worker.active or self.worker.running or self.worker.busy_check():
+            if queue and self.job.get("choices"):
+                return
+            trials = getattr(self.worker, "trials", None)
+            if self.worker.active or self.worker.running or self.worker.busy_check() or (trials and trials.busy()):
                 raise Busy(SAY["busy"])
 
     def _left(self) -> int:
         """Bytes of the models in this request that are not here yet; what arrived before a pause counts as here."""
+        from . import speech_model  # noqa: PLC0415
+
         left = 0
         for part in self.job["parts"]:
             if part["id"] != filters.ID:
                 try:
-                    left += models.remaining(part["id"])
+                    left += speech_model.remaining(part["speech"]) if "speech" in part else models.remaining(part["id"])
                 except (OSError, RushesError):  # it cannot be looked at now: all of it
                     left += part["size"]
         return left
@@ -662,20 +729,31 @@ class Preparation:
     def _lacking(self) -> int:
         """How many bytes more must be free for the rest of this request."""
         added = filters.need() - filters.room() if self._adds_filters() else 0
-        return max(0, added, self._left() - available() if self._left() else 0)
+        left = self._left() + sum(p.get("workspace", 0) for p in self.job["parts"])
+        return max(0, added, left - available() if left else 0)
 
-    def request(self, ids: list[str], pair: str = "") -> dict:
+    def request(self, ids: list[str], pair: str = "", *, choices: bool = False) -> dict:
         with self.lock:
             if pair and time.monotonic() - self.last.get(pair, float("-inf")) < 5:
                 raise TimeoutError(SAY["soon"])
             self.last[pair] = time.monotonic()
-        validate(ids)
-        if pair and filters.ID in ids:
-            raise ValueError(SAY["here"])
         # A cold hardware probe must not hold up the worker's job heartbeats.
-        parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
+        if choices:
+            if bool(pair) != (self.worker is not None):
+                raise ValueError(SAY["gone"])
+            parts = _choice_parts(ids, self.worker)
+        else:
+            validate(ids)
+            if pair and filters.ID in ids:
+                raise ValueError(SAY["here"])
+            parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
         with self.lock:
-            if self.job.get("state") == "paused" and self.job["pair"] == pair and set(ids) <= set(self.job["ids"]):
+            if (
+                self.job.get("state") == "paused"
+                and self.job["pair"] == pair
+                and self.job.get("choices", False) == choices
+                and set(ids) <= set(self.job["ids"])
+            ):
                 self.wake.set()  # Retry: look at the disk now
                 return self.snapshot()
             if self.snapshot().get("state") in ACTIVE:
@@ -687,8 +765,10 @@ class Preparation:
             self.job = dict(
                 key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts), need=0
             )
+            if choices:
+                self.job.update(choices=True, files=dict.fromkeys(ids, 0))
             try:
-                self._check()
+                self._check(queue=True)
                 if self._lacking():
                     if filters.ID in ids:
                         need, room = filters.need(), filters.room()
@@ -727,7 +807,7 @@ class Preparation:
 
     def _begin(self) -> None:
         """Start the request that waits. Caller holds ``lock``."""
-        self._check()
+        self._check(queue=True)
         self.wake.clear()
         self._state("downloading")
         if pair := self.job["pair"]:
@@ -744,10 +824,15 @@ class Preparation:
             self.job["ended"] = True
             self.refused[pair] = time.monotonic()
 
-    def pause(self, on: bool) -> None:
-        """Only this computer can pause its own download. Disk pauses keep their own retry timer."""
+    def pause(self, on: bool, *, pair: str = "") -> None:
+        """A pair can pause only the choices it requested. Disk pauses keep their own retry timer."""
         with self.lock:
-            if self.worker or self.job.get("pair") or self.job.get("cancelled"):
+            if (
+                self.job.get("pair", "") != pair
+                or self.job.get("cancelled")
+                or bool(pair) != (self.worker is not None)
+                or (pair and not self.job.get("choices"))
+            ):
                 raise ValueError(SAY["here"])
             if on and self.job.get("state") == "downloading":
                 self.job["manual"] = True
@@ -815,22 +900,35 @@ class Preparation:
             self.job.pop("activating", None)
 
     def _run(self) -> None:
+        from . import speech_model  # noqa: PLC0415
+
         def progress(mid: str, filename: str, done: int, size: int) -> None:
             nonlocal looked
             self._go_on()
             counts[mid, filename] = done
-            self.job["done"] = min(sum(counts.values()), self.job["total"])
+            if self.job.get("choices"):
+                with self.lock:
+                    self.job["files"][mid] = min(sizes[mid], sum(n for (i, _), n in counts.items() if i == mid))
+                    self.job["done"] = sum(self.job["files"].values())
+            else:
+                self.job["done"] = min(sum(counts.values()), self.job["total"])
             if mid != filters.ID and time.monotonic() - looked >= LOOK_S:
                 looked = time.monotonic()
                 if need := self._lacking():  # another program filled the disk: stop before its owner has no room left
                     raise Full(need)
 
         counts: dict = {}
+        sizes = {p["id"]: p["size"] for p in self.job["parts"]}
         _GOING[id(counts)] = self.job["ids"]
         looked = time.monotonic()
         at = [""]
         waits = 0
         try:
+            if self.job.get("choices"):
+                counts.update({(p["id"], name): n for p in self.job["parts"] for name, n in _kept(p).items()})
+                with self.lock:
+                    self.job["files"] = {mid: sum(n for (i, _), n in counts.items() if i == mid) for mid in sizes}
+                    self.job["done"] = sum(self.job["files"].values())
             while True:
                 try:
                     self._fetch_all(progress, at, resumed=waits > 0)
@@ -845,7 +943,7 @@ class Preparation:
                         need = e.need
                     elif disk_full(e):
                         need = self._lacking() or self._left()
-                    elif isinstance(e, Busy) and waits:
+                    elif isinstance(e, Busy) and (waits or self.job.get("choices")):
                         need = 0
                     elif isinstance(e, RushesError) and e.kind == "locked" and waits:
                         need = self.job["need"]  # another program fetches models now: it has its turn first
@@ -863,7 +961,11 @@ class Preparation:
             others = [mid for me, ids in list(_GOING.items()) if me != id(counts) for mid in ids]
             for mid in gone:
                 if mid not in others:  # another download, perhaps a paused one, goes on from it
-                    models.drop_partial(mid)
+                    part = next(p for p in self.job["parts"] if p["id"] == mid)
+                    if "speech" in part:
+                        speech_model.drop_partial(part["speech"])
+                    else:
+                        models.drop_partial(mid)
             self._state("failed", str(e))  # after that: the next download starts at once, and what it brings is its own
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
@@ -877,6 +979,8 @@ class Preparation:
 
     def _fetch_all(self, progress: Any, at: list[str], *, resumed: bool) -> None:
         """Fetch what is still missing of this request; ``at`` names the part it is at."""
+        from . import speech_model  # noqa: PLC0415
+
         with RunLock(models.models_dir()):
             with self.lock:  # no job starts between this look and the new state
                 self._go_on()
@@ -887,13 +991,21 @@ class Preparation:
                     self._state("downloading")
             for mid in self.job["ids"]:
                 at[0] = mid
-                self.job["current"] = next(p["name"] for p in self.job["parts"] if p["id"] == mid)
+                part = next(p for p in self.job["parts"] if p["id"] == mid)
+                self.job["current"] = part["name"]
                 progress(mid, "", 0, 0)
                 if mid == filters.ID:
                     if self._adds_filters():  # a pause for another part must not fetch them twice
                         filters.install(progress, activate=self._activate)
+                elif "speech" in part:
+                    speech_model.fetch_reviewed(part["speech"], progress=progress)
                 else:
                     models.fetch(mid, progress=progress)
+                if self.job.get("choices"):
+                    with self.lock:
+                        self._go_on()
+                        self.job["files"][mid] = part["size"]
+                        self.job["done"] = sum(self.job["files"].values())
             self.job["done"] = self.job["total"]
             _probe.cache_clear()
             if self.worker:
@@ -914,17 +1026,24 @@ class Preparation:
         self._go_on()
 
 
-def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
+def check(wid: str, local: Preparation, ids: list[str] | None = None, *, choices: bool = False) -> dict:
     if ids is not None:
-        validate(ids)
+        if choices:
+            from . import origin  # noqa: PLC0415
+
+            if origin.guarded():
+                raise ValueError(SAY["unknown"])
+            _choices(ids, paired=wid != "local")
+        else:
+            validate(ids)
     if wid == "local":
         if ids is not None:
-            local.request(ids)
+            local.request(ids, choices=choices)
         return local.report()
     entry = workers.find(wid)
-    if not entry:
+    if not entry or (choices and (not entry.get("pin") or not entry.get("token") or entry.get("sharing") is False)):
         raise ValueError("Choose a paired computer.")
-    if ids is not None:
+    if ids is not None and not choices:
         before = check(wid, local)
         if before.get("message"):
             return before
@@ -932,9 +1051,10 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
             raise ValueError("Check again and select missing parts.")
     try:
         url = workers._checked(entry["url"])[0]
+        route = "/v1/prepare-models" if choices else "/v1/prepare"
         result = workers._post(
             url,
-            "/v1/prepare" if ids is not None else "/v1/readiness",
+            route if ids is not None else "/v1/readiness",
             {"ids": ids} if ids is not None else {},
             entry["pin"],
             entry["token"],
@@ -967,7 +1087,10 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
     if not isinstance(result.get("tasks"), list) or not isinstance(result.get("parts"), list):
         return {"message": "Update Rushes there."}
     try:
-        return remote_report(result)
+        report = remote_report(result)
+        if choices and ids is not None and "job" in report and set(report["job"].get("files", {})) != set(ids):
+            raise ValueError
+        return report
     except (KeyError, TypeError, ValueError):
         return {"message": "Update Rushes there."}
 
@@ -1037,7 +1160,7 @@ def remote_report(result: dict) -> dict:
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):
         report["job"] = remote_job(job)
-        if job["state"] == "failed" and "ids" in job:
+        if job["state"] == "failed" and "ids" in job and "key" not in report["job"]:
             ids = job["ids"]
             if ids != []:
                 validate(ids)
@@ -1056,7 +1179,20 @@ def remote_job(job: dict) -> dict:
         text = paused(need, "that") if need else AFTER.replace("this", "that")
     else:
         text = said if said in SAY.values() else UNSAID if state in ("failed", "declined") else ""
-    return dict(state=state, message=text, done=done, total=total, need=need)
+    view = dict(state=state, message=text, done=done, total=total, need=need)
+    if "key" in job:
+        key, files = job["key"], job.get("files")
+        if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{16}", key) or not isinstance(files, dict):
+            raise ValueError
+        selected = _choices(list(files), paired=True)
+        if any(type(n) is not int or not 0 <= n <= selected[mid].size for mid, n in files.items()):
+            raise ValueError
+        if sum(files.values()) != done or sum(m.size for m in selected.values()) != total:
+            raise ValueError
+        view.update(key=key, files=dict(files))
+        if state == "paused" and job.get("manual") is True:
+            view.update(manual=True, message="Download paused.")
+    return view
 
 
 def amount(n: int | None) -> str:

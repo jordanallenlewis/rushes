@@ -1237,11 +1237,11 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: core
-  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights from the model repository's main branch
+  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights e7b7dc27f91deacad38e78976d1f2b499d76a294
   update_source:
     type: hf
     id: black-forest-labs/FLUX.2-klein-4B
-  install: pip install "rushes[generate-local]"; hf download black-forest-labs/FLUX.2-klein-4B (the user runs it; Rushes never downloads the weights)
+  install: rushes tools install best (on a supported GPU)
   used_by:
   - thumbnails
   fallback: the thumbnails stage's frame-and-plate recipe; next local image provider

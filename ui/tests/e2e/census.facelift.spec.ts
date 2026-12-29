@@ -15,7 +15,7 @@ const SCREENS: Screen[] = [
   { name: 'settings, general', hash: '#/settings/general', ready: (p) => expect(p.getByRole('heading', { name: 'General' })).toBeVisible() },
   { name: 'settings, appearance', hash: '#/settings/appearance', ready: (p) => expect(p.getByRole('radio', { name: /System/ })).toBeVisible() },
   { name: 'settings, AI services', hash: '#/settings/ai', ready: (p) => expect(p.locator('[data-service="local"]')).toBeVisible() },
-  { name: 'settings, models', hash: '#/settings/models', ready: (p) => expect(p.getByRole('heading', { name: 'Models' })).toBeVisible() },
+  { name: 'settings, local models', hash: '#/settings/models', ready: (p) => expect(p.getByRole('heading', { name: 'Local models' })).toBeVisible() },
   { name: 'settings, shortcuts', hash: '#/settings/shortcuts', ready: (p) => expect(p.locator('[data-shortcut]').first()).toBeVisible() },
   { name: 'settings, advanced', hash: '#/settings/advanced', ready: (p) => expect(p.getByRole('heading', { name: 'Advanced' })).toBeVisible() },
   { name: 'hardware', hash: '#/hardware', ready: (p) => expect(p.locator('[data-device]').first()).toBeVisible() },

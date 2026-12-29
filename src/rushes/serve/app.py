@@ -438,6 +438,7 @@ def build_app(cfg: Config) -> Starlette:
         if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
+            env["data"]["serve"]["capabilities"]["local_models"] = local_models.available(_loopback(request))
             env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
         return _json(env)
 
@@ -1708,7 +1709,7 @@ def build_app(cfg: Config) -> Starlette:
 
     def await_speech(made: story_mod.Making, prof: Any, t: Path) -> None:
         """The speech model is fetched before the storyboard begins, and the page sees how far it is."""
-        begun = speech.start(prof)
+        begun = speech.start(prof, automatic=True)
         if made.stopped and not makers.waiting():
             speech.stop()
         while not made.stopped:
@@ -2651,8 +2652,27 @@ def build_app(cfg: Config) -> Starlette:
         return wid
 
     from .. import readiness  # noqa: PLC0415
+    from .local_models import LocalModels  # noqa: PLC0415
 
     local_parts = readiness.Preparation(activate_if_idle=going.activate_if_idle)
+    local_models = LocalModels(local_parts, speech)
+
+    @handle("serve local models")
+    async def local_models_ep(request: Request) -> Response:
+        if not local_models.available(_loopback(request)):
+            raise _Answer(403, "usage", "Choose local models on this computer.", "Open Settings on that computer.")
+        if request.method == "GET" and request.query_params.get("progress") == "1":
+            return _ok("serve local models", local_models.work.view())
+        action = await _small_body(request) if request.method == "POST" else None
+        prof = (
+            checked_name(action.pop("profile"))
+            if action is not None and "profile" in action
+            else profile_of(request.query_params.get("profile"))
+        )
+        if action and "remove" in action and any(w["kind"] != "other" or w["count"] > 1 for w in going.view()["work"]):
+            raise RushesError("locked", "Rushes is working now.", fix="Wait for the work to finish and try again.")
+        result = await anyio.to_thread.run_sync(local_models.answer, prof, profile_dirs(), action)
+        return _ok("serve local models", result)
 
     @handle("serve readiness")
     async def readiness_ep(request: Request) -> Response:
@@ -3244,6 +3264,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
+        Route("/api/local-models", local_models_ep, methods=["GET", "POST"]),
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
         Route("/api/workers/search", workers_search_ep, methods=["POST"]),
@@ -3413,6 +3434,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def stop_services() -> None:
             closing.set()
+            local_models.work.stop()
             tidier.stop()
             keeper.stop()
             lease.release_all_of(lease.STUDIO)

@@ -16,6 +16,7 @@
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorAnswer } from '../lib/doctor';
+  import LocalModels from '../components/LocalModels.svelte';
   import ManagedInstalls from '../components/ManagedInstalls.svelte';
   import OptionalTools, { tools } from '../components/OptionalTools.svelte';
   import Icon from '../components/Icon.svelte';
@@ -177,6 +178,9 @@
         <p class="lede">Rushes edits without AI. A service can suggest titles, chapters and cuts; Rushes still checks every suggestion.</p>
         <h3 class="sr-only">Services</h3>
         <AiChoice setup bind:current={ai} />
+        {#if app.caps.local_models}
+          <details class="fold"><summary>Local models</summary><LocalModels /></details>
+        {/if}
       {:else if step === 'ai'}
         <h2 tabindex="-1" bind:this={title}>Check that it works</h2>
         <p class="lede">Try a first cut on the sample take with its transcript, then check export speed separately.</p>

@@ -637,6 +637,80 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/local-models:
+    get:
+      tags: [serve]
+      summary: Compare local models on this computer and devices it may use.
+      description: >-
+        Available to a person on this computer when capabilities.local_models is true.
+        The response includes languages, devices, tools and one row per job. Each row gives the suggestion,
+        current choice, saved preference, source and eligible alternatives. Sizes are bytes. Speeds are
+        seconds per minute or per task. Missing evidence has no score. The copies list previews safe
+        removal. Work lists each selected job, destination, progress in bytes and sample status.
+      parameters:
+        - {$ref: "#/components/parameters/profile"}
+        - name: progress
+          in: query
+          description: Set to 1 to return just the list of active and recently completed jobs.
+          schema: {type: string, enum: ["1"]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: Choose, install, test or remove reviewed local models.
+      description: >-
+        Send one action. The reply contains the updated suggestions for the requested profile.
+        An empty language list restores the default. An explicit profile setting still wins.
+        Install accepts a list of picks. Use and measure each accept one pick. Use saves a preference
+        only after a successful offline test. Measure requires installed files. A control names an id
+        from work and applies to that computer's download or the individual test.
+        Removal requires a current preview of the revision and space in bytes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string, default: talking-head}
+                reset: {enum: [speech, align, face, landmarks, matte, thumbnail, depth, audiotag]}
+                languages: {type: array, items: {type: string, pattern: "^[a-z]{2,3}$"}}
+                remove: {type: string}
+                revision: {type: string}
+                space: {type: integer, minimum: 1}
+                control: {enum: [pause, resume, cancel]}
+                id: {type: string}
+                intent: {enum: [install, use, measure]}
+                picks:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [job, computer, model, revision]
+                    properties:
+                      job: {type: string}
+                      computer: {type: string}
+                      model: {type: string}
+                      revision: {type: string}
+              oneOf:
+                - required: [reset]
+                - required: [languages]
+                - required: [remove, revision, space]
+                - required: [control, id]
+                - required: [intent, picks]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/readiness:
     parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
     get:

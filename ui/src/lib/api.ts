@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { Advice, ModelAction, ModelWork } from './localModels';
 import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
@@ -231,6 +232,7 @@ export class Client {
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
       readiness: caps.readiness === true,
+      local_models: caps.local_models === true,
       sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
@@ -437,6 +439,12 @@ export class Client {
   }
   removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
+  }
+  modelProgress(): Promise<ModelWork[]> {
+    return this.get<ModelWork[]>('api/local-models', { progress: '1' });
+  }
+  localModels(profile: string, action?: ModelAction): Promise<Advice> {
+    return action ? this.post<Advice>('api/local-models', { profile, ...action }) : this.get<Advice>('api/local-models', { profile });
   }
   readiness(id: string, ids?: string[]): Promise<Readiness> {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;

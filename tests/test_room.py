@@ -131,3 +131,108 @@ def test_only_measured_models_are_refused():
     assert room.need_mib("skin/torch", {}, "cuda") == 0.0
     assert room.need_mib(BIREFNET, {"model": "portrait"}, "cpu") == 0.0
     assert room.need_mib(BIREFNET, {"model": "auto"}, "cuda") == 0.0
+
+
+def test_reserve_before_loading():
+    claims = room.Reservations()
+    gib = 1024
+    with claims.hold("cuda", 8 * gib, lambda _: 15 * gib) as first:
+        assert claims.pending("cuda") == 8 * gib
+        with claims.hold("cuda", 6 * gib, lambda _: 15 * gib):
+            assert claims.claimed("cuda") == 14 * gib
+            assert claims.pending("cpu") == 0
+        with pytest.raises(TimeoutError), claims.hold("cuda", 6 * gib, lambda _: 12 * gib):
+            pytest.fail("Both peaks plus the margin cannot fit in 12 GiB.")
+        first.resident(5 * gib)
+        assert claims.pending("cuda") == 3 * gib
+        assert claims.claimed("cuda") == 8 * gib
+        with claims.hold("cuda", 6 * gib, lambda _: 10 * gib):
+            assert claims.pending("cuda") == 9 * gib
+    assert claims.claimed("cuda") == 0
+
+
+def test_unknown_memory():
+    claims = room.Reservations()
+    with pytest.raises(TimeoutError), claims.hold("cuda", 2000, lambda _: None):
+        pytest.fail("Unknown capacity requires a conservative setting.")
+    with claims.hold("cuda", 2000, lambda _: None, conservative=True) as load:
+        load.resident(2000)
+        with pytest.raises(TimeoutError), claims.hold("cuda", 1000, lambda _: None, conservative=True):
+            pytest.fail("Two simultaneous jobs with unknown free memory.")
+
+
+def test_main_memory_allowance_and_release_on_failure():
+    claims = room.Reservations()
+    with pytest.raises(RuntimeError, match="cancelled"), claims.hold("cpu", 3000, lambda _: 3000) as first:
+        first.resident(3000)
+        with pytest.raises(TimeoutError), claims.hold("cpu", 3000, lambda _: 6000, limit_mib=5000):
+            pytest.fail("The allowance includes resident memory.")
+        raise RuntimeError("cancelled")
+    assert claims.claimed("cpu") == 0
+
+
+def test_worker_waits_for_reserved_memory():
+    started, released = threading.Event(), threading.Event()
+    gate = room.Gate(lambda _: 12 * 1024)
+
+    def load():
+        gate.admit(
+            7 * 1024, "cuda", others=lambda: False, must_fit=True, check=lambda: None, log=lambda _: started.set(), pause=0.01
+        )
+        released.set()
+
+    with room.reservations.hold("cuda", 8 * 1024, gate.free):
+        worker_thread = threading.Thread(target=load)
+        worker_thread.start()
+        assert started.wait(2) and not released.is_set()
+    worker_thread.join(2)
+    assert released.is_set()
+
+
+def test_workers_share_pending_reservations(tmp_path, monkeypatch):
+    """The second worker sees a claim while the first is still starting, before the card shows any allocation."""
+    first, _ = _worker(tmp_path / "first", lambda: 12 * 1024, monkeypatch)
+    second, _ = _worker(tmp_path / "second", lambda: 12 * 1024, monkeypatch)
+    ready, waiting, release, finished = (threading.Event() for _ in range(4))
+    monkeypatch.setattr(worker, "need_mib_of", lambda *args: 7 * 1024)
+
+    class Stopped(Exception):
+        pass
+
+    def launch(*args):
+        ready.set()
+        release.wait(3)
+        raise Stopped
+
+    def run(w, done):
+        with pytest.raises(Stopped):
+            w._isolated_run(
+                BIREFNET,
+                None,
+                "cuda",
+                {},
+                tmp_path,
+                1,
+                worker.JobControl("test", 5),
+                None,
+                lambda _: waiting.set(),
+                None,
+                None,
+                {},
+            )
+        done.set()
+
+    monkeypatch.setattr(first, "_new_warm_child", launch)
+    monkeypatch.setattr(second, "_new_warm_child", launch)
+    t1 = threading.Thread(target=run, args=(first, threading.Event()))
+    t2 = threading.Thread(target=run, args=(second, finished))
+    t1.start()
+    assert ready.wait(2) and room.reservations.pending("cuda") == 6 * 1024
+    t2.start()
+    try:
+        assert waiting.wait(2) and not finished.is_set()
+    finally:
+        release.set()
+        t1.join(3)
+        t2.join(3)
+    assert finished.is_set() and room.reservations.pending("cuda") == 0

@@ -581,6 +581,8 @@ def test_retry_looks_at_the_disk_now(parts, upstream, monkeypatch):
 
     def begins(mid, progress):
         (kept := models._files(models._entry(mid, None))[0].with_suffix(".onnx.part")).parent.mkdir(parents=True, exist_ok=True)
+        entry = models._entry(mid, None)
+        models._identity(kept).write_text(models._pin(entry, entry["files"][0]))
         kept.write_bytes(CONTENT[:1000])
         room[0] = 0
         progress(mid, "x", 1000, len(CONTENT))

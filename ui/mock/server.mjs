@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
+import { localModels } from './local-models.mjs';
 import { hub } from './hub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -878,6 +879,7 @@ route('POST', '/api/ai/choose', async (req, res) => {
 // Like serve: the first run and the hardware settings. One GPU Rushes uses, one it does not, a worker and a program
 // using GPU memory; in memory only. `--no-setup`: an older serve. `--empty` starts with the first run not done.
 CAPS.setup = !argv.includes('--no-setup');
+CAPS.local_models = CAPS.setup && !argv.includes('--no-local-models');
 let setupDone = !EMPTY;
 const hardware = {
   name: 'Editing desk',
@@ -1009,6 +1011,7 @@ function hostOf(text) {
 const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, machine: hardware.worker.machine, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
+localModels({ route, send, env, fail, body, caps: CAPS, hardware, offline: () => !!workerOffline });
 // the page says that it drew (only the desktop app asks)
 let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));

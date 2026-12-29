@@ -45,6 +45,7 @@ def test_faster_whisper_is_given_float32_mono_samples(tmp_path, monkeypatch):
             w = types.SimpleNamespace(word=" hello", start=np.float64(0.1), end=np.float64(0.4))  # array input gives numpy times
             return iter([types.SimpleNamespace(words=[w])]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
     # the decoding lives in the asr engine (rushes.engines.asr) that transcribe.faster_whisper runs
     from rushes.engines.asr import ASR, AsrReq
@@ -80,6 +81,9 @@ def test_real_faster_whisper_transcribes_the_sample_take(tmp_path):
     ctx.state, ctx.stage, ctx.events = {}, "transcribe", types.SimpleNamespace(device=lambda *a, **k: None)
     ctx.work = tmp_path / "work"
     ctx.engines = types.SimpleNamespace(select=lambda port: BoundEngine(ASR.engines()["asr/faster-whisper"], ("cpu",)))
+    from rushes.speech_model import fetch_reviewed
+
+    fetch_reviewed(transcribe.faster_whisper_model(ctx))
     words = transcribe.faster_whisper(ctx, wav)
     assert any(w["w"].lower().strip(".,") == "welcome" for w in words)
 
@@ -105,6 +109,7 @@ def test_hub_token_warning_never_reaches_the_user_log(tmp_path, monkeypatch, cap
         def transcribe(self, audio, **kw):
             return iter([]), None
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
     from rushes.engines.asr import ASR, AsrReq
     from rushes.engines.ports import EngineCtx
@@ -247,6 +252,7 @@ def test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing(tmp_p
 
             return segments(), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
     from rushes.engines.asr import ASR, AsrReq
     from rushes.engines.ports import EngineCtx

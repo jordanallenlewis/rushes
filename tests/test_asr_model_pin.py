@@ -15,7 +15,7 @@ import soundfile as sf
 
 from rushes.engines import asr
 from rushes.engines.asr import ASR, MODEL_REVISIONS, AsrReq, model_for
-from rushes.engines.ports import EngineCtx
+from rushes.engines.ports import EngineCtx, EngineError
 
 PROFILES = Path(asr.__file__).resolve().parents[1] / "data" / "profiles"
 
@@ -66,7 +66,8 @@ def test_the_engine_loads_the_pinned_revision(monkeypatch, tmp_path, name, pinne
     seen: dict = {}
 
     class WhisperModel:  # strict: an argument faster-whisper does not take fails here (and below, on the real one)
-        def __init__(self, model_size_or_path, device="auto", compute_type="default", download_root=None, revision=None):
+        def __init__(self, model_size_or_path, device="auto", compute_type="default", local_files_only=False, revision=None):
+            assert local_files_only
             seen.update(model=model_size_or_path, device=device, compute_type=compute_type, revision=revision)
 
         def transcribe(self, audio, **kw):
@@ -74,9 +75,17 @@ def test_the_engine_loads_the_pinned_revision(monkeypatch, tmp_path, name, pinne
             return iter([]), types.SimpleNamespace(language="en")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
-    ASR.engines()["asr/faster-whisper"].fn(AsrReq(wav, name, "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None))
-    assert seen["model"] == name
-    assert seen["revision"] == (MODEL_REVISIONS[name] if pinned else None)
+    engine = ASR.engines()["asr/faster-whisper"]
+    req, ctx = AsrReq(wav, name, "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None)
+    if not pinned:
+        with pytest.raises(EngineError, match="transcript"):
+            engine.fn(req, ctx)
+        assert not seen
+        return
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path / model / MODEL_REVISIONS[model])
+    engine.fn(req, ctx)
+    assert seen["model"] == str(tmp_path / name / MODEL_REVISIONS[name])
+    assert seen["revision"] == MODEL_REVISIONS[name]
 
 
 def test_the_stage_asks_for_the_english_model(ctx_factory):
@@ -104,6 +113,7 @@ def test_the_engine_passes_only_arguments_the_installed_faster_whisper_takes(mon
             calls["transcribe"] = kw
             return iter([]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Recorder))
     ASR.engines()["asr/faster-whisper"].fn(AsrReq(wav, "small.en", "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None))
     for method, kw in (("__init__", calls["init"]), ("transcribe", calls["transcribe"])):

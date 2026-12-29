@@ -11,6 +11,7 @@ Invariants:
 - A clip's entry is reused while its file (size, modification time) and the settings that shape it stay the same. Test: tests/test_footage_log.py::test_a_second_log_reuses_unchanged_clips
 - Find returns the clip and time range of a spoken phrase, exact words first, then the nearest wording. Test: tests/test_footage_log.py::test_find_returns_the_clip_and_time_of_a_phrase
 - Shot search joins neighbouring frames that match into one range, inside the clip, and returns nothing when no frame matches. Test: tests/test_footage_log.py::test_shot_search_returns_the_range_that_shows_it
+- Shot search checks the complete local checkpoint. Test: tests/test_picture_models.py::test_a_bad_helper_blocks_loading
 - Shake and tilt come from the picture only: frame-to-frame jitter beyond a smooth camera path, and the angle of the dominant straight edges. Test: tests/test_footage_log.py::test_shaky_and_tilted_clips_are_flagged
 """
 
@@ -443,19 +444,22 @@ def find(doc: dict, phrase: str, limit: int = 10, min_score: float = 0.6) -> lis
 def _shot_scorer(description: str) -> Callable[[list[np.ndarray]], list[float]]:
     """Scores (0..1) of RGB frames against ``description``, from an installed SigLIP 2 checkpoint only. The model and the
     description's side of it are computed once per search."""
+    from . import picture_models  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
-    from .models import models_dir  # noqa: PLC0415
 
-    path = models_dir() / "siglip2-base-patch16-224"
-    fix = f"install rushes[generate-local] and place google/siglip2-base-patch16-224 in {path}"
-    if not path.is_dir():
-        raise RushesError("engine_unavailable", "no local SigLIP 2 model", fix=fix)
+    mid = picture_models.SIGLIP
+    pin = picture_models.entry(mid)
+    fix = f"install rushes[generate-local] and run hf download {pin['name']} --revision {pin['pinned_version']}"
     try:
-        import torch  # noqa: PLC0415
-        from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+        with picture_models.verified(mid) as path:
+            import os
 
-        processor = AutoProcessor.from_pretrained(path, local_files_only=True)
-        model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
+            os.environ["USE_HUB_KERNELS"] = "NO"
+            import torch  # noqa: PLC0415
+            from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+
+            processor = AutoProcessor.from_pretrained(path, local_files_only=True, trust_remote_code=False)
+            model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True, trust_remote_code=False).eval()
     except (ImportError, OSError, ValueError, RuntimeError) as exc:
         raise RushesError("engine_unavailable", f"cannot load SigLIP 2: {exc}", fix=fix) from exc
 
