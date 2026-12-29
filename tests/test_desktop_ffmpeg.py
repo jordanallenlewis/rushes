@@ -70,7 +70,7 @@ def test_a_wrong_download_leaves_what_was_there(tmp_path, monkeypatch, change, s
     assert sorted(p.name for p in to.iterdir()) == ["ffmpeg", "ffprobe"]
 
 
-def test_the_download_names_the_app(tmp_path):
+def test_the_download_names_the_app(tmp_path, capsys):
     """The server of the Mac builds answers 403 to Python's default name."""
     names = []
 
@@ -90,6 +90,54 @@ def test_the_download_names_the_app(tmp_path):
         gf.download(f"http://127.0.0.1:{server.server_port}/f", hashlib.sha256(WORKS).hexdigest(), tmp_path / "f")
         server.shutdown()
     assert names == ["rushes-desktop"]
+    assert f"bytes {len(WORKS)} {len(WORKS)}" in capsys.readouterr().err
+
+
+def test_asking_for_the_size_only_reads_headers_and_counts_both_mac_archives():
+    asked = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            asked.append(self.path)
+            self.send_response(200)
+            if self.path != "/unknown":
+                self.send_header("Content-Length", "1024")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        root = f"http://127.0.0.1:{server.server_port}"
+        try:
+            assert gf.transfer_size([{"url": f"{root}/ffmpeg"}, {"url": f"{root}/ffprobe"}]) == 2048
+            assert gf.transfer_size([{"url": f"{root}/unknown"}]) == 0
+        finally:
+            server.shutdown()
+    assert asked == ["/ffmpeg", "/ffprobe", "/unknown"]
+
+
+@unix
+def test_the_studio_can_cancel_after_the_checks_before_replacing_files(tmp_path, monkeypatch, capsys):
+    import json  # noqa: PLC0415
+
+    build = _archive(tmp_path, "zip", {"ffmpeg": WORKS, "ffprobe": WORKS})
+    pins = tmp_path / "pins.json"
+    pins.write_text(json.dumps({"local": [build]}))
+    monkeypatch.setattr(gf, "PINS", pins)
+    monkeypatch.setattr(gf, "triple", lambda *_: "local")
+    scratch, to = tmp_path / "scratch", tmp_path / "ffmpeg"
+    scratch.mkdir()
+    args = ["--scratch", str(scratch), "--confirm", "--to", str(to)]
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert gf.main(args) == 1
+    assert not to.exists() and not list(scratch.iterdir())
+    monkeypatch.setattr(sys, "stdin", io.StringIO("install\n"))
+    assert gf.main(args) == 0
+    assert "checking ffmpeg" in capsys.readouterr().err
+    assert not list(scratch.iterdir())
+    assert (to / "ffmpeg").exists()
 
 
 @unix

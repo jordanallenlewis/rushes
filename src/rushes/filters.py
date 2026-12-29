@@ -231,7 +231,9 @@ def room() -> int:
     return max(0, free - keep)
 
 
-def install(progress: Callable[[str, str, int, int], None]) -> None:
+def install(
+    progress: Callable[[str, str, int, int], None], *, activate: Callable[[Callable[[], None]], None] | None = None
+) -> None:
     """Download, unpack and check the filters. ``progress`` (as `rushes.models.fetch`) may raise to stop: then call
     `discard`. After any other error the finished files stay, and the next call goes on from them."""
     from . import models  # noqa: PLC0415
@@ -259,8 +261,15 @@ def install(progress: Callable[[str, str, int, int], None]) -> None:
         discard()
         raise Unusable(UNUSABLE)
     progress(ID, "", 0, 0)  # stopped during the check
-    _write(root, "ready", done)
-    sync()
+
+    def publish() -> None:
+        _write(root, "ready", done)
+        sync()
+
+    if activate is None:
+        publish()
+    else:
+        activate(publish)
 
 
 def _unpack(wheel: Path, root: Path, tell: Callable[[], None]) -> None:

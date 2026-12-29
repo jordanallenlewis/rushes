@@ -40,8 +40,8 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
         .visible(!hidden)
         .initialization_script(crate::update::introduction(app))
         .on_navigation(move |url| {
-            if is_studio(&goes, url) && url.path() == "/desktop/install-graphics" {
-                boot::retry_graphics(&goes);
+            if is_studio(&goes, url) && url.path().starts_with(rushes_desktop_core::parts::ASKS) {
+                crate::parts::asked(&goes, url);
                 return false;
             }
             if is_studio(&goes, url) && url.path().starts_with(updates::ASKS) {
@@ -173,7 +173,12 @@ fn navigate(app: &AppHandle, to: &str) {
     }
 }
 
-pub fn show_studio(app: &AppHandle, url: &str) {
+pub fn show_studio(app: &AppHandle, url: &str, previous: Option<&str>) {
+    // A previous studio can predate the notice bridge. Its window still has a title.
+    if let Some(window) = window(app) {
+        let title = previous.map(|v| format!("Rushes · Using engine {v} until the next start"));
+        let _ = window.set_title(title.as_deref().unwrap_or("Rushes"));
+    }
     navigate(app, url);
 }
 

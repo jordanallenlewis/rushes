@@ -409,8 +409,13 @@ test.describe('without the speech model', () => {
     const first = Number(await bar.getAttribute('value'));
     await expect(async () => expect(Number(await bar.getAttribute('value'))).toBeGreaterThan(first)).toPass();
     await expect(line).toContainText(/MB of 463 MB, /);
+    await line.getByRole('button', { name: 'Pause' }).click();
+    await expect(line).toContainText('Download paused.');
+    await line.getByRole('button', { name: 'Resume' }).click();
     await line.getByRole('button', { name: 'Stop getting the speech model' }).click();
     await expect(line).toContainText('needs its speech model once');
+    await line.getByRole('button', { name: 'Get it now' }).click();
+    await expect(page.getByText('The speech model is ready.')).toBeVisible({ timeout: 8000 });
   });
   test('Make storyboard gets it first and goes on by itself, still two clicks', async ({ page }) => {
     await page.goto('');

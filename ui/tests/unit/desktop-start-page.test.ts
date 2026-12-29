@@ -32,7 +32,7 @@ describe('the desktop start page', () => {
 // #725: the studio's theme, which the app reads from the studio's cookie, decides the start page's, not the system's.
 describe("the start page follows the studio's theme", () => {
   const html = readFileSync(join(shell, 'index.html'), 'utf8');
-  const screen = (theme: string) => ({ title: 'Opening Rushes', detail: '', command: null, log: [], busy: true, buttons: [], tick: null, theme });
+  const screen = (theme: string) => ({ title: 'Opening Rushes', detail: '', command: null, log: [] as string[], done: 0, total: 0, busy: true, buttons: [], tick: null, theme });
   let answer = screen('system');
   afterEach(() => {
     vi.useRealTimers();
@@ -55,6 +55,27 @@ describe("the start page follows the studio's theme", () => {
     answer = screen('dark');
     await vi.advanceTimersByTimeAsync(300);
     expect(theme()).toBe('dark');
+  });
+  it('reports completed steps and keeps package output folded until a failure', async () => {
+    answer = { ...screen('dark'), done: 1, total: 3, log: ['a package'] };
+    await start();
+    const bar = document.querySelector('[role=progressbar]')!;
+    const details = document.querySelector('details')!;
+    expect(bar.getAttribute('aria-valuenow')).toBe('1');
+    expect(bar.getAttribute('aria-valuemax')).toBe('3');
+    expect(details.open).toBe(false);
+    details.open = true;
+    answer.log.push('another');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(details.open).toBe(true);
+    details.open = false;
+    answer.busy = false;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(details.open).toBe(true);
+    answer = screen('dark');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(details.open).toBe(false);
+    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
   });
   it('System leaves it to the system', async () => {
     answer = screen('light');

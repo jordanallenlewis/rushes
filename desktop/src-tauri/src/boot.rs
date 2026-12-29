@@ -1,4 +1,4 @@
-//! From opening the app to the studio: the first screen, FFmpeg, the engine, and what to do when one of them fails.
+//! From opening the app to the studio: the first screen, the engine, and what to do when one of them fails.
 //!
 //! `start` runs in a thread of its own and walks the steps in order. A step that needs an answer shows a screen and
 //! ends; the button changes the saved state and calls `launch` again, which walks the same steps past it. So there is
@@ -8,13 +8,14 @@ use rushes_desktop_core::background::Phase;
 use rushes_desktop_core::compat::{python_version, Old};
 use rushes_desktop_core::drawn::{self, Drawing, Step};
 use rushes_desktop_core::engine::{
-    output, version_of, Engine, Invocation, Launcher, Ready, StartError, START_TIMEOUT,
+    version_of, Engine, Invocation, Launcher, Ready, StartError, START_TIMEOUT,
 };
 use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
 use rushes_desktop_core::runs::{self, Watcher};
 use rushes_desktop_core::state::Theme;
+use rushes_desktop_core::updates;
 use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -28,7 +29,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::shared::{lock, Shared};
-use crate::{update, window};
+use crate::{parts, update, window};
 
 /// How to install on a Mac, with pictures. The disk image names the same address.
 const MAC_STEPS: &str = "https://rushes.cloud/install/mac";
@@ -40,6 +41,8 @@ pub struct Screen {
     detail: String,
     log: Vec<String>,
     busy: bool,
+    done: u64,
+    total: u64,
     buttons: Vec<Button>,
     tick: Option<Tick>,
     /// The studio's theme, which the page cannot read itself (set by `boot_state`).
@@ -155,21 +158,13 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         return;
     }
     match id.as_str() {
-        "skip-graphics" => {} // clearing the button above cancels the running step
-        "welcome" | "welcome-nvidia" | "welcome-cpu" => {
+        "welcome" => {
             shared.change(|s| {
                 s.welcomed = true;
                 s.auto_update = ticked.unwrap_or(s.auto_update);
             });
             crate::menu::show_auto_update(&app);
-            launch_with(
-                &app,
-                match id.as_str() {
-                    "welcome-nvidia" => Some(true),
-                    "welcome-cpu" => Some(false),
-                    _ => None,
-                },
-            );
+            launch(&app);
         }
         "move-steps" => {
             if let Err(e) = app.opener().open_url(MAC_STEPS, None::<&str>) {
@@ -178,10 +173,6 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         }
         "stay" => {
             shared.stays.store(true, Ordering::SeqCst);
-            launch(&app);
-        }
-        "ffmpeg-skip" => {
-            shared.change(|s| s.without_ffmpeg = true);
             launch(&app);
         }
         "builtin" => {
@@ -195,6 +186,10 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
             launch(&app);
         }
         "update" => update::by_hand(&app),
+        "install-update" => update::from_start(&app),
+        "downloads" => update::downloads(&app),
+        "leave-update" => update::leave(&app),
+        "stop-update" => update::stop(&app),
         "rollback" => update::go_back(&app),
         "retry-version" => {
             shared.change(|s| s.starting = None);
@@ -204,6 +199,65 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         "quit" => window::quit(&app),
         _ => launch(&app), // "retry"
     }
+}
+
+/// The update can also be requested before the studio is available.
+pub(crate) fn show_update(shared: &Shared, t: &updates::Told) {
+    use updates::Phase::*;
+    let why = t.why.as_deref().unwrap_or_default();
+    let next = t.next.as_deref().unwrap_or_default();
+    let screen = match t.phase {
+        Idle => return,
+        Checking if t.rollback => Screen::busy(
+            format!("Going back to Rushes {next}"),
+            "Checking this version.",
+        ),
+        Checking => Screen::busy(
+            "Checking for updates",
+            "Looking for the newest version of Rushes.",
+        ),
+        Downloading => Screen {
+            done: t.done,
+            total: t.total,
+            ..Screen::busy(
+                if t.rollback {
+                    format!("Going back to Rushes {next}")
+                } else {
+                    format!("Updating Rushes to {next}")
+                },
+                "Downloading the update.",
+            )
+        },
+        Installing if t.rollback => Screen::busy(
+            format!("Going back to Rushes {next}"),
+            "Installing the checked version.",
+        ),
+        Installing => Screen::busy("Updating Rushes", "Installing the checked update."),
+        Waiting | Soon => Screen::busy(
+            "Updating Rushes",
+            if t.phase == Waiting {
+                "Rushes can restart when your work finishes.".into()
+            } else {
+                format!("Rushes will restart in {} seconds.", t.seconds)
+            },
+        )
+        .button("stop-update", "Not now"),
+        Available | Ready => Screen::new(
+            format!("Rushes {next} is available"),
+            t.summary.as_deref().unwrap_or_default(),
+        )
+        .button("install-update", "Update and restart"),
+        Newest => Screen::new(format!("Rushes {} is up to date", t.version), why),
+        Failed | Cannot => Screen::new("Rushes could not update", why)
+            .button_if(
+                t.phase == Failed,
+                if t.rollback { "rollback" } else { "update" },
+                "Try again",
+            )
+            .button("downloads", "Open the release page"),
+    };
+    let busy = screen.busy;
+    show(shared, screen.button_if(!busy, "leave-update", "Back"));
 }
 
 pub fn show_logs(app: &AppHandle) {
@@ -220,10 +274,6 @@ pub fn show_logs(app: &AppHandle) {
 
 /// Start, or start again, in the background.
 pub fn launch(app: &AppHandle) {
-    launch_with(app, None);
-}
-
-fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
@@ -234,11 +284,11 @@ fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
         show(&shared, Screen::busy("Opening Rushes", ""));
         window::show_start_page(&app);
         shared.stop_engine();
-        start(&app, &shared, graphics_choice);
+        start(&app, &shared);
     });
 }
 
-fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
+pub(crate) fn start(app: &AppHandle, shared: &Shared) {
     if shared.not_installed && !shared.stays.load(Ordering::SeqCst) {
         return show(
             shared,
@@ -269,41 +319,16 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
     let choice = choose(shared, &state.engine);
     if !state.welcomed {
         let installs = if choice.is_none() {
-            "Rushes edits on this computer: your footage is not uploaded.\n\nNow it downloads its engine and the tools it uses (about 2 GB on disk), once. That takes a few minutes."
+            "Rushes edits on this computer: your footage is not uploaded.\n\nThe engine needs about 2 GB on disk. Optional downloads are available later in Hardware."
         } else {
             "Rushes edits on this computer: your footage is not uploaded."
         };
-        let mut screen = Screen::new("Welcome to Rushes", installs);
-        screen = if let Some(mb) = choice.is_none().then(|| nvidia_download(shared)).flatten() {
-            screen.detail.push_str(&format!("\n\nNVIDIA support adds a download of about {mb} MB. The files come from NVIDIA, under NVIDIA's own licence. If it fails, Rushes still opens on the processor."));
-            screen
-                .button("welcome-nvidia", "Continue with NVIDIA")
-                .button("welcome-cpu", "Use processor")
-        } else {
-            screen.button("welcome", "Continue")
-        };
+        let mut screen = Screen::new("Welcome to Rushes", installs).button("welcome", "Continue");
         screen.tick = Some(Tick {
             label: "Look for updates automatically. Rushes asks GitHub for the newest version and sends nothing about you or your videos.".into(),
             on: state.auto_update,
         });
         return show(shared, screen);
-    }
-
-    let path = shared.path();
-    if !state.without_ffmpeg && find_program("ffmpeg", &path).is_none() {
-        if let Err(why) = get_ffmpeg(shared) {
-            return fail(
-                shared,
-                Screen::new(
-                    "FFmpeg could not be downloaded",
-                    format!(
-                        "Rushes reads and writes the video files with this free program.\n\n{why}"
-                    ),
-                )
-                .button("retry", "Try again")
-                .button("ffmpeg-skip", "Continue without it"),
-            );
-        }
     }
 
     let root = match library(shared) {
@@ -319,7 +344,7 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
 
     let mut error = None;
     if let Some(choice) = choice {
-        match open_current(app, shared, &choice, &root, graphics_choice) {
+        match open_current(app, shared, &choice, &root) {
             Ok(()) => return,
             // the one on the PATH may lack the studio's packages: the app brings its own
             Err(_) if choice.source == Source::Path => {}
@@ -340,7 +365,7 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
         match install(shared, bundle) {
             Ok(()) => {
                 let choice = managed(shared, &bundle.version);
-                match open_current(app, shared, &choice, &root, graphics_choice) {
+                match open_current(app, shared, &choice, &root) {
                     Ok(()) => return,
                     Err(e) => error = Some((Source::Managed, e)),
                 }
@@ -351,9 +376,15 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
                 }
                 return fail(
                     shared,
-                    Screen::new("The engine could not be installed", why)
-                        .button("retry", "Try again")
-                        .button("logs", "Show the logs"),
+                    Screen {
+                        log: why.lines().map(str::to_owned).collect(),
+                        ..Screen::new(
+                            "The engine could not be installed",
+                            "Your projects are safe. You can try again.",
+                        )
+                    }
+                    .button("retry", "Try again")
+                    .button("logs", "Show the logs"),
                 );
             }
         }
@@ -447,31 +478,12 @@ fn choose(shared: &Shared, own: &Option<PathBuf>) -> Option<Choice> {
     })
 }
 
-/// A broken driver must not keep the welcome page waiting.
-fn nvidia_download(shared: &Shared) -> Option<u32> {
-    let bundle = shared.bundle.as_ref()?;
-    let system = std::env::consts::OS;
-    bundle.graphics.get(system)?;
-    if std::env::var("CUDA_VISIBLE_DEVICES").is_ok_and(|v| matches!(v.trim(), "" | "-1")) {
-        return None;
-    }
-    let smi = find_program("nvidia-smi", &shared.path())?;
-    let query = shared.outside(Invocation::new(smi).arg("-L"));
-    let (tx, rx) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(output(&query, Duration::from_secs(4)));
-    });
-    let cards = rx.recv_timeout(Duration::from_secs(5)).ok()??;
-    bundle.nvidia_mb(system, &cards)
-}
-
 /// Only the current managed installation may be changed. Old engines, PATH and custom engines stay as supplied.
 fn open_current(
     app: &AppHandle,
     shared: &Shared,
     choice: &Choice,
     root: &std::path::Path,
-    graphics_choice: Option<bool>,
 ) -> Result<(), StartError> {
     let base = shared.outside(choice.launcher.serve(root));
     let Some(bundle) = shared
@@ -481,6 +493,10 @@ fn open_current(
     else {
         return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "external"));
     };
+    if !shared.engines.is_installed(&bundle.version, Some(bundle)) {
+        // Another wheel of this version is still in use. Do not change it.
+        return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "cpu"));
+    }
     let updates = if crate::update::cannot(app).is_none() {
         "menu"
     } else if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
@@ -488,7 +504,9 @@ fn open_current(
     } else {
         "installer"
     };
-    let base = base.env("RUSHES_UPDATE_METHOD", updates);
+    let base = base
+        .env("RUSHES_UPDATE_METHOD", updates)
+        .env("RUSHES_MANAGED", "1");
     let engines = &shared.engines;
     let version = &bundle.version;
     // Only the managed server installs into this environment. Its scripts include ffmpeg-normalize.
@@ -499,38 +517,21 @@ fn open_current(
         .parent()
         .into_iter()
         .map(std::path::Path::to_path_buf)
+        .chain(
+            [engines.scripts(version)]
+                .into_iter()
+                .filter(|p| p.is_dir()),
+        )
         .chain(std::env::split_paths(&inherited));
     if let Ok(path) = std::env::join_paths(path) {
         base = base.env("PATH", path);
     }
-    let mut cpu = base.clone().env("RUSHES_DESKTOP", "cpu");
-    if cfg!(target_os = "macos") && engines.graphics(version) == "cpu" {
-        let check = shared.outside(Invocation::new(engines.python(version)).args([
-            "-P", "-c",
-            "from rushes.hardware import ort_backend_available; raise SystemExit(not ort_backend_available('coreml'))",
-        ]));
-        let set = if output(&check, Duration::from_secs(30)).is_some() {
-            "coreml"
-        } else {
-            "failed"
-        };
-        let _ = engines.mark_graphics(bundle, set);
-    }
-    if engines.graphics(version) == "coreml" {
+    if cfg!(target_os = "macos") {
+        // The engine checks Core ML availability itself, alongside the other backends.
         return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "coreml"));
     }
-    if let Some(mb) = nvidia_download(shared) {
-        if engines.graphics(version) == "cpu" {
-            if graphics_choice.unwrap_or_else(|| window::ask(
-                app, "Use your NVIDIA card?",
-                &format!("NVIDIA support downloads about {mb} MB from NVIDIA, under NVIDIA's own licence. You can also install it later in Hardware."),
-                "Install", "Use processor",
-            )) {
-                install_graphics(shared, bundle, mb);
-            } else {
-                let _ = engines.mark_graphics(bundle, "skipped");
-            }
-        }
+    let mut cpu = base.clone().env("RUSHES_DESKTOP", "cpu");
+    if let Some(mb) = parts::download_size(bundle) {
         if engines.graphics(version) == "cuda" {
             let gpu = engines.graphics_env(version, base);
             match open_studio(app, shared, choice, gpu) {
@@ -544,110 +545,6 @@ fn open_current(
         cpu = cpu.env("RUSHES_GRAPHICS_MB", mb.to_string());
     }
     open_studio(app, shared, choice, cpu)
-}
-
-fn install_graphics(shared: &Shared, bundle: &Bundle, mb: u32) {
-    let engines = &shared.engines;
-    engines.install_graphics(
-        bundle,
-        std::env::consts::OS,
-        &shared.resources,
-        &shared.uv,
-        |step| {
-            let check = step.program == engines.python(&bundle.version);
-            let step = shared.outside(step);
-            let (step, screen, seconds) = if check {
-                (
-                    engines.graphics_env(&bundle.version, step),
-                    Screen::busy(
-                        "Checking NVIDIA support",
-                        "Running a small model on the graphics card.",
-                    ),
-                    90,
-                )
-            } else {
-                (
-                    step,
-                    Screen::busy(
-                        "Installing NVIDIA support",
-                        format!("Downloading about {mb} MB."),
-                    ),
-                    3600, // 2 GB on a slow line; the button above ends it at any time
-                )
-            };
-            show(
-                shared,
-                screen.button("skip-graphics", "Continue on the processor"),
-            );
-            let Ok(mut child) = step
-                .command()
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
-                return false;
-            };
-            let end = Instant::now() + Duration::from_secs(seconds);
-            while Instant::now() < end && !lock(&shared.screen).buttons.is_empty() {
-                match child.try_wait() {
-                    Ok(Some(status)) => return status.success(),
-                    Ok(None) => thread::sleep(Duration::from_millis(100)),
-                    Err(_) => break,
-                }
-            }
-            let _ = child.kill();
-            thread::spawn(move || child.wait());
-            false
-        },
-    );
-    if engines.graphics(&bundle.version) != "cuda" {
-        shared.log("NVIDIA installation or model check failed. Using the processor.");
-    }
-}
-
-/// The Hardware link never receives a Tauri capability. Confirm locally before stopping the studio.
-pub fn retry_graphics(app: &AppHandle) {
-    let app = app.clone();
-    thread::spawn(move || {
-        let shared = app.state::<Shared>();
-        let Ok(_only_one) = shared.starting.try_lock() else {
-            return;
-        };
-        let Some(bundle) = &shared.bundle else { return };
-        if !shared.engines.is_installed(&bundle.version, Some(bundle))
-            || !matches!(
-                shared.engines.graphics(&bundle.version).as_str(),
-                "failed" | "skipped"
-            )
-            || !choose(&shared, &lock(&shared.state).engine)
-                .is_some_and(|c| c.source == Source::Managed)
-        {
-            return;
-        }
-        let Some(mb) = nvidia_download(&shared) else {
-            return window::say(
-                &app,
-                "NVIDIA card unavailable",
-                "Check the driver and reopen Rushes.",
-            );
-        };
-        if !window::ask(
-            &app,
-            "Install NVIDIA support?",
-            &format!("Download about {mb} MB and restart the studio?"),
-            "Install",
-            "Cancel",
-        ) || !window::may_stop_runs(&app, "Stop and install", "Installing restarts the studio.")
-        {
-            return;
-        }
-        *lock(&shared.route) = window::current_route(&app);
-        window::show_start_page(&app);
-        shared.stop_engine();
-        install_graphics(&shared, bundle, mb);
-        start(&app, &shared, None);
-    });
 }
 
 /// Start the engine and point the window at it.
@@ -694,13 +591,22 @@ fn open_studio(
         choice.source,
         engine.pid()
     ));
+    shared.parts.set_managed(
+        invocation
+            .env
+            .iter()
+            .any(|(key, _)| key == "RUSHES_MANAGED"),
+    );
     *lock(&shared.engine_version) = version;
     *lock(&shared.engine) = Some(engine);
     shared.port.store(ready.port, Ordering::SeqCst);
     shared.loaded.store(false, Ordering::SeqCst);
     let launch = shared.launch.fetch_add(1, Ordering::SeqCst) + 1;
     let route = lock(&shared.route).take();
-    window::show_studio(app, &ready.studio_url(route.as_deref()));
+    let previous = choice.version.as_deref().filter(|v| {
+        choice.source == Source::Managed && shared.bundle.as_ref().is_some_and(|b| b.version != *v)
+    });
+    window::show_studio(app, &ready.studio_url(route.as_deref()), previous);
     let watched = app.clone();
     thread::spawn(move || watch(&watched, launch));
     let awaited = app.clone();
@@ -727,11 +633,10 @@ fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) 
     if open_studio(app, shared, &choice, invocation).is_err() {
         return false;
     }
-    notify(
-        app,
-        "Rushes uses the engine from before",
-        &format!("Engine {} did not start, so version {before} is running. Rushes tries again at the next start.", bundle.version),
-    );
+    shared.log(&format!(
+        "Engine {} did not start. Using {before} until the next start.",
+        bundle.version
+    ));
     true
 }
 
@@ -747,18 +652,24 @@ fn install(shared: &Shared, bundle: &Bundle) -> Result<(), String> {
         .engines
         .install_steps(bundle, &shared.resources, &shared.uv)
         .map_err(|e| e.to_string())?;
-    for step in steps {
-        show(shared, Screen::busy(title, step.says));
+    let total = steps.len() as u64;
+    for (i, step) in steps.into_iter().enumerate() {
+        show(
+            shared,
+            Screen {
+                done: i as u64,
+                total,
+                ..Screen::busy(title, format!("{} · Step {} of {total}", step.says, i + 1))
+            },
+        );
         let mut invocation = shared.outside(step.invocation);
         invocation.env.push(("NO_COLOR".into(), "1".into()));
-        match run_shown(shared, &mut invocation.command()) {
-            Err(why) if step.optional => shared.log(&format!("{}, skipped: {why}", step.says)),
-            result => result?,
-        }
+        run_shown(shared, &mut invocation.command())?;
     }
+    let state = lock(&shared.state);
     shared
         .engines
-        .mark_installed(bundle)
+        .mark_installed(bundle, state.engine_before(&bundle.version))
         .map_err(|e| e.to_string())
 }
 
@@ -792,20 +703,6 @@ fn run_shown(shared: &Shared, command: &mut std::process::Command) -> Result<(),
         Ok(status) => Err(format!("It ended with {status}.")),
         Err(e) => Err(e.to_string()),
     }
-}
-
-/// Download FFmpeg on a computer that has none. The error is what the download said.
-fn get_ffmpeg(shared: &Shared) -> Result<(), String> {
-    let title = "Setting up Rushes";
-    show(shared, Screen::busy(title, ""));
-    let Some(bundle) = &shared.bundle else {
-        return Err("This build brings no download. Install FFmpeg and try again.".into());
-    };
-    let step = shared
-        .engines
-        .ffmpeg_step(bundle, &shared.resources, &shared.uv);
-    show(shared, Screen::busy(title, step.says));
-    run_shown(shared, &mut shared.outside(step.invocation).command())
 }
 
 // ------------------------------------------------------------------------------------------------ while it runs
@@ -887,12 +784,14 @@ fn studio_shown(app: &AppHandle) {
     if let Some(ready) = shared.ready() {
         window::follow_studio_theme(app, &ready);
     }
-    if let Some(bundle) = &shared.bundle {
-        shared.engines.prune(&[&bundle.version, &engine, &before]);
-    }
     if !shared.updating.swap(true, Ordering::SeqCst) {
+        // An idle switch starts another engine. Its second draw must not prune the version before this update.
+        if let Some(bundle) = &shared.bundle {
+            shared.engines.prune(&[&bundle.version, &engine, &before]);
+        }
         update::in_background(app);
     }
+    parts::discover(app);
 }
 
 /// Look at the engine every moment: start it again when it crashed, note what it does, and tell the user when a run

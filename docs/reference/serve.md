@@ -78,7 +78,7 @@ and `contract`. The HTTP status follows the error kind:
 | 401 / 421 / 403 | no or wrong token / foreign Host / foreign Origin |
 | 404 | not there yet (the `fix` names the command that makes it), or outside the root |
 | 409 | `locked` (a run holds the folder), `gate_failed` |
-| 501 | not in this build: pause on Windows |
+| 501 | Windows cannot suspend an editing run. Model downloads can still pause. |
 | 503 | `missing_tool` (ffmpeg, or no `xdg-open` for the open-folder endpoint) |
 | 415 | a POST without `Content-Type: application/json` (cancel, pause and resume may come without a body) |
 | 411 / 413 / 416 / 429 / 507 | an upload without `Content-Length` / over the upload limit / with a chunk out of place / while 2 others run / that would leave under 1 GiB free |
@@ -130,7 +130,8 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `POST /api/takes {file}` | a new project called after a recording; the next free name, never an existing one |
 | `GET, POST /api/takes/{take}/start {name?, style?, shape?, length?, about?}` | what the start page shows of a project before its first storyboard; `storyboard/make` and `run` hand it on to `edits.json` and the edit log |
 | `POST /api/takes/{take}/discard {}` | remove a project that never got a recording (400 as soon as it holds anything else, or while a recording is on its way; `mine: [mark]` names uploads that the asker itself gives up) |
-| `GET /api/speech?profile=&take=`, `POST /api/speech {profile?}` or `{stop: true}` | the speech model: whether it is here, its size and how far its download is; fetch it, or stop. `storyboard/make` waits for it by itself |
+| `GET /api/speech?profile=&take=`, `POST /api/speech {profile?}` with optional `pause` or `stop` | Fetch the speech model, check progress, pause (`pause: true`), resume (`pause: false`) or cancel (`stop: true`). `storyboard/make` waits for it. |
+| `GET /api/workers/{worker}/readiness`, `POST /api/workers/{worker}/readiness` | Check missing parts and progress, or request `ids` from loopback. Only `local` also takes `pause` (true or false), `stop` or `remove`. Paired devices keep their own approval controls. |
 | `GET /api/takes/{take}/files` | the take's video and audio files, with the content mark of each unchanged upload, and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
 | `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart. `?mark=` (8 to 64 of 0-9, a-f) tells one file from another of the same name: each has a partial of its own, `.<name>~<mark>.resume`, so two are never joined, and `GET` with it also answers `there`: the name under which this very file was sent before. Partials expire after seven days without writes. Studio checks at startup, hourly and when uploads start or resume |

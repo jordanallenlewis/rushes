@@ -65,6 +65,7 @@ pub struct Shared {
     /// The studio page to show once the engine is there.
     pub route: Mutex<Option<String>>,
     pub screen: Mutex<Screen>,
+    pub parts: crate::parts::Installs,
     /// Held while the app starts an engine: one start at a time.
     pub starting: Mutex<()>,
     /// The window shows a failure, or no studio for too long, so leaving now is not a good start (state::State::begin_start).
@@ -120,6 +121,7 @@ impl Shared {
             restarts: Mutex::new(Restarts::default()),
             route: Mutex::new(None),
             screen: Mutex::new(Screen::default()),
+            parts: crate::parts::Installs::default(),
             starting: Mutex::new(()),
             failed: AtomicBool::new(false),
             quitting: AtomicBool::new(false),

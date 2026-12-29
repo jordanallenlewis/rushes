@@ -3,8 +3,8 @@
 
   desktop_smoke.py PROGRAM [--minutes 15]
 
-PROGRAM is the installed app's program. It runs on a computer without the app's data folder: the app has to fetch FFmpeg
-(when the computer has none) and its engine by itself. state.json gets "good" only when the studio's page has drawn itself
+PROGRAM is the installed app's program. It runs on a computer without the app's data folder: the app has to fetch its engine
+by itself. FFmpeg is offered in the studio and must never block the first start. state.json gets "good" only when the studio's page has drawn itself
 in the window (desktop/core/src/drawn.rs). Then the app is closed, and its engine has to be gone too. It needs a desktop
 session: a Windows service session and a Linux without a display have none.
 """
@@ -135,9 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     if problem is None:
         problem = answers(data, scratch)
     fetched = sorted(p.name for p in (data / "ffmpeg").glob("*"))
-    print(f"FFmpeg: {had_ffmpeg or 'none before, the app fetched ' + ', '.join(fetched)}")
-    if problem is None and not had_ffmpeg and len(fetched) != 2:
-        problem = "the app did not fetch FFmpeg"
+    print(f"FFmpeg: {had_ffmpeg or 'offered in the studio'}")
+    if problem is None and fetched:
+        problem = "the app installed FFmpeg without a choice in the studio"
     if problem:
         show_logs(scratch / "app.out")
         print(f"desktop_smoke: {problem}", file=sys.stderr)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Download FFmpeg for the desktop app (stdlib only; the app runs it with uv's Python on the first start).
+"""Download FFmpeg for the desktop app (stdlib only, run by the managed engine from Hardware).
 
   get_ffmpeg.py --to FOLDER    puts ffmpeg and ffprobe into FOLDER
+  get_ffmpeg.py --size         asks for the archive sizes without downloading them
 
 ffmpeg.json beside this file names one build per system: address, SHA-256 and the programs in it. A file with another
 SHA-256 is refused. The builds are GPL and come from the people who make them; the app itself does not contain them.
@@ -29,7 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PINS = HERE / "ffmpeg.json"
 # Rushes' own helper for putting a folder in place: a copy lies beside this file in the app (scripts/desktop_stage.py),
-# because Rushes itself is not installed yet when this runs.
+# so the standalone script uses the release's copy even when another Rushes is installed.
 FOLDERS = next(p for p in (HERE / "folders.py", HERE.parents[1] / "src" / "rushes" / "folders.py") if p.is_file())
 _spec = importlib.util.spec_from_file_location("rushes_folders", FOLDERS)
 folders = importlib.util.module_from_spec(_spec)
@@ -55,6 +56,20 @@ def context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=found)
 
 
+def transfer_size(builds: list[dict]) -> int:
+    """The pinned archives only. A missing length means the total is unknown."""
+    total = 0
+    for build in builds:
+        url = build["url"]
+        request = urllib.request.Request(url, headers=CLIENT, method="HEAD")
+        with urllib.request.urlopen(request, timeout=4, context=context() if url.startswith("https:") else None) as answer:
+            size = answer.headers.get("Content-Length") or ""
+            if not size.isdecimal() or int(size) <= 0:
+                return 0
+            total += int(size)
+    return total
+
+
 def download(url: str, sha256: str, to: Path) -> None:
     """``url`` into ``to``. A connection that breaks is tried again; a file with another content is not."""
     for attempt in range(1, TRIES + 1):
@@ -68,9 +83,9 @@ def download(url: str, sha256: str, to: Path) -> None:
                     out.write(block)
                     digest.update(block)
                     done += len(block)
-                    if size and done * 10 // size > said:
-                        said = done * 10 // size
-                        print(f"FFmpeg: {done >> 20} of {size >> 20} MB", file=sys.stderr, flush=True)
+                    if size and done * 100 // size > said:
+                        said = done * 100 // size
+                        print(f"bytes {done} {size}", file=sys.stderr, flush=True)
             if size and done < size:
                 raise OSError(f"the connection ended after {done >> 20} of {size >> 20} MB")
             break
@@ -110,33 +125,51 @@ def unpack(archive: Path, programs: list[str], to: Path) -> None:
         raise Refused(f"The FFmpeg download has no {', '.join(sorted(missing))}")
 
 
-def install(builds: list[dict], to: Path) -> None:
+def install(builds: list[dict], to: Path, scratch_parent: Path | None = None, *, confirm: bool = False) -> None:
     to.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=to.parent, prefix="ffmpeg-") as scratch:
+    with tempfile.TemporaryDirectory(dir=scratch_parent or to.parent, prefix="ffmpeg-") as scratch:
         ready = Path(scratch) / "programs"
         ready.mkdir()
         for build in builds:
+            if len(builds) > 1:
+                print(f"archive {build['programs'][0]}", file=sys.stderr, flush=True)
+            print("bytes 0 0", file=sys.stderr, flush=True)
             archive = Path(scratch) / "download"
             download(build["url"], build["sha256"], archive)
             unpack(archive, build["programs"], ready)
+        print("checking ffmpeg", file=sys.stderr, flush=True)
         for program in sorted(ready.iterdir()):
             try:
-                subprocess.run([str(program), "-version"], check=True, capture_output=True, timeout=60)
+                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                subprocess.run([str(program), "-version"], check=True, capture_output=True, timeout=60, creationflags=flags)
             except (OSError, subprocess.SubprocessError) as e:
                 raise Refused(f"{program.name} does not run on this computer: {e}") from e
+        if confirm:
+            # A cancel during either check still wins. The parent sends this only after it has
+            # accepted the result and closed the job to further cancellation.
+            print("ready ffmpeg", file=sys.stderr, flush=True)
+            if sys.stdin.readline() != "install\n":
+                raise Refused("Installation cancelled.")
         folders.replace_folder(ready, to)  # Windows may still hold the programs that just ran
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--to", type=Path, required=True, help="the folder for ffmpeg and ffprobe")
+    action = ap.add_mutually_exclusive_group(required=True)
+    action.add_argument("--to", type=Path, help="the folder for ffmpeg and ffprobe")
+    action.add_argument("--size", action="store_true", help="ask for the download size only")
+    ap.add_argument("--scratch", type=Path, help="temporary folder the app can clean after cancellation")
+    ap.add_argument("--confirm", action="store_true", help="wait for the app before replacing the programs")
     args = ap.parse_args(argv)
     here = triple(platform.system(), platform.machine())
     try:
         builds = json.loads(PINS.read_text(encoding="utf-8")).get(here)
         if not builds:
             raise Refused(f"There is no FFmpeg download for this computer ({here})")
-        install(builds, args.to)
+        if args.size:
+            print(transfer_size(builds))
+            return 0
+        install(builds, args.to, args.scratch, confirm=args.confirm)
     except (Refused, OSError) as e:
         print(e, file=sys.stderr)
         return 1

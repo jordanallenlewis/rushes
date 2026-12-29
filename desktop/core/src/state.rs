@@ -82,8 +82,6 @@ pub struct State {
     pub welcomed: bool,
     /// Look for updates without being asked.
     pub auto_update: bool,
-    /// Continue without FFmpeg was chosen.
-    pub without_ffmpeg: bool,
     /// The folder whose subfolders are projects.
     pub root: Option<PathBuf>,
     /// The user's own `rushes` program, used instead of the app's engine. Set by hand (docs/desktop.md).
@@ -115,7 +113,6 @@ impl Default for State {
             install_id: random(),
             welcomed: false,
             auto_update: true,
-            without_ffmpeg: false,
             root: None,
             engine: None,
             good: None,

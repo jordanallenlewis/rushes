@@ -486,6 +486,11 @@ def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
             assert (await api.head("/api/setup/tools")).status_code == 200 and not seen
             assert (await api.post("/api/setup/tools", json={"tool": "other"})).status_code == 400
             assert (await api.post("/api/setup/tools", json={})).status_code == 202
+            monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+            monkeypatch.delenv("RUSHES_MANAGED", raising=False)
+            blocked = (await api.get("/api/setup/tools")).json()["data"]
+            assert not blocked["items"] and "different engine" in blocked["guides"][0]
+            assert (await api.post("/api/setup/tools", json={})).status_code == 400
 
     asyncio.run(check())
     assert seen == [(["tools", "install", "best", "--yes"], False)]

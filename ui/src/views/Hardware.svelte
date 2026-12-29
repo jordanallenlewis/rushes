@@ -7,6 +7,7 @@
   import { clock, computerGroups, copySize, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
+  import { updates } from '../lib/updates.svelte';
   import { chrome } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, NewSharingPair, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import Readiness from '../components/Readiness.svelte';
@@ -15,11 +16,16 @@
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
+  import { managed } from '../lib/managed.svelte';
+  import ManagedInstalls from '../components/ManagedInstalls.svelte';
+  import ThinBar from '../components/ThinBar.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   const KEEP = 'Keep the GPU reserved while the studio is open';
+  let showTools = $state(false);
   let hw = $state<Hardware | null>(null); let live = $state<HardwareLive | null>(null);
   let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
   let failed = $state(false); let said = $state(''); let busy = $state(false);
@@ -140,6 +146,10 @@
     saving = false; choice = currentChoice(hw);
   }
   function set(next: Partial<Choice>) { choice = { ...choice, ...next }; void save(); }
+  function checkUpdates() {
+    app.go({ view: 'settings', section: 'updates' });
+    if (!updates.waits && !updates.checking) void updates.check();
+  }
   function toggle(r: DeviceRow) {
     if (r.toggles === 'device') void switchDevice(r);
     else if (r.toggles) set({ [r.toggles]: !r.on });
@@ -431,6 +441,7 @@
 <div class="hardware">
   <main class="pane">
     <h1 class="sr-only">Hardware</h1>
+    <ManagedInstalls />
     {#if !app.caps.setup && app.capsLoaded}
       <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>There are no devices to choose here.</p></EmptyState>
     {:else if hw}
@@ -454,6 +465,7 @@
       <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
         {#each groups as group (group.id)}
+          {@const mismatch = paired.find(w => w.id === group.id && w.state === 'update' && w.update)}
           <li data-computer={group.id}>
             <div class="computer">
               {#if editing === group.id}
@@ -472,7 +484,18 @@
                 {/if}
               {/if}
             </div>
-            {#if app.caps.readiness && group.id !== 'env' && !adding}
+            {#if mismatch}
+              <div class="pad acts">
+                {#if updates.here && mismatch.version}
+                  <span class="note">This computer runs Rushes {updates.here.version}. {group.name} runs {mismatch.version}.</span>
+                {/if}
+                {#if mismatch.update === 'this computer' && updates.shown}
+                  <button class="btn sm" onclick={checkUpdates}>{updates.waits ? 'View update' : 'Check for updates'}</button>
+                {:else if mismatch.update === 'the other device'}
+                  <span class="note">Updates are available under Settings on {group.name}.</span>
+                {/if}
+              </div>
+            {:else if app.caps.readiness && group.id !== 'env' && !adding}
               <div class="pad"><Readiness id={group.id} /></div>
             {/if}
             <ul class="devices" aria-label={group.name}>
@@ -560,7 +583,7 @@
                     </div>
                   </div>
                 {:else if request?.state === 'downloading' || request?.state === 'paused'}
-                  <div class="srow" role="status"><span class="what">Adding now</span><div class="says">{request.parts.map(p => p.name).join(', ')}{#if request.state === 'paused'}<small>{request.message}</small>{/if}<progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div>
+                  <div class="srow" role="status"><span class="what">Adding now</span><div class="says">{request.parts.map(p => p.name).join(', ')}<ThinBar label="Adding parts" done={request.done} total={request.total} text={request.message || 'Downloading and checking the files.'} paused={request.state === 'paused'} /></div>
                     <div class="acts"><button class="btn" disabled={sharingBusy} onclick={() => decide({ stop: request.key })}>Stop</button></div></div>
                 {:else if request?.message}<div class="srow"><span class="what"></span><div class="says">{request.message}</div></div>{/if}
               {/if}
@@ -601,6 +624,12 @@
           {/if}
           {#if sharing.paired}<p class="note ok about" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A device'} paired with this device. {newPair(sharing.paired)}</p>{/if}
         </section>
+      {/if}
+      {#if managed.parts && app.caps.setup}
+        <details class="pad optional" bind:open={showTools}>
+          <summary>Tools on this computer{#if showTools || tools.installing || tools.held} <small>{tools.status}</small>{/if}</summary>
+          {#if showTools}<OptionalTools />{/if}
+        </details>
       {/if}
       {#if misses >= 3}<p class="foot">Live readings are unavailable. Retrying…</p>{/if}
       {#if !app.caps.hardware_live && app.capsLoaded}<p class="foot">This version of Rushes does not report live memory and load. The states are checked every few seconds.</p>{/if}
@@ -672,6 +701,8 @@
   .firewall { display: grid; gap: var(--s-6); margin: var(--s-5) var(--s-5) 0; padding: var(--s-6); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); }
   .lead { margin-bottom: var(--s-3); font-weight: 550; }
   /* the rows of this block stand in the columns of the devices above: what it is, what it says, what to press */
+  .optional { margin-block: var(--s-5); }
+  .optional summary { cursor: pointer; }
   .pad { padding-inline: var(--s-5); }
   .srows { margin: var(--s-3) 0 0; }
   .srow { position: relative; display: grid; grid-template-columns: minmax(168px, 1.2fr) 176px 112px 56px minmax(168px, 1fr) 28px; align-items: center; column-gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-5); }
@@ -684,7 +715,6 @@
   .srow:has(> .btn, > .acts) .says { grid-column: 2 / 5; }
   .srow .cleared:not(:empty) { display: block; margin-top: var(--s-2); }
   .srow .code { font-size: var(--fs-lg); line-height: var(--lh-lg); }
-  .srow progress { display: block; width: 100%; }
   .pcols { margin-top: var(--s-5); }
   .pcols span:nth-child(2), .pair .added { grid-column: 2 / 4; }
   .pcols span:nth-child(3), .pair .used { grid-column: 4 / 6; }

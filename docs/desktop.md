@@ -71,23 +71,41 @@ You do this once. Updates that the app installs do not ask again.
 
 ### What the app does then
 
-The app does this by itself, each once:
+The first screen asks whether Rushes should look for updates. It sets up Python and the editing engine
+(about 2 GB on disk) and opens the studio. **Details** shows package messages and opens if setup fails.
 
-1. It says what it is about to do, and asks whether to look for updates.
-2. It downloads [FFmpeg](https://ffmpeg.org), which reads and writes the video files, unless the computer has it. The
-   builds are from [BtbN](https://github.com/BtbN/FFmpeg-Builds) (Windows, Linux) and
-   [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac), under the GPL. The app checks the SHA-256 of what it gets.
-3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
-4. On Windows and Linux, if the NVIDIA driver reports a card, the welcome page offers NVIDIA support and shows
-   its download size (about 1.8 GB on Windows or 2.1 GB on Linux). You can skip it even while it downloads.
-   These are NVIDIA's own libraries from PyPI, under
-   [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They are not open source and not part of the installer.
-   Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
-   the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
-   The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
-   Other graphics cards need no download. Models run on the processor, and video export can still use the card.
+**Hardware** lets you choose what else to add. You can leave that page while a download runs, or go back to
+pause, resume, cancel or try again. When the installer cannot report bytes, the bar moves without a percentage.
+Resuming can restart the current file. Rushes keeps editing on the processor while NVIDIA support downloads.
+Once work finishes, the engine switches over in the same window.
 
-**Graphics filters** are a download you choose yourself, in **Hardware**: Add graphics filters. With them, smoothing the
+- **[FFmpeg](https://ffmpeg.org)** reads and exports video. If either FFmpeg or FFprobe is missing, the studio
+  offers to install both. **Check size** asks the download server for the archive sizes without fetching the files.
+  The GPL builds come from [BtbN](https://github.com/BtbN/FFmpeg-Builds) on Windows and
+  Linux and [Martin Riedl](https://ffmpeg.martin-riedl.de) on Mac. Rushes checks the SHA-256 of each download
+  and runs both programs before putting them in place.
+- **NVIDIA support** speeds up speech and picture models on Windows and Linux. When the driver reports a card,
+  the studio shows the download size and [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html).
+  You can choose **Install** or **Stay on the processor**, and change your mind in Hardware.
+  Rushes checks the speech libraries and runs a small model on the card. If that fails, it keeps the processor
+  engine. An app update refreshes previously installed NVIDIA support in the background using the new engine's
+  checked packages. A Mac uses the built-in Core ML provider where available.
+- **Extra tools** adds auto-editor (Unlicense) for cutting silences. The usual cut works without it.
+  **Tools on this computer** lists more optional tools for sound, graphics and pictures. On Windows, pausing
+  this group stops the current attempt. Resume checks which tools are still missing and installs those.
+- **Models** add individual features such as finding faces or separating people from the background.
+  Hardware lists the size and licence of each available download.
+
+**Which windows remain?** The first installer runs before the app exists. Windows Installer also shows progress
+when it replaces the closed app, repairs it or removes it. If the installer cannot draw its own window,
+Windows Installer uses the standard one. Choosing a different installation folder opens the system folder picker.
+If WebView2 is missing, Microsoft's bootstrapper installs it silently so Windows can display the studio.
+The Mac disk image opens in Finder so you can copy the app to Applications. A Linux package manager handles
+installation and replacement of a `.deb`.
+Only the operating system can grant permission to open or install an app, including the trust checks above.
+Optional downloads need no separate installer window.
+
+**Graphics filters** are available in **Hardware**. With them, smoothing the
 skin and blurring the background run on this computer's graphics card instead of its processor, also for the computers
 paired with it.
 
@@ -101,10 +119,10 @@ paired with it.
   [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They need NVIDIA driver 580 or newer. Other graphics
   are not supported, and Hardware says so.
 - The app checks the SHA-256 of every file, then runs a small sum on the card. If that fails, it removes them again.
-- **Stop** deletes what has arrived. After a lost connection it is kept for a week, and trying again goes on from there.
+- **Cancel** deletes what has arrived. After a lost connection it is kept for a week, and trying again goes on from there.
 - An update of the app keeps them. **Remove** in Hardware takes them away.
 
-Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
+Projects go to a folder `Rushes` in your videos folder until you open another one.
 
 **Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
 footage go into that project. A notification tells you when a run ends or needs your answer while the window is closed or minimized.
@@ -203,14 +221,17 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
   interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
   paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
   In the last moment before the restart the studio takes no new work, so nothing you start then is lost halfway.
-- Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
-  without an answer from GitHub nothing is.
-- The engine from before is deleted once the new one has shown the studio, but never while something still runs from it, such
-  as a long edit you started in a terminal. It goes at a later start then.
+- Right before it installs, Rushes checks the newest release again. If a newer version is available, Rushes downloads
+  that one, checks its signature and restarts once. If the connection is offline, it can use an update it already
+  downloaded and verified since you opened the app. A recall, invalid release list, different signature or failed
+  new download prevents it from using the earlier file.
+- Rushes keeps the engine that worked before the update. A later start can remove it once the new one has
+  shown the studio and nothing still runs from the old one, such as an edit you started in a terminal.
 - **Later** leaves you alone about this version for three days. A newer version is offered at once.
 - If something goes wrong, the card says what, and Rushes goes on as before.
 
-When no page of the studio is open, the app asks in a window of its own.
+If the studio cannot open yet, the start screen can check for updates in the same window.
+On Windows, once Rushes exits, Windows Installer shows progress while it replaces the app.
 
 **Settings, Updates** shows the version that runs and whether there is a newer one, with **Check for updates** and the
 switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
