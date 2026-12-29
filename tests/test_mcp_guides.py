@@ -132,12 +132,12 @@ def test_stdio_guide_session(tmp_path):
     take.mkdir()
     shutil.copy("examples/sample-take/take.mp4", take)
     run = ("rushes_run", {"take": "take", "only": ["ingest"], "hardware": "cpu"})
-    # The fake stops at the first tool error. Start a fresh child after that refusal.
+    # Both child servers must use the same checkout as the client, even with another editable install.
     session = AgentSession(prompt="", cwd=tmp_path, timeout_s=45)
-    rejected = FakeAgent([run]).run(session)
+    rejected = FakeAgent([run], pass_env=["PYTHONPATH"]).run(session)
     assert not rejected.ok and "rushes_guide" in str(rejected.error)
     assert not (take / "_rushes").exists()
-    result = FakeAgent([*edit_reads(), run]).run(session)
+    result = FakeAgent([*edit_reads(), run], pass_env=["PYTHONPATH"]).run(session)
     assert result.ok, result.error
     assert [r["input"]["skill"] for r in result.tool_calls[:-1]] == list(EDIT)
     assert result.tool_calls[-1]["tool"] == "rushes_run"

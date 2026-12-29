@@ -692,21 +692,21 @@ class Guide:
         new = step(
             "rushes_style_new",
             {"extends": name if do == "explain" else None},
-            "Make a style of your own on top of one.",
+            "Make a taste of your own on top of one.",
             ("name",),
         )
         if do in ("list", "search"):
             rows = d.get("styles" if do == "search" else "profiles") if isinstance(d, dict) else d
             if do == "search":
                 look = [step("rushes_styles", {"action": "look", "name": r["id"]}, "Look at this one.") for r in (rows or [])[:2]]
-                return [*look, step("rushes_styles", {"action": "list"}, "The styles that are on this computer.")]
-            return [step("rushes_styles", {"action": "explain"}, "What a style sets.", ("name",)), new, *self._somewhere()]
+                return [*look, step("rushes_styles", {"action": "list"}, "The tastes that are on this computer.")]
+            return [step("rushes_styles", {"action": "explain"}, "What a taste sets.", ("name",)), new, *self._somewhere()]
         if do == "look":
             return [
-                step("rushes_style_get", {"style": d["id"]}, "Get this style, to use it by its name."),
+                step("rushes_style_get", {"style": d["id"]}, "Get this taste, to use it by its name."),
                 step("rushes_styles", {"action": "search"}, "Look for another one."),
             ]
-        change = step("rushes_style_change", {"name": name}, "Change it, if it is a style of the person's own.", ("text",))
+        change = step("rushes_style_change", {"name": name}, "Change it, if it is a taste of the person's own.", ("text",))
         return [*self._somewhere(), change, new] if do == "explain" else [change, *self._somewhere()]
 
     def done_style_new(self, args: dict, d: dict) -> list[dict]:
@@ -750,7 +750,7 @@ class Guide:
             return [*([left] if left else []), *self._use(saved["name"])]
         own = {k: args[k] for k in ("video",) if k in args}
         fill = (*(() if own else ("video",)), "name", *(("answers",) if asked else ()))
-        save = step("rushes_style_from_video", own, "Make a style of it.", fill)
+        save = step("rushes_style_from_video", own, "Make a taste of it.", fill)
         return [ask("These could not be read well, ask what they are: " + ", ".join(asked) + "."), save] if asked else [save]
 
     @staticmethod
@@ -759,7 +759,7 @@ class Guide:
             step(
                 "rushes_storyboard_make",
                 {"profile": name, "background": True},
-                "Use it for a video: name the project and this profile, in every call about it.",
+                "Use it for a video: name the project and this taste, in every call about it.",
                 ("take",),
             ),
             step("rushes_projects", {}, "See which projects there are."),
@@ -899,7 +899,7 @@ class Guide:
             return self._stand(args)
         if kind == "engine_unavailable" and tool in ("rushes_styles", "rushes_style_get"):
             return [
-                step("rushes_styles", {"action": "list"}, "Shared styles cannot be reached now. These are on this computer."),
+                step("rushes_styles", {"action": "list"}, "Shared tastes cannot be reached now. These are on this computer."),
                 *self._somewhere(),
             ]
         if kind in ("missing_tool", "engine_unavailable", "licence_blocked"):
@@ -921,7 +921,7 @@ class Guide:
                 )
             ]
         if kind == "profile_invalid" and args.get("hands_on") and "blocked_by_lock: review." in said:
-            why = "The same without `hands_on`: this style says itself who is asked, and the person locked that."
+            why = "The same without `hands_on`: this taste says itself who is asked, and the person locked that."
             return [step(tool, {k: v for k, v in args.items() if k != "hands_on"}, why)]
         if kind == "profile_invalid" and args.get("set") and "--set" in said:
             return [
@@ -934,8 +934,8 @@ class Guide:
             ]
         if kind == "profile_invalid":
             return [
-                step("rushes_styles", {"action": "list"}, "The names of the styles there are."),
-                step("rushes_styles", {"action": "explain"}, "What a style sets.", ("name",)),
+                step("rushes_styles", {"action": "list"}, "The names of the tastes there are."),
+                step("rushes_styles", {"action": "explain"}, "What a taste sets.", ("name",)),
             ]
         if kind in ("stage_failed", "gate_failed", "bad_input") and err.get("stage"):
             d = self._show(args)
@@ -988,16 +988,16 @@ class Guide:
         named = (
             "person/name, as search shows it"
             if tool == "rushes_styles" and args.get("action") == "look"
-            else "the bare name of a style"
+            else "the bare name of a taste"
         )
         why = "The same without " + ", ".join(f"`{k}` ({named if k == 'name' else about.get(k, named)})" for k in bad) + "."
         first = []
         if "take" in fill and tool != "rushes_project":
             first = self._somewhere()
         elif "style" in fill or "name" in fill and tool == "rushes_styles" and args.get("action") == "look":
-            first = [step("rushes_styles", {"action": "search"}, "The styles people share, each with its name.")]
+            first = [step("rushes_styles", {"action": "search"}, "The tastes people share, each with its name.")]
         elif fill and "take" not in fill:
-            first = [step("rushes_styles", {"action": "list"}, "The names of the styles there are.")]
+            first = [step("rushes_styles", {"action": "list"}, "The names of the tastes there are.")]
         return [*first, step(tool, args, why, fill)]
 
     def _withheld(self, args: dict, said: str, stage: str | None) -> list[dict]:
@@ -1079,8 +1079,8 @@ class Guide:
                 step("rushes_versions", {**own, "action": "list"}, "The versions that are kept, each with its number.")
             ],
             "rushes_style_change": [
-                step("rushes_styles", {"action": "list"}, "The names of the styles there are."),
-                step("rushes_style_new", {}, "Make one of your own first: a built-in style is never changed.", ("name",)),
+                step("rushes_styles", {"action": "list"}, "The names of the tastes there are."),
+                step("rushes_style_new", {}, "Make one of your own first: a built-in taste is never changed.", ("name",)),
             ],
             "rushes_style_new": [step("rushes_styles", {"action": "list"}, "The names that are taken.")],
             "rushes_style_from_video": [
@@ -1088,7 +1088,7 @@ class Guide:
                 step("rushes_styles", {"action": "list"}, "The names that are taken."),
             ],
             "rushes_style_get": [
-                step("rushes_styles", {"action": "search"}, "The styles people share."),
+                step("rushes_styles", {"action": "search"}, "The tastes people share."),
                 step("rushes_styles", {"action": "list"}, "The names that are taken."),
             ],
             "rushes_styles": [step("rushes_styles", {"action": "search" if do == "look" else "list"}, "The names there are.")],

@@ -3,7 +3,7 @@
 Warm light, lower-case captions and long looks between the sentences. You hear the place.
 
 File: [`travel-day.rushes-profile.toml`](../../examples/styles/travel-day.rushes-profile.toml). It builds on the built-in `vlog`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 

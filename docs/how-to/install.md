@@ -30,7 +30,7 @@ rushes project example my-take
 Then make the first video:
 
 ```bash
-rushes run my-take --profile talking-head
+rushes run my-take --taste talking-head
 ```
 
 It is `my-take/_rushes/talking-head/out/master.mp4`.
@@ -71,7 +71,7 @@ recordings. The first command puts the sample take there; leave it out for your 
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" \
   ghcr.io/jordanallenlewis/rushes project example my-take
 docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
-  ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
+  ghcr.io/jordanallenlewis/rushes run my-take --taste talking-head
 ```
 
 It runs as uid 1000. If you see `Permission denied`, add `--user "$(id -u):$(id -g)"` after
@@ -224,7 +224,7 @@ Extras add optional features. To change them, see [Add a part, update](#add-a-pa
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
 | `lan`, `discovery` | Sharing work with another computer over an encrypted connection; finding it on the network | [two computers](two-computers.md) |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
-| `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes profile get` |
+| `hub` | The signature check of the list of [shared tastes](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes taste get` |
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
 | `audiotag` | Naming the kinds of sound in an audio library (ONNX Runtime) | `rushes style audio` |
@@ -287,7 +287,7 @@ The table shows the default folders. Check `RUSHES_CACHE`, `RUSHES_DATA`, `RUSHE
 2. Check the folders below before removing saved data. In shared or custom locations, remove only Rushes files.
    `RUSHES_SETTINGS` names one file. Leave its parent folder alone.
 
-   | | Cache | Data | Settings and profiles |
+   | | Cache | Data | Settings and tastes |
    |---|---|---|---|
    | Linux | `~/.cache/rushes` | `~/.local/share/rushes` | `~/.config/rushes` |
    | macOS | `~/Library/Caches/rushes` | `~/Library/Application Support/rushes` | `~/.config/rushes` |

@@ -37,6 +37,16 @@ describe('proposal + edits', () => {
 });
 
 describe('playing', () => {
+  it('keeps joined lines together and waits for the confirmed script’s font', () => {
+    const face = { key: '', pack: 'noto-ar', lang: 'ar', rtl: true };
+    const play = () => sb.playBoard(board, sb.resolve(board, words, {}), {
+      files, captions: { [A]: [[2, 4, 'موعدنا 12:34\nاليوم', []]] }, caption_fonts: { 'harbour.mov': face },
+    }, { ...media, captionFont: k => 'face-' + k });
+    expect(play().captions).toEqual([]);
+    face.key = 'abc';
+    expect(play().captions![0]).toMatchObject({ lines: ['موعدنا 12:34', 'اليوم'], starts: [], family: 'face-abc', lang: 'ar', rtl: true });
+  });
+
   it('shows the same grade on the recording and its poster, leaving an insert alone', () => {
     const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
     const colour = { curves: [[0, 0.7, 1], [0, 0.7, 1], [0, 0.7, 1]] };

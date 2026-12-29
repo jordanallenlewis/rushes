@@ -59,7 +59,7 @@ def _load(prof: str, dirs: list[str]) -> Any:
     try:
         return load(prof, dirs)
     except ProfileError as e:
-        raise RushesError("profile_invalid", str(e), fix="repair the style, then try again") from None
+        raise RushesError("profile_invalid", str(e), fix="repair the taste, then try again") from None
 
 
 class Finder:

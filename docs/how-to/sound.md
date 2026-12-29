@@ -3,8 +3,8 @@
 This guide shows how to set the loudness, clean the voice, choose the music under it, and add or remove sound effects.
 Each part can be turned off on its own.
 
-The examples use `--set` for one run. The next run without it uses your profile again. To keep a setting, put it in
-[your own profile](first-run-profile.md#make-a-profile). A run makes only the steps again that your change touches:
+The examples use `--set` for one run. The next run without it uses your taste again. To keep a setting, put it in
+[your own taste](first-run-profile.md#make-a-profile). A run makes only the steps again that your change touches:
 the sound, the sound effects, the last render, the check and the Shorts, not the picture work. There are two exceptions.
 A change of the music or of the folder it comes from can move cuts that lie on its beat, so the cut is worked out again,
 and every step after it when the cut comes out different. Another sound track of the recording (`ingest.audio_track`)
@@ -12,11 +12,11 @@ starts from the beginning.
 
 ## Set the loudness
 
-Loudness is measured in LUFS; a number closer to 0 is louder. The finished sound goes to -14 LUFS, YouTube's level, in most built-in profiles. For a quieter video with more room for
+Loudness is measured in LUFS; a number closer to 0 is louder. The finished sound goes to -14 LUFS, YouTube's level, in most built-in tastes. For a quieter video with more room for
 loud moments:
 
 ```bash
-rushes run my-take --profile talking-head --set audio.target_lufs=-16
+rushes run my-take --taste talking-head --set audio.target_lufs=-16
 ```
 
 The log then ends the sound step with a line such as `-29.6 -> -16.0 LUFS`: before and after. The check allows
@@ -25,7 +25,7 @@ The log then ends the sound step with a line such as `-29.6 -> -16.0 LUFS`: befo
 A quiet recording can have peaks that would be flattened too often at the built-in target. If that is the only
 check that stops the voice mix, Rushes tries quieter targets in steps of 0.5 LU, down to -18 LUFS. It keeps the
 first mix that passes, tells you the level and why it changed, and checks the finished video against that target.
-A number you set in your profile or with `--set` stays fixed. If no target works, the run still stops.
+A number you set in your taste or with `--set` stays fixed. If no target works, the run still stops.
 
 ## Get a cleaner voice
 
@@ -36,7 +36,7 @@ better one is a separate program of about 27 to 39 MB:
 rushes tools install deepfilternet
 ```
 
-After that Rushes uses it by itself. Without it the run says once which filter did the work. These lines of a profile
+After that Rushes uses it by itself. Without it the run says once which filter did the work. These lines of a taste
 change the rest:
 
 ```toml
@@ -56,12 +56,12 @@ When your recording has several sound tracks, the raw microphone is the better s
 `talking-head`, `screen-tutorial`, `short-vertical`, `vlog` and `voiceover-essay` play quiet music by default: four beds come with Rushes. Name one, or turn it off:
 
 ```bash
-rushes run my-take --profile talking-head --set sound.music=warm-keys
-rushes run my-take --profile talking-head --set sound.music=none
+rushes run my-take --taste talking-head --set sound.music=warm-keys
+rushes run my-take --taste talking-head --set sound.music=none
 ```
 
 The beds are `calm-pad`, `warm-keys`, `upbeat-pulse` and `focus-drone`. With `sound.music = "auto"` Rushes picks by mood
-and tempo and writes the reason into `work/audio.json`. More lines for a profile:
+and tempo and writes the reason into `work/audio.json`. More lines for a taste:
 
 ```toml
 [sound]
@@ -77,10 +77,10 @@ The ambience is your own room tone, very low, so that a cut never drops into sil
 ## Use your own music
 
 ```bash
-rushes run my-take --profile talking-head --set audio.music=music/theme.wav
+rushes run my-take --taste talking-head --set audio.music=music/theme.wav
 ```
 
-The path starts at the folder you run the command in; in a profile, write the whole path. The track is repeated to the
+The path starts at the folder you run the command in; in a taste, write the whole path. The track is repeated to the
 length of the video and gets quieter while you speak. It needs a small file beside it that says you may publish it,
 here `music/theme.licence.json`:
 
@@ -119,7 +119,7 @@ A sound never lies on a word: it moves into a pause close by or is left out. `wo
 To drop one of them:
 
 ```bash
-rushes run my-take --profile talking-head --set 'sound.sfx_mute=["sfx:23cbe9c4fe"]'
+rushes run my-take --taste talking-head --set 'sound.sfx_mute=["sfx:23cbe9c4fe"]'
 ```
 
 ## Where next

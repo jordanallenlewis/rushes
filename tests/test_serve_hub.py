@@ -67,7 +67,7 @@ def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
 
     ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish", "back")]
     ours.append(("POST", "/api/profiles/{profile}/remove"))
-    assert len(ours) == 34
+    assert len(ours) == 36
     for m, p in ours:
         p = p.format(handle="example", name="quick-cuts", profile="mine", id="c1")
         assert api.request(m, p, json={} if m == "POST" else None).status_code == 401, p
@@ -146,6 +146,8 @@ def test_the_page_never_gets_the_sign_in(api, fake_hub):
 
 ACCOUNT = [
     ("GET", "/api/hub/account"),
+    ("GET", "/api/hub/library"),
+    ("POST", "/api/hub/library"),
     ("POST", "/api/hub/signin"),
     ("POST", "/api/hub/signout"),
     ("POST", ANSWER),
@@ -646,8 +648,8 @@ def test_a_sign_in_that_ends_during_the_answer_is_never_done_without_a_name(api,
 
     go, state = threading.Event(), hub_cli.state
 
-    def slow_state():
-        d = state()
+    def slow_state(**kwargs):
+        d = state(**kwargs)
         go.set()
         time.sleep(0.5)  # the sign-in ends here
         return d
@@ -688,7 +690,7 @@ def test_every_post_comes_from_the_studios_own_page(api, fake_hub):
     fake_hub.asked.clear()
     bodies = {"/rating": {"stars": 4}, "/report": {"reason": "spam"}, "/comments": {"text": "Hello"}, "/withdraw": {"yes": True}}
     posts = [p for m, p in _hub_routes() if m == "POST"]
-    assert len(posts) == 22
+    assert len(posts) == 23
     for p in posts:
         body = next((v for k, v in bodies.items() if p.endswith(k)), {})
         assert _post(api, p, body, 403, AUTH)["code"] == "confirm", p
@@ -904,3 +906,15 @@ def test_what_somebody_saved_and_used_is_for_their_own_computer(fake_hub, tmp_pa
     assert _post(other, "/api/hub/saved", {"style": REF, "saved": False}, 403)["code"] == "not_here"
     assert _get(own, ONE)["used"]["videos"] == 1 and _get(other, ONE)["used"] == {"videos": 0, "tried": False, "version": 0}
     assert len(_get(own, "/api/hub/saved")["styles"]) == 1
+
+
+def test_remote_hub_state_never_opens_the_store(api, monkeypatch):
+    def no_store():
+        pytest.fail("reading an account from a remote tab")
+
+    monkeypatch.setattr(hub, "snapshot", no_store)
+    monkeypatch.setattr(hub, "owes", no_store)
+    for path in ("/api/hub", "/api/hub?signin=1"):
+        seen = api.get(path, headers=AUTH | PROXIED[0]).json()["data"]
+        assert seen["signin"] is None
+        assert not seen.keys() & {"label", "permissions", "maker", "picture", "signed_in", "store_locked"}

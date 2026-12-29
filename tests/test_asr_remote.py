@@ -226,3 +226,20 @@ def test_desktop_processor_fallback_ignores_system_cuda(ct2_env, monkeypatch):
     monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
     assert not ASR.engines()["asr/faster-whisper"].probe("cuda")
     assert not ct2_env["loaded"]
+
+
+def test_language_confidence_survives_the_worker(worker, ctx_factory, monkeypatch):
+    def detect(req: AsrReq, ctx):
+        assert req.detect_only and req.model == "small" and req.language == "auto"
+        assert req.prompt is None and req.hotwords is None
+        return AsrRes([], "es", confidence=0.94)
+
+    monkeypatch.setenv("RUSHES_REMOTE_URL", worker)
+    monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
+    monkeypatch.setattr(ASR.engines()["asr/faster-whisper"], "fn", detect)
+    monkeypatch.setattr(ASR.engines()["asr/faster-whisper"], "_probe", lambda b: True)
+    ctx = ctx_factory(**{"hardware.accel": "cuda", "transcribe.language": "auto"})
+    ctx.stage = "transcribe"
+    result = {}
+    tr.faster_whisper(ctx, _wav(ctx), language_out=result, detect_only=True)
+    assert result == {"language": "es", "confidence": 0.94}

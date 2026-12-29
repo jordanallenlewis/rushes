@@ -181,16 +181,14 @@ def serve(args) -> int:  # noqa: ANN001
         profile_paths=tuple(str(Path(p).resolve()) for p in args.profile_path),
         share_again=True,
         account=not args.no_account,
+        supervised=supervised,
     )
     if run_with:
         cfg.runs = Runs(Path(os.path.realpath(root)))
         cfg.runs.prefix = run_with
     app = build_app(cfg)
     if supervised:
-        from . import warm  # noqa: PLC0415
-
-        app_pipe = take_stdin()  # before the first start's programs run: they inherit standard input
-        warm.first_start()
+        app_pipe = take_stdin()  # detach the supervisor's pipe before any child or native library reads standard input
     lan = is_lan(host)
     ready = {"url": url, "token": token, "port": port, "host": host, "root": str(root), "pid": os.getpid(), "lan": lan}
     ready |= {"api": spec.API, "api_min": spec.API_MIN, "version": __version__}

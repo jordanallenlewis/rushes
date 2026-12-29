@@ -112,7 +112,7 @@
     </header>
 
     {#if panel?.private}
-      <div class="state"><Icon name="lock" size={20} /><p>This project is private. Rushes asks nobody on the internet for it, in any style.</p><button class="btn" onclick={() => allow(true)}>Allow it for this project</button></div>
+      <div class="state"><Icon name="lock" size={20} /><p>This project is private. Rushes asks nobody on the internet for it, in any taste.</p><button class="btn" onclick={() => allow(true)}>Allow it for this project</button></div>
     {:else if brought}
       <div class="stretch">
         <div class="view">

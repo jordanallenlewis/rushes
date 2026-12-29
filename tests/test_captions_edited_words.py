@@ -201,7 +201,13 @@ def caption_take(tmp_path):
     profile = load(
         "base",
         hardware="cpu",
-        overrides=["captions.place=off", "render.width=640", "render.height=360", "captions.clean_repeats=true"],
+        overrides=[
+            "transcribe.language=en",
+            "captions.place=off",
+            "render.width=640",
+            "render.height=360",
+            "captions.clean_repeats=true",
+        ],
     )
     ctx = Ctx(take=take, outdir=out, profile=profile)
     words = [
@@ -572,7 +578,7 @@ def test_only_phrase_internal_filler_commas_go(source, expected):
     [
         ("en", "filler", [1, 2], "Ages were short."),
         ("en", "false_start", [1, 2], "Ages, were short."),
-        ("de", "filler", [1, 2], "Ages, were short."),
+        ("de", "filler", [1, 2], "ages, were short."),
         ("en", "filler", [], "Ages, you know, were short."),
     ],
 )
@@ -717,3 +723,62 @@ def test_a_word_left_out_of_a_caption_leaves_the_times_of_the_others():
     chunk = [[w["t0"], w["t1"], w["w"]] for w in words]
     (got,), _ = apply_overrides([chunk], [0, 1, 2, 3, 4], words, [{"t": 0.0, "text": "The weather is calm."}])
     assert got == [[0.0, 0.3, "The"], [0.5, 0.8, "weather"], [1.0, 1.3, "is"], [2.0, 2.3, "calm."]]
+
+
+@pytest.mark.parametrize("lang", ["es", "pt", "hi", "ar", "id", "ru", "ja", "fr", "ko", "tr", "zh", "de", "it", ""])
+def test_only_english_can_hide_a_kept_word(caption_take, lang):
+    from rushes.artifacts import read_artifact
+    from rushes.stages.captions import caption_stream
+
+    words = read_artifact(caption_take.w("words.json"), "words")
+    words[0]["unheard"] = True
+    words[-1]["w"] = "nadamos"
+    edl = read_artifact(caption_take.w("edl.json"), "edl")
+    edl["caption_dropped_words"] = [1]
+    ow, src, _ = caption_stream(words, edl, [], lang)
+    assert src == [0, 1, 2, 3]
+    assert [w[2] for w in ow] == [w["w"] for w in words]
+
+
+@pytest.mark.parametrize("language, cue", [("es", False), ("es", True), ("ar", True), ("ja", True)])
+def test_safe_caption_colour(caption_take, monkeypatch, language, cue):
+    from rushes import caption_fonts
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import active_colour, captions
+    from rushes.stages.qa import caption_alignment_errors, drawn_cues
+
+    ctx = caption_take
+    ctx.profile.values.update({"transcribe.language": language, "captions.highlight": "spoken"})
+    monkeypatch.setattr(caption_fonts, "prepare", lambda ctx, cfg, *a: cfg)
+    text = {"es": "muy muy fácil", "ar": "الساعة 12:34", "ja": "今日は晴れです。"}[language]
+    parts = [text] if cue else text.split()
+    words = [dict(w=w, t0=i * 0.4, t1=i * 0.4 + 0.39, i=i, cue=cue) for i, w in enumerate(parts)]
+    write_artifact(ctx.w("words.json"), "words", words)
+    captions(ctx)
+    doc = read_artifact(ctx.w("captions.json"), "captions")
+    events = pysubs2.load(str(ctx.w("captions.ass")))
+    assert not drawn_cues(events, doc["cues"])
+    assert doc["cues"][0]["text"] == text
+    assert (doc["highlight"] == "none") == cue
+    assert not caption_alignment_errors(
+        events,
+        read_artifact(ctx.w("words_out.json"), "words_out"),
+        "" if cue else active_colour(ctx.profile.section("brand_values")),
+        True,
+    )
+    events[-1].end += 60
+    assert drawn_cues(events, doc["cues"])
+
+
+@pytest.mark.parametrize("override", ["auto", "de"])
+def test_confirmed_speech_and_metadata_language_are_independent(caption_take, override):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.package import package
+
+    ctx = caption_take
+    ctx.profile.values.update({"package.llm": False, "package.language": override, "transcribe.language": "auto"})
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "confirmed": "fr-CA"})
+    package(ctx)
+    meta = read_artifact(ctx.o("meta.json"), "meta")
+    assert meta["captionLanguage"] == meta["snippet"]["defaultAudioLanguage"] == "fr-CA"
+    assert meta["snippet"]["defaultLanguage"] == ("fr-CA" if override == "auto" else "de")

@@ -950,7 +950,7 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
 
 
 def subtitle_lock(locks: Any) -> str:
-    return "Choose another style to change subtitles." if SUBTITLE_KEYS.intersection(take_locks(locks)) else ""
+    return "Choose another taste to change subtitles." if SUBTITLE_KEYS.intersection(take_locks(locks)) else ""
 
 
 def apply(
@@ -1040,7 +1040,7 @@ def apply(
         for change in mapped:
             path = change["path"]
             if path.startswith("profile.") and path.removeprefix("profile.") in locks:
-                return [], f"{path} is locked in the profile"
+                return [], f"{path} is locked in the taste"
         if locks and not reason:
             ed.update(candidate)
         return mapped, reason
@@ -1101,7 +1101,7 @@ def apply(
         for k in SUBTITLE_KEYS:
             requested.pop(k, None)
     for k in sorted(requested.keys() & locks):
-        warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
+        warnings.append(f"profile: {k} is locked in the taste (locks); not set for this take")
         del requested[k]
     if requested:
         bad = profile_errors(requested)
@@ -1138,11 +1138,11 @@ def apply(
         src = f"note@{float(n['t']):g}"
         if r["status"] == "applied":
             if "key" in r and r["key"] in locks and r["scope"] != "always":
-                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
+                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the taste (locks)"}
             elif "key" in r and base is None:
-                r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+                r |= {"status": "no_target", "why": "choose a taste to apply this note (rushes feedback apply)"}
             elif cleanup == "remove_fillers" and r["scope"] == "always":
-                r |= {"status": "blocked", "why": 'For all videos, set cut.fillers to "remove" in your profile.'}
+                r |= {"status": "blocked", "why": 'For all videos, set cut.fillers to "remove" in your taste.'}
             elif "key" in r and r["scope"] == "always":
                 always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
             elif cleanup == "remove_fillers" and ed.get("profile", {}).get("cut.fillers", base("cut.fillers")) == "remove":
@@ -1760,7 +1760,7 @@ def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, h
     d["v2"] = {"file": v["file"], "width": v["width"], "height": v["height"], "frames": v["frames"]}
     d["review"] = review
     d["seconds"] = secs
-    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --profile {prof.name}"
+    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --taste {prof.name}"
     if secs["total"] > V2_BUDGET_S:
         d["warnings"].append(f"the v2 proxy took {secs['total']:.0f} s, over the {V2_BUDGET_S} s budget")
     return d
@@ -1795,8 +1795,8 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
     if BUILTIN.resolve() in target.parents:
         raise RushesError(
             "usage",
-            f'an "always" note writes into the profile, and {base_profile.name} is built in',
-            fix=f"make your own: rushes profile new my-{base_profile.name} --extends {base_profile.name}, and run with it",
+            f'an "always" note writes into the taste, and {base_profile.name} is built in',
+            fix=f"make your own: rushes taste new my-{base_profile.name} --extends {base_profile.name}, and run with it",
         )
     out = []
     for a in always:

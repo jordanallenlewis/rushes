@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Without confirmed English keep the whole recording, except for privacy and manual edits. Test: tests/test_keep_speech.py::test_manual_and_private
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
@@ -49,6 +50,7 @@ from .. import (
     damage,
     decisions,
     highlights,
+    languages,
     loud_moments,
     pauses,
     privacy,
@@ -1225,7 +1227,7 @@ def validate(
     runtime = sum(p["src1"] - p["src0"] for p in pieces)
     cpm = (len(pieces) - 1 - trim_joins(pieces, trim_spans)) / max(runtime / 60, 1e-6)  # trim joins: their own count
     if runtime > 60 and cpm > E["max_cuts_per_min"]:
-        warn.append(f"{cpm:.1f} cuts per minute (profile cut.max_cuts_per_min = {E['max_cuts_per_min']})")
+        warn.append(f"{cpm:.1f} cuts per minute (taste cut.max_cuts_per_min = {E['max_cuts_per_min']})")
     return rej, warn
 
 
@@ -1436,7 +1438,7 @@ def pf5_notice(profile) -> None:  # noqa: ANN001 - rushes.profiles.Profile
     if on:
         what = ", ".join(k.split(".")[1].replace("_", " ") for k, _ in on)
         keys = ", ".join(f'{k} = "keep"' for k, _ in on)
-        log(f"cut: the built-in {on[0][1]} profile now removes {what} inside sentences; set {keys} to opt out")
+        log(f"cut: the built-in {on[0][1]} taste now removes {what} inside sentences; set {keys} to opt out")
 
 
 def unaligned_notice(ctx: Ctx, tr: dict) -> None:
@@ -1448,7 +1450,7 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
     if trimlib.UNALIGNED_TOLD in ctx.model_notices:
         return
     rec = tr.get("align") or {}
-    lang = str(ctx.p("transcribe.language", "en")).split("-")[0].lower()
+    lang = languages.base(languages.confirmed(ctx))
     current = rec
     if rec and not all(k in rec for k in ("problem", "fix", "rerun", "level")):
         # Schema /1 predates the complete align record. Its advice describes the old run, not today's language,
@@ -1506,14 +1508,15 @@ def word_trims(
     plays; none of them is removed, and a broken-off start it does not show goes also when the profile keeps those.
     ``back``: words of sentences a person brought back, of which the storyboard says nothing."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
-    pf5_notice(ctx.profile)
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
     timing = str(tr.get("timing") or ("sidecar" if tr.get("engine") == "sidecar" else "asr"))
-    if not words:
+    lang = languages.base(languages.confirmed(ctx))
+    if not words or lang != "en":
         return [], set(), timing, []
+    pf5_notice(ctx.profile)
     found = trimlib.detect(
         words,
-        str(ctx.p("transcribe.language", "en")),
+        lang,
         extra_fillers=list(ctx.p("cut.filler_words") or []),
         include_lists=True,
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
@@ -1524,7 +1527,7 @@ def word_trims(
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
     if approved is not None:
         trimlib.heard_by_both(found, words, approved)
-        found = trimlib.unseen(found, words, approved | back, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words"))
+        found = trimlib.unseen(found, words, approved | back, lang, ctx.p("cut.filler_words"))
     previous = []
     if ctx.w("trims.json").exists():  # the last run's trims: resolves vetoes whose words moved since (annotate)
         try:
@@ -1533,9 +1536,7 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
-    nots = trimlib.lost_negations(
-        words, {t["w1"] for t in found}, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words") or []
-    )
+    nots = trimlib.lost_negations(words, {t["w1"] for t in found}, lang, ctx.p("cut.filler_words") or [])
     for t in found if approved is not None else []:
         shown = not approved.isdisjoint(range(t["w0"], t["w1"] + 1))
         if t["action"] == "cut" and shown:
@@ -1664,7 +1665,9 @@ def write_trims(
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {
         "timing": timing,
-        "kinds": [k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"],
+        "kinds": [k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"]
+        if languages.base(languages.confirmed(ctx)) == "en"
+        else [],
         "removed_s": round(sum(b - a for a, b in spans), 3),
         "joins": joins,
         "items": items,
@@ -2139,7 +2142,11 @@ def build_edl(
     script = doc.get("script")
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {"chapters": []}
     E: dict = {k: float(ctx.p(f"cut.{k}")) for k in ("max_pause", "pre_roll", "post_roll", "min_piece", "max_cuts_per_min")}
-    eng = ctx.p("cut.engine", "words")
+    # Unknown and mixed speech also take the pass-through path, even without
+    # words. A quiet recording can contain words the recogniser missed.
+    lang = languages.base(languages.confirmed(ctx))
+    english = lang == "en"
+    eng = ctx.p("cut.engine", "words") if english else "none"
     if eng == "words" and not words:
         log("cut: no transcript; using the silence engine")
         eng = "silence"
@@ -2171,10 +2178,10 @@ def build_edl(
         def falls(w: dict) -> bool | None:
             return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
 
-    english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
-
     sids = {s["id"] for s in sents}
-    avoid = damage_to_avoid(ctx, ing, float(ing["fps"]))
+    # Keep sound under picture damage. The same holds as for an explicit
+    # keep cover the broken frames.
+    avoid = damage_to_avoid(ctx, ing, float(ing["fps"])) if english else []
     on_damage = {s["id"] for s in sents if speech_on(avoid, words[s["w0"] : s["w1"] + 1], float(ing["fps"]))} if avoid else set()
 
     left_over: dict[int, str] = {}
@@ -2182,6 +2189,8 @@ def build_edl(
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
         warn_edges: list[str] = []
+        if not english:
+            return ({int(x) for x in ed.get("cut", [])} - keep_ids) | prohibit, []
         cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])}
         cut |= set(extra_cut or ()) | selected
         for side, sid in frag.items():
@@ -2253,13 +2262,12 @@ def build_edl(
         cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
         left_over.clear()
         if eng == "words":
-            lang = str(ctx.p("transcribe.language", "en"))
             left_over.update(single_words.reasons(words, sents, cut, keep_ids, E, lang, script=bool(script)))
             warn_edges += [single_words.note(s["id"], s["text"], left_over[s["id"]]) for s in sents if s["id"] in left_over]
             cut |= left_over.keys()
         return cut, warn_edges
 
-    board = None
+    board = whole_board = None
     if asked := pins.asks(ctx, "cut"):
         on = lambda ws: bool(speech_on(avoid, ws, float(ing["fps"])))  # noqa: E731
         taken_out = {int(x) for x in ed.get("cut", [])} - keep_ids
@@ -2268,8 +2276,15 @@ def build_edl(
         for why, rows in (extra_why or {}).items():
             board.drop(rows, why)
         E["key_sids"] = key_sids = board.rows_of(key_sids)
+        if not english:
+            # Following an unedited board must not turn the first and last
+            # timestamps into cuts. A manual omission or move still applies.
+            if list(board.order) == list(range(len(words))) and not board.front and not board.silent:
+                whole_board, board, eng = board, None, "none"
+            else:
+                E["max_pause"] = ing["duration"]
     cut, warn_edges = decide(set()) if board is None else (set(extra_cut or ()), [])
-    use_selector = _selector and board is None and selector.enabled(ctx, eng)
+    use_selector = english and _selector and board is None and selector.enabled(ctx, eng)
     if use_selector:
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
@@ -2313,7 +2328,8 @@ def build_edl(
         include = [(a, b) for a, b in include if b > a]
     stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded] + include
     quiet_drops = drops
-    if drops and eng != "words" and ctx.w("voice.wav").exists():  # with the quiet beside them, or two waits would meet
+    # Only English also cuts the quiet on both sides of a dropped sentence.
+    if english and drops and eng != "words" and ctx.w("voice.wav").exists():
         heard_at = sound_spans(ctx.w("voice.wav"), db)
         rolls, end = (E["pre_roll"], E["post_roll"]), float(ing["duration"])
         quiet_drops = spanlib.with_quiet(
@@ -2337,9 +2353,7 @@ def build_edl(
         else ([], set(), "none", [])
     )
     if eng == "words" and removed:
-        pieces, removed = trimlib.apply(
-            words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=str(ctx.p("transcribe.language", "en"))
-        )
+        pieces, removed = trimlib.apply(words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=lang)
     elif eng == "words":
         pieces = build_pieces(words, kept, sents, E)
     elif board is not None:  # nobody speaks in it: the approved stretches are placed below
@@ -2560,7 +2574,7 @@ def build_edl(
             playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
             single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes, only=touched)
         warn_edges += [WORD_CUT + said for d in taken if (said := wordlib.note(d, words))]
-    lang, own = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+    own = list(ctx.p("cut.filler_words") or [])
     warn_edges += [
         f'{WORD_CUT}"{words[k]["w"].strip(",.…")}" at {words[k]["t0"]:.2f}s was taken for a broken-off word; without it the sentence '
         "can say the opposite. Listen there; edits.json keep_trims keeps it (work/trims.json lists the anchor)"
@@ -2634,7 +2648,7 @@ def build_edl(
                         f"{CUT_REPAIR}ended '{w['w']}' at the scene cut at {actual['t1']:.3f}s "
                         f"before its aligned end at {w['t1']:.2f}s because the voice had stopped"
                     )
-        elif not use_selector:
+        elif english and not use_selector:
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
             if gone and kept - gone.keys():
@@ -2720,8 +2734,9 @@ def build_edl(
             rejected=["start"] if intro["place"] == "after_hook" else ["after_hook"],
             confidence=1.0,
         )
-    if board is not None and board.chapters:
-        plan = {**plan, "chapters": board.chapter_rows(words)}
+    approved = board or whole_board
+    if approved is not None and approved.chapters:
+        plan = {**plan, "chapters": approved.chapter_rows(words)}
     chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
@@ -2852,7 +2867,7 @@ def build_edl(
         edl["intro"] = intro
     if cold is not None:
         edl["cold_open"] = cold
-    if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
+    if scan_dropped := sorted(prohibit & sids):
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     left_out = set(removed)  # word-level trims (work/trims.json) ...
     if edge_info and pieces:
@@ -2878,27 +2893,28 @@ def build_edl(
         edl["left_out"] = loud_out
     if left_out:
         edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
-    clean = ctx.p("captions.clean_repeats", False)
-    protected = {i for i, sid in sent_of.items() if sid in keep_ids}
-    dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
-    veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
-    nots = trimlib.lost_negations(words, set(range(len(words))), lang, own)  # a "not-" that is heard is written, ...
-    veto |= nots | {k for t in found if t["w1"] in nots for k in range(t["w0"], t["w1"] + 1)}  # ... with what led into it
-    if clean:
-        half = trimlib.broken_words(words, lang, own, guess=True) - protected - veto
-        dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
-    if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
-        half = trimlib.broken_words(words, lang, own, unsure=True) - protected - veto
-        dropped |= (half & board.kept_words) - board.sure
-    dropped.difference_update(removed)
-    if dropped:
-        edl["caption_dropped_words"] = sorted(dropped)
+    if english:
+        clean = ctx.p("captions.clean_repeats", False)
+        protected = {i for i, sid in sent_of.items() if sid in keep_ids}
+        dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
+        veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
+        nots = trimlib.lost_negations(words, set(range(len(words))), lang, own)  # a "not-" that is heard is written, ...
+        veto |= nots | {k for t in found if t["w1"] in nots for k in range(t["w0"], t["w1"] + 1)}  # ... with what led into it
+        if clean:
+            half = trimlib.broken_words(words, lang, own, guess=True) - protected - veto
+            dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
+        if board is not None:  # a broken-off word the storyboard leaves out is in no caption
+            half = trimlib.broken_words(words, lang, own, unsure=True) - protected - veto
+            dropped |= (half & board.kept_words) - board.sure
+        dropped.difference_update(removed)
+        if dropped:
+            edl["caption_dropped_words"] = sorted(dropped)
     whole = sent_of if board is None else board.of_word  # ``kept`` names sentences again, not the storyboard's rows
     if eng == "words" and (stray := stray_words(pieces, words, kept, whole) - left_out):
         edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
-    if board is not None:
-        board.record(ctx, words, edl, removed, note)
+    if approved is not None:
+        approved.record(ctx, words, edl, removed, note)
     else:
         pins.record(ctx, "cut", [])
     for t in found:  # what the cut left in and a person took out is out
@@ -3030,7 +3046,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
-    version=12,
+    version=13,
     reads=[
         "cut",
         "scan.enabled",

@@ -68,6 +68,7 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ("```powershell\n.venv\\\\Scripts\\\\rushes.exe explode\n```", "2 command"),
         ("```bash\nif rushes explode; then echo; fi\n```", "2 command"),
         ("```bash\nrushes profile validate talking-heads\n```", "2 command"),
+        ("```bash\nrushes taste validate talking-heads\n```", "2 command"),
         ("```bash\nrushes profile new x --extends talking-heads\n```", "2 command"),
         ("```bash\ncurl http://127.0.0.1:8000/api/no-such-thing\n```", "2 name"),
         ('```json\n{"schema": "rushes.edit/3"}\n```', "2 name"),
@@ -180,6 +181,7 @@ def test_a_wrong_page_is_found(text, kind):
         "```bash\nrushes run take --set shorts.min_s=8 --set shorts.max_s=15\n```",  # right only together
         "```bash\nDO_NOT_TRACK=1 uv run rushes run take > out.txt 2>&1\n```",
         "```bash\nrushes profile new sunday --extends vlog\nrushes run take --profile sunday\n```",
+        "```bash\nrushes taste new sunday --extends vlog\nrushes run take --taste sunday\n```",
         "Use `rushes run [--tier draft|full] <take>`, `rushes ... --json`, `rushes storyboard` or `--from`.",
         "`cut.max_pause` (default 0.9 s), `work/thumbs/brief_N.json`, `out/short_1.mp4`, `captions_clear_of_faces`",
         '```json\n{"schema": "rushes.edits/2", "keep": [5], "cut": [8]}\n```',

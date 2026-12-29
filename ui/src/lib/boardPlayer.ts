@@ -71,7 +71,7 @@ export interface PlayBoard {
   /** Drawings over the whole picture; the captions stay above them. */
   scenes?: { at: number; dur: number; score: Score }[];
   /** y: the baseline's share of the height; size: the text's share of the height; starts: when each word is said. */
-  captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number }[];
+  captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number; family?: string; lang?: string; rtl?: boolean }[];
   /** The label on the picture; without one it says Sketch, '' shows none. */
   label?: string;
   /** Drawn on whole frames (see the invariants). */
@@ -774,8 +774,23 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       }
       const e = div(overlays, { ...CAPTION, position: 'absolute', left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
       e.style.fontSize = `${caption.size * 100}cqh`;
+      if (caption.family) {
+        e.lang = caption.lang || 'und';
+        e.dir = caption.rtl ? 'rtl' : 'ltr';
+        e.style.fontFamily = caption.family;
+        e.style.whiteSpace = 'pre';
+        e.style.visibility = 'hidden';
+        // The exact face needs to have arrived before any letters can safely appear.
+        void document.fonts?.load(`700 20px ${caption.family}`).then(faces => {
+          if (faces.length) e.style.visibility = '';
+        }, () => e.remove());
+      }
       for (const line of caption.lines) {
         const row = div(e, {});
+        if (!caption.starts?.length) {
+          row.textContent = line;
+          continue;
+        }
         line.split(' ').forEach((word, i) => {
           if (i) row.append(' ');
           const span = document.createElement('span');

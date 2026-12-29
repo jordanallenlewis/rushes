@@ -196,17 +196,17 @@ def test_own_words_answer_where_they_are_taken(it):
 def test_a_changed_style_is_said(it):
     path = it.run / "work/storyboard/proposal.json"
     doc = json.loads(path.read_text())
-    assert not [n for n in it.view()["notices"] if "style changed" in n]  # one from before this was kept
+    assert not [n for n in it.view()["notices"] if "taste changed" in n]  # one from before this was kept
     from rushes.pipeline import Ctx
 
     doc["made"] |= json.loads(json.dumps(steer.style_of(Ctx(take=it.take, outdir=it.run / "work/storyboard", profile=it.prof))))
     path.write_text(json.dumps(doc))
-    assert not [n for n in it.view()["notices"] if "style changed" in n]
+    assert not [n for n in it.view()["notices"] if "taste changed" in n]
     lib = it.take.parent / "clips"
     lib.mkdir()
     (lib / "new.mp4").write_bytes(b"x")
     it.prof = load("talking-head", overrides=[f"broll.library={lib}", "cut.max_pause=0.3"])
-    (said,) = [n for n in steer.view(it.take, it.run, it.prof)["notices"] if "style changed" in n]
+    (said,) = [n for n in steer.view(it.take, it.run, it.prof)["notices"] if "taste changed" in n]
     assert "broll.library" in said and "cut.max_pause" in said and "new clip new.mp4" in said
 
 

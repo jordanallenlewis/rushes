@@ -124,11 +124,11 @@ test('one page holds the recording, the words, shape, length and style, with one
   await expect(page.getByTestId('recording').locator('img')).toBeVisible();
   await expect(page.locator('.facts')).toHaveText('take.mp4, 0:51, 901 KB');
   await expect(page.getByLabel('What should this video be?')).toHaveValue('');
-  for (const name of ['Shape', 'Length', 'Style']) await expect(page.getByRole('group', { name })).toBeVisible();
+  for (const name of ['Shape', 'Length', 'Taste']) await expect(page.getByRole('group', { name })).toBeVisible();
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
-  for (const name of ['Shape', 'Length', 'Style']) { // each card has a picture; the subtitle choice is words only
+  for (const name of ['Shape', 'Length', 'Taste']) { // each card has a picture; the subtitle choice is words only
     expect(await page.getByRole('group', { name }).getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0);
   }
   await expect(page.getByRole('group', { name: 'Subtitles' }).getByRole('radio')).toHaveCount(3);
@@ -409,8 +409,13 @@ test.describe('without the speech model', () => {
     const first = Number(await bar.getAttribute('value'));
     await expect(async () => expect(Number(await bar.getAttribute('value'))).toBeGreaterThan(first)).toPass();
     await expect(line).toContainText(/MB of 463 MB, /);
+    await line.getByRole('button', { name: 'Pause' }).click();
+    await expect(line).toContainText('Download paused.');
+    await line.getByRole('button', { name: 'Resume' }).click();
     await line.getByRole('button', { name: 'Stop getting the speech model' }).click();
     await expect(line).toContainText('needs its speech model once');
+    await line.getByRole('button', { name: 'Get it now' }).click();
+    await expect(page.getByText('The speech model is ready.')).toBeVisible({ timeout: 8000 });
   });
   test('Make storyboard gets it first and goes on by itself, still two clicks', async ({ page }) => {
     await page.goto('');

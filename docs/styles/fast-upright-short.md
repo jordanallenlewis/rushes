@@ -3,7 +3,7 @@
 Upright, one idea, almost no pauses. Capitals pop in one or two words at a time.
 
 File: [`fast-upright-short.rushes-profile.toml`](../../examples/styles/fast-upright-short.rushes-profile.toml). It builds on the built-in `short-vertical`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -13,19 +13,19 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 ## What it is not for
 
 - Wide video. For a wide video that also gives you Shorts take [talk-to-camera](talk-to-camera.md).
-- Anything that needs a pause. This style removes nearly all of them.
+- Anything that needs a pause. This taste removes nearly all of them.
 - Screen recordings.
 
 ## What you need
 
 - Camera: a phone held upright, eyes a little above the middle. Upright 4K leaves room for the push-ins; from a wide 1080p picture there is none, and the camera stands still.
-- Microphone: one close to the mouth. The style evens out a voice but does not repair a room full of echo.
+- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
 - Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
-- Optional: `rushes[asr,align,face]` and the core models. This style gains the most from them.
+- Optional: `rushes[asr,align,face]` and the core models. This taste gains the most from them.
 
 ## When something is missing
 
-- No speech recognition installed: no captions, and the cut works on silence instead of words. For this style that means it does not work.
+- No speech recognition installed: no captions, and the cut works on silence instead of words. For this taste that means it does not work.
 - No word aligner: the filler sounds and false starts stay in. Rushes says so in a notice.
 - No face finder: no push-ins, so no sounds either, because the sounds belong to the push-ins. What is left is the fast cut and the captions.
 

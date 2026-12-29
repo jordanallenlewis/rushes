@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, Error, Interface, Result, BOOL, BSTR, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -40,11 +40,13 @@ pub enum Answer {
     Leave,
 }
 
+const UNKNOWN: u32 = u32::MAX;
+
 struct Shared {
     page: Mutex<Page>,
     facts: Mutex<Facts>,
     note: Mutex<String>,
-    /// 0 to 1000.
+    /// 0 to 1000 or UNKNOWN when Windows gives no useful count.
     share: AtomicU32,
     stop: AtomicBool,
 }
@@ -80,7 +82,7 @@ impl Ui {
             page: Mutex::new(page),
             facts: Mutex::new(facts),
             note: Mutex::new(String::new()),
-            share: AtomicU32::new(0),
+            share: AtomicU32::new(UNKNOWN),
             stop: AtomicBool::new(false),
         });
         let (answer, answers) = channel();
@@ -111,10 +113,11 @@ impl Ui {
         self.tell(SHOW);
     }
 
-    pub fn progress(&self, share: f64, note: Option<&str>) {
-        self.shared
-            .share
-            .store((share * 1000.0) as u32, Ordering::SeqCst);
+    pub fn progress(&self, share: Option<f64>, note: Option<&str>) {
+        self.shared.share.store(
+            share.map_or(UNKNOWN, |v| (v * 1000.0) as u32),
+            Ordering::SeqCst,
+        );
         if let Some(note) = note {
             *lock(&self.shared.note) = note.into();
         }
@@ -177,7 +180,7 @@ const STRIP: Box4 = Box4(0.0, 238.0, WIDTH, 38.0);
 /// Room around a button for the line that shows where the keyboard is.
 const RING: f32 = 4.0;
 
-/// The strip is a timeline with clips, and the bar at the same time. Their widths, and a colour for a few of them.
+/// A decorative timeline on pages without a progress bar.
 const CLIPS: [f32; 14] = [
     28.0, 66.0, 34.0, 88.0, 22.0, 52.0, 40.0, 74.0, 18.0, 58.0, 30.0, 46.0, 24.0, 60.0,
 ];
@@ -226,8 +229,8 @@ struct Inside {
     scale: Cell<f32>,
     view: RefCell<View>,
     hot: Cell<HWND>,
-    /// What the strip shows; it slides to where it is.
-    shown: Cell<f32>,
+    since: Instant,
+    motion: Cell<bool>,
     ground: Cell<HBRUSH>,
     small: Cell<HFONT>,
 }
@@ -355,7 +358,8 @@ unsafe fn build(
         scale: Cell::new(1.0),
         view: RefCell::default(),
         hot: Cell::default(),
-        shown: Cell::new(0.0),
+        since: Instant::now(),
+        motion: Cell::new(false),
         ground: Cell::default(),
         small: Cell::default(),
     });
@@ -565,9 +569,6 @@ impl Inside {
         let v = view(&page, &facts);
         let before = self.view.replace(v.clone());
         let new_page = before.title != v.title || before.main != v.main;
-        if page != Page::Working {
-            self.shown.set(0.0);
-        }
 
         self.set(Id::Main, v.main.map(|b| b.0));
         self.set(Id::Other, v.other.map(|b| b.0));
@@ -627,7 +628,7 @@ impl Inside {
             );
         }
         if v.bar {
-            SetTimer(Some(self.window), 1, 16, None);
+            SetTimer(Some(self.window), 1, 33, None);
         }
     }
 
@@ -673,8 +674,11 @@ impl Inside {
             None,
             Some(LPARAM(&inner as *const RECT as isize)),
         );
-        at(Id::Bar, STRIP);
-        at(Id::Note, Box4(EDGE, 292.0, wide, 20.0));
+        at(Id::Bar, Box4(EDGE, 156.0, wide, 4.0));
+        at(
+            Id::Note,
+            Box4(EDGE, if v.bar { 176.0 } else { 292.0 }, wide, 20.0),
+        );
         // The checkbox follows the text, however many lines that takes.
         let lines = self.canvas.lines(&v.text, wide, BODY).min(4) as f32;
         at(Id::Text, Box4(EDGE, 134.0, wide, lines * BODY.1 + 2.0));
@@ -833,16 +837,9 @@ impl Inside {
         if system::can_write(&folder) {
             return Some(folder.to_string_lossy().into_owned());
         }
-        let text = format!(
-            "You cannot write to {} without an administrator. Choose another folder.",
-            folder.display()
-        );
-        MessageBoxW(
-            Some(self.window),
-            &HSTRING::from(text),
-            w!("Rushes"),
-            MB_OK | MB_ICONINFORMATION,
-        );
+        let note = "That folder needs an administrator. You can keep this one or choose another.";
+        self.set(Id::Note, Some(note));
+        announce(self.control(Id::Note), note);
         None
     }
 
@@ -856,7 +853,7 @@ impl Inside {
             const MARK: f32 = 54.0;
             p.mark(EDGE - 80.4 / 512.0 * MARK, 26.0, MARK, c.ink);
             if !v.bar && !v.licence && v.folder.is_none() {
-                self.strip(p, 0.0, STRIP.1);
+                self.strip(p, STRIP.1);
             }
         });
     }
@@ -871,17 +868,13 @@ impl Inside {
         let _ = EndPaint(h, &ps);
     }
 
-    /// The timeline. `share` of it is filled; when nothing is going a few clips say what Rushes does: one kept (full,
-    /// in the text colour), one cut out (dim, half as high), one the person picked (a blue outline).
-    fn strip(&self, p: &Canvas, share: f32, top: f32) {
+    /// Decoration only. The working page draws a separate, accessible progress control.
+    fn strip(&self, p: &Canvas, top: f32) {
         let c = self.colours.get();
         let (page, job) = (
             lock(&self.shared.page).clone(),
             lock(&self.shared.facts).job.clone(),
         );
-        let working = page == Page::Working;
-        let fill = if job == Job::Remove { c.gone } else { c.kept };
-        let end = share * WIDTH;
         let mut x = -10.0;
         for (i, w) in CLIPS.iter().cycle().enumerate() {
             if x > WIDTH {
@@ -894,39 +887,23 @@ impl Inside {
                 p.fill(clip, 4.0, c.surface, 1.0);
                 p.outline(clip, 4.0, c.line, 1.0);
             }
-            if working {
-                let part = (end - x).clamp(0.0, *w);
-                if part > 1.0 {
-                    p.fill(
-                        Box4(x, top, part, STRIP.3),
-                        4.0f32.min(part / 2.0),
-                        fill,
-                        1.0,
-                    );
+            let accent = match (&page, i) {
+                (Page::Done, _) if job != Job::Remove => Some((c.kept, clip)),
+                (Page::Start, 10) => {
+                    let half = STRIP.3 / 2.0;
+                    Some((c.gone, Box4(x, top + half, *w, half)))
                 }
-            } else {
-                let accent = match (&page, i) {
-                    (Page::Done, _) if job != Job::Remove => Some((c.kept, clip)),
-                    (Page::Start, 10) => {
-                        let half = STRIP.3 / 2.0;
-                        Some((c.gone, Box4(x, top + half, *w, half)))
-                    }
-                    (Page::Start, _) if job == Job::Remove => None,
-                    (Page::Start, 3) => Some((c.kept, clip)),
-                    _ => None,
-                };
-                if let Some((colour, part)) = accent {
-                    p.fill(part, 4.0, colour, 1.0);
-                }
-                if page == Page::Start && job != Job::Remove && i == 6 {
-                    p.outline(clip, 4.0, c.you, 2.0);
-                }
+                (Page::Start, _) if job == Job::Remove => None,
+                (Page::Start, 3) => Some((c.kept, clip)),
+                _ => None,
+            };
+            if let Some((colour, part)) = accent {
+                p.fill(part, 4.0, colour, 1.0);
+            }
+            if page == Page::Start && job != Job::Remove && i == 6 {
+                p.outline(clip, 4.0, c.you, 2.0);
             }
             x += w + GAP;
-        }
-        if working && end > 0.0 {
-            // the playhead
-            p.fill(Box4(end - 1.0, top, 2.0, STRIP.3), 0.0, c.here, 1.0);
         }
     }
 
@@ -957,7 +934,24 @@ impl Inside {
                     false,
                 );
             }
-            Id::Bar => self.strip(p, self.shown.get(), 0.0),
+            Id::Bar => {
+                let value = self.shared.share.load(Ordering::SeqCst);
+                let at = (value != UNKNOWN).then_some(value as f32 / 1000.0);
+                let seconds = self
+                    .motion
+                    .get()
+                    .then(|| self.since.elapsed().as_secs_f32());
+                let (start, width) = crate::progress::bar(at, seconds);
+                p.fill(all, 2.0, c.line, 1.0);
+                if width > 0.0 {
+                    p.fill(
+                        Box4(all.2 * start, 0.0, all.2 * width, all.3),
+                        2.0,
+                        c.kept,
+                        1.0,
+                    );
+                }
+            }
             Id::Check => {
                 let edge = Box4(RING, (all.3 - 18.0) / 2.0, 18.0, 18.0);
                 if state(BST_CHECKED.0) {
@@ -1158,7 +1152,13 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             let _ = InvalidateRect(Some(h), None, false);
         }
         WM_TIMER => {
-            let to = me.shared.share.load(Ordering::SeqCst) as f32 / 1000.0;
+            if !me.view.borrow().bar {
+                let _ = KillTimer(Some(h), 1);
+                return LRESULT(0);
+            }
+            if me.shared.share.load(Ordering::SeqCst) != UNKNOWN {
+                return LRESULT(0);
+            }
             let mut moves = BOOL::from(true);
             let _ = SystemParametersInfoW(
                 SPI_GETCLIENTAREAANIMATION,
@@ -1166,18 +1166,8 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 Some((&mut moves as *mut BOOL).cast()),
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
             );
-            let now = me.shown.get();
-            let next = if moves.as_bool() {
-                now + (to - now) * 0.14
-            } else {
-                to
-            };
-            if (next - now).abs() > 0.0002 {
-                me.shown.set(next);
+            if me.motion.replace(moves.as_bool()) || moves.as_bool() {
                 let _ = InvalidateRect(Some(me.control(Id::Bar)), None, false);
-            }
-            if !me.view.borrow().bar {
-                let _ = KillTimer(Some(h), 1);
             }
             return LRESULT(0);
         }
@@ -1187,12 +1177,11 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         }
         MOVE => {
             let share = me.shared.share.load(Ordering::SeqCst);
-            SendMessageW(
-                me.control(Id::Bar),
-                PBM_SETPOS,
-                Some(WPARAM(share as usize)),
-                None,
-            );
+            let control = me.control(Id::Bar);
+            if share != UNKNOWN {
+                SendMessageW(control, PBM_SETPOS, Some(WPARAM(share as usize)), None);
+            }
+            let _ = InvalidateRect(Some(control), None, false);
             let note = lock(&me.shared.note).clone();
             if me.view.borrow().bar && !note.is_empty() && !me.shared.stop.load(Ordering::SeqCst) {
                 me.set(Id::Note, Some(&note));

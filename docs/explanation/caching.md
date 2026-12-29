@@ -53,17 +53,19 @@ The same holds in the other direction: a result made on the CPU stays when a wor
 `--force` to redo it. The exception is a fallback from a busy worker or GPU, which is redone once the device is free
 (see [remote workers](../remote-workers.md)).
 
-## The take store: "has another profile of this take made it already?"
+<a id="the-take-store-has-another-profile-of-this-take-made-it-already"></a>
 
-Run folders are per profile (`<take>/_rushes/<profile>/`), but some results depend only on the take and the stage's
+## The take store: "has another taste of this take made it already?"
+
+Run folders are per taste (`<take>/_rushes/<profile>/`), but some results depend only on the take and the stage's
 own key: ingest, analyze and transcribe (`@stage(share=True)`). They keep a copy of what they produced in
-`<take>/_rushes/.stages/<stage>/<key>/`. When another profile of the same take misses in its own folder, it looks there
+`<take>/_rushes/.stages/<stage>/<key>/`. When another taste of the same take misses in its own folder, it looks there
 first: a stored result with the same key is copied in, recorded as that stage's under that key (so everything after it
-keys exactly as in the first profile) and reported as a cache hit with the note `take store`. Switching from one
-profile to another never re-runs a 13-minute analyze unless a key it reads changed. Files are copied, never linked
+keys exactly as in the first taste) and reported as a cache hit with the note `take store`. Switching from one
+taste to another never re-runs a 13-minute analyze unless a key it reads changed. Files are copied, never linked
 (some writers truncate in place); the three newest keys per stage are kept. The store sits in the take whatever
-`--out` says, under a dot name no profile can take (the GUI never lists it). A save copies into a private temporary
-folder under a per-stage lock and renames it into place, so two profiles saving one key at once both succeed; the
+`--out` says, under a dot name no taste can take (the GUI never lists it). A save copies into a private temporary
+folder under a per-stage lock and renames it into place, so two tastes saving one key at once both succeed; the
 manifest records each file's size and SHA-256, and a stored file that no longer matches is a miss. Delete `_rushes/`
 to clear it.
 

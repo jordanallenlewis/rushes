@@ -89,9 +89,9 @@ def crop_notice(src: tuple[int, int], frame: tuple[int, int]) -> str | None:
     if lost < 0.25:
         return None
     edges = "top and bottom" if source < target else "left and right"
-    upright = " For an upright video, try --profile short-vertical." if sw < sh and w > h else ""
+    upright = " For an upright video, try --taste short-vertical." if sw < sh and w > h else ""
     return (
-        f"This style crops about {lost:.0%} of the picture from the {edges} ({sw}x{sh} to {w}x{h}). "
+        f"This taste crops about {lost:.0%} of the picture from the {edges} ({sw}x{sh} to {w}x{h}). "
         f"Use --set picture.fit=blur to keep the whole picture.{upright}"
     )
 

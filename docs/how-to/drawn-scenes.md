@@ -6,10 +6,10 @@ sentences as large type beside you. Both work from your words, and both are off 
 ## Turn on drawn explanations
 
 ```bash
-rushes run my-take --profile talking-head --set scenes.enabled=true
+rushes run my-take --taste talking-head --set scenes.enabled=true
 ```
 
-Or in [your own profile](first-run-profile.md#make-a-profile):
+Or in [your own taste](first-run-profile.md#make-a-profile):
 
 ```toml
 [scenes]
@@ -74,10 +74,10 @@ The list of steps is on [the scenes page](../stages/scenes.md#change-one-by-hand
 ## Turn on large spoken words
 
 ```bash
-rushes run my-take --profile talking-head --set graphics.type.where=key
+rushes run my-take --taste talking-head --set graphics.type.where=key
 ```
 
-Or in a profile:
+Or in a taste:
 
 ```toml
 [graphics.type]

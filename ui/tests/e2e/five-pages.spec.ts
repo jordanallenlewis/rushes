@@ -64,10 +64,10 @@ test('Profiles on a phone: one picker holds every profile', async ({ page }) => 
   await withProfiles(page);
   await page.goto('#/');
   await page.goto('#/profiles');
-  const picker = page.getByRole('combobox', { name: 'Profile', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Taste', exact: true });
   await expect(picker).toBeInViewport({ ratio: 1 });
   expect((await box(picker)).height).toBeGreaterThanOrEqual(44);
-  await expect(page.getByRole('navigation', { name: 'Profiles' })).toBeHidden(); // one way, not two
+  await expect(page.getByRole('navigation', { name: 'Tastes' })).toBeHidden(); // one way, not two
   const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.pane .head'))];
   expect(pick.height).toBeLessThan(110);
   expect(head.y - pick.y - pick.height).toBeLessThan(8);

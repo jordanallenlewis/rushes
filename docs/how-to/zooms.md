@@ -25,14 +25,14 @@ style = "subtle"
 | `style` | What you get |
 |---|---|
 | `off` | No moves on the speaker. |
-| `subtle` | The default in most profiles. Slow push-ins of up to 8 %, 8 moves a minute at most. |
+| `subtle` | The default in most tastes. Slow push-ins of up to 8 %, 8 moves a minute at most. |
 | `energetic` | Stronger and faster: up to 10 %, 10 moves a minute at most, and quick zooms onto something that happens in the picture or a loud reaction. The default in `short-vertical`. |
 
 `gameplay` starts with `off`. An upright video cut out of a wide 1080p recording has no pixels to spare, so it gets no
 moves whatever the style. To try one for a single run:
 
 ```bash
-rushes run my-take --profile talking-head --set moves.style=energetic
+rushes run my-take --taste talking-head --set moves.style=energetic
 ```
 
 The log then counts them, for example `moves (energetic): 8 move(s)`.
@@ -42,7 +42,7 @@ The log then counts them, for example `moves (energetic): 8 move(s)`.
 By default the picture drifts slowly all the time. To move only when you say something that matters:
 
 ```bash
-rushes run my-take --profile talking-head --set moves.flow=false
+rushes run my-take --taste talking-head --set moves.flow=false
 ```
 
 A video with no strong sentence then has no moves, and the last check tells you why. Two things can still move the picture: a
@@ -56,7 +56,7 @@ A punch-in goes closer at a cut and stays there until the next one, as if you ha
 point it is off by default.
 
 ```bash
-rushes run my-take --profile talking-head --set moves.close_up=1.3 --set moves.max_upscale=1.35
+rushes run my-take --taste talking-head --set moves.close_up=1.3 --set moves.max_upscale=1.35
 ```
 
 - `1.3` is 30 % closer. Use 1.15 to 1.35. Under 1.12 Rushes makes none, because a small step looks like a mistake.
@@ -87,7 +87,7 @@ In the [studio](gui.md), open **Review**, click the move in the rows under the p
 Without the studio, list the decisions first:
 
 ```bash
-rushes review-pack my-take --profile talking-head
+rushes review-pack my-take --taste talking-head
 ```
 
 Open the `review.md` it names, in the run folder under `work/draft/`. Each move has an id such as `move:bc3f70a675`,
@@ -103,8 +103,8 @@ a time and a reason. Write the id in `my-take/feedback.json`:
 ```
 
 ```bash
-rushes feedback apply my-take --profile talking-head
-rushes run my-take --profile talking-head
+rushes feedback apply my-take --taste talking-head
+rushes run my-take --taste talking-head
 ```
 
 The move is gone and stays gone in later runs. The slow drift around it is planned again, so its other parts can

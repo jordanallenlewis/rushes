@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 SECTIONS = ("hardware", "llm")
-HEADER = "# This computer's choices for Rushes: `rushes setup`, or Settings in the studio. A profile's own value wins.\n"
+HEADER = "# This computer's choices for Rushes: `rushes setup`, or Settings in the studio. A taste's own value wins.\n"
 
 
 def path() -> Path:
@@ -67,7 +67,7 @@ def computer_names() -> dict[str, str]:
 
 
 def hub_on() -> bool:
-    """Whether this computer may contact the hub (``rushes profile hub on|off``)."""
+    """Whether this computer may contact the hub (``rushes taste hub on|off``)."""
     return _read()[2]
 
 

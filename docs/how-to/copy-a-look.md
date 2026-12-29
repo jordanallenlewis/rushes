@@ -1,40 +1,40 @@
 # Use the look of a video
 
-Give Rushes one finished video whose look you like. It reads the look on your computer and makes a profile that edits your recordings
+Give Rushes one finished video whose look you like. It reads the look on your computer and makes a taste that edits your recordings
 that way: letters, colours, where words stand, how they come in, how the picture moves and changes, pace and sound.
 
-It copies a manner. No picture, music, logo, font or text of the video goes into the profile, and the profile does not name the video.
+It copies a manner. No picture, music, logo, font or text of the video goes into the taste, and the taste does not name the video.
 
 ## In the studio
 
-1. Open **Profiles** and choose **Use the look of a video**.
+1. Open **Taste Library** and choose **Use the look of a video**.
 2. Choose the video. The copy is deleted once it is read. **Cancel** stops the reading at once.
 3. Look through what was read. A still shows it on the sample; choose one of your projects under **Shown on** to see your own recording.
 4. Answer the questions at the top: these are the things Rushes could not read well. What you leave open stays as it is.
-5. Give it a name and save. Choose the profile when you start a project.
+5. Give it a name and save. Choose the taste when you start a project.
 
-After an edit, open the profile's **Style** tab and choose **Compare the look**.
+After an edit, open the taste's **How it fits** tab and choose **Compare the look**.
 
 ## On the command line
 
 ```sh
-rushes profile suggest film.mp4 --look                 # read it; writes nothing
-rushes profile suggest film.mp4 --look --as my-look    # and make a profile
-rushes run my-take --profile my-look
-rushes style-match my-take --profile my-look --look    # how close the edit came, part by part
+rushes taste suggest film.mp4 --look                 # read it; writes nothing
+rushes taste suggest film.mp4 --look --as my-look    # and make a taste
+rushes run my-take --taste my-look
+rushes style-match my-take --taste my-look --look    # how close the edit came, part by part
 ```
 
 A line that starts with `?` is a question. Answer it, or change anything else, with `--answer`:
 
 ```sh
-rushes profile suggest film.mp4 --look --as my-look --answer letters=serif --answer ink=#ffcc00 --answer music=leave
+rushes taste suggest film.mp4 --look --as my-look --answer letters=serif --answer ink=#ffcc00 --answer music=leave
 ```
 
-`leave` keeps the setting of the profile it builds on (`--extends`, `talking-head` if you name none). Everything the look does not set
-stays as it is there. The folder of fonts that profile may name is left out when you take the letters of the video, because those come
-with Rushes. A brand file it uses keeps the last word: the command says which parts that file decides. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
+`leave` keeps the setting of the taste it builds on (`--extends`, `talking-head` if you name none). Everything the look does not set
+stays as it is there. The folder of fonts that taste may name is left out when you take the letters of the video, because those come
+with Rushes. A brand file it uses keeps the last word: the command says which parts that file decides. With `--dir` the taste goes into a folder of your own, and the printed command names that folder.
 
-If you give `--extends` a local file outside the built-in profiles, Rushes saves its full path. You can then run the new profile from another folder.
+If you give `--extends` a local file outside the built-in tastes, Rushes saves its full path. You can then run the new taste from another folder.
 
 ## With a connected agent
 
@@ -55,8 +55,8 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 - What Rushes has no setting for yet, such as black bars, leaning letters or a box behind the word being said, is listed with what happens instead.
 - A video of over two minutes is read in pieces from start to end. An hour takes a minute or two on a computer with 4 cores.
 - **The comparison** counts only what could be read. A question you left open is shown as "could not be told", and where little is
-  left to compare there is no score. A setting you change later in the profile is named and not counted.
-- `<name>.look.json` beside the profile holds the numbers that were read, for the comparison. It stays on your computer when you
-  share the profile, and it is not used for another profile that later gets the same name.
+  left to compare there is no score. A setting you change later in the taste is named and not counted.
+- `<name>.look.json` beside the taste holds the numbers that were read, for the comparison. It stays on your computer when you
+  share the taste, and it is not used for another taste that later gets the same name.
 
 How it is measured, and how often it is right: [the design](../design/look-copy.md).

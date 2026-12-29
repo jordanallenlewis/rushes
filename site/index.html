@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rushes: open-source AI video editor that runs on your own machine</title>
-<meta name="description" content="Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It cuts silences, retakes and filler words, adds captions, B-roll, graphics and sound, and makes Shorts and thumbnails.">
+<meta name="description" content="Rushes is a free, open-source video editor that runs on your own machine. It detects the language of each recording, captions 14 languages and can cut silences, retakes and filler words in English.">
 <link rel="canonical" href="https://rushes.cloud/">
 <meta name="theme-color" content="#0a0a0b">
 <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
@@ -31,7 +31,7 @@
   "@type": "SoftwareApplication",
   "name": "Rushes",
   "url": "https://rushes.cloud/",
-  "description": "Rushes is a free, open-source video editor that runs AI on your own machine:you steer every edit, or let it run hands-off. It cuts silences, retakes and filler words, adds captions, B-roll, motion graphics and sound, checks the result, and makes Shorts, thumbnails and the title, description and chapters.",
+  "description": "Rushes is a free, open-source video editor that runs on your own machine. It detects the language of each recording, adds captions, B-roll, motion graphics and sound, checks the result, and makes Shorts, thumbnails and the title, description and chapters.",
   "applicationCategory": "MultimediaApplication",
   "applicationSubCategory": "Video editing",
   "operatingSystem": "Linux, macOS, Windows",
@@ -46,8 +46,8 @@
   "image": "https://rushes.cloud/assets/og.png",
   "featureList": [
     "Runs locally on CPU or your own GPU (NVIDIA, AMD, Intel, Apple)",
-    "Removes silences, retakes and filler words at word boundaries",
-    "Burned-in captions plus SRT and VTT files",
+    "Removes silences, retakes and filler words from English speech",
+    "Detects the language of each recording and provides captions in 14 languages plus SRT and VTT files",
     "Background blur, camera overlay, push-ins, B-roll and motion graphics",
     "Vertical Shorts, thumbnails, title, description and chapters",
     "Quality gates for loudness, true peak, A/V sync and caption reading speed",
@@ -74,7 +74,7 @@
 <div class="wrap hero">
   <span class="pill">Open source · Apache-2.0 · beta</span>
   <h1>The open-source<br>AI video editor.</h1>
-  <p class="sub">A free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It cuts the retakes, fillers and dead air, captions it, levels the sound and checks the result.</p>
+  <p class="sub">A free, open-source video editor that runs on your own machine. You steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. Rushes captions 14 languages, levels the sound and checks the result. It can also cut retakes, fillers and dead air in English.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/jordanallenlewis/rushes">View on GitHub</a>
     <a class="btn" href="#install">Install</a>
@@ -88,7 +88,7 @@
      attribute on this section and restore the nav link above. -->
 <section id="see" hidden><div class="wrap">
   <div class="kicker">See it</div>
-  <h2>One take, one profile.</h2>
+  <h2>One take, one taste.</h2>
   <p class="lead">The raw take on the left, the same take after <code>rushes run</code> on the right. Retakes, a filler and the
   talk aimed at the editor are gone, captions are burned in, and the loudness lands on the platform target.</p>
   <!-- Swap the clips by replacing assets/see/before.mp4, after.mp4 and their .jpg posters; keep the names. -->
@@ -103,7 +103,7 @@
     </figure>
   </div>
   <div class="ba-actions"><button type="button" class="btn" id="both">Play both</button>
-    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head profile.</span></div>
+    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head taste.</span></div>
 </div></section>
 
 <section id="replay"><div class="wrap">
@@ -127,7 +127,7 @@
     <div class="sr" role="status" id="live"></div>
   </div>
   <div class="decisions" id="decisions"></div>
-  <p class="note"><b>Stages left off by this profile</b> (hatched above) need a GPU for speed: subject matte, background blur, skin evening, B-roll and cards. Turn them on in your own profile.</p>
+  <p class="note"><b>Stages left off by this taste</b> (hatched above) need a GPU for speed: subject matte, background blur, skin evening, B-roll and cards. Turn them on in your own taste.</p>
 </div></section>
 
 <section id="features"><div class="wrap">
@@ -135,9 +135,9 @@
   <h2>Every stage is a mature open-source tool.</h2>
   <p class="lead">Fixed order, cached, deterministic first. A language model is optional and only proposes; code validates.</p>
   <div class="cards">
-    <div class="card"><h3>Cut</h3><p>Word-level cuts on aligned word times: retakes (the last take wins), false starts, fillers, long pauses and talk aimed at the editor.</p></div>
+    <div class="card"><h3>Cut</h3><p>Keep or cut any sentence. For English speech, Rushes can remove retakes, false starts, fillers, long pauses and talk aimed at the editor.</p></div>
     <div class="card"><h3>Sound</h3><p>De-plosive, expander, de-esser, compression and loudness to the platform target, with quiet beds and at most one SFX per minute.</p></div>
-    <div class="card"><h3>Captions</h3><p>Readable chunks from the same word times, placed clear of faces and overlays, plus SRT and VTT.</p></div>
+    <div class="card"><h3>Captions</h3><p>Check the language of each recording at the first preview. Get <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/languages.md">captions in English and 13 other languages</a>, plus SRT and VTT files.</p></div>
     <div class="card"><h3>Picture</h3><p>Grade, subject matte, background blur, camera picture-in-picture, push-ins and B-roll inserts where the phrases are spoken. Charts and maps drawn from your own table.</p></div>
     <div class="card"><h3>Gates</h3><p>Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen. Nothing ships from a failed master.</p></div>
     <div class="card"><h3>Package</h3><p>Scored title variants, a description with chapters, thumbnails ranked at feed size, vertical shorts. Export a layered timeline from the studio for Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive. Uploads are private by default.</p></div>
@@ -146,18 +146,19 @@
     <div class="card"><h3>Your hardware, your call</h3>
       <p><span class="tag">local GPU</span><span class="tag">remote GPU worker</span><span class="tag">CPU</span></p>
       <ul><li>Runs on CPU, faster on any GPU: NVIDIA, AMD, Intel and Apple are picked per stage.</li>
+      <li>In the desktop app, you can install NVIDIA support in Hardware while you edit on the processor. Rushes switches over between edits.</li>
       <li>Heavy engines (matte, depth, speech-to-text) can run on another machine's GPU over your network.</li>
       <li>After pairing, check what each computer can do and download missing models with its owner’s approval.</li>
       <li>Footage stays on your machines, unless you choose a hosted AI service or publish.</li></ul></div>
     <div class="card"><h3>Hands-on or hands-off</h3>
       <p><span class="tag">guided</span><span class="tag">hands-on</span><span class="tag">hands-off</span></p>
       <p>Change the storyboard without an AI service. Try “Open with part 3 and leave out part 2.”</p>
-      <ul><li>Hands-off: the agent does the whole run from your profile.</li>
-      <li>Guided: it stops only where your profile asks for a sign-off.</li>
+      <ul><li>Hands-off: the agent does the whole run from your taste.</li>
+      <li>Guided: it stops only where your taste asks for a sign-off.</li>
       <li>Hands-on: you review each decision. Every cut, caption and graphic carries an id you can keep, change or reject.</li></ul></div>
   </div>
   <div class="two">
-    <div class="card"><h3>One profile per video type</h3><p>Talking head, screen tutorial, podcast, vlog, gameplay, vertical short. One TOML file holds the pacing, captions, sound, look and outputs. Change a key; only what depends on it re-runs.</p></div>
+    <div class="card"><h3>Taste Library</h3><p>Talking head, screen tutorial, podcast, vlog, gameplay, vertical short. One TOML file holds the pacing, captions, sound, look and outputs. Edit without an account. Sign in to find your website saves and published tastes.</p></div>
     <div class="card"><h3>Agent-drivable</h3><p>Every command is non-interactive, every result is a file, every model output is checked by code. Ships a skill so your agent can run it end to end, and a web studio to follow along.</p></div>
   </div>
 </div></section>
@@ -176,12 +177,12 @@ sudo apt install ffmpeg pipx &amp;&amp; pipx ensurepath
 pipx install "rushes[asr,align]"
 rushes models fetch --core
 rushes doctor
-rushes run ./my-take --profile talking-head</div>
+rushes run ./my-take --taste talking-head</div>
     <p>In the studio, <strong>Open the example</strong> downloads a 33-second <a href="https://svs.gsfc.nasa.gov/14553/">NASA interview</a>
     about Venus and Jupiter. If the download fails, Rushes opens the built-in recording.</p></div>
   <div class="pane" id="p-gpu" role="tabpanel" aria-labelledby="t-gpu" hidden><div class="code"><button type="button" class="copy">Copy</button>pipx install "rushes[asr,align,matte,face,cuda]"
 rushes doctor                 <span class="c"># shows the GPU and the encoders that work</span>
-rushes run ./my-take --profile talking-head --hardware nvidia</div>
+rushes run ./my-take --taste talking-head --hardware nvidia</div>
     <p>AMD (ROCm, Vulkan), Intel (QSV, VAAPI) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
   <div class="pane" id="p-rem" role="tabpanel" aria-labelledby="t-rem" hidden><div class="code"><button type="button" class="copy">Copy</button><span class="c"># on the GPU machine (same Rushes version)</span>
 python -m rushes.worker serve --host GPU_HOST_IP --port 8792 --token-file worker-token \
@@ -195,7 +196,8 @@ rushes run ./my-take</div>
     <a href="https://github.com/jordanallenlewis/rushes#install">Install docs</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/hardware.md">Hardware guide</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/remote-workers.md">Remote workers</a>
-    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md">Profiles</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md">Taste Library</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/account.md">Account help</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md">Roadmap</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/CONTRIBUTING.md">Contributing</a>
     <a href="https://github.com/jordanallenlewis/rushes">GitHub</a>

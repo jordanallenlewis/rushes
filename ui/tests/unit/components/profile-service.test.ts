@@ -16,7 +16,7 @@ const services = (o: Partial<AiServices> = {}): AiServices => ({
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('an AI service for one profile (#1031)', () => {
-  it('saves the choice in the profile and never for all profiles', async () => {
+  it('saves the choice in the profile and never for all tastes', async () => {
     vi.spyOn(app.client, 'aiServices').mockResolvedValue(services());
     const all = vi.spyOn(app.client, 'aiChoose');
     const one = vi.spyOn(app.client, 'aiChooseFor').mockResolvedValue({ service: 'none', off_too: ['child'] });
@@ -51,15 +51,15 @@ describe('an AI service for one profile (#1031)', () => {
   it('says at each switch whom it is for', async () => {
     const get = vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({ can_choose: false, routing: { mode: '', frames: false, services: [], pins: {}, jobs: [], available: [] } }));
     render(AiChoice);
-    await screen.findByText('In use for all profiles');
+    await screen.findByText('In use for all tastes');
     expect(get).toHaveBeenCalledWith(undefined);
-    expect(screen.getByRole('switch', { name: 'Allow frames' })).toHaveAccessibleDescription(/all profiles/i);
-    for (const s of screen.getAllByRole('switch').filter((x) => x.getAttribute('aria-label')?.startsWith('Use '))) expect(s).toHaveAccessibleDescription('All profiles');
+    expect(screen.getByRole('switch', { name: 'Allow frames' })).toHaveAccessibleDescription(/all tastes/i);
+    for (const s of screen.getAllByRole('switch').filter((x) => x.getAttribute('aria-label')?.startsWith('Use '))) expect(s).toHaveAccessibleDescription('All tastes');
     cleanup();
     vi.spyOn(app.client, 'aiServices').mockResolvedValue(services());
     render(AiChoice, { profile: 'mine' });
     await screen.findByText('In use for Mine');
-    for (const s of screen.getAllByRole('switch')) expect(s).toHaveAccessibleDescription('This profile only');
+    for (const s of screen.getAllByRole('switch')) expect(s).toHaveAccessibleDescription('This taste only');
   });
 
   it('tells the server which profile a copy is made from', async () => {

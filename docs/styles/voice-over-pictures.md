@@ -3,7 +3,7 @@
 A told story. Photos and footage drift and melt into each other, colours are muted like old film, and the music rises in the pauses.
 
 File: [`voice-over-pictures.rushes-profile.toml`](../../examples/styles/voice-over-pictures.rushes-profile.toml). It builds on the built-in `voiceover-essay`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 

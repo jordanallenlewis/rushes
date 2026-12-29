@@ -22,12 +22,12 @@ is kept in `~/.config/rushes/youtube-token.json`, readable only by you. Keep bot
 ## Look before you upload
 
 ```bash
-rushes publish my-take --profile talking-head --dry-run
+rushes publish my-take --taste talking-head --dry-run
 ```
 
 This prints the title, the description, the tags and the privacy that would be sent. It also says whether
 the video is marked as containing generated media, or that this is not known. It uploads nothing and needs no
-sign-in. Use the same profile as for the run: it decides which run folder is read.
+sign-in. Use the same taste as for the run: it decides which run folder is read.
 
 To change the text, see [titles and thumbnails](titles-and-thumbnails.md).
 
@@ -36,7 +36,7 @@ To change the text, see [titles and thumbnails](titles-and-thumbnails.md).
 **After a change to the edit, first let a run go to its end without an error:**
 
 ```bash
-rushes run my-take --profile talking-head
+rushes run my-take --taste talking-head
 ```
 
 A shorter run, such as `--to qa` or `--only` with the steps of the video, makes a new video but leaves the title, the
@@ -45,7 +45,7 @@ video. When one of them does not belong to it, nothing is sent, and Rushes names
 have not run yet refuses nothing: the video goes up as it was before, and Rushes says so.
 
 ```bash
-rushes publish my-take --profile talking-head
+rushes publish my-take --taste talking-head
 ```
 
 Rushes sends the video, then asks YouTube which privacy it has. If the answer is not what you asked for, the command
@@ -64,14 +64,14 @@ YouTube Studio.
 Choose one command. Each uploads a new copy.
 
 ```bash
-rushes publish my-take --profile talking-head --privacy unlisted
+rushes publish my-take --taste talking-head --privacy unlisted
 ```
 
 ```bash
-rushes publish my-take --profile talking-head --privacy public --confirm-public
+rushes publish my-take --taste talking-head --privacy public --confirm-public
 ```
 
-Public always needs `--confirm-public`, also when your profile says `privacy = "public"`. Without it:
+Public always needs `--confirm-public`, also when your taste says `privacy = "public"`. Without it:
 
 ```text
 publish refused: refusing a public upload without explicit confirmation (pass --confirm-public)
@@ -95,8 +95,8 @@ look at the dry run. `synthetic_media` needs no new run. Leave it out: Rushes th
 [finds out by itself](../stages/package.md#generated-media) whether the video has generated pictures, clips or a voice.
 
 ```bash
-rushes run my-take --profile my-show --only package
-rushes publish my-take --profile my-show --dry-run
+rushes run my-take --taste my-show --only package
+rushes publish my-take --taste my-show --dry-run
 ```
 
 A time works only with a private upload.
@@ -104,13 +104,13 @@ A time works only with a private upload.
 ## Upload a Short
 
 ```bash
-rushes publish my-take --profile talking-head --short 1 --dry-run
+rushes publish my-take --taste talking-head --short 1 --dry-run
 ```
 
 Check the title and description above before you upload the Short.
 
 ```bash
-rushes publish my-take --profile talking-head --short 1
+rushes publish my-take --taste talking-head --short 1
 ```
 
 The description uses up to 4,900 characters of the edited words in the Short. The title takes up to 90 characters

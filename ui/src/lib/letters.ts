@@ -15,7 +15,7 @@ export interface Span { text: string; tags?: Tags }
 export interface Letter { t0: number; t1: number; layer: number; style: string; spans: Span[] }
 export interface LetterStyle {
   font: string; metrics: [number, number, number]; size: number; bold: boolean; fill: string; fill_a: number; line: string; line_a: number;
-  bord: number; an: number; spacing: number;
+  bord: number; an: number; spacing: number; rtl?: boolean; packed?: boolean;
 }
 export interface Letters { w: number; h: number; styles: Record<string, LetterStyle>; events: Letter[] }
 
@@ -65,6 +65,14 @@ export function mountLetters(stage: HTMLElement, letters: Letters, fps: number, 
   Object.assign(svg.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', zIndex: '3500', pointerEvents: 'none' });
   svg.dataset.letters = '';
   stage.appendChild(svg);
+  // Keep the caption layer off the picture while a large font arrives. Drawing a
+  // missing-glyph box even for the first frames would misrepresent the export.
+  const packed = Object.values(letters.styles).filter(s => s.packed);
+  if (packed.length && document.fonts?.load) {
+    svg.style.visibility = 'hidden';
+    const ready = packed.map(st => document.fonts.load(`${st.bold ? 700 : 400} 20px ${family(st.font)}`));
+    void Promise.all(ready).then(() => { svg.style.visibility = ''; }, () => { svg.remove(); });
+  }
   const shown = new Map<Letter, SVGGElement>();
   const ordered = [...letters.events].sort((a, b) => a.layer - b.layer || a.t0 - b.t0);
 
@@ -94,6 +102,7 @@ export function mountLetters(stage: HTMLElement, letters: Letters, fps: number, 
     rows.forEach((row, i) => {
       const y = -down + (up * rows.length - (rows.length - 1 - i)) * size;
       const text = make('text', {
+        direction: st.rtl ? 'rtl' : 'ltr',
         x: 0, y, 'text-anchor': an % 3 === 1 ? 'start' : an % 3 === 0 ? 'end' : 'middle', 'font-size': px, 'xml:space': 'preserve',
         'stroke-width': 2 * bord, stroke: tags.line ?? st.line, 'stroke-opacity': tags.line_a ?? st.line_a, 'stroke-linejoin': 'round', 'paint-order': 'stroke',
       }, g);

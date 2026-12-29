@@ -65,7 +65,7 @@ describe('StylePanel', () => {
   it('maps notes to a diff and writes only the checked rows into your own profile', async () => {
     const c = client();
     render(StylePanel, { profile: 'mine', own: true, client: c });
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'tight cuts, no music' } });
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your taste' }), { target: { value: 'tight cuts, no music' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Show the settings' }));
     const boxes = await screen.findAllByRole('checkbox');
     expect(boxes).toHaveLength(2);
@@ -76,7 +76,7 @@ describe('StylePanel', () => {
   });
 
   const type = async (text: string) => {
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: text } });
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your taste' }), { target: { value: text } });
     await fireEvent.click(screen.getByRole('button', { name: 'Show the settings' }));
   };
 
@@ -90,7 +90,7 @@ describe('StylePanel', () => {
     expect(box).not.toBeChecked(); // the AI's idea: the person ticks it
     expect(screen.getByRole('button', { name: 'Write the checked settings' })).toBeDisabled();
     await fireEvent.click(box);
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'something else' } });
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your taste' }), { target: { value: 'something else' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Write the checked settings' }));
     await waitFor(() => expect(c.profileNotes).toHaveBeenLastCalledWith('mine', { text: 'a few zooms', write: true, rows: [{ key: 'moves.max_per_min', value: 3, phrase: 'a few zooms' }] }));
     await waitFor(() => expect(onwrote).toHaveBeenCalledWith({ 'moves.max_per_min': 3 }));
@@ -133,7 +133,7 @@ describe('StylePanel', () => {
 
   it('never offers to write a built-in profile', async () => {
     render(StylePanel, { profile: 'talking-head', own: false, client: client() });
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'no music' } });
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your taste' }), { target: { value: 'no music' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Show the settings' }));
     expect(await screen.findByText(/Duplicate it to write these/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Write the checked settings' })).toBeNull();

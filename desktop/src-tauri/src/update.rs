@@ -8,10 +8,12 @@
 //! Who asks: while the studio is on screen its page shows updates itself (ui/src/lib/updates.svelte.ts). It gets no
 //! access to the app for that: it goes to `/desktop/updates/<what>`, which the window catches (window::build), and the
 //! app answers by calling one function of the page with data. Without such a page (the start page, an older engine) the
-//! app asks in a dialog of its own.
+//! same window shows the question and progress on the start page.
 
 use rushes_desktop_core::background::Work;
-use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Still, Told};
+use rushes_desktop_core::updates::{
+    self, Ask, Asked, Availability, Later, LookupError, Phase, Still, Told,
+};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -21,7 +23,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::shared::{lock, Shared};
-use crate::window::{self, ask, may_stop_runs, say};
+use crate::window;
 
 const FIRST_LOOK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -36,14 +38,15 @@ struct Found {
 
 pub struct Updates {
     /// For the questions of the page, new at each start of the app.
-    key: String,
+    pub(crate) key: String,
     told: Mutex<Told>,
     found: Mutex<Option<Found>>,
     /// Held while the app looks, downloads or installs: one at a time.
     working: Mutex<()>,
     /// The start of the engine (Shared::launch) whose page shows updates, 0 for none.
     page: AtomicU64,
-    installing: AtomicBool,
+    on_start: AtomicBool,
+    pub(crate) installing: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -68,6 +71,7 @@ impl Updates {
             found: Mutex::new(None),
             working: Mutex::new(()),
             page: AtomicU64::new(0),
+            on_start: AtomicBool::new(false),
             installing: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         }
@@ -101,7 +105,9 @@ fn tell(app: &AppHandle, change: impl FnOnce(&mut Told)) {
             _ => false,
         };
     }
-    if page_shows_updates(app) {
+    if updates.on_start.load(Ordering::SeqCst) {
+        crate::boot::show_update(&app.state::<Shared>(), &told);
+    } else if page_shows_updates(app) {
         window::run_in_studio(app, &updates::tell(&told));
     }
 }
@@ -139,12 +145,13 @@ pub fn asked(app: &AppHandle, url: &Url) {
         match ask {
             Ask::Hello => {
                 let launch = app.state::<Shared>().launch.load(Ordering::SeqCst);
+                updates.on_start.store(false, Ordering::SeqCst);
                 updates.page.store(launch, Ordering::SeqCst);
                 tell(&app, |_| {});
             }
             Ask::Check => {
                 if let Ok(_one) = updates.working.try_lock() {
-                    look(&app, Asked::User);
+                    look(&app, Asked::User, false);
                 }
             }
             Ask::Install => install_when_idle(&app),
@@ -182,84 +189,166 @@ fn failed(app: &AppHandle, during: &'static str, why: &str) {
     });
 }
 
-/// Look for an update, with `Updates::working` held. Whether there is one.
-fn look(app: &AppHandle, asked: Asked) -> bool {
+/// Look for an update with `working` held. Use the answer itself for the download,
+/// including when a newer release appeared while an edit was running.
+fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
     if let Some(why) = cannot(app) {
         tell(app, |t| {
+            t.rollback = false;
             t.phase = Phase::Cannot;
             t.why = Some(why.into());
         });
-        return false;
+        return Still::Failed;
     }
     let updates = app.state::<Updates>();
     let before = lock(&updates.told).clone();
-    // one that is ready stays so on the page while the app looks by itself for a newer one
+    // A quiet check leaves the ready card in place until the answer comes.
     if asked == Asked::User || before.phase != Phase::Ready {
         tell(app, |t| {
             t.phase = Phase::Checking;
+            t.rollback = false;
             t.asked = asked == Asked::User;
+            t.why = None;
+            t.during = None;
+            t.done = 0;
+            t.total = 0;
         });
     }
-    let found = match find(app, asked, None) {
-        Ok(found) => found,
-        // what was downloaded before is still good
-        Err(why) if asked == Asked::App && before.phase == Phase::Ready => {
-            app.state::<Shared>()
-                .log(&format!("no update check: {why}"));
-            return true;
+    let mut availability = Availability::Hidden;
+    let latest = find(app, None).map(|found| {
+        found.filter(|u| {
+            let had_offer = lock(&updates.found).is_some();
+            let shared = app.state::<Shared>();
+            let state = lock(&shared.state);
+            availability = updates::availability(
+                asked,
+                had_offer,
+                &u.raw_json,
+                &u.version,
+                state.install_id,
+                &state.skip,
+            );
+            availability != Availability::Hidden
+        })
+    });
+    let decision = {
+        let found = lock(&updates.found);
+        fn id(u: &Update) -> (&str, &str) {
+            (u.version.as_str(), u.signature.as_str())
         }
-        Err(why) => {
-            failed(app, "check", &why);
-            return false;
-        }
+        let verified = found
+            .as_ref()
+            .filter(|f| f.file.is_some())
+            .map(|f| id(&f.update));
+        updates::still(
+            verified,
+            latest.as_ref().map(|u| u.as_ref().map(id)).map_err(|e| e.0),
+        )
     };
-    app.state::<Shared>().change(|s| s.checked = Some(now()));
-    let Some(update) = found else {
+    // Forget an invalid or superseded offer before attempting another download.
+    // Neither a network error nor a bad signature later can bring these bytes back.
+    if decision != Still::There {
         *lock(&updates.found) = None;
-        tell(app, |t| {
-            t.phase = Phase::Newest;
-            t.next = None;
-            t.summary = None;
-            t.why = None;
-        });
-        return false;
-    };
-    let (version, summary) = (update.version.clone(), updates::summary(&update.raw_json));
-    let here = {
-        let mut found = lock(&updates.found);
-        let file = found
-            .take()
-            .filter(|f| {
-                f.update.version == update.version && f.update.signature == update.signature
-            })
-            .and_then(|f| f.file);
-        let here = file.is_some();
-        *found = Some(Found { update, file });
-        here
+    }
+    match latest {
+        Err((_, why)) if decision == Still::There => {
+            app.state::<Shared>()
+                .log(&format!("offline with a verified update: {why}"));
+        }
+        Err((_, why)) => {
+            failed(app, "check", &why);
+            return Still::Failed;
+        }
+        Ok(offered) => {
+            app.state::<Shared>().change(|s| s.checked = Some(now()));
+            let Some(update) = offered else {
+                tell(app, |t| {
+                    t.phase = Phase::Newest;
+                    t.next = None;
+                    t.summary = None;
+                    t.why = if installing {
+                        before.next.map(|v| {
+                            format!("Rushes {v} is no longer offered, so it was not installed.")
+                        })
+                    } else {
+                        None
+                    };
+                });
+                return Still::Gone;
+            };
+            if decision == Still::Other {
+                *lock(&updates.found) = Some(Found { update, file: None });
+            }
+        }
+    }
+    let (version, summary) = {
+        let found = lock(&updates.found);
+        let Some(found) = found.as_ref() else {
+            return Still::Failed;
+        };
+        (
+            found.update.version.clone(),
+            updates::summary(&found.update.raw_json),
+        )
     };
     tell(app, |t| {
-        t.phase = if here { Phase::Ready } else { Phase::Available };
+        if !installing {
+            t.asked = asked == Asked::User;
+            t.phase = if decision == Still::There {
+                Phase::Ready
+            } else {
+                Phase::Available
+            };
+        }
         t.next = Some(version);
         t.summary = summary;
     });
-    true
+    if decision == Still::Other && availability == Availability::Automatic {
+        // Respect "Later" and an automatic check switched off during the lookup.
+        let rests = lock(&updates.told).later;
+        let auto = lock(&app.state::<Shared>().state).auto_update;
+        if auto && !rests {
+            fetch(app, false);
+        }
+    }
+    decision
 }
 
 /// Download what was found, with `Updates::working` held. The updater checks the signature before it hands out the file.
-fn fetch(app: &AppHandle) -> bool {
+fn fetch(app: &AppHandle, installing: bool) -> bool {
     let updates = app.state::<Updates>();
     let update = match lock(&updates.found).as_ref() {
         None => return false,
         Some(found) if found.file.is_some() => return true,
         Some(found) => found.update.clone(),
     };
+    let result = download(app, &update);
+    match result {
+        Ok(file) => {
+            if let Some(found) = lock(&updates.found).as_mut() {
+                found.file = Some(file);
+            }
+            if !installing {
+                tell(app, |t| t.phase = Phase::Ready);
+            }
+            true
+        }
+        Err(why) => {
+            failed(app, "download", &why);
+            false
+        }
+    }
+}
+
+/// Forward real bytes to either page. Only Tauri's verified result can reach install().
+fn download(app: &AppHandle, update: &Update) -> Result<Vec<u8>, String> {
     tell(app, |t| {
         t.phase = Phase::Downloading;
         t.done = 0;
         t.total = 0;
     });
     let (mut done, mut said) = (0u64, Instant::now());
-    let result = tauri::async_runtime::block_on(update.download(
+    tauri::async_runtime::block_on(update.download(
         |bytes, total| {
             done += bytes as u64;
             if said.elapsed() > Duration::from_millis(250) {
@@ -271,20 +360,8 @@ fn fetch(app: &AppHandle) -> bool {
             }
         },
         || {},
-    ));
-    match result {
-        Ok(file) => {
-            if let Some(found) = lock(&updates.found).as_mut() {
-                found.file = Some(file);
-            }
-            tell(app, |t| t.phase = Phase::Ready);
-            true
-        }
-        Err(why) => {
-            failed(app, "download", &why.to_string());
-            false
-        }
-    }
+    ))
+    .map_err(|e| e.to_string())
 }
 
 /// "Update and restart" on the page. An edit that is going is never stopped for it: the update waits until none is.
@@ -295,33 +372,41 @@ fn install_when_idle(app: &AppHandle) {
     }
     updates.stop.store(false, Ordering::SeqCst);
     app.state::<Shared>().change(|s| s.later = None); // wanted after all
-    tell(app, |t| t.asked = true); // a quiet download that is going now shows how far it is
+    tell(app, |t| {
+        t.asked = true;
+        if t.phase != Phase::Downloading {
+            t.phase = Phase::Checking;
+        }
+    });
     {
         let _one = lock(&updates.working);
-        let known = lock(&updates.found).is_some(); // not in the next line: `look` takes the same lock
-        let mut there = known || look(app, Asked::User);
-        tell(app, |t| t.asked = true);
-        while there && fetch(app) && wait_until_idle(app) {
-            match still_offered(app) {
-                Still::Gone => break,
-                Still::Other => {
-                    there = look(app, Asked::User);
-                    continue;
-                }
-                Still::There => {}
-            }
+        let shared = app.state::<Shared>();
+        // A verified download can wait as it is. Otherwise check *before* downloading
+        // so an available card from yesterday does not fetch yesterday's release.
+        let mut ready = lock(&updates.found)
+            .as_ref()
+            .is_some_and(|f| f.file.is_some());
+        while updates::prepare_install(
+            ready,
+            || look(app, Asked::User, true),
+            || fetch(app, true),
+            || wait_until_idle(app),
+        ) {
+            ready = true;
             if updates.stop.load(Ordering::SeqCst) {
-                continue; // `wait_until_idle` says so and ends this
+                continue; // wait_until_idle reports the cancellation
             }
-            // from here on the engine takes nothing new. Something that began a moment ago is waited for
-            if app
-                .state::<Shared>()
-                .close_to_work()
-                .is_some_and(Work::is_none)
-            {
+            // Serialize the last idle check against managed engine switches.
+            let engine = lock(&shared.starting);
+            if !shared.parts.busy() && shared.close_to_work().is_some_and(Work::is_none) {
                 install_found(app);
+                drop(engine);
+                if !updates.on_start.load(Ordering::SeqCst) {
+                    crate::boot::launch(app); // an install that returns failed, bring the studio back
+                }
                 break;
             }
+            drop(engine);
             thread::sleep(Duration::from_secs(2));
         }
     }
@@ -341,12 +426,13 @@ fn wait_until_idle(app: &AppHandle) -> bool {
         }
         stopped
     };
+    let idle = || !shared.parts.busy() && shared.is_idle();
     let mut waited = false;
     loop {
         if stopped() {
             return false;
         }
-        if shared.is_idle() {
+        if idle() {
             if !waited {
                 return true;
             }
@@ -361,7 +447,7 @@ fn wait_until_idle(app: &AppHandle) -> bool {
                 if stopped() {
                     return false;
                 }
-                free = shared.is_idle();
+                free = idle();
                 if !free {
                     break;
                 }
@@ -378,68 +464,19 @@ fn wait_until_idle(app: &AppHandle) -> bool {
     }
 }
 
-/// Look at the release list once more, right before what was found is installed: it may have waited for hours, and a
-/// release can be called back. Without an answer nothing is installed.
-fn still_offered(app: &AppHandle) -> Still {
-    let updates = app.state::<Updates>();
-    let Some((version, signature)) = lock(&updates.found)
-        .as_ref()
-        .map(|f| (f.update.version.clone(), f.update.signature.clone()))
-    else {
-        return Still::Gone;
-    };
-    match recheck(app, &version, &signature) {
-        Err(why) => {
-            failed(app, "install", &why);
-            Still::Gone
-        }
-        Ok(Still::Gone) => {
-            app.state::<Shared>()
-                .log(&format!("version {version} was called back"));
-            *lock(&updates.found) = None;
-            tell(app, |t| {
-                t.phase = Phase::Newest;
-                t.next = None;
-                t.summary = None;
-                t.why = Some(called_back(&version));
-            });
-            Still::Gone
-        }
-        Ok(still) => still,
-    }
-}
-
-fn called_back(version: &str) -> String {
-    format!("Rushes {version} was called back, so it was not installed.")
-}
-
-fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, String> {
-    let now = look_up(app, Asked::User, None, Some(Duration::from_secs(30)))?;
-    let now = now
-        .as_ref()
-        .map(|u| (u.version.as_str(), u.signature.as_str()));
-    Ok(updates::still((version, signature), now))
-}
-
-/// For the app's own dialogs: nothing goes on and nothing can begin, or the user agreed to stop it.
-fn may_restart(app: &AppHandle) -> bool {
-    may_stop_runs(app, "Stop it and update", "Updating stops it.")
-}
-
 fn install_found(app: &AppHandle) {
     let updates = app.state::<Updates>();
-    let (update, file) = match lock(&updates.found).as_mut() {
-        Some(Found {
-            update,
-            file: file @ Some(_),
-        }) => (update.clone(), file.take().unwrap_or_default()),
-        _ => return,
+    let Some(Found {
+        update,
+        file: Some(file),
+    }) = lock(&updates.found).take()
+    else {
+        return;
     };
     tell(app, |t| t.phase = Phase::Installing);
     thread::sleep(Duration::from_millis(700)); // the page says so before its engine goes
     if let Err(why) = install(app, &update, file) {
         failed(app, "install", &why);
-        crate::boot::launch(app); // the page comes back, says hello and hears what happened
     }
 }
 
@@ -469,50 +506,44 @@ pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
 }
 
 /// The update to offer. `to` is the version to go back to, else the newest.
-fn find(app: &AppHandle, asked: Asked, to: Option<&str>) -> Result<Option<Update>, String> {
-    look_up(app, asked, to, None)
-}
-
-/// `within`: how long GitHub gets. It would also count for a download of what this finds.
-fn look_up(
-    app: &AppHandle,
-    asked: Asked,
-    to: Option<&str>,
-    within: Option<Duration>,
-) -> Result<Option<Update>, String> {
-    let mut builder = app.updater_builder();
-    if let Some(within) = within {
-        builder = builder.timeout(within);
-    }
+fn find(app: &AppHandle, to: Option<&str>) -> Result<Option<Update>, (LookupError, String)> {
+    let invalid = |why| (LookupError::Invalid, why);
+    let mut builder = app
+        .updater_builder()
+        .timeout(Duration::from_secs(15))
+        .header("Cache-Control", "no-cache")
+        .map_err(|e| invalid(e.to_string()))?;
     if let Some(version) = to {
-        let manifest = Url::parse(&updates::manifest_of(version)).map_err(|e| e.to_string())?;
+        let manifest =
+            Url::parse(&updates::manifest_of(version)).map_err(|e| invalid(e.to_string()))?;
         let wanted = version.to_string();
         builder = builder
             .endpoints(vec![manifest])
-            .map_err(|e| e.to_string())?
+            .map_err(|e| invalid(e.to_string()))?
             .installer_arg("RUSHES_GO_BACK=1") // Windows only: the MSI replaces a newer version just when told to
             .version_comparator(move |_, release| release.version.to_string() == wanted);
     }
-    let updater = builder.build().map_err(|e| e.to_string())?;
-    use tauri_plugin_updater::Error::{TargetNotFound, TargetsNotFound};
+    let updater = builder.build().map_err(|e| invalid(e.to_string()))?;
+    use tauri_plugin_updater::Error::{Reqwest, TargetNotFound, TargetsNotFound};
     let found = match tauri::async_runtime::block_on(updater.check()) {
-        Ok(found) => found,
-        // the newest version has no file for this system yet (the Mac app can come later): nothing to offer
+        // The short timeout is only for the manifest. An installer can be much larger.
+        Ok(found) => found.map(|mut update| {
+            update.timeout = None;
+            update
+        }),
+        // The newest version has no file for this system yet (the Mac app can come later).
         Err(TargetNotFound(_) | TargetsNotFound(_)) if to.is_none() => None,
-        Err(e) => return Err(e.to_string()),
+        // Restrict offline use to a failure establishing the request. A rejected
+        // certificate, HTTP error or invalid response must still block installation.
+        Err(Reqwest(e)) if e.is_request() && (e.is_dns() || e.is_timeout()) => {
+            return Err((LookupError::Offline, e.to_string()))
+        }
+        Err(Reqwest(e)) if e.is_connect() => {
+            return Err((LookupError::from_connection(&e), e.to_string()))
+        }
+        Err(e) => return Err(invalid(e.to_string())),
     };
-    let shared = app.state::<Shared>();
-    let state = lock(&shared.state).clone();
-    Ok(found.filter(|u| {
-        to.is_some()
-            || updates::offer(
-                asked,
-                &u.raw_json,
-                &u.version,
-                state.install_id,
-                &state.skip,
-            )
-    }))
+    Ok(found)
 }
 
 /// Stop the engine, put the downloaded app in place and start it. Comes back only when that fails.
@@ -531,77 +562,56 @@ fn install(app: &AppHandle, update: &Update, file: Vec<u8>) -> Result<(), String
     }
 }
 
-fn download(update: &Update) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::block_on(update.download(|_, _| {}, || {})).map_err(|e| e.to_string())
-}
-
-fn download_page(app: &AppHandle) {
-    let _ = app
-        .opener()
-        .open_url(format!("{}/latest", updates::RELEASES), None::<&str>);
-}
-
 /// "Check for Updates" in the menu, and "Update Rushes" on the start page.
 pub fn by_hand(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
+        let updates = app.state::<Updates>();
         if page_shows_updates(&app) {
             window::go(&app, "/settings/updates");
-            if let Ok(_one) = app.state::<Updates>().working.try_lock() {
-                look(&app, Asked::User);
+            if let Ok(_one) = updates.working.try_lock() {
+                look(&app, Asked::User, false);
             }
             return;
         }
-        if let Some(why) = cannot(&app) {
-            if ask(
-                &app,
-                "Updates",
-                &format!("{why} The newest version is on the download page."),
-                "Open the page",
-                "Close",
-            ) {
-                download_page(&app);
-            }
-        } else {
-            match find(&app, Asked::User, None) {
-                Ok(None) => say(
-                    &app,
-                    "Updates",
-                    &format!(
-                        "Rushes {} is the newest version.",
-                        app.package_info().version
-                    ),
-                ),
-                Ok(Some(update)) => {
-                    let text = format!(
-                        "Rushes {} is available. You have {}.",
-                        update.version, update.current_version
-                    );
-                    if ask(&app, "Update Rushes", &text, "Update and restart", "Later") {
-                        let result = download(&update).and_then(|file| {
-                            match recheck(&app, &update.version, &update.signature)? {
-                                Still::There if may_restart(&app) => install(&app, &update, file),
-                                Still::There => Ok(()), // the work goes on
-                                Still::Gone => Err(called_back(&update.version)),
-                                Still::Other => {
-                                    Err("There is a newer version by now. Check for updates again."
-                                        .into())
-                                }
-                            }
-                        });
-                        if let Err(why) = result {
-                            say(&app, "The update was not installed", &why);
-                        }
-                    }
-                }
-                Err(why) => say(&app, "Rushes could not look for updates", &why),
-            }
-        }
-        // asked for on the start page, its buttons are gone by now: walk the steps again
-        if app.state::<Shared>().ready().is_none() {
-            crate::boot::launch(&app);
-        }
+        // An incompatible or older engine may have no update page yet. Stay in the same window.
+        let _one = lock(&updates.working);
+        updates.on_start.store(true, Ordering::SeqCst);
+        window::show_start_page(&app);
+        window::bring_forward(&app);
+        look(&app, Asked::User, false);
     });
+}
+
+pub fn leave(app: &AppHandle) {
+    app.state::<Updates>()
+        .on_start
+        .store(false, Ordering::SeqCst);
+    if app.state::<Shared>().ready().is_some() {
+        window::go(app, "/");
+    } else {
+        crate::boot::launch(app);
+    }
+}
+
+pub fn downloads(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    let told = lock(&updates.told).clone();
+    let at = match told.next {
+        Some(version) if told.rollback => format!("{}/tag/v{version}", updates::RELEASES),
+        _ => format!("{}/latest", updates::RELEASES),
+    };
+    let _ = app.opener().open_url(at, None::<&str>);
+    leave(app);
+}
+
+pub fn from_start(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || install_when_idle(&app));
+}
+
+pub fn stop(app: &AppHandle) {
+    app.state::<Updates>().stop.store(true, Ordering::SeqCst);
 }
 
 /// Back to the version that worked (state::State::rollback).
@@ -615,23 +625,35 @@ pub fn go_back(app: &AppHandle) {
         let Some(before) = before else {
             return crate::boot::launch(&app);
         };
+        let updates = app.state::<Updates>();
+        let _one = lock(&updates.working);
+        updates.on_start.store(true, Ordering::SeqCst);
+        tell(&app, |t| {
+            t.phase = Phase::Checking;
+            t.rollback = true;
+            t.next = Some(before.clone());
+        });
         let result = match cannot(&app) {
             Some(why) => Err(why.to_string()),
-            None => find(&app, Asked::User, Some(&before))
+            None => find(&app, Some(&before))
+                .map_err(|(_, why)| why)
                 .and_then(|found| {
                     found.ok_or_else(|| {
                         format!("Version {before} is no longer on the download page.")
                     })
                 })
                 .and_then(|update| {
-                    match updates::cannot_go_back(&before, update.download_url.as_str()) {
-                        Some(why) => Err(why),
-                        None => Ok((download(&update)?, update)),
+                    if let Some(why) =
+                        updates::cannot_go_back(&before, update.download_url.as_str())
+                    {
+                        return Err(why);
                     }
+                    download(&app, &update).map(|file| (file, update))
                 }),
         };
         let why = match result {
             Ok((file, update)) => {
+                tell(&app, |t| t.phase = Phase::Installing);
                 let starting = lock(&shared.state).starting.clone();
                 shared.change(|s| s.skip_version(&shared.version));
                 let Err(why) = install(&app, &update, file) else {
@@ -642,86 +664,36 @@ pub fn go_back(app: &AppHandle) {
             }
             Err(why) => why,
         };
-        let text =
-            format!("{why}\n\nYou can install version {before} yourself from the download page.");
-        if ask(
-            &app,
-            "Rushes could not go back",
-            &text,
-            "Open the page",
-            "Close",
-        ) {
-            let _ = app
-                .opener()
-                .open_url(format!("{}/tag/v{before}", updates::RELEASES), None::<&str>);
-        }
-        crate::boot::launch(&app);
+        failed(&app, "install", &why);
     });
 }
 
-/// Look now and then and download quietly. The page then says that it is ready; without one the app asks, once per
-/// version, when nothing is going and the window is open.
+/// A background check has no window of its own. The studio hears the result as soon
+/// as its page says hello, even if the download finished before the page opened.
 pub fn in_background(app: &AppHandle) {
     if cannot(app).is_some() {
         return;
     }
     let app = app.clone();
     thread::spawn(move || {
-        let mut told = String::new();
         thread::sleep(FIRST_LOOK);
         loop {
-            look_quietly(&app, &mut told);
+            look_quietly(&app);
             thread::sleep(EVERY);
         }
     });
 }
 
-fn look_quietly(app: &AppHandle, told: &mut String) {
+fn look_quietly(app: &AppHandle) {
     let (shared, updates) = (app.state::<Shared>(), app.state::<Updates>());
-    if !lock(&shared.state).auto_update || updates.installing.load(Ordering::SeqCst) {
+    let Ok(_one) = updates.working.try_lock() else {
         return;
-    }
+    };
+    if !lock(&shared.state).auto_update
+        || updates.on_start.load(Ordering::SeqCst)
+        || updates.installing.load(Ordering::SeqCst)
     {
-        let Ok(_one) = updates.working.try_lock() else {
-            return;
-        };
-        // one the user put off is not downloaded again at every start: it stays "available" in the settings
-        if !look(app, Asked::App) {
-            return;
-        }
-        let rests = lock(&updates.told).later;
-        if rests || !fetch(app) {
-            return;
-        }
-    }
-    let version = lock(&updates.told).next.clone().unwrap_or_default();
-    if *told == version {
         return;
     }
-    while !shared.is_idle() || window::is_away(app) {
-        if page_shows_updates(app) {
-            return;
-        }
-        thread::sleep(Duration::from_secs(30));
-    }
-    if page_shows_updates(app) || updates.installing.load(Ordering::SeqCst) {
-        return;
-    }
-    *told = version.clone();
-    let text = format!("Rushes {version} is downloaded. Restarting takes a moment.");
-    if ask(app, "Update Rushes", &text, "Restart now", "Later") {
-        let _one = lock(&updates.working);
-        match still_offered(app) {
-            Still::There if may_restart(app) => install_found(app),
-            Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
-            Still::Gone => {}
-        }
-        // still here, so it failed
-        let why = lock(&updates.told).why.clone();
-        if let Some(why) = why {
-            say(app, "The update was not installed", &why);
-        }
-    } else {
-        shared.change(|s| s.later = Some(Later::from(&version, now())));
-    }
+    look(app, Asked::App, false);
 }

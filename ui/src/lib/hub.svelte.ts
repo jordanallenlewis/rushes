@@ -4,9 +4,9 @@ import { tick } from 'svelte';
 import { ApiError } from './api';
 import { app } from './app.svelte';
 import { notices } from './notices.svelte';
-import { comeForward } from './platform';
+import { comeForward, watchSignIn } from './platform';
 import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
-import type { HubAccount, HubState, StyleCard, StyleHave, StyleLook, StyleScreen, StyleShelf, StyleSort } from './types';
+import type { HubAccount, HubLibrary, HubState, StyleCard, StyleHave, StyleLook, StyleScreen, StyleShelf, StyleSort } from './types';
 
 const OPEN = 'rushes.styles.open';
 
@@ -51,7 +51,60 @@ class Hub {
   private read = $state(false);
   /** What the site last said of the sign-in: null before it was asked, `offline` when it did not answer. */
   about = $state.raw<HubAccount | 'offline' | null>(null);
-  signing = $state(false); signProblem = $state('');
+  signing = $state(false); signProblem = $state(''); locked = $state(false);
+  starting = $state(false);
+  private changing = 0;
+  private reading = 0;
+  private privateList = 0;
+  library = $state.raw<HubLibrary | null>(null);
+  libraryKind = $state<'saved' | 'published'>('saved');
+  fetching = $state(false); libraryError = $state('');
+  private clearPrivate() {
+    ++this.privateList;
+    this.library = null; this.libraryError = ''; this.fetching = false;
+  }
+  get signedIn(): boolean { return !this.elsewhere && !!(this.state?.signed_in ?? this.handle); }
+  get label(): string { return this.signedIn ? this.state?.label || this.handle : ''; }
+  get connection(): string { return this.signedIn ? this.state?.connection || this.label : ''; }
+  get webSaves(): boolean { return this.signedIn && !this.state?.legacy && !!this.state?.permissions?.includes('saved'); }
+  get appsPage(): string { return this.accountPage && `${this.accountPage}#apps`; }
+  get savedPage(): string { return this.accountPage && new URL('/styles/saved', this.accountPage).href; }
+
+  private receive(state: HubState) {
+    const name = this.label, site = this.state?.address, previous = this.connection;
+    const rights = this.state?.permissions?.join();
+    this.state = state;
+    if (this.connection !== previous || this.label !== name || site !== state.address || !this.signedIn) {
+      this.about = null;
+      notices.forget('account-signin');
+      this.clearPrivate();
+    } else if (rights !== state.permissions?.join()) this.clearPrivate();
+  }
+  async readLibrary(list: 'saved' | 'published'): Promise<void> {
+    if (!this.signedIn || (list === 'saved' ? !this.webSaves : !this.handle)) return;
+    if (this.libraryKind !== list) this.clearPrivate();
+    else if (this.fetching) return;
+    const n = ++this.privateList;
+    this.libraryKind = list; this.fetching = true; this.libraryError = '';
+    try {
+      const result = await app.client.hubLibrary(list, !this.state?.enabled);
+      if (n === this.privateList) this.library = result;
+    } catch (e) {
+      if (n !== this.privateList) return;
+      if ((e instanceof ApiError && [401, 403].includes(e.status)) || ['signed_out', 'insufficient_scope', 'changed'].includes(codeOf(e))) {
+        this.clearPrivate();
+        await this.load();
+      } else this.libraryError = trouble(e).text;
+    } finally { if (n === this.privateList) this.fetching = false; }
+  }
+  async changeLibrary(choice: { clear: true } | { picture: boolean }) {
+    try {
+      if ('clear' in choice) this.clearPrivate();
+      await app.client.changeLibrary(choice);
+      await this.load();
+      if ('clear' in choice) app.toast('ok', 'Downloaded list cleared');
+    } catch (e) { app.error(e, 'Could not change the library'); }
+  }
   /** What came of a no: not a problem. */
   signNote = $state('');
   /** The card or page whose clip is playing: one at a time. */
@@ -73,11 +126,11 @@ class Hub {
   get elsewhereWhy(): string {
     if (!this.elsewhere) return '';
     return this.state?.account === false
-      ? 'This Rushes runs as a server, and the account is switched off on it. To sign in, use Rushes on your own computer. Finding and getting styles works here too.'
-      : 'You opened Rushes from another device or through another server. Signing in works only on the computer Rushes runs on: in the app there, or in a browser there at Rushes’ own address. Finding and getting styles works here too.';
+      ? 'This Rushes runs as a server, and the account is switched off on it. To sign in, use Rushes on your own computer. Finding and getting tastes works here too.'
+      : 'You opened Rushes from another device or through another server. Signing in works only on the computer Rushes runs on: in the app there, or in a browser there at Rushes’ own address. Finding and getting tastes works here too.';
   }
   /** Signed out here, and the site could not be told so far. */
-  get untold(): boolean { return !!this.state?.ending && !this.handle && !this.read; }
+  get untold(): boolean { return !!this.state?.ending && !this.signedIn && !this.read; }
   set untold(on: boolean) { this.read = !on; }
   /** Nothing is searched, narrowed or sorted: the list as somebody finds it. */
   get asFound(): boolean { return !this.filtered && this.sort === 'best'; }
@@ -86,16 +139,29 @@ class Hub {
   async load(): Promise<void> {
     if (!app.caps.hub) return;
     const turn = this.turnOfLook;
-    try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
-    if (turn === this.turnOfLook && this.state.look?.id !== this.trial?.id) { this.trial = this.state.look ?? null; this.follow(); } // after a reload, or from another tab
+    const n = ++this.reading;
+    try {
+      const state = await app.client.hub();
+      if (n !== this.reading) return;
+      this.receive(state);
+    } catch { /* the list says what is wrong */ return; }
+    if (this.state && turn === this.turnOfLook && this.state.look?.id !== this.trial?.id) { this.trial = this.state.look ?? null; this.follow(); } // after a reload, or from another tab
     if (this.open && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
   }
   /** A sign-in is under way: the code is out, or the person is asked whether the account is theirs. */
   private get open(): boolean { return this.state?.signin?.state === 'waiting' || this.state?.signin?.state === 'confirm'; }
   /** Ask the site whether the sign-in still counts. Only when the person opens their account. */
   async look(): Promise<void> {
-    if (!this.handle || !this.state?.enabled) return;
-    try { this.about = await app.client.hubAccount(); } catch (e) {
+    if (!this.signedIn || !this.state?.enabled) return;
+    const previous = this.connection, n = this.changing, approved = this.webSaves;
+    try {
+      const about = await app.client.hubAccount();
+      if (previous !== this.connection || n !== this.changing) return;
+      this.about = about;
+      await this.load();
+      if (!approved && this.webSaves) void this.readLibrary('saved');
+    } catch (e) {
+      if (previous !== this.connection || n !== this.changing) return;
       if (codeOf(e) !== 'signed_out') { this.about = 'offline'; return; }
       await this.load(); this.about = null; this.signProblem = saySignIn('signed_out', '', this.site);
     }
@@ -129,7 +195,7 @@ class Hub {
   private tellNews(): void {
     for (const h of this.have) {
       if (this.news(h.profile) !== 'Update') continue;
-      notices.post({ key: `style:${h.profile}`, topic: 'styles', quiet: true, text: `Your style ${h.profile} has a newer version.`, main: { label: 'See the update', run: () => { this.showUpdate = h.profile; app.go({ view: 'styles', section: h.style }); } } });
+      notices.post({ key: `style:${h.profile}`, topic: 'styles', quiet: true, text: `Your taste ${h.profile} has a newer version.`, main: { label: 'See the update', run: () => { this.showUpdate = h.profile; app.go({ view: 'styles', section: h.style }); } } });
     }
   }
   /** The word beside a profile: what the last check found, against the version it has now. */
@@ -184,24 +250,44 @@ class Hub {
     if (now) try { await app.client.stopLook(now.id); } catch { /* it was over */ }
   }
   async turn(on: boolean): Promise<void> {
-    try { this.state = await app.client.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
+    try {
+      ++this.reading;
+      this.receive(await app.client.hubSwitch(on));
+      if (!on) { this.clearPrivate(); this.signing = false; clearTimeout(this.timer); }
+      this.styles = null; this.trouble = null;
+      if (app.route.view === 'styles') await this.search();
+    } catch (e) { app.error(e, 'Could not switch shared tastes'); }
   }
 
   /** What the menus of the shared styles say of the account; nothing on another device. */
   accountMenu(ask: () => void): { label: string; icon: string; run: () => void }[] {
     if (this.elsewhere) return [];
-    if (!this.handle) return [{ label: 'Sign in', icon: 'person', run: ask }];
-    return [{ label: 'Your account', icon: 'person', run: () => app.go({ view: 'settings', take: null, section: 'account' }) }, { label: `Sign out ${this.handle}`, icon: 'close', run: () => void this.signOut() }];
+    if (!this.signedIn) return [{ label: 'Sign in', icon: 'person', run: () => { ask(); void this.signIn(); } }];
+    return [{ label: 'Your account', icon: 'person', run: () => app.go({ view: 'settings', take: null, section: 'account' }) }, { label: `Sign out ${this.label}`, icon: 'close', run: () => void this.signOut() }];
   }
-  async signIn(): Promise<void> {
-    if (this.signing) return;
-    this.signing = true; this.signProblem = ''; this.signNote = ''; this.came = false;
+  async signIn(method: 'browser' | 'code' = 'browser', sessionOnly = false, replace = false): Promise<void> {
+    if (this.starting || (this.signing && !replace) || this.elsewhere) return;
+    // The sidebar opens the choice. Only pressing Unlock should prompt the operating system.
+    if (!replace && (this.locked || this.state?.store_locked)) return;
+    const n = ++this.changing;
+    ++this.reading;
+    clearTimeout(this.timer);
+    const unlock = (this.locked || !!this.state?.store_locked) && !sessionOnly;
+    this.starting = true; this.signing = true; this.signProblem = ''; this.signNote = ''; this.came = false; this.locked = false;
     try {
-      const signin = await app.client.hubSignIn();
+      const signin = await app.client.hubSignIn(method, sessionOnly, unlock);
+      if (n !== this.changing) return;
+      ++this.reading;
       if (this.state) this.state = { ...this.state, signin };
       else await this.load();
+      watchSignIn();
       this.wait();
-    } catch (e) { this.signing = false; this.signProblem = this.why(e); }
+    } catch (e) {
+      if (n !== this.changing) return;
+      this.signing = false;
+      this.locked = codeOf(e) === 'store_locked';
+      this.signProblem = this.locked ? 'Rushes cannot open the credential store. Unlock it or sign in just for this session.' : this.why(e);
+    } finally { if (n === this.changing) this.starting = false; }
   }
   private why(e: unknown): string {
     const code = codeOf(e); const t = trouble(e);
@@ -211,9 +297,9 @@ class Hub {
   private wait(): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
-      const box = this.box();
+      const box = this.box(), n = this.changing;
       await this.load();
-      if (!this.signing) return; // answered meanwhile
+      if (!this.signing || n !== this.changing) return; // answered meanwhile
       if (this.state?.signin?.state === 'confirm' && !this.came) { this.came = true; comeForward(); }
       if (this.open) return this.wait();
       this.over(box);
@@ -224,24 +310,55 @@ class Hub {
   private over(box: Element | null | undefined): void {
     const s = this.state?.signin;
     this.signing = false;
-    if (this.handle && s?.state !== 'failed') { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); void goOn(box); return; }
+    if (this.signedIn && s?.state === 'done') {
+      this.about = null; comeForward(); notices.post({ key: 'account-signin', tone: 'ok', text: `Signed in as ${this.label}` });
+      if (this.webSaves) void this.readLibrary('saved');
+      void goOn(box);
+      return;
+    }
+    this.locked = s?.why === 'store_locked';
     this.signProblem = s === null && this.state ? '' : saySignIn(s?.why, s?.message, this.site); // null: ended in another tab
   }
   /** Whether the account the site named is the person's own. Nothing was saved before; no gives the sign-in back. */
   async answer(yes: boolean): Promise<void> {
-    const box = this.box(); const who = this.state?.signin?.handle ?? '';
+    const box = this.box(); const s = this.state?.signin;
+    const n = ++this.changing;
+    ++this.reading;
     clearTimeout(this.timer);
-    try { this.state = await app.client.hubSignInAnswer(yes, who); } catch (e) { await this.load(); if (this.open) this.wait(); else { this.signing = false; this.signProblem = this.why(e); } return; }
+    try {
+      const state = await app.client.hubSignInAnswer(yes, s?.handle, s?.attempt);
+      if (n !== this.changing) return;
+      this.receive(state);
+    } catch (e) {
+      if (n !== this.changing) return;
+      await this.load();
+      if (n !== this.changing) return;
+      if (this.open) this.wait();
+      else if (this.signedIn) this.over(box);
+      else { this.signing = false; this.signProblem = this.why(e); }
+      return;
+    }
     if (yes) { this.over(box); return; }
     this.signing = false; this.signNote = `Nothing was saved, and ${this.site} was told to end this sign-in.`;
-    if (this.state.ending) this.signNote = `Nothing was saved. ${this.site} could not be told yet to end this sign-in; Rushes tells it the next time.`;
+    if (this.state?.ending) this.signNote = `Nothing was saved. ${this.site} could not be told yet to end this sign-in; Rushes tells it the next time.`;
   }
   /** Leave the code alone: nothing is signed in, and the server stops waiting. */
   async cancelSignIn(): Promise<void> {
-    clearTimeout(this.timer); this.signing = false; this.signProblem = '';
-    try { this.state = await app.client.hubSignInAnswer(false); } catch { await this.load(); }
+    ++this.changing; ++this.reading;
+    clearTimeout(this.timer);
+    const attempt = this.starting ? undefined : this.state?.signin?.attempt;
+    this.starting = false; this.signing = false; this.signProblem = ''; this.locked = false;
+    const n = this.changing;
+    try {
+      const state = await app.client.hubSignInAnswer(false, '', attempt);
+      if (n === this.changing) this.receive(state);
+    } catch { if (n === this.changing) await this.load(); }
   }
   async signOut(): Promise<void> {
+    ++this.changing; ++this.reading;
+    clearTimeout(this.timer);
+    this.signing = false; this.starting = false;
+    this.clearPrivate();
     try { await app.client.hubSignOut(); this.untold = true; await this.load(); this.about = null; this.signProblem = ''; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }

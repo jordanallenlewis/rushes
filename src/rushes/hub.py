@@ -1,7 +1,7 @@
-"""The hub's client: finding shared styles on the internet, and the signed list that says which files are real.
+"""The hub's client: finding shared tastes on the internet, and the signed list that says which files are real.
 
 A hub is a site where people share styles (docs/reference/hub-api.yaml describes one; anyone may run one). This module is
-the only one that talks to it, and only when the person asked for something about shared styles: ``rushes profile
+the only one that talks to it, and only when the person asked for something about shared tastes: ``rushes taste
 search | look | get | try | update | fork | publish | withdraw | rate | report | sign-in``, or the same in the studio.
 What is done with a style once it is here is in ``rushes.hub_styles``.
 
@@ -12,16 +12,17 @@ So any copy of the list and of the files is as good as the original, from a mirr
 
 Files: the last good list and all styles in one file are in the user's cache folder; the highest list number seen and
 the block list are in the data folder (``hub-seen.json``), so that emptying the cache takes no protection away; the
-sign-in is in ``hub.json`` next to the settings, mode 0600.
+sign-in is in the system credential store. Only references and account display data live in ``hub.json``, mode 0600.
 
 Invariants:
-- A run opens no connection for shared styles: no stage's code reaches this module. Test: tests/test_hub_client.py::test_no_stage_can_reach_the_hub
+- A run opens no connection for shared tastes: no stage's code reaches this module. Test: tests/test_hub_client.py::test_no_stage_can_reach_the_hub
 - Switched off, nothing is asked: every request goes through ``_ask``. Test: tests/test_hub_client.py::test_switched_off_nothing_is_asked
 - A list with a wrong signature, a lower number than its key signed before, or past its date installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
 - An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
 - Whatever a hub says, twice or in an odd kind: a list handed out here has each thing once, by the key a page draws it by. Test: tests/test_hub_odd.py::test_whatever_a_hub_says_a_page_can_be_drawn_from_it
 - Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
 - A preview picture or clip is shown only when it is the one in the signed list. Test: tests/test_hub_client.py::test_a_preview_picture_is_the_listed_one
+- No new sign-in secret is stored in a file. Test: tests/test_hub_credentials.py::test_interrupted_migration
 - The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
 """
 
@@ -37,6 +38,7 @@ import io
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -45,19 +47,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import __version__, settings, share
+from . import __version__, credential_store, settings, share
+from . import hub_credentials as credentials
 from .contract import RushesError
 from .util import user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
 # Whether that hub is open to people. Where it is not, no help text, list of commands or page of the studio mentions what
-# needs it (``offered``), and nothing is asked there: a command that somebody types says that shared styles are not open.
+# needs it (``offered``), and nothing is asked there: a command that somebody types says that shared tastes are not open.
 OPEN = True
 NAME = "rushes.cloud"  # what that hub's list says it is the list of
 # The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Without a
@@ -74,7 +77,7 @@ SORTS = ("best", "new", "name")
 SCREENS = ("wide", "upright", "square")  # what people watch on, by the shape of the picture. The hub has no such filter
 ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
 VERDICTS = ("well", "so-so", "badly")
-WHY = {"blocked": "they stopped this version", "removed": "they took the whole style down"}  # the hub's two words for it
+WHY = {"blocked": "they stopped this version", "removed": "they took the whole taste down"}  # the hub's two words for it
 STATES = ("public", "withdrawn", "hidden", "removed")  # of a style of one's own
 REASONS = ("harmful", "harassment", "impersonation", "private", "spam", "broken", "other")
 MAX_ABOUT = 200  # good_for, not_for
@@ -163,7 +166,7 @@ def address() -> str:
         good = False
     if not good or not re.fullmatch(r"[\x21-\x7e]{1,300}", url):
         raise RushesError(
-            "usage", "RUSHES_HUB_URL is not the address of a hub", fix="use https://…, or none to switch shared styles off"
+            "usage", "RUSHES_HUB_URL is not the address of a hub", fix="use https://…, or none to switch shared tastes off"
         )
     return url
 
@@ -181,8 +184,8 @@ def offered() -> bool:
 def closed() -> HubError:
     return HubError(
         "closed",
-        "shared styles are not open yet",
-        "you can send styles as files today: rushes profile export, rushes profile import",
+        "shared tastes are not open yet",
+        "you can send tastes as files today: rushes taste export, rushes taste import",
     )
 
 
@@ -195,7 +198,7 @@ def in_agent_session() -> bool:
     return os.environ.get("RUSHES_AGENT_GUARD") == "1"
 
 
-GET_LEAVE = "RUSHES_AGENT_STYLES"  # "1": the person lets the agent program get shared styles (``rushes mcp --shared-styles``)
+GET_LEAVE = "RUSHES_AGENT_STYLES"  # "1": the person lets the agent program get shared tastes (``rushes mcp --shared-tastes``)
 
 
 def person_only(what: str, leave: str = "") -> None:
@@ -204,7 +207,7 @@ def person_only(what: str, leave: str = "") -> None:
     if in_agent_session() and leave and os.environ.get(leave) != "1":
         raise HubError(
             "agent", f"an agent session cannot {what}: that is for the person to do, unless they allow it",
-            "ask the person to get it, or to start the server with `rushes mcp --shared-styles`", "usage",
+            "ask the person to get it, or to start the server with `rushes mcp --shared-tastes`", "usage",
         )  # fmt: skip
     if in_agent_session() and not leave:
         raise HubError(
@@ -213,9 +216,9 @@ def person_only(what: str, leave: str = "") -> None:
 
 
 def _on(asked_for: bool = False) -> str:
-    """The hub's address. ``asked_for``: the person ends a sign-in, which works while shared styles are switched off too."""
+    """The hub's address. ``asked_for``: the person ends a sign-in, which works while shared tastes are switched off too."""
     if not enabled() and not (asked_for and address()):
-        raise HubError("off", "shared styles on the internet are switched off", "rushes profile hub on", "usage")
+        raise HubError("off", "shared tastes on the internet are switched off", "rushes taste hub on", "usage")
     must_be_offered()
     return address()
 
@@ -272,7 +275,7 @@ class _Line:
 @dataclass(frozen=True)
 class Answer:
     status: int
-    body: bytes
+    body: bytes = field(repr=False)
     etag: str
     retry_after: int = 0  # seconds, when the hub said when to come back
 
@@ -280,6 +283,13 @@ class Answer:
 def _ask(method: str, path: str, **kw: Any) -> Answer:
     """``_ask_once``; and as the hub answers now, it is also told of the sign-ins that ended while it could not be asked."""
     a = _ask_once(method, path, **kw)
+    if kw.get("token") and a.status == 401:
+        # A rejected bearer stays rejected, even if the reply is HTML or contains a reflected credential.
+        a = Answer(401, b'{"error":"signed_out","message":"This sign-in ended."}', "")
+    body = kw.get("body") or {}
+    private = kw.get("token") or body.get("device_code") or body.get("code_verifier")
+    if private and (private.encode() in a.body or (b"\\" in a.body and private in json.dumps(_json(a.body)))):
+        raise _bad("the reply contained a private value")
     if a.status < 500 and a.status != 429:
         settle()
     return a
@@ -287,11 +297,13 @@ def _ask(method: str, path: str, **kw: Any) -> Answer:
 
 def _ask_once(
     method: str, path: str, *, body: dict | None = None, token: str = "", etag: str = "", limit: int = JSON_BYTES,
-    total: float = TOTAL_S, asked_for: bool = False,
+    total: float = TOTAL_S, asked_for: bool = False, site: str = "",
 ) -> Answer:  # fmt: skip
     """One request to the hub: no redirect, no more than ``limit`` bytes and ``total`` seconds. ``HubError`` for no answer
     and for one that no hub gives; a refusal in the hub's own words comes back as an ``Answer`` like any other."""
     base = _on(asked_for)
+    if site and site != base:
+        raise HubError("changed", "The hub address changed.", "Start again.", "usage")
     head = {"Accept": "*/*", "Accept-Encoding": "identity", "User-Agent": "rushes-hub/1"}
     data = None
     if body is not None:
@@ -339,7 +351,7 @@ def _ask_once(
         raise HubError(
             "unreachable",
             f"the hub {'is too slow right now' if slow else 'cannot be reached'}",
-            "check your connection or try again later; styles you have keep working",
+            "check your connection or try again later; tastes you have keep working",
         ) from None
     finally:
         timer.cancel()
@@ -362,9 +374,11 @@ def _json(raw: bytes) -> dict[str, Any]:
     return doc
 
 
-def _call(method: str, path: str, *, body: dict | None = None, token: str = "", total: float = 0) -> dict[str, Any]:
+def _call(
+    method: str, path: str, *, body: dict | None = None, token: str = "", total: float = 0, site: str = ""
+) -> dict[str, Any]:
     """A request whose answer is JSON. A refusal is raised as ``HubError`` with the hub's own word as its code."""
-    a = _ask(method, path, body=body, token=token, **({"total": total} if total else {}))
+    a = _ask(method, path, body=body, token=token, site=site, **({"total": total} if total else {}))
     if 200 <= a.status < 300:
         return _json(a.body)
     raise refusal(a)
@@ -376,7 +390,7 @@ FULL = {
     "busy": ("too many people are signing in or writing at the hub right now, so nothing was stored", "try again {again}"),
     "resting": (
         "the hub has answered enough for today",
-        "try again {again}; a version you can name still comes: rushes profile get handle/name@4",
+        "try again {again}; a version you can name still comes: rushes taste get handle/name@4",
     ),
 }
 # Other answers that only waiting helps with, in our words too.
@@ -387,7 +401,7 @@ WAIT = {
     ),
     "publishing_rests": (
         "the hub takes no new versions for a short while, so nothing was published",
-        "publish again {again}; your profile here is as it was",
+        "publish again {again}; your taste here is as it was",
     ),
     "account_again": (
         "you deleted your account there today, and the same sign-in cannot open a new one on that day",
@@ -399,7 +413,7 @@ PLAIN = {**FULL, **WAIT}
 ENOUGH = ("busy", "daily_limit")
 TODAY = (
     "the hub takes in no more today, so nothing was stored",
-    "try again tomorrow; finding and getting styles still work, and your files here are as they were",
+    "try again tomorrow; finding and getting tastes still work, and your files here are as they were",
 )
 # A hub in one of these states may be read from the copy on this computer.
 DOWN = ("unreachable", "bad_answer", "rate_limited", "daily_limit", *FULL)
@@ -431,7 +445,7 @@ def refusal(a: Answer) -> HubError:
         if a.status == 404:  # a hub says "not_found" in JSON; a site without one says it with a page
             return closed()
         if a.status >= 500 or a.status == 429:
-            return HubError("unreachable", "the hub has a problem right now", "try again later; styles you have keep working")
+            return HubError("unreachable", "the hub has a problem right now", "try again later; tastes you have keep working")
         return _bad(f"status {a.status}")
     said = words(doc.get("message"), 300) or f"the hub said no ({word})"
     again = _when(a.retry_after)
@@ -446,8 +460,8 @@ def refusal(a: Answer) -> HubError:
         if isinstance(p.get("code"), str) and _WORD.match(p["code"])
     ]
     fix = {
-        410: "choose another style: rushes profile search",
-        401: "rushes profile sign-in",
+        410: "choose another taste: rushes taste search",
+        401: "rushes taste sign-in",
         429: f"try again {again}" if again else "wait a little, then try again",
         503: f"try again {again or 'later'}",
     }.get(a.status, "change what it names, then try again")
@@ -527,12 +541,12 @@ def _nodes() -> dict[str, dict]:
 
 @functools.lru_cache(maxsize=4096, typed=True)
 def _can_be(key: str, v: Any) -> bool:
-    """Whether a shared style may have this value: by the very rules a file is held to."""
+    """Whether a shared taste may have this value: by the very rules a file is held to."""
     return share._value_problem(share.RULES[key], _nodes()[key], v) is None  # noqa: SLF001
 
 
 def _facts(v: Any, keys: tuple[str, ...] = FACTS) -> dict[str, Any]:
-    """The settings in ``keys``, each with a value that a shared style can have."""
+    """The settings in ``keys``, each with a value that a shared taste can have."""
     if not isinstance(v, dict):
         return {}
     return {k: x for k in keys if isinstance(x := v.get(k), bool | int | float | str) and _can_be(k, x)}
@@ -607,7 +621,7 @@ def kept_card(d: Any) -> dict[str, Any] | None:
 
 
 def _lock_values(row: dict[str, Any]) -> dict[str, Any]:
-    """The settings in the lock of a style in the file of all styles, as they stand there."""
+    """The settings in the lock of a style in the file of all tastes, as they stand there."""
     try:
         made = json.loads(str(row.get("lock")))["shared"]
     except (ValueError, KeyError, TypeError, RecursionError):
@@ -622,7 +636,7 @@ def _drawn(card: dict[str, Any], known: Any = None) -> dict[str, Any]:
     return _facts(usual, DRAWN) | _facts(known, DRAWN) | card["facts"]
 
 
-_by_id: dict[str, dict[str, dict[str, Any]]] = {}  # SHA-256 of a file of all styles -> handle/name -> its row
+_by_id: dict[str, dict[str, dict[str, Any]]] = {}  # SHA-256 of a file of all tastes -> handle/name -> its row
 
 
 def _known() -> dict[str, dict[str, Any]]:
@@ -648,7 +662,7 @@ def draw(cards: Iterable[dict[str, Any]]) -> None:
 
 
 def _facts_of_lock(d: dict[str, Any]) -> dict[str, Any]:
-    """The same from the lock of a style in the file of all styles, which has no facts of its own."""
+    """The same from the lock of a style in the file of all tastes, which has no facts of its own."""
     try:
         return _facts(share.read_lock(str(d.get("lock")).encode()).shared)
     except RushesError:
@@ -727,7 +741,7 @@ def key_id(public: bytes) -> str:
 def no_key() -> HubError:
     return HubError(
         "no_key",
-        "this Rushes has no key to check the hub's list of styles with, so it refuses the list and installs nothing",
+        "this Rushes has no key to check the hub's list of tastes with, so it refuses the list and installs nothing",
         "update Rushes; for a hub of your own, put its public key into RUSHES_HUB_KEY",
     )
 
@@ -757,7 +771,7 @@ def verify(signed: bytes, keys: tuple[bytes, ...]) -> Index:
     except ImportError:
         raise HubError(
             "no_key",
-            "checking the hub's list of styles needs the cryptography package",
+            "checking the hub's list of tastes needs the cryptography package",
             "pip install 'rushes[hub]'",
             "missing_tool",
         ) from None
@@ -774,7 +788,7 @@ def verify(signed: bytes, keys: tuple[bytes, ...]) -> Index:
     if not good:
         raise HubError(
             "bad_signature",
-            "the list of shared styles is not signed by the hub, so it was refused",
+            "the list of shared tastes is not signed by the hub, so it was refused",
             "try again later or on another network; if it stays, update Rushes",
         )
     return replace(_index(_json(text.encode())), signed_by=tuple(good))  # type: ignore[union-attr]
@@ -866,14 +880,14 @@ def _count(index: Index) -> None:
         if had and index.sequence < max(had.values()):
             raise HubError(
                 "old_index",
-                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {max(had.values())}), "
+                f"the list of shared tastes is older than one this computer has seen ({index.sequence}, not {max(had.values())}), "
                 "so it was refused",
                 "try again later or on another network",
             )
         if not had and time.time() - _seconds(index.created_at) > FIRST_DAYS * 86400:
             raise HubError(
                 "old_index",
-                f"the list of shared styles is of {index.created_at[:10]}, too old to be the first one this computer takes",
+                f"the list of shared tastes is of {index.created_at[:10]}, too old to be the first one this computer takes",
                 "try again later or on another network; check this computer's date",
             )
         if len(had) == len(rows) and set(had.values()) == {index.sequence}:
@@ -967,7 +981,7 @@ def index(*, total: float = TOTAL_S) -> Index:
         if got.expired():
             raise HubError(
                 "expired",
-                f"the hub's list of styles ended on {got.expires_at[:10]}, so nothing new is taken from it",
+                f"the hub's list of tastes ended on {got.expires_at[:10]}, so nothing new is taken from it",
                 "try again later; check this computer's date",
             )
     except HubError as e:
@@ -990,7 +1004,7 @@ def old_list() -> str | None:
 
 def say_old(made: str) -> str:
     return (
-        f"The list that says which styles were blocked is from {made[:10]}, and no newer one came. "
+        f"The list that says which tastes were blocked is from {made[:10]}, and no newer one came. "
         "One that was blocked since then may still be shown here"
     )
 
@@ -1018,22 +1032,22 @@ def _snapshot(index: Index, *, ask: bool = True, total: float = TOTAL_S) -> list
         if a.status != 200:
             raise refusal(a)
         if share.sha256(a.body) != sha:
-            raise _bad("the file of all styles is not the one in its list")
+            raise _bad("the file of all tastes is not the one in its list")
         raw = a.body
         _keep(f, raw)
     try:
         unpack = zlib.decompressobj(31)
         text = unpack.decompress(raw, SNAPSHOT_OPEN_BYTES)
         if not unpack.eof:
-            raise _bad("the file of all styles is far too large")
+            raise _bad("the file of all tastes is far too large")
     except zlib.error:
-        raise _bad("the file of all styles is broken") from None
+        raise _bad("the file of all tastes is broken") from None
     return _rows(_json(text), "styles", 10**5)
 
 
 def keep_copy() -> None:
     """After the hub answered: have its list and all styles here for the day it does not. Once an hour, and sooner when
-    the list here names another file of all styles than the one here. Quickly, and never a reason for an error."""
+    the list here names another file of all tastes than the one here. Quickly, and never a reason for an error."""
     with contextlib.suppress(HubError, RushesError, OSError):
         asked, kept = _copies() / "asked", _copy()
         whole = kept is not None and (kept.snapshot is None or bool(_snapshot(kept, ask=False)))
@@ -1066,14 +1080,14 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
 
 
 def _allowed(rows: list[dict[str, Any]], listed: Index) -> list[dict[str, Any]]:
-    """The styles of the file of all styles that are not blocked, each once."""
+    """The styles of the file of all tastes that are not blocked, each once."""
     usable = (r for r in rows if good_id(r.get("id")) and _whole(r.get("version"), 1))
     return _once((r for r in usable if _match(r.get("file_sha256"), _SHA) not in listed.blocked), "id")
 
 
 def screen_of(card: dict[str, Any], row: dict[str, Any] | None = None) -> str:
     """What a style's picture is made for: one of ``SCREENS``. From its own size, else from the built-in it builds on.
-    ``row``: the style in the file of all styles, whose lock has the size."""
+    ``row``: the style in the file of all tastes, whose lock has the size."""
     facts = card["facts"]
     if row and "render.width" not in facts:
         facts = _lock_values(row)
@@ -1202,7 +1216,7 @@ def style(ref: str) -> dict[str, Any]:
     """One style with its versions, the newest first."""
     if not good_id(ref):
         raise RushesError(
-            "usage", "that is not the name of a shared style", fix="write handle/name, for example example/quick-cuts"
+            "usage", "that is not the name of a shared taste", fix="write handle/name, for example example/quick-cuts"
         )
     try:
         d = _call("GET", f"/hub/v1/profiles/{ref}")
@@ -1227,7 +1241,7 @@ def style(ref: str) -> dict[str, Any]:
         preview, measured = {}, {}
         card = card | {"facts": card["facts"] or _facts_of_lock(d)}
     if card is None or card["id"] != ref or not versions:
-        raise _bad("it is about another style")
+        raise _bad("it is about another taste")
     versions.sort(key=lambda v: -v["version"])
     return _about(d, card) | {
         "version": versions[0]["version"],
@@ -1250,7 +1264,7 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
         d = _call("GET", f"/hub/v1/people/{who}?page={page}")
     except HubError as e:
         if e.code == "not_found":
-            raise HubError("not_found", f"nobody called @{who} shares styles", "rushes profile search", "usage") from None
+            raise HubError("not_found", f"nobody called @{who} shares tastes", "rushes taste search", "usage") from None
         kept, rows = _offline(e)
         cards = [c | {"facts": _facts_of_lock(x)} for x in rows if (c := _card(x)) and c["handle"] == who]
         return {
@@ -1268,7 +1282,7 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
 
 
 def not_there(ref: str) -> HubError:
-    return HubError("not_found", f"there is no shared style {ref}: it may have been withdrawn", "rushes profile search", "usage")
+    return HubError("not_found", f"there is no shared taste {ref}: it may have been withdrawn", "rushes taste search", "usage")
 
 
 def ratings(ref: str) -> dict[str, Any]:
@@ -1305,7 +1319,7 @@ def comments(ref: str) -> list[dict[str, Any]]:
     """What people say about a style, the oldest first, each with its replies. A comment that is gone but was answered has
     no handle and no text."""
     if not good_id(ref):
-        raise RushesError("usage", "that is not the name of a shared style", fix="write handle/name")
+        raise RushesError("usage", "that is not the name of a shared taste", fix="write handle/name")
     d = _call("GET", f"/hub/v1/profiles/{ref}/comments")
     left = COMMENTS
     seen: set[str] = set()  # an answer's id is no comment's either
@@ -1341,7 +1355,7 @@ def _aspects(v: Any) -> dict[str, str]:
 
 def download(ref: str, index: Index) -> tuple[bytes, bytes]:
     """The file and the lock of ``handle/name@version``, byte for byte the ones in the signed list: from the hub, else
-    from the file of all styles."""
+    from the file of all tastes."""
     want = index.files[ref]
     name, _, version = ref.rpartition("@")
     try:
@@ -1395,7 +1409,7 @@ def _listed_preview(ref: str, what: str, version: int = 0) -> bytes:
     values = listed.files[f"{ref}@{version}"][1] if version else ""
     rows = listed.posters if what == "poster" else listed.clips
     if values not in rows:
-        raise HubError("not_found", "this style has no preview yet", "", "usage")
+        raise HubError("not_found", "this taste has no preview yet", "", "usage")
     sha, size = rows[values]
     a = _ask("GET", f"/hub/v1/previews/{values}/{what}", limit=size)
     if a.status != 200:
@@ -1441,175 +1455,371 @@ def _account_file() -> Path:
     return settings.path().with_name("hub.json")
 
 
-def _accounts() -> dict[str, dict[str, Any]]:
-    from .lan import _read_json  # noqa: PLC0415
+_TOKEN = credentials.TOKEN
+_LOCKED: set[str] = set()
 
-    doc = _read_json(_account_file())
-    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+def _store_error() -> HubError:
+    _LOCKED.add(address())
+    return HubError(
+        "store_locked", "The credential store is locked or unavailable.", "Unlock it or choose This session only.", "usage"
+    )
+
+
+def store_locked() -> bool:
+    return not in_agent_session() and address() in _LOCKED and not credentials.temporary(address())
 
 
 @contextlib.contextmanager
-def _accounts_open() -> Iterator[dict[str, dict[str, Any]]]:
-    """Change the file the way ``rushes.workers`` changes its own: under a lock, mode 0600, in one replace."""
-    from .lan import _write_private, locked  # noqa: PLC0415
-
-    f = _account_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with locked(f):
-        rows = _accounts()
-        yield rows
-        if ENDED in rows and not (left := {k: v for k, v in rows[ENDED].items() if v}):
-            del rows[ENDED]
-        elif ENDED in rows:
-            rows[ENDED] = left
-        _write_private(f, (json.dumps(rows, indent=2) + "\n").encode())
+def _accounts_open(memory: bool = False) -> Generator[dict, None, None]:
+    try:
+        with credentials.opened(_account_file(), memory) as rows:
+            yield rows
+    except credential_store.Unavailable:
+        raise _store_error() from None
 
 
-_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{16,400}\Z")
+def require_store(unlock: bool = False) -> None:
+    """Only on the person's request. Check writing too, before asking the browser to sign in."""
+    person_only("sign in")
+    try:
+        name = secrets.token_hex(32)
+        credential_store.access("write", name, "check", unlock=unlock)
+        try:
+            if credential_store.access("read", name) != "check":
+                raise credential_store.Unavailable()
+        finally:
+            credential_store.access("delete", name)
+        with _accounts_open():
+            pass  # migrate an older sign-in before opening another one
+        _LOCKED.discard(address())
+    except credential_store.Unavailable:
+        raise _store_error() from None
+
+
+def _check_site(site: str) -> None:
+    if not site or site != address():
+        raise HubError("changed", "The hub address changed.", "Start again.", "usage")
+
+
+def _details(row: dict, memory: bool) -> dict:
+    """Allowlist display fields. Never pass through unknown fields from a file or server."""
+    name = _match(row.get("handle"), share.HANDLE)
+    desktop = row.get("desktop") is True
+    account_id = row.get("account_id") if desktop else name
+    if not isinstance(account_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", account_id):
+        return {}
+    label = f"@{name}" if name else _match(row.get("label"), re.compile(r"Account [0-9]{1,20}\Z"))
+    expires = _match(row.get("expires_at"), _TIME)
+    rights = row.get("permissions")
+    rights = rights if isinstance(rights, list) else []
+    if not label or (desktop and (not expires or "hub" not in rights)):
+        return {}
+    return {
+        "handle": name,
+        "label": label,
+        "account_id": account_id,
+        "desktop": desktop,
+        "permissions": ["hub", "saved"] if desktop and "saved" in rights else ["hub"],
+        "expires_at": expires,
+        "session_only": memory,
+    }
+
+
+def snapshot() -> tuple[str, dict, dict]:
+    """One consistent, engine-only snapshot. Only the middle entry is display metadata."""
+    site = address()
+    empty: tuple[str, dict, dict] = ("", {}, {})
+    if not site or in_agent_session():
+        return empty
+    try:
+        with credentials.LOCK:
+            memory = credentials.temporary(site)
+            if not memory and not _account_file().is_file():
+                return empty
+            with _accounts_open(memory) as rows:
+                row = rows.get(site, {})
+                info = _details(row, memory)
+                if not info:
+                    return empty
+                if info["expires_at"] and _seconds(info["expires_at"]) <= time.time():
+                    del rows[site]
+                    return empty
+                token = credentials.secret(site, row, memory)
+                if not token or address() != site:
+                    return empty
+                if not memory:
+                    _LOCKED.discard(site)
+                cache = row.get("library")
+                return token, info, cache if isinstance(cache, dict) else {}
+    except (HubError, OSError, ValueError, OverflowError):
+        return empty
+
+
+def identity() -> dict:
+    """The account on this computer, including accounts without a public handle."""
+    return snapshot()[1]
 
 
 def account() -> str:
-    """The handle signed in with at this hub, or "". No request."""
-    row = _accounts().get(address(), {})
-    handle = row.get("handle")
-    ok = _match(row.get("token"), _TOKEN) and isinstance(handle, str) and share.HANDLE.match(handle)
-    return str(handle) if ok else ""
+    """The public handle at this hub, or "". No request."""
+    return identity().get("handle", "")
+
+
+def _token() -> str:
+    return snapshot()[0]
+
+
+def library(token: str) -> dict | None:
+    current, _, cache = snapshot()
+    return cache if token and token == current else None
+
+
+def _update(token: str, *, info: dict | None = None, changes: dict | None = None, forget: bool = False) -> bool:
+    """Apply a reply only if its credential still owns this record."""
+    site = address()
+    if not token or not site or in_agent_session():
+        return False
+    if token in json.dumps(info or changes):
+        raise _bad("the reply contained a private value")
+    with credentials.LOCK:
+        memory = credentials.temporary(site)
+        with _accounts_open(memory) as rows:
+            row = rows.get(site, {})
+            expected = credentials.reference(site, row.get("account_id", ""), token)
+            if expected != row.get("ref") or site != address():
+                return False
+            if forget:
+                # A 401 remains conclusive if the keyring locked while the hub was answering.
+                del rows[site]
+            elif info is not None:
+                checked = _details(info | {"desktop": True}, memory)
+                if not checked or not row.get("desktop") or checked["account_id"] != row.get("account_id"):
+                    return False
+                row.update(checked)
+                if "saved" not in checked["permissions"]:
+                    cache = row.get("library")
+                    if isinstance(cache, dict):
+                        for key in list(cache):
+                            if key.startswith("saved"):
+                                del cache[key]
+            elif changes is not None:
+                if changes.get("saved") and "saved" not in row.get("permissions", []):
+                    return False
+                old = row.get("library")
+                row["library"] = (old if isinstance(old, dict) else {}) | changes if changes else {}
+            return True
+
+
+def update_identity(token: str, identity: dict) -> bool:
+    return _update(token, info=identity)
+
+
+def update_library(token: str, changes: dict) -> bool:
+    return _update(token, changes=changes)
+
+
+def _forget(token: str) -> None:
+    """The hub refused this token. A newer sign-in stays."""
+    _update(token, forget=True)
 
 
 def handle() -> str:
-    """The handle signed in with. HubError when there is none, or when the hub is not open to anyone."""
+    """Writing publicly needs a handle. Signing in does not."""
     person_only("do anything in your name on the hub")
-    if name := account():
-        return name
+    if info := identity():
+        if name := info["handle"]:
+            return name
+        raise HubError("no_handle", "Choose a public handle first.", f"open {account_page()}#shared", "usage")
     a = _ask("GET", "/hub/v1")
     raise (
         refusal(a)
         if a.status == 404
-        else HubError("signed_out", "you are not signed in to the hub", "rushes profile sign-in", "usage")
+        else HubError("signed_out", "you are not signed in to the hub", "rushes taste sign-in", "usage")
     )
 
 
 def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any]:
-    """A request in the person's name. A sign-in the hub no longer knows is forgotten."""
+    """A request in the person's name. Never repeat a write as a different account."""
     person_only("do anything in your name on the hub")
-    handle()
-    refused = ""
-    while (token := _token()) and token != refused:  # once more when somebody signed in again meanwhile
+    site = address()
+    token, who, _ = snapshot()
+    if not who.get("handle"):
+        handle()
+    while token:
         try:
-            return _call(method, path, body=body, token=token)
+            return _call(method, path, body=body, token=token, site=site)
         except HubError as e:
             if e.code != "signed_out":
                 raise
-            _forget(refused := token)
-    raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage")
+            _forget(token)
+            if method != "GET" or site != address():
+                break
+            current = _token()
+            if current == token:
+                break
+            token = current
+    raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes taste sign-in", "usage")
 
 
-def _token() -> str:
-    return _match(_accounts().get(address(), {}).get("token"), _TOKEN)
-
-
-def _forget(token: str) -> None:
-    """The hub refused this token: take it off this computer. A newer sign-in stays."""
-    if _token() != token:
-        return
-    with _accounts_open() as rows:
-        if rows.get(address(), {}).get("token") == token:
-            del rows[address()]
-
-
-# A token is given back wherever it ends: signed out, replaced, or never kept. So that none is lost when the hub cannot be
-# asked, or this program ends, it stands in the same private file until the hub has heard of it: {address: {token: from when}}.
-# The code of a sign-in stands there too, from the start: with it the hub ends a token whose answer never came here.
-ENDED = "ended"
-CODE = "code:"  # before a code, which no token holds
+# Keep revocation references even when the app quits or the reply to an exchange is lost.
 KEEP_ENDED_S = 200 * 86400.0  # the hub's tokens last 180 days
-HOLD_S = 600.0  # so long somebody may think about whether the account is theirs
-MOST_S = 3600 + HOLD_S  # the longest a code lasts, and that
-SETTLE_S = 4.0  # beside a request that was for something else
-AT_ONCE = 3  # so many are given back at one contact
+HOLD_S = 600.0
+MOST_S = 3600 + HOLD_S
+SETTLE_S = 4.0
+AT_ONCE = 3
 _settling = threading.Lock()
-_rests: dict[str, float] = {}  # {address: until}: after an answer that did not come, no more in passing for a minute
+_rests: dict[str, float] = {}
 
 
-def _ended(rows: dict[str, dict[str, Any]]) -> dict[str, float]:
-    """The tokens and codes of this hub that are to be given back, as they stand in ``rows``."""
-    every = rows.setdefault(ENDED, {})
-    was, now = every.get(address()), time.time()
-    every[address()] = {
-        k: float(v)
-        for k, v in (was.items() if isinstance(was, dict) else ())
-        if _match(k.removeprefix(CODE), _TOKEN) and isinstance(v, (int, float)) and v > now - KEEP_ENDED_S
-    }
-    return every[address()]
-
-
-def _due() -> list[str]:
-    now = time.time()
-    due = {k: v for k, v in _ended(_accounts()).items() if not now < v <= now + MOST_S}  # further ahead: the clock was changed
-    return sorted(due, key=lambda k: (k.startswith(CODE), -due[k]))  # tokens first, and what ended last
+def _due() -> list[tuple[bool, dict]]:
+    site, now = address(), time.time()
+    if not site or in_agent_session():
+        return []
+    due = []
+    for memory in (True, False):
+        if not memory and not _account_file().is_file():
+            continue
+        with contextlib.suppress(HubError, OSError), _accounts_open(memory) as rows:
+            pending = credentials.pending(site, rows)
+            for key, record in list(pending.items()):
+                when = record.get("due")
+                if not isinstance(when, (float, int)) or when < now - KEEP_ENDED_S:
+                    del pending[key]
+                elif not now < when <= now + MOST_S:
+                    due.append((memory, record))
+    return sorted(due, key=lambda pair: (bool(pair[1].get("code")), -pair[1]["due"]))
 
 
 def owes() -> bool:
-    """Whether a sign-in ended here that the hub has not heard of yet. A code alone is none. No request."""
-    return bool(address()) and any(not k.startswith(CODE) for k in _due())
+    """A token yet to give back. A cancelled sign-in attempt alone is not a sign-out."""
+    return any(not row.get("code") for _, row in _due())
 
 
-def _told(what: str, total: float, asked_for: bool) -> bool:
-    """Tell the hub that this token, or whatever came of this code, is over."""
-    path = "/hub/v1/device/token"
-    if what.startswith(CODE):  # an older hub cannot end one by its code and answers 401: it is told once it can
-        code = {"device_code": what.removeprefix(CODE)}
-        return _ask_once("DELETE", path, body=code, total=total, asked_for=asked_for).status == 200
-    return _ask_once("DELETE", path, token=what, total=total, asked_for=asked_for).status in (200, 401)  # 401: it was over
+def _told(site: str, value: str, *, desktop: bool, code: bool, total: float, asked_for: bool) -> bool:
+    path = "/hub/v1/desktop/token" if desktop else "/hub/v1/device/token"
+    a = _ask_once(
+        "DELETE",
+        path,
+        body={"device_code": value} if code else None,
+        token="" if code else value,
+        total=total,
+        asked_for=asked_for,
+        site=site,
+    )
+    if a.status in (429, 503) and a.retry_after:
+        _rests[site] = time.monotonic() + a.retry_after
+    return a.status == 200 or (a.status == 401 and not code)
 
 
 def settle(total: float = 0.0) -> None:
-    """Give back what is due, a few at a time. With ``total`` seconds for it when that is what was asked for; otherwise only
-    in passing."""
-    if in_agent_session() or not address() or not _due() or (not total and time.monotonic() < _rests.get(address(), 0.0)):
+    """Give back a few credentials at the next permitted contact. Never hold a file lock over the network."""
+    site = address()
+    if in_agent_session() or not site or (not total and time.monotonic() < _rests.get(site, 0.0)):
         return
     if not _settling.acquire(timeout=total or 0):
         return
     try:
         end = time.monotonic() + (total or SETTLE_S)
-        for what in _due()[:AT_ONCE]:
-            if (left := end - time.monotonic()) <= 0:
+        for memory, row in _due()[:AT_ONCE]:
+            _check_site(site)
+            value = credentials.secret(site, row, memory)
+            if not value or (left := end - time.monotonic()) <= 0:
                 return
-            if not _told(what, left, bool(total)):
-                _rests[address()] = time.monotonic() + 60
+            if not _told(
+                site, value, desktop=row.get("desktop") is True, code=row.get("code") is True, total=left, asked_for=bool(total)
+            ):
+                _rests[site] = max(_rests.get(site, 0.0), time.monotonic() + 60)
                 return
-            with _accounts_open() as rows:
-                _ended(rows).pop(what, None)
-    except (HubError, OSError):  # down, or switched off here: the next time
-        _rests[address()] = time.monotonic() + 60
+            with _accounts_open(memory) as rows:
+                credentials.pending(site, rows).pop(row["ref"], None)
+    except credential_store.Unavailable:
+        pass  # retry on the next contact, including immediately after an unlock
+    except (HubError, OSError):
+        _rests[site] = time.monotonic() + 60
     finally:
         _settling.release()
 
 
-def _give_back(*every: str) -> None:
+def _hold(site: str, secret: str, token: str, until: float, *, desktop: bool, memory: bool) -> None:
+    with _accounts_open(memory) as rows:
+        credentials.hold(site, rows, secret, until, code=True, desktop=desktop, memory=memory)
+        if token:
+            credentials.hold(site, rows, token, until, code=False, desktop=desktop, memory=memory)
+
+
+def _give_back(site: str, secret: str, token: str = "", *, desktop: bool, memory: bool) -> None:
     try:
-        with _accounts_open() as rows:
-            _ended(rows).update(dict.fromkeys(every, time.time()))
-    except (RushesError, OSError):  # it cannot be noted here, so there is only this one try
-        for what in every:
-            with contextlib.suppress(HubError):
-                _told(what, SIGN_OUT_S, True)
+        _hold(site, secret, token, time.time(), desktop=desktop, memory=memory)
+    except (RushesError, OSError):
+        # A full disk or a newly locked store still allows immediate revocation.
+        for value, code in ((token, False), (secret, True)):
+            if value and not in_agent_session():
+                with contextlib.suppress(HubError):
+                    _told(site, value, code=code, desktop=desktop, total=SIGN_OUT_S, asked_for=True)
         return
-    settle(SIGN_OUT_S)
+    if site == address():
+        settle(SIGN_OUT_S)
+
+
+def _keep_grant(site: str, secret: str, token: str, info: dict, *, desktop: bool, memory: bool) -> None:
+    person_only("sign in")
+    _check_site(site)
+    checked = _details(info | {"desktop": desktop}, memory)
+    if not checked or not _match(token, _TOKEN) or token in json.dumps(checked):
+        raise _bad("it gave no sign-in")
+    with credentials.LOCK:
+        with _accounts_open(memory) as rows:
+            _check_site(site)
+            held = credentials.pending(site, rows)
+            keys = [credentials.reference(site, "", secret, True)]
+            if not desktop:
+                keys.append(credentials.reference(site, "", token))
+            if any(held.get(k, {}).get("due", 0.0) <= time.time() for k in keys):
+                raise HubError("expired_token", "nobody answered in time", "rushes taste sign-in", "usage")
+            for key in keys:
+                del held[key]
+            credentials.activate(site, rows, checked, token, time.time(), memory)
+        # Keep the old credential until the new one is committed. An inactive, unmigrated
+        # legacy file stays untouched when the person chooses a temporary session.
+        if (memory and _account_file().is_file()) or (not memory and credentials.temporary(site)):
+            with contextlib.suppress(HubError, OSError), _accounts_open(not memory) as other:
+                credentials.retire(site, other, time.time())
+
+
+def hold_desktop(site: str, secret: str, session_only: bool = False) -> None:
+    person_only("sign in")
+    _check_site(site)
+    _hold(site, secret, "", time.time() + 300 + HOLD_S, desktop=True, memory=session_only)
+
+
+def keep_desktop(site: str, secret: str, token: str, identity: dict, session_only: bool = False) -> None:
+    _keep_grant(site, secret, token, identity, desktop=True, memory=session_only)
+
+
+def drop_desktop(site: str, secret: str, session_only: bool = False) -> None:
+    _give_back(site, secret, desktop=True, memory=session_only)
 
 
 def sign_out() -> dict[str, bool]:
-    """End the sign-in: here first, whatever the hub says, then at the hub. ``{signed_out, told}``. A hub that could not be
-    told is told at the next contact."""
+    """End the sign-in here first, even with no network. Keep only its revocation reference."""
     person_only("sign out")
-    token = ""
-    if was := address() in _accounts():
-        with _accounts_open() as rows:
-            if token := _match(rows.pop(address(), {}).get("token"), _TOKEN):
-                _ended(rows)[token] = time.time()
-    if token:
+    site = address()
+    if not site:
+        return {"signed_out": False, "told": False}
+    with credentials.LOCK:
+        memory = credentials.temporary(site)
+        with _accounts_open(memory) as rows:
+            ref = credentials.retire(site, rows, time.time())
+    if ref:
         settle(SIGN_OUT_S)
-    return {"signed_out": was, "told": bool(token) and token not in _ended(_accounts())}
+    return {"signed_out": bool(ref), "told": bool(ref) and all(row["ref"] != ref for _, row in _due())}
+
+
+def end_session() -> None:
+    """Try to revoke a temporary grant on quit. A saved sign-in survives."""
+    if credentials.temporary(address()):
+        sign_out()
 
 
 def whose() -> dict[str, Any]:
@@ -1695,6 +1905,8 @@ class SignIn:
     ends: float
     every: float
     secret: str = field(repr=False)
+    site: str = field(default_factory=address)
+    session_only: bool = False
     handle: str = ""
     over: bool = False  # kept or dropped
     offline: bool = False  # the last question had no answer
@@ -1709,24 +1921,19 @@ class SignIn:
             self.drop()
             raise
 
-    @property
-    def _all(self) -> list[str]:
-        return [CODE + self.secret, *([self.token] if self.token else [])]
-
     def hold(self) -> None:
-        """From now on it stands in the file: if this program ends, it is given back later."""
+        """Revocation survives a lost reply or crash, unless this is a temporary session."""
         until = time.time() + max(0.0, self.ends - time.monotonic()) + HOLD_S
-        with _accounts_open() as rows:
-            _ended(rows).update(dict.fromkeys(self._all, until))
+        _hold(self.site, self.secret, self.token, until, desktop=False, memory=self.session_only)
 
     def _ask(self) -> bool:
         if time.monotonic() > self.ends:
-            raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
+            raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes taste sign-in", "usage")
         self.offline = False
         if self.token:
             return self._whose()
         try:
-            a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT})
+            a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT}, site=self.site)
         except HubError as e:
             if e.code != "unreachable":
                 raise
@@ -1751,15 +1958,15 @@ class SignIn:
         if error == "slow_down":
             self.every = min(60.0, self.every + 5)
         elif error == "access_denied":
-            raise HubError("access_denied", "the sign-in was refused in the browser", "rushes profile sign-in", "usage")
+            raise HubError("access_denied", "the sign-in was refused in the browser", "rushes taste sign-in", "usage")
         elif error != "authorization_pending":
-            raise HubError("expired_token", "the code is no longer valid", "rushes profile sign-in", "usage")
+            raise HubError("expired_token", "the code is no longer valid", "rushes taste sign-in", "usage")
         return False
 
     def _whose(self) -> bool:
         """Which account it is."""
         try:
-            me = _call("GET", "/hub/v1/me", token=self.token)
+            me = _call("GET", "/hub/v1/me", token=self.token, site=self.site)
         except HubError as e:
             if e.code not in DOWN:
                 raise
@@ -1767,54 +1974,49 @@ class SignIn:
             return False
         handle = me.get("handle")
         if not isinstance(handle, str) or not share.HANDLE.match(handle):
-            raise HubError(
-                "no_handle", f"choose a handle first: {account_page()}#shared", "then: rushes profile sign-in", "usage"
-            )
+            raise HubError("no_handle", f"choose a handle first: {account_page()}#shared", "then: rushes taste sign-in", "usage")
         self.handle = handle
         return True
 
     def keep(self) -> None:
         """The person said that it is their account: save the sign-in. No request; a sign-in it replaces is given back by the
         next ``settle``. When it cannot be saved, ``drop`` it."""
-        with _accounts_open() as rows:
-            held = _ended(rows)  # what is due may be on its way back to the hub already
-            if not self.token or any(held.get(k, 0.0) <= time.time() for k in self._all):
-                raise HubError("expired_token", "nobody answered in time", "rushes profile sign-in", "usage")
-            for k in self._all:
-                del held[k]
-            old = _match(rows.get(address(), {}).get("token"), _TOKEN)
-            if old and old != self.token:
-                _ended(rows)[old] = time.time()
-            rows[address()] = {"token": self.token, "handle": self.handle}
+        _keep_grant(self.site, self.secret, self.token, {"handle": self.handle}, desktop=False, memory=self.session_only)
         self.over, self.token = True, ""
 
     def drop(self) -> None:
         """Nobody wants it, or not any more: give back whatever came of it. Nothing to do when it was kept."""
         if not self.over or self.token:
-            every, self.over, self.token = self._all, True, ""
-            _give_back(*every)
+            token, self.over, self.token = self.token, True, ""
+            _give_back(self.site, self.secret, token, desktop=False, memory=self.session_only)
 
 
 GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
-def sign_in() -> SignIn:
+def sign_in(session_only: bool = False) -> SignIn:
     """Ask for a code that the person confirms in the browser."""
     person_only("sign in")
+    site = _on()
+    if not session_only:
+        require_store()
     system = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
-    d = _call("POST", "/hub/v1/device", body={"system": system, "version": __version__})
+    d = _call("POST", "/hub/v1/device", site=site, body={"system": system, "version": __version__})
     secret, code = d.get("device_code"), d.get("user_code")
     every, lasts = _whole(d.get("interval"), 1, 60), _whole(d.get("expires_in"), 30, 3600)
     if not (_match(secret, _TOKEN) and isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{3,8}(-[A-Z0-9]{3,8})?", code) and lasts):
         raise _bad("it gave no code")
     # The page is always the hub's own, whatever the answer says: a person types their password near it.
-    p = urllib.parse.urlsplit(address())
+    p = urllib.parse.urlsplit(site)
     path = urllib.parse.urlsplit(str(d.get("verification_uri"))[:300]).path
     path = path if re.fullmatch(r"(/[A-Za-z0-9_-]{1,40}){1,4}", path) else "/hub/device"
     link = f"{p.scheme}://{p.netloc}{path}?code={code}"
-    s = SignIn(code, link, time.monotonic() + lasts, float(every or 5), str(secret))
+    s = SignIn(code, link, time.monotonic() + lasts, float(every or 5), str(secret), site, session_only)
     try:
         s.hold()
+    except HubError:
+        s.drop()
+        raise
     except (RushesError, OSError):
         s.drop()
         raise HubError(

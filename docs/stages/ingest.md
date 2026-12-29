@@ -33,7 +33,7 @@ The whole `[ingest]` and `[rushes]` sections. When B-roll inserts are set it als
 | `ingest.main` | `""` | Glob (file name in the take folder) for the main video; the largest match wins. Empty, or no match, means the largest video that is not the camera file. A file whose name starts with `program` (a finished composite) is taken only when no other video is left. |
 | `ingest.clips` | `""` | Join matching videos in name order (`line2` before `line10`). Rushes copies compatible streams. If the clips differ or need conversion, it fits them to the first picture, pads with black and rounds each length to whole frames. It uses 48 kHz audio and fills silent clips with silence. Clips with audio must have the same number of tracks. The joined picture uses lossless FFV1 unless colour conversion calls for near-lossless H.264. See `clips` in `ingest.json` for the boundaries. Leave `ingest.cam` and `ingest.audio` empty. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
-| `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
+| `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in tastes keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
 | `ingest.audio_track` | `"auto"` | Which audio stream is the voice: `auto`, a stream index (`0` = first), or part of a stream title. See below. |
 | `ingest.sync` | `"xcorr"` | `xcorr` measures offsets by audio cross-correlation. `none` assumes all files start together (offset 0). |
@@ -94,9 +94,9 @@ CPU only. Converting a long 4K recording can take longer than playing it.
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial --only ingest
-rushes run <take> --profile talking-head --set ingest.main='*main*' --set ingest.audio='*.wav' --only ingest
-rushes run <take> --profile talking-head --set ingest.sync=none --only ingest
+rushes run <take> --taste screen-tutorial --only ingest
+rushes run <take> --taste talking-head --set ingest.main='*main*' --set ingest.audio='*.wav' --only ingest
+rushes run <take> --taste talking-head --set ingest.sync=none --only ingest
 ```
 
 A main video with no sound track, and no `ingest.audio` file, is edited as a silent video (the stage says so). Sound that never gets over -60 dBFS counts as silent: it is not transcribed, not used to line up a camera, and not raised to the loudness target.

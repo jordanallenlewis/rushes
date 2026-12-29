@@ -87,7 +87,12 @@ def test_the_state_follows_the_recogniser_that_will_run(tmp_path, monkeypatch):
     _put(tmp_path / "models", "small.en", names=(*SMALL,))  # without the weights it is not there
     assert S.state(EN)["state"] == "missing" and not readiness.speech_cached()
     _put(tmp_path / "models", "small.en")
-    assert S.state(EN)["state"] == "ready" and readiness.speech_cached()
+    assert S.state(EN)["state"] == "ready" and readiness.speech_cached("small.en")
+    assert not readiness.speech_cached()
+    auto = _prof(**{"transcribe.language": "auto"})
+    assert S.state(auto)["size"] == readiness.speech_part()["size"] == 486_000_000
+    _put(tmp_path / "models", "small")
+    assert readiness.speech_cached() and S.state(auto)["state"] == "ready"
 
 
 def test_the_language_decides_which_model(tmp_path):
@@ -428,3 +433,29 @@ def test_a_recording_without_sound_needs_no_model(tmp_path, monkeypatch):
         check=True,
     )
     assert S.state(profiles.load("talking-head"), tmp_path)["state"] in ("missing", "none")
+
+
+def test_english_only_cpp_weights_cannot_be_offered_for_detection(tmp_path, monkeypatch):
+    from rushes.pipeline import StageFailed
+
+    path = tmp_path / "ggml-small.en-q5_0.bin"
+    path.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(path))
+    monkeypatch.setattr("rushes.stages.transcribe.which", lambda name: "/bin/true")
+    assert S.state(EN)["state"] == "ready"
+    with pytest.raises(StageFailed, match="only understands English"):
+        S.state(_prof(**{"transcribe.language": "auto"}))
+
+
+def test_pause_and_resume(server):
+    server.pace = lambda sent: time.sleep(0.025)
+    fetch = S.Fetch()
+    fetch.start(EN)
+    _until(lambda: fetch.view(EN).get("done", 0) > 100000)
+    fetch.pause(EN, True)
+    _until(lambda: fetch._job.over)
+    assert fetch.view(EN)["paused"] and not fetch.downloading()
+    assert fetch.start(EN)["paused"]
+    fetch.pause(EN, False)
+    assert _ended(fetch)["state"] == "ready"
+    assert server.ask[1].startswith("bytes=")

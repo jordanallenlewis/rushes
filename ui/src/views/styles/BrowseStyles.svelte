@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
   import { takeName } from '../../lib/projects';
   import { reducedMotion } from '../../lib/motion';
   import { scrollHint } from '../../lib/scrollHint';
   import { shell } from '../../lib/shell.svelte';
-  import { KINDS, PACES, SCREENS, SORTS, sayCopy, sayOldList, styleOfLink, trouble, type Trouble } from '../../lib/styleWords';
+  import { KINDS, PACES, SCREENS, SORTS, sayCopy, sayOldList, styleOfLink, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { StyleCard, StyleKind, StyleShelf } from '../../lib/types';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -23,7 +23,15 @@
 
   let pane = $state<HTMLElement>(); let asking = $state(false); let typing: ReturnType<typeof setTimeout> | undefined;
   let theirs = $state.raw<StyleCard[] | null>(null); let theirPage = $state(1); let theirMore = $state(false); let theirCopy = $state<string | null>(null); let theirWhy = $state(''); let theirOld = $state<string | null>(null); let theirTrouble = $state.raw<Trouble | null>(null);
-  const list = $derived(saved ? hub.saved : person ? theirs : hub.styles); const wrong = $derived(saved ? null : person ? theirTrouble : hub.trouble);
+  let dismissed = $state(false);
+  const web = $derived(hub.webSaves && hub.libraryKind === 'saved' ? hub.library : null);
+  const siteIds = $derived(new Set(web?.styles.map((s) => s.id)));
+  const bookmarks = $derived(hub.saved && [...hub.saved.filter((s) => !siteIds.has(s.id)), ...(web?.styles ?? [])]);
+  const viewer = $derived(saved && hub.webSaves ? hub.connection : '');
+  $effect(() => {
+    if (viewer) untrack(() => void hub.readLibrary('saved'));
+  });
+  const list = $derived(saved ? bookmarks : person ? theirs : hub.styles); const wrong = $derived(saved ? null : person ? theirTrouble : hub.trouble);
   const more = $derived(!saved && (person ? theirMore : hub.more)); const copy = $derived(saved ? null : person ? theirCopy : hub.copyOf);
   const old = $derived(saved ? null : person ? theirOld : hub.listOld);
   /** The list of everybody's styles: the one that is searched and sorted. */
@@ -48,7 +56,7 @@
   const mine = $derived(!!person && person === hub.handle);
   /** While there are only a few, the last place in the list asks for one more. */
   const invite = $derived(!!list && list.length > 0 && list.length < 9 && !more && !copy && !saved && (person ? mine : !hub.filtered));
-  const title = $derived(saved ? 'Saved styles' : person ? `Styles of ${person}` : 'Find a style');
+  const title = $derived(saved ? 'Saved tastes' : person ? `Tastes of ${person}` : 'Browse tastes');
   $effect(() => { document.title = `${title} · Rushes`; });
 
   async function load(next = false) {
@@ -70,32 +78,64 @@
     hub.q = v; clearTimeout(typing); typing = setTimeout(() => void hub.search(), 250);
   }
   function find(e: SubmitEvent) { e.preventDefault(); clearTimeout(typing); void hub.search(); }
-  $effect(() => { if (hub.handle) asking = false; });
+  function openSignIn() {
+    if (!saved) { asking = true; return; }
+    dismissed = false;
+    requestAnimationFrame(() => pane?.querySelector<HTMLElement>('[aria-label="Sign in"] .go')?.focus());
+  }
+  $effect(() => { if (hub.signedIn) asking = false; });
   const menu = $derived([
-    ...hub.accountMenu(() => (asking = true)),
-    ...(hub.handle && person !== hub.handle ? [{ label: 'Styles you share', icon: 'profile', run: () => app.go({ view: 'styles', section: `@${hub.handle}` }) }] : []),
-    ...(hub.elsewhere ? [] : [{ label: 'Switch shared styles off', icon: 'eye-off', run: () => void hub.turn(false) }]),
+    ...hub.accountMenu(openSignIn),
+    ...(hub.handle && person !== hub.handle ? [{ label: 'Tastes you share', icon: 'profile', run: () => app.go({ view: 'styles', section: `@${hub.handle}` }) }] : []),
+    ...(hub.elsewhere ? [] : [{ label: 'Switch shared tastes off', icon: 'eye-off', run: () => void hub.turn(false) }]),
   ]);
   const reachable = $derived(!wrong || wrong.kind === 'other' || wrong.kind === 'busy');
 </script>
 
-<Toolbar crumbs={person || saved ? [{ label: 'Your styles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person || 'Saved' }] : [{ label: 'Your styles', href: '#/profiles' }, { label: 'Find a style' }]}>
+<Toolbar crumbs={person || saved ? [{ label: 'Taste Library', href: '#/profiles' }, { label: 'Browse tastes', href: '#/styles' }, { label: person || 'Saved' }] : [{ label: 'Taste Library', href: '#/profiles' }, { label: 'Browse tastes' }]}>
   {#snippet trailing()}{#if reachable && menu.length}<ProjectMenu label="More: sign in, switch off" items={menu} down />{/if}{/snippet}
 </Toolbar>
 
 <main class="find" bind:this={pane} onscroll={() => { if (all && pane) hub.scroll = pane.scrollTop; }}>
   <div class="wrap">
     <header>
-      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Only you see this list. It is kept on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, for you to try on your own video.'}</p>{/if}</div>
+      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Local saves stay on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Tastes that people share, for you to use and change.' : 'Made by other people, for you to try on your own video.'}</p>{/if}</div>
       {#if all && !wrong && !nobody}
-        <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
+        <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search tastes" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
       {/if}
     </header>
-    {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
+    {#if asking && !hub.signedIn}<SignIn first why="Sign in to rate, comment and share your own tastes." />{/if}
     <SignedOutHere />
-    {#if !person && !hub.elsewhere}<nav class="seg which" aria-label="Which styles"><a href={styleHref()} aria-current={saved ? undefined : 'page'}>All styles</a><a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved{#if hub.saved?.length}<span class="n num">{hub.saved.length}</span>{/if}</a></nav>{/if}
+    {#if !person}
+      <div class="library">
+        <nav class="seg which" aria-label="Taste Library">
+          <a href="#/profiles/mine:">Mine</a>
+          <a href="#/profiles">Built in</a>
+          {#if !hub.elsewhere}<a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved</a>{/if}
+          <a href={styleHref()} aria-current={saved ? undefined : 'page'}>Browse</a>
+        </nav>
+        {#if saved && hub.signedIn}
+          <div class="tools">
+            {#if hub.savedPage && hub.state?.enabled}<a class="btn ghost" href={hub.savedPage} target="_blank" rel="noopener noreferrer">Manage website saves<Icon name="external" size={14} /></a>{/if}
+            {#if hub.webSaves}
+              {#if hub.state?.enabled}<button class="btn" onclick={() => hub.readLibrary('saved')} disabled={hub.fetching}><Icon name="rerun" size={14} />Refresh</button>{/if}
+              {#if web?.as_of}<button class="btn" onclick={() => hub.changeLibrary({ clear: true })}>Clear downloaded list</button>{/if}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if saved}
+      {#if !hub.signedIn && hub.state?.enabled && !dismissed}
+        <SignIn why="Bring over tastes you saved on the website." dismiss={() => (dismissed = true)} />
+      {:else if hub.signedIn && !hub.webSaves && hub.state?.enabled}
+        <p class="copy">Website saves are off on this computer. <a href="#/settings/account">Account settings</a></p>
+      {:else if hub.libraryError}<p class="copy" role="alert">{hub.libraryError}</p>
+      {:else if web?.offline && web.as_of}<p class="copy" role="status">Offline. Website saves from {when(web.as_of)}.</p>
+      {:else if hub.fetching}<p role="status">Checking website saves…</p>{/if}
+    {/if}
     {#if person && wrong?.kind === 'gone'}
-      <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open a style of yours and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your styles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
+      <EmptyState level={2} icon="profile" title={mine ? 'You share no taste yet' : `${person} shares no taste right now`}><p>{mine ? 'Open a taste of yours and choose “Share taste”. You see everything that becomes public before it does.' : 'Tastes you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your tastes</a>{:else}<a class="btn" href="#/styles">Find another taste</a>{/if}</div></EmptyState>
     {:else if wrong}<HubTrouble trouble={wrong} onagain={() => void load()} />
     {:else}
       {#if all && !nobody}
@@ -110,26 +150,26 @@
       {/if}
       {#if copy}<p class="copy" data-testid="copy-of" role="status"><Icon name="cloud" size={14} /><span>{sayCopy(copy, person ? theirWhy : hub.copyBecause)}, without samples.</span><button class="btn sm" onclick={() => void load()}>Try again</button></p>{/if}
       {#if old}<p class="copy" data-testid="list-old" role="status"><Icon name="warn" size={14} /><span>{sayOldList(old)}</span></p>{/if}
-      {#if !list}<ul class="grid" aria-busy="true" aria-label="Loading styles">{#each [1, 2, 3, 4, 5, 6] as n (n)}<li class="ghost"><div class="skeleton pic"></div><div class="skeleton l1"></div><div class="skeleton l2"></div></li>{/each}</ul>
+      {#if !list}<ul class="grid" aria-busy="true" aria-label="Loading tastes">{#each [1, 2, 3, 4, 5, 6] as n (n)}<li class="ghost"><div class="skeleton pic"></div><div class="skeleton l1"></div><div class="skeleton l2"></div></li>{/each}</ul>
       {:else if list.length}
         {#if shelves.length}<div class="shelves">{#each shelves as s (s.id)}
           <section class="shelf" style:--n={Math.min(4, s.styles.length)} aria-labelledby="shelf-{s.id}" data-shelf={s.id} aria-busy={hub.loading}>
-            <div class="top"><h2 id="shelf-{s.id}">{TITLES[s.id]}</h2>{#if s.more && s.id !== 'featured'}{@const kind = s.id}<button class="btn sm ghost" aria-label="All styles: {TITLES[s.id]}" onclick={() => void only(kind)}>See all</button>{/if}</div>
+            <div class="top"><h2 id="shelf-{s.id}">{TITLES[s.id]}</h2>{#if s.more && s.id !== 'featured'}{@const kind = s.id}<button class="btn sm ghost" aria-label="All tastes: {TITLES[s.id]}" onclick={() => void only(kind)}>See all</button>{/if}</div>
             <ul use:scrollHint aria-label={TITLES[s.id]}>{#each s.styles as c (c.id)}<StyleTile style={c} />{/each}</ul>
           </section>
         {/each}</div>{/if}
-        {#if shelves.length && rest.length}<h2 class="other" id="other-styles">More styles</h2>{/if}
-        {#if rest.length || invite}<ul class="grid" class:four={shelves.length} aria-label="Styles" aria-busy={all && hub.loading} data-testid="style-list">{#each rest as s (s.id)}<StyleTile style={s} />{/each}
-          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any style you made can be shared.</span></a></li>{/if}</ul>{/if}
+        {#if shelves.length && rest.length}<h2 class="other" id="other-styles">More tastes</h2>{/if}
+        {#if rest.length || invite}<ul class="grid" class:four={shelves.length} aria-label="Tastes" aria-busy={all && hub.loading} data-testid="style-list">{#each rest as s (s.id)}<StyleTile style={s} {saved} website={siteIds.has(s.id)} />{/each}
+          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any taste you made can be shared.</span></a></li>{/if}</ul>{/if}
         {#if more}<div class="next"><button class="btn lg" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Loading…' : 'Show more'}</button></div>{/if}
       {:else if saved}
-        <EmptyState level={2} icon="bookmark" title="Nothing saved yet"><p>Save a style on its page or its picture, and you find it here again, also without the internet.</p><div class="acts"><a class="btn" href={styleHref()}>Look at all styles</a></div></EmptyState>
+        <EmptyState level={2} icon="bookmark" title="Nothing saved yet"><p>Save a taste on its page or its picture, and you find it here again, also without the internet.</p><div class="acts"><a class="btn" href={styleHref()}>Look at all tastes</a></div></EmptyState>
       {:else if hub.filtered && all}
-        <EmptyState level={2} icon="search" title={more ? 'None so far' : 'No style fits'}><p>{more ? 'The first styles do not fit. There are more to look through.' : 'Try another word, or look at all of them.'}</p><div class="acts">{#if more}<button class="btn" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Looking…' : 'Look further'}</button>{/if}<button class="btn" onclick={() => hub.clear()}>Show all styles</button></div></EmptyState>
+        <EmptyState level={2} icon="search" title={more ? 'None so far' : 'No taste fits'}><p>{more ? 'The first tastes do not fit. There are more to look through.' : 'Try another word, or look at all of them.'}</p><div class="acts">{#if more}<button class="btn" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Looking…' : 'Look further'}</button>{/if}<button class="btn" onclick={() => hub.clear()}>Show all tastes</button></div></EmptyState>
       {:else}
-        {#if nobody}<FirstStyle />{:else}<EmptyState level={2} icon="profile" title="No styles here"><p>There is nothing to show right now.</p><div class="acts"><button class="btn" onclick={() => void load()}>Try again</button></div></EmptyState>{/if}
+        {#if nobody}<FirstStyle />{:else}<EmptyState level={2} icon="profile" title="No tastes here"><p>There is nothing to show right now.</p><div class="acts"><button class="btn" onclick={() => void load()}>Try again</button></div></EmptyState>{/if}
       {/if}
-      <p class="sr-only" role="status">{list && !hub.loading ? `${new Set([...shelved, ...list.map((s) => s.id)]).size} style${list.length === 1 ? '' : 's'} shown${more ? ', more below' : ''}` : ''}</p>
+      <p class="sr-only" role="status">{list && !hub.loading ? `${new Set([...shelved, ...list.map((s) => s.id)]).size} taste${list.length === 1 ? '' : 's'} shown${more ? ', more below' : ''}` : ''}</p>
     {/if}
   </div>
 </main>
@@ -177,10 +217,12 @@
   .invite b { color: var(--c-text); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   @media (max-width: 600px) { .invite .pic { aspect-ratio: 5 / 1; } }
   .invite a:focus-visible { outline-offset: 4px; border-radius: var(--r-md); }
-  .ghost { display: grid; gap: var(--s-4); }
+  .ghost:not(.btn) { display: grid; gap: var(--s-4); }
   .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); }
   .l1 { width: 45%; height: 16px; } .l2 { width: 75%; height: 12px; }
-  .which { justify-self: start; } .which .n { margin-left: var(--s-3); color: var(--c-muted); }
+  .library, .tools, .which { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+  .library { justify-content: space-between; }
+  .which { height: auto; max-width: 100%; gap: var(--s-1); }
   .next, .acts { display: flex; justify-content: center; gap: var(--s-4); }
   .acts { margin-top: var(--s-6); }
   @media (max-width: 600px) {

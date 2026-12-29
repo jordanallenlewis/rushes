@@ -48,8 +48,8 @@ def target(prof: Any) -> Path:
     if BUILTIN.resolve() in path.parents:
         raise RushesError(
             "usage",
-            f"{prof.name} is a built-in profile, and a proposal is written only into your own profile",
-            fix=f"make your own: rushes profile new my-{prof.name} --extends {prof.name}, then propose for it",
+            f"{prof.name} is a built-in taste, and a proposal is written only into your own taste",
+            fix=f"make your own: rushes taste new my-{prof.name} --extends {prof.name}, then propose for it",
         )
     return path
 
@@ -126,7 +126,7 @@ def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None
             if then[key][0] != asked:
                 return "an agent session cannot decide what you are asked"
             if then[key][1] and not broken:
-                return f"an agent session cannot leave you a profile that does not load: {then[key][1]}"
+                return f"an agent session cannot leave you a taste that does not load: {then[key][1]}"
     return ""
 
 

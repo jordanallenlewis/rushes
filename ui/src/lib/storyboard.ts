@@ -32,7 +32,13 @@ export interface Beat {
   title?: string; seen?: Seen; /** What Rushes proposed, where somebody chose other pictures. */ proposed?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
+export interface SpeechLanguage {
+  requested: string; detected: string; confirmed: string; confidence: number | null; silent?: boolean;
+}
+export interface LanguageChoice { file: string; code: string }
+export interface CaptionFont { key: string; pack: string; lang: string; rtl: boolean }
 export interface BoardDoc {
+  made?: { [key: string]: unknown; languages?: Record<string, SpeechLanguage>; style?: { 'transcribe.language'?: string } };
   title: string; point: string; seconds: number;
   beats: Beat[]; left_out: Beat[];
   questions: { beat: number; ask: string }[];
@@ -59,6 +65,9 @@ export interface Making {
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
 export interface BoardAnswer {
+  /** The style chooses one language for all recordings. */
+  language_fixed?: boolean;
+  caption_fonts?: Record<string, CaptionFont>;
   /** The shape the video gets, where it is not simply that of its recording. */
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */
@@ -483,7 +492,7 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { filter?(key: string): string; light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string }
+export interface Media { filter?(key: string): string; light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string; captionFont?(key: string): string }
 const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
@@ -861,7 +870,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type' | 'frame'>>, media: Media, sound: Heard | null = null): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'caption_fonts' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type' | 'frame'>>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -937,12 +946,16 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       if (g.t < p.t0 - EPS || g.t1 > p.t1 + EPS) continue; // shortened since: placed anew in a moment
       blocks.push({ ...g, at, dur: Math.min(g.dur, now.seconds - at), from: p.from, to: p.from + p.s });
     }
+    const face = answer.caption_fonts?.[b.at.file];
+    const family = face?.key ? media.captionFont?.(face.key) : undefined;
     for (const [a, c, text, said] of answer.captions[p.id] ?? []) {
+      if (face && !family) continue;
       if (c <= p.t0 + EPS || a >= p.t1 - EPS) continue;
       const at = inPart(p, Math.max(a, p.t0));
       const end = inPart(p, Math.min(c, p.t1));
       if (end - at > 0.05) captions.push({
-        at: p.from + at, dur: end - at, lines: [text], starts: said?.map((t) => p.from + inPart(p, Math.max(p.t0, Math.min(t, p.t1)))),
+        at: p.from + at, dur: end - at, lines: text.split('\n'), starts: said?.map((t) => p.from + inPart(p, Math.max(p.t0, Math.min(t, p.t1)))),
+        ...(face && { family, lang: face.lang, rtl: face.rtl }),
         y: tall ? 0.708 : 0.879, size: tall ? 0.046 : 0.064,
       });
     }

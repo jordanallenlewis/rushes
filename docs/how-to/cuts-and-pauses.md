@@ -6,8 +6,8 @@ keep or remove a sentence or a word, and how to take a change back.
 ## See what was cut
 
 ```bash
-rushes run my-take --profile talking-head --to cut
-rushes review-pack my-take --profile talking-head
+rushes run my-take --taste talking-head --to cut
+rushes review-pack my-take --taste talking-head
 ```
 
 The log says how much is left:
@@ -34,10 +34,10 @@ pre_roll = 0.15
 post_roll = 0.2
 ```
 
-These lines go in [your own profile](first-run-profile.md#make-a-profile). Try a value for one run first:
+These lines go in [your own taste](first-run-profile.md#make-a-profile). Try a value for one run first:
 
 ```bash
-rushes run my-take --profile talking-head --set cut.max_pause=0.5 --to cut
+rushes run my-take --taste talking-head --set cut.max_pause=0.5 --to cut
 ```
 
 After an important line a pause may last up to `key_pause` (1.1 seconds), whatever `max_pause` says. A line counts as
@@ -49,7 +49,7 @@ set `loud_moments = false` to close it.
 ## Keep or remove fillers
 
 `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` remove "um", repeated words
-and false starts inside a sentence. The other profiles keep them. To keep them all:
+and false starts inside a sentence. The other tastes keep them. To keep them all:
 
 ```toml
 [cut]
@@ -81,7 +81,7 @@ To keep a few repeated sentences, put their numbers under `keep`. To keep all of
 words from which a sentence counts as said again:
 
 ```bash
-rushes run my-take --profile talking-head --set retakes.min_shared_words=99 --set 'qa.warn_only=["pause_floor", "screen_readable", "edit_no_repeats"]'
+rushes run my-take --taste talking-head --set retakes.min_shared_words=99 --set 'qa.warn_only=["pause_floor", "screen_readable", "edit_no_repeats"]'
 ```
 
 The second setting is for the last check. It looks for repeated words as well, and without it the run can end with
@@ -93,8 +93,8 @@ again", and sentences of filler words, such as "okay, right". An "um" still goes
 You can also say it. `--id` takes a name from `review.md`:
 
 ```bash
-rushes thread say my-take --profile talking-head --text "remove this" --id cut:bb187e5014
-rushes thread say my-take --profile talking-head --text "put this back" --id removed:a60dc490a3
+rushes thread say my-take --taste talking-head --text "remove this" --id cut:bb187e5014
+rushes thread say my-take --taste talking-head --text "put this back" --id removed:a60dc490a3
 ```
 
 Rushes answers what it changed, and writes it into `edits.json`. Run the take again to see it.
@@ -102,7 +102,7 @@ Rushes answers what it changed, and writes it into `edits.json`. Run the take ag
 ## Take out one word
 
 ```bash
-rushes thread say my-take --profile talking-head --text "take out the raw at 0:05"
+rushes thread say my-take --taste talking-head --text "take out the raw at 0:05"
 ```
 
 ```text
@@ -117,7 +117,7 @@ there". In the studio you [click the word](gui.md#take-out-one-word-or-put-it-ba
 If you read from a script and said lines more than once, put the script in the take folder, one line of text per line:
 
 ```bash
-rushes run my-take --profile talking-head --set retakes.script=script.txt --to cut
+rushes run my-take --taste talking-head --set retakes.script=script.txt --to cut
 ```
 
 The log lists the takes of each line and the one that was kept: the last complete one. Set `retakes.script_pick=best`
@@ -126,9 +126,9 @@ for the cleanest one.
 ## Take a change back
 
 ```bash
-rushes edits list my-take --profile talking-head
-rushes edits undo my-take --profile talking-head
-rushes edits redo my-take --profile talking-head
+rushes edits list my-take --taste talking-head
+rushes edits undo my-take --taste talking-head
+rushes edits redo my-take --taste talking-head
 ```
 
 `undo` takes back the last change. Add an id from the list, such as `56e96724`, to take back that one and keep the later

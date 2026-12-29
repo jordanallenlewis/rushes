@@ -103,13 +103,18 @@ jobs:
           mkdir -p "$app" "$RUNNER_TEMP/projects"
           jq -n --arg root "$RUNNER_TEMP/projects" '{welcomed: true, auto_update: false, root: $root}' > "$app/state.json"
           sudo apt-get install -y --no-install-recommends ./desktop/target/release/bundle/deb/*.deb
-          timeout 900 dbus-run-session -- xvfb-run -a rushes-desktop &
+          timeout 1200 dbus-run-session -- xvfb-run -a rushes-desktop &
           for _ in $(seq 170); do
             if jq -e '.good != null' "$app/state.json" > /dev/null; then break; fi
             sleep 5
           done
           find "$app" -name '*.log' -exec tail -n 30 {} +
           jq -e '.good' "$app/state.json"
+          # The studio starts the download after drawing. Give it up to five minutes.
+          for _ in $(seq 60); do
+            if [ -x "$app/ffmpeg/ffprobe" ]; then break; fi
+            sleep 5
+          done
           "$app/ffmpeg/ffprobe" -version | head -1  # this machine had none: the app fetched it
           pkill rushes-desktop
           sleep 10

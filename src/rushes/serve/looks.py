@@ -273,7 +273,7 @@ class Looks:
     def get(self, which: str) -> Look:
         look = self._now
         if look is None or look.id != which:
-            raise HubError("no_look", "that look is over", "try the style again", "usage")
+            raise HubError("no_look", "that look is over", "try the taste again", "usage")
         return look
 
     def start(self, take: Path, style: str, profile: str) -> dict[str, Any]:
