@@ -461,7 +461,7 @@ def _colours(run: Path, profile: Any, files: dict[str, dict]) -> None:
     finish while the storyboard is open, so the curves travel with the files in the page's stamp."""
     from ..artifacts import read_artifact  # noqa: PLC0415
     from ..stages.picture import load_plan  # noqa: PLC0415
-    from .live_plan import colour_chain, grade  # noqa: PLC0415
+    from .preview_colour import colour_chain, grade  # noqa: PLC0415
 
     if profile is None or not (run / "work/picture.json").is_file():
         return

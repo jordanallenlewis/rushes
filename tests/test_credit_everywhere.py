@@ -1211,6 +1211,8 @@ def test_no_address_of_the_studio_sends_a_video_anywhere():
 MAKES = {
     "/api/profiles/{profile}/publish",  # a style, never a video
     "/api/takes/{take}/upload/{name}",  # a recording into the project
+    "/api/takes/{take}/export",  # a local timeline zip in out/ with credits.txt when owed
+    "/api/takes/{take}/export/{id}",  # job status and the local path only
 }  # fmt: skip
 
 

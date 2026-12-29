@@ -1302,6 +1302,16 @@ def _made(table: Any) -> dict[str, Any]:
     return dict(table)
 
 
+def _platform_target(platforms: list[str]) -> float:
+    """The loudness a shared style inherits from its first built-in platform with a reference."""
+    files = {f.stem: f for f in (P.BUILTIN / "platforms").glob("*.toml")}
+    field = P.PLATFORM_KEYS["audio.target_lufs"]
+    for name in platforms:
+        if name in files and (target := P._read(files[name]).get(field)) is not None:
+            return target
+    return P.PLATFORM_FALLBACK["audio.target_lufs"]
+
+
 def parted(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """A profile file's nested values in two parts: what its author or its owner wrote, and what a lock filled in (flat).
     A file from before ``MADE`` has both in one: there, a value the built-in has too counts as filled in."""
@@ -1317,7 +1327,10 @@ def parted(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     if 2 * len(shareable & flat.keys()) < len(shareable):  # nobody writes that many by hand
         return data, {}
     usual = _builtin_flat(P.BUILTIN, base)
-    same = lambda k: usual.get(k) in ("platform", flat[k]) or _plain(flat[k]) == _plain(usual.get(k))  # noqa: E731
+    # An old lock wrote the platform's number. A different number is the author's own target.
+    if usual.get("audio.target_lufs") == "platform":
+        usual = usual | {"audio.target_lufs": _platform_target(flat.get("platforms", usual["platforms"]))}
+    same = lambda k: _plain(flat[k]) == _plain(usual.get(k))  # noqa: E731
     made = {k: flat[k] for k in shareable & flat.keys() if k != "description" and same(k)}
     now, all_of_it = derived({k: v for k, v in flat.items() if k not in made}), _over_builtin(flat)
     for c in COUPLED:  # the check was written for the built-in's own pauses too

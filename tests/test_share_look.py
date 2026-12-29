@@ -109,6 +109,19 @@ def test_an_export_of_a_kept_style_is_the_same_style(tmp_path):
         assert again.lock == out.lock and again.shared.values == out.shared.values
 
 
+@pytest.mark.parametrize("platforms", [["shorts"], ["shorts", "youtube"]])
+@pytest.mark.parametrize("target", [None, -18.0])
+def test_an_earlier_install_keeps_the_authors_loudness_target(tmp_path, platforms, target):
+    text = f"platforms = {json.dumps(platforms)}\n" + SIZE
+    if target is not None:
+        text += f"[audio]\ntarget_lufs = {target}\n"
+    out = share.export(P.load(_write(tmp_path / "own", text)), names=())
+    old = P.load(_write(tmp_path / "old", _written_out(out)))
+    assert ("audio.target_lufs" in old.made) == (target is None)
+    again = share.export(old, names=())
+    assert again.shared.values == out.shared.values and again.lock == out.lock
+
+
 def _later(tmp_path, monkeypatch):
     later = tmp_path / "later" / "profiles"
     shutil.copytree(P.BUILTIN, later)

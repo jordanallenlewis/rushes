@@ -602,6 +602,8 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/qa": "rushes_qa_result",
     "GET /api/takes/{take}/data/{name}": _PAGE,
     "GET /api/takes/{take}/outputs": "rushes_project",
+    "POST /api/takes/{take}/export": "the export command can pack media outside the project. rushes_export only renders the master",
+    "GET /api/takes/{take}/export/{id}": "tracks a timeline zip job known only to the studio",
     "GET /api/takes/{take}/frames": "pictures a step shows while it works, for the page; rushes_look shows what it made",
     "GET /api/takes/{take}/compare": "one step before and after, for the page to slide between; rushes_look shows both videos",
     "GET /api/profiles": "rushes_styles",
