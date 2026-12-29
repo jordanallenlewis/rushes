@@ -284,6 +284,10 @@ class Events:
         with self._lock:
             return list(self._open)
 
+    def in_order(self) -> contextlib.AbstractContextManager:
+        """Count and report inside this when several threads add to one count, or a lower count can arrive last."""
+        return self._lock
+
     @contextlib.contextmanager
     def stage_thread(self, stage: str | None) -> Iterator[None]:
         """Bind a thread started by ``stage`` so its normal in-stage calls are attributed to that open stage."""
@@ -920,21 +924,22 @@ class _Piece:
         if n < self.last_n or (not force and (n <= self.last_n or now - self.last < PIECE_EVERY_S)):
             return
         self.last, self.last_n = now, n
-        done = (self.before() if callable(self.before) else self.before) + n
         lo, hi = self.span
         rate = None
         if self.ready_at is not None and self.ready_n is None:  # the first batch lands with the marker: it is the base
             self.ready_at, self.ready_n = now, n
         elif self.ready_at is not None and now > self.ready_at:
             rate = (n - self.ready_n) / (now - self.ready_at)
-        eta = (self.total - done) / rate if rate else None
-        self.ev.progress(
-            fraction=lo + (hi - lo) * done / max(1, self.total),
-            frames=done,
-            fps=rate,
-            eta_s=eta,
-            stage=self.stage,
-        )
+        with self.ev.in_order():
+            done = (self.before() if callable(self.before) else self.before) + n
+            eta = (self.total - done) / rate if rate else None
+            self.ev.progress(
+                fraction=lo + (hi - lo) * done / max(1, self.total),
+                frames=done,
+                fps=rate,
+                eta_s=eta,
+                stage=self.stage,
+            )
         t = (n if at is None else at) / self.fps if self.fps else None
         t_out = None if self.t_out0 is None or t is None else round(self.t_out0 + t, 3)
         if image is not None:

@@ -223,9 +223,10 @@ def compose_all(
         w, dst = windows[i], parts[i][0]
         middle = w.frames / 2 / sources.fps
         ctx.events.frame(dst, t=middle, piece=i, t_out=w.out0 + middle, captioned=ass is not None)  # live, throttled
-        done = sum(tally)
-        fraction = span[0] + (span[1] - span[0]) * done / max(1, total)
-        ctx.events.progress(fraction=fraction, piece=i, pieces=len(windows), frames=done)
+        with ctx.events.in_order():
+            done = sum(tally)
+            fraction = span[0] + (span[1] - span[0]) * done / max(1, total)
+            ctx.events.progress(fraction=fraction, piece=i, pieces=len(windows), frames=done)
 
     def make(i: int, threads: int | None) -> None:
         def reached(n: float) -> None:
