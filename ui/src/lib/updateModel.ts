@@ -65,7 +65,7 @@ export function standing(v: VersionState | null, told: Told | null, i: { checkin
   if (!v.here) return { title: `Rushes ${v.version}`, text: 'Rushes is updated on the device it runs on.', tone: 'plain' };
   if (v.method === 'menu') return { title: 'The Rushes app updates itself', text: 'Check for updates in its own window.', tone: 'plain' };
   const act = { id: 'check' as const, label: 'Check for updates' };
-  if (i.checking) return { title: 'Checking…', text: 'Asking GitHub for the newest release.', tone: 'plain', act: { ...act, label: 'Checking…' } };
+  if (i.checking) return { title: 'Checking…', text: '', tone: 'plain', progress: { done: 0, total: 0, text: 'Looking for the newest release on GitHub.' } };
   if (v.why) return { title: 'Could not check', text: v.why, tone: 'bad', act: { ...act, label: 'Try again' } };
   if (v.newer && v.newest) return { title: `Rushes ${v.newest} is out`, text: [v.summary, v.how].filter(Boolean).join(' '), tone: 'news', act: { ...act, label: 'Check again' }, command: v.command || undefined, link: { label: v.command ? "What's new" : 'Open the release page', href: v.url } };
   if (!v.checked) return { title: 'Not checked yet', text: 'Rushes asks GitHub for the newest release when you press the button.', tone: 'plain', act };
@@ -78,14 +78,14 @@ function byApp(t: Told, i: { work: readonly string[]; ago: (t: number) => string
   const check = { id: 'check' as const, label: 'Check for updates' };
   const install = { id: 'install' as const, label: i.work.length ? `Update when ${workWords(i.work).when}` : 'Update and restart', main: true };
   switch (t.phase) {
-    case 'checking': return { title: 'Checking…', text: 'Asking GitHub for the newest release.', tone: 'plain', act: { ...check, label: 'Checking…' } };
+    case 'checking': return { title: 'Checking for updates', text: '', tone: 'plain', progress: { done: 0, total: 0, text: 'Looking for the newest release on GitHub.' } };
     case 'newest': return { title: 'You have the newest version', text: t.why ?? looked(t.checked, i.ago), tone: 'ok', act: check };
     case 'available': return { title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', tone: 'news', act: install, link };
-    case 'downloading': return { title: `Downloading Rushes ${next}`, text: 'You can go on working.', tone: 'plain', progress: { done: t.done, total: t.total, text: ofBytes(t.done, t.total) }, link };
+    case 'downloading': return { title: `Downloading Rushes ${next}`, text: '', tone: 'plain', progress: { done: t.done, total: t.total, text: [ofBytes(t.done, t.total), 'You can keep editing.'].filter(Boolean).join(' · ') }, link };
     case 'ready': return { title: `Rushes ${next} is ready`, text: t.summary ?? 'It is downloaded and starts after a restart.', tone: 'news', act: install, link };
     case 'waiting': return { title: `The update waits for ${workWords(i.work).it}`, text: 'Then Rushes restarts.', tone: 'news', act: { id: 'stop', label: 'Do not wait' }, link };
     case 'soon': return { title: 'Everything has finished', text: `Rushes restarts in ${t.seconds} s.`, tone: 'news', act: { id: 'stop', label: 'Not now' }, link };
-    case 'installing': return { title: `Installing Rushes ${next}`, text: 'It restarts in a moment.', tone: 'plain', progress: { done: 0, total: 0, text: '' } };
+    case 'installing': return { title: `Installing Rushes ${next}`, text: '', tone: 'plain', progress: { done: 0, total: 0, text: 'Rushes will restart in a moment.' } };
     case 'failed': return { ...failure(t), tone: 'bad', act: t.during === 'check' ? { ...check, label: 'Try again' } : { ...install, label: 'Try again' }, link: t.during === 'check' ? undefined : { label: 'Release page', href: `${REPO_URL}/releases/latest` } };
     default: return { title: t.checked ? 'No newer version was found' : 'Not checked yet', text: looked(t.checked, i.ago), tone: 'plain', act: check };
   }

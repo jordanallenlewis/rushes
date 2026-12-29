@@ -60,7 +60,7 @@ fn main() {
     };
     let ui = Ui::open(page, facts, args[0].clone().into(), look).expect("a window");
     if share > 0.0 {
-        ui.progress(share, Some("Copying files"));
+        ui.progress(Some(share), Some("Copying files"));
     }
     while ui.answer() != Answer::Leave {}
 }

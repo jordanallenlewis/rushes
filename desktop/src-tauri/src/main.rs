@@ -6,6 +6,7 @@ mod boot;
 #[cfg(target_os = "linux")]
 mod libraries;
 mod menu;
+mod parts;
 #[cfg(windows)]
 mod redirection;
 mod shared;

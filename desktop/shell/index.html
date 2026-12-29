@@ -15,9 +15,12 @@
         <path fill="currentColor" d="M80.4 404.1L140.9 92.7L240.2 92.7L230.1 144.4C271.3 99.2 326.8 79.7 377.3 86.2C419.6 90.5 437.5 120.7 429.9 159.5C424.5 187.6 415.5 211.3 405.7 228.6C395.9 245.8 377 254.4 356.2 250.1L310.4 241.5C267.3 241.5 230.8 263.1 204.6 297.6L179.5 427L80.4 404.1Z" />
       </svg>
       <h1 id="title" tabindex="-1">Opening Rushes</h1>
+      <div id="busy" class="busy" role="progressbar" aria-labelledby="title" aria-describedby="detail" hidden><span></span></div>
       <p id="detail" role="status"></p>
-      <div id="busy" class="busy" hidden><span></span></div>
-      <pre id="log" hidden></pre>
+      <details id="details" hidden>
+        <summary>Details</summary>
+        <pre id="log"></pre>
+      </details>
       <label id="tick" hidden><input type="checkbox" /><span></span></label>
       <div id="buttons"></div>
     </main>

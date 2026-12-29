@@ -83,6 +83,35 @@ pub fn offer(
     }
 }
 
+/// A background poll must not start an out-of-cohort download. If there was
+/// already an offer, keep the manual choice in Settings for the newest release.
+/// A recall (zero percent) or an automatic skip still removes the offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Hidden,
+    Manual,
+    Automatic,
+}
+
+pub fn availability(
+    asked: Asked,
+    had_offer: bool,
+    manifest: &Value,
+    version: &str,
+    install_id: u64,
+    skip: &[String],
+) -> Availability {
+    if asked == Asked::App && offer(asked, manifest, version, install_id, skip) {
+        Availability::Automatic
+    } else if (asked == Asked::User || (had_offer && !skip.iter().any(|v| v == version)))
+        && offer(Asked::User, manifest, version, install_id, skip)
+    {
+        Availability::Manual
+    } else {
+        Availability::Hidden
+    }
+}
+
 /// "Later": this version is not offered again before `until`, in seconds since 1970.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Later {
@@ -176,23 +205,90 @@ pub fn is_own(host: Option<&str>, path: &str, whole: &str, key: &str) -> bool {
     here && first.is_some_and(|part| part.eq_ignore_ascii_case("desktop"))
 }
 
-/// What the release list says right before an update that was found earlier is installed.
+/// A failed lookup is different from an answer that withdraws the release. Only a transport
+/// failure can leave an already verified download eligible for installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Still {
-    /// The same version with the same signature.
-    There,
-    /// There is another one by now.
-    Other,
-    /// It was called back.
-    Gone,
+pub enum LookupError {
+    Offline,
+    Invalid,
 }
 
-/// `now` is what is offered now: the version and its signature.
-pub fn still(found: (&str, &str), now: Option<(&str, &str)>) -> Still {
+impl LookupError {
+    /// Inspect the transport causes, never release text, HTTP statuses or a signature error.
+    pub fn from_connection(mut error: &(dyn std::error::Error + 'static)) -> Self {
+        use std::io::{Error, ErrorKind::*};
+        loop {
+            if let Some(io) = error.downcast_ref::<Error>() {
+                if matches!(
+                    io.kind(),
+                    NetworkUnreachable
+                        | HostUnreachable
+                        | NotConnected
+                        | ConnectionRefused
+                        | TimedOut
+                ) {
+                    return Self::Offline;
+                }
+            }
+            let Some(cause) = error.source() else {
+                return Self::Invalid;
+            };
+            error = cause;
+        }
+    }
+}
+
+/// What the app may do after looking for the latest release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// Already verified in this process, with the same version and signature, or offline.
+    There,
+    /// Download the new offer and verify it. Discard any older bytes first.
+    Other,
+    /// No longer offered, including a recall.
+    Gone,
+    /// Cannot establish that the download is safe to use.
+    Failed,
+}
+
+/// Both tuples identify a release by version and signature. Only bytes returned by
+/// Tauri's signature-checking download can count as `verified`.
+pub fn still(
+    verified: Option<(&str, &str)>,
+    now: Result<Option<(&str, &str)>, LookupError>,
+) -> Still {
     match now {
-        None => Still::Gone,
-        Some(now) if now == found => Still::There,
-        Some(_) => Still::Other,
+        Ok(None) => Still::Gone,
+        Ok(Some(now)) if Some(now) == verified => Still::There,
+        Ok(Some(_)) => Still::Other,
+        Err(LookupError::Offline) if verified.is_some() => Still::There,
+        Err(_) => Still::Failed,
+    }
+}
+
+/// A fresh lookup before downloading avoids fetching a stale offer. Check again
+/// immediately after each wait, even for a download completed in the background.
+/// The caller still closes the engine to new work before restarting.
+pub fn prepare_install(
+    mut verified: bool,
+    mut check: impl FnMut() -> Still,
+    mut fetch: impl FnMut() -> bool,
+    mut wait: impl FnMut() -> bool,
+) -> bool {
+    loop {
+        if verified && !wait() {
+            return false;
+        }
+        match check() {
+            Still::There => return verified,
+            Still::Other => {
+                if !fetch() {
+                    return false;
+                }
+                verified = true;
+            }
+            Still::Gone | Still::Failed => return false,
+        }
     }
 }
 
@@ -222,6 +318,9 @@ pub enum Phase {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Told {
     pub phase: Phase,
+    /// A retry on the start page must keep the exact release the person chose.
+    #[serde(skip)]
+    pub rollback: bool,
     /// The app's version.
     pub version: String,
     /// The version there is.
@@ -355,6 +454,32 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_poll_can_keep_a_manual_offer_but_cannot_override_a_recall() {
+        use Availability::*;
+        let version = "0.4.2";
+        let id = (0..).find(|id| place(*id, version) > 50).unwrap();
+        let at = |asked, had_offer, percent: u32, skip: &[String]| {
+            availability(
+                asked,
+                had_offer,
+                &json!({"rollout": {"percent": percent}}),
+                version,
+                id,
+                skip,
+            )
+        };
+        assert_eq!(at(Asked::App, false, 1, &[]), Hidden);
+        assert_eq!(at(Asked::App, true, 1, &[]), Manual);
+        assert_eq!(at(Asked::App, true, 100, &[]), Automatic);
+        assert_eq!(at(Asked::App, true, 100, &[version.into()]), Hidden);
+        assert_eq!(at(Asked::User, false, 1, &[]), Manual);
+        for asked in [Asked::App, Asked::User] {
+            assert_eq!(at(asked, true, 0, &[]), Hidden);
+            assert_eq!(at(asked, true, 101, &[]), Hidden);
+        }
+    }
+
+    #[test]
     fn a_version_the_user_went_back_from_waits_to_be_asked_for() {
         let all = json!({});
         let skip = ["0.5.0".to_string()];
@@ -465,12 +590,79 @@ mod tests {
     }
 
     #[test]
-    fn a_release_that_was_called_back_is_not_installed() {
-        let found = ("0.5.0", "sig");
-        assert_eq!(still(found, Some(found)), Still::There);
-        assert_eq!(still(found, None), Still::Gone);
-        assert_eq!(still(found, Some(("0.5.0", "other"))), Still::Other);
-        assert_eq!(still(found, Some(("0.5.1", "sig"))), Still::Other);
+    fn only_verified_bytes_of_the_current_offer_can_be_installed() {
+        let older = Some(("0.4.1", "signature 1"));
+        let newest = Some(("0.4.2", "signature 2"));
+        assert_eq!(still(older, Ok(older)), Still::There);
+        assert_eq!(still(older, Ok(None)), Still::Gone);
+        assert_eq!(still(older, Ok(Some(("0.4.1", "changed")))), Still::Other);
+        assert_eq!(still(older, Ok(newest)), Still::Other);
+        // Once 0.4.2 was seen a failed download cannot fall back to 0.4.1.
+        assert_eq!(still(None, Ok(newest)), Still::Other);
+        assert_eq!(still(None, Err(LookupError::Offline)), Still::Failed);
+        assert_eq!(still(newest, Ok(newest)), Still::There);
+    }
+
+    #[test]
+    fn offline_is_distinct_from_a_recall_or_invalid_release() {
+        use std::io::{Error, ErrorKind::*};
+        let verified = Some(("0.4.1", "signature"));
+        for kind in [NotConnected, NetworkUnreachable, HostUnreachable, TimedOut] {
+            let issue = LookupError::from_connection(&Error::from(kind));
+            assert_eq!(still(verified, Err(issue)), Still::There);
+            assert_eq!(still(None, Err(issue)), Still::Failed);
+        }
+        for kind in [InvalidData, PermissionDenied, NotFound, UnexpectedEof] {
+            let issue = LookupError::from_connection(&Error::new(kind, "network timed out"));
+            assert_eq!(still(verified, Err(issue)), Still::Failed);
+        }
+    }
+
+    #[test]
+    fn one_request_adopts_a_newer_release_after_an_edit_and_rechecks_it() {
+        use std::cell::RefCell;
+        let events = RefCell::new(Vec::new());
+        let mut offers = [Still::Other, Still::There].into_iter();
+        let ready = prepare_install(
+            true,
+            || {
+                events.borrow_mut().push("check");
+                offers.next().unwrap()
+            },
+            || {
+                events.borrow_mut().push("download");
+                true
+            },
+            || {
+                events.borrow_mut().push("idle");
+                true
+            },
+        );
+        assert!(ready);
+        assert_eq!(
+            events.into_inner(),
+            ["idle", "check", "download", "idle", "check"]
+        );
+    }
+
+    #[test]
+    fn no_restart_on_cancel_recall_or_a_failed_new_download() {
+        assert!(!prepare_install(true, || panic!(), || panic!(), || false));
+        assert!(!prepare_install(true, || Still::Gone, || panic!(), || true));
+        assert!(!prepare_install(true, || Still::Other, || false, || true));
+        assert!(!prepare_install(
+            false,
+            || Still::Other,
+            || false,
+            || panic!()
+        ));
+        assert!(!prepare_install(
+            false,
+            || Still::There,
+            || panic!(),
+            || panic!()
+        ));
+        assert!(prepare_install(true, || Still::There, || panic!(), || true));
     }
 
     #[test]

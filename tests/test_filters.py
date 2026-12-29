@@ -85,7 +85,8 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(util, "DOWNLOAD_WAITS_S", (0.0,))
     monkeypatch.setenv("RUSHES_MODELS", str(tmp_path / "models"))
     monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
-    monkeypatch.setattr(readiness, "probe", lambda: ({"bokeh/torch": ["cpu"]}, {"nvidia"}, {}))
+    monkeypatch.setenv("RUSHES_MANAGED", "1")
+    monkeypatch.setattr(readiness, "probe", lambda: ({"bokeh/torch": ["cpu"]}, {"nvidia": {}}, {}))
     monkeypatch.setattr(readiness, "installed", lambda m: filters.ready() is not None if m == "torch" else True)
     yield SimpleNamespace(files=files, asked=asked, cut=cut, gone=gone, doc=doc, engine=engine, rows=rows)
     server.shutdown()
@@ -272,12 +273,21 @@ def test_a_paired_computer_reads_of_them_and_cannot_start_them(app):
 
 
 def test_setup_names_only_what_can_be_finished(app, monkeypatch):
-    monkeypatch.setattr(readiness, "probe", lambda: ({}, {"amd"}, {}))
+    monkeypatch.setattr(readiness, "probe", lambda: ({}, {"amd": {}}, {}))
     monkeypatch.setattr(filters, "_system", lambda: ("windows-amd64", "nvidia"))
     monkeypatch.setattr(readiness, "speech_cached", lambda: False)
     parts = {p["id"]: p for p in readiness.inventory(True)["parts"]}
     assert parts["faster-whisper"]["finish"] is False  # it comes by itself with the first transcription
     assert parts[filters.ID]["finish"] is False
+
+
+def test_a_previous_engine_cannot_remove_filters(app, monkeypatch):
+    filters.install(quiet)
+    monkeypatch.delenv("RUSHES_MANAGED")
+    assert "added" not in readiness.inventory(True)
+    with pytest.raises(ValueError, match="current desktop engine"):
+        readiness.Preparation().remove()
+    assert filters.ready() is not None
 
 
 def test_the_studio_adds_stops_and_removes_them(app, tmp_path):
@@ -332,3 +342,28 @@ def test_a_pause_for_another_part_does_not_fetch_them_twice(app, monkeypatch):
         time.sleep(0.01)
     assert parts.job["state"] == "done" and tries == [face, face] and filters.ready() is not None
     assert len(app.asked) == 2, "each file once"
+
+
+def test_checked_filters_wait_for_an_idle_studio(app):
+    from rushes.serve.going import Going
+
+    going = Going()
+    jobs = [1]
+    going.sources.append(("device", lambda: jobs[0]))
+    parts = readiness.Preparation(activate_if_idle=going.activate_if_idle)
+    parts.request([filters.ID])
+    assert finish(parts)["state"] == "paused"
+    assert parts.downloading()  # switching engines now would lose the pending activation
+    assert filters.ready() is None
+    with going.taking("POST", "/api/run") as taken:
+        assert taken
+        jobs[0] = 0
+        assert not going.activate_if_idle(lambda: pytest.fail("a new edit just started"))
+    parts.wake.set()
+    end = time.monotonic() + 5
+    while parts.snapshot()["state"] != "done" and time.monotonic() < end:
+        time.sleep(0.02)
+    assert filters.ready() and len(app.asked) == 2
+    entered = []
+    assert going.activate_if_idle(lambda: entered.append(going.enter("edit")))
+    assert entered == [False] and not going.closed

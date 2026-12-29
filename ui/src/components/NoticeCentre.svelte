@@ -6,6 +6,7 @@
   import { howFar } from '../lib/noticeModel';
   import { notices } from '../lib/notices.svelte';
   import { ago } from '../lib/runs';
+  import ThinBar from './ThinBar.svelte';
   import Icon from './Icon.svelte';
 
   let bell = $state<HTMLButtonElement>();
@@ -49,9 +50,9 @@
               <i class="dot" aria-hidden="true"></i>
               <div class="what">
                 {#if n.title}<p class="title">{n.title}</p>{/if}
-                <p class:sub={!!n.title}>{n.text}{#if n.times > 1}{' '}({n.times} times){/if}</p>
+                {#if !n.progress || n.progress.text}<p class:sub={!!n.title}>{n.text}{#if n.times > 1}{' '}({n.times} times){/if}</p>{/if}
                 {#if n.fix}<p class="sub">{n.fix}</p>{/if}
-                {#if n.progress}<p class="sub num">{[far === null ? '' : `${Math.round(far * 100)} %`, n.progress.text].filter(Boolean).join(' · ')}</p>{/if}
+                {#if n.progress}<ThinBar label={n.title ?? n.text} fraction={far} text={n.progress.text || n.text} paused={n.progress.paused} />{/if}
                 <p class="when">{ago(n.at / 1000)}</p>
                 {#if (n.main && !n.answered) || n.link}
                   <div class="acts">
@@ -89,7 +90,6 @@
   .title { font-weight: 600; }
   .sub { color: var(--c-muted); }
   .when { margin-top: var(--s-1); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .num { font-variant-numeric: tabular-nums; }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-3); margin: var(--s-3) 0 var(--s-1); }
   .acts a { text-decoration: none; }
   .none { padding: var(--s-5) var(--s-6) var(--s-7); border-top: 1px solid var(--c-line); }

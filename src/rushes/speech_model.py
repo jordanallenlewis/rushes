@@ -9,6 +9,7 @@ Invariants:
 - The offered size is of the model the profile names, or unknown. Test: tests/test_speech_model.py::test_the_language_decides_which_model
 - Only the pinned revision is fetched, into the folder the recogniser looks in. Test: tests/test_speech_model.py::test_a_download_makes_the_model_ready
 - What has arrived is counted while the large file is still loading. Test: tests/test_speech_model.py::test_the_progress_moves_and_stop_stops
+- A pause releases the connection and the model lock and waits for Resume. Test: tests/test_speech_model.py::test_pause_and_resume
 - There is one download at a time. Test: tests/test_speech_model.py::test_pressing_twice_is_one_download
 - What has arrived is kept and the next try goes on from there. Test: tests/test_speech_model.py::test_the_next_try_goes_on_where_it_stopped
 - A file that is not the expected one is never used. Test: tests/test_speech_model.py::test_a_wrong_file_is_never_used
@@ -278,6 +279,7 @@ class _Job:
     done: int = 0
     total: int = 0
     over: bool = False
+    paused: bool = False
     message: str = ""
     reason: str = ""
     stopped: threading.Event = field(default_factory=threading.Event)
@@ -324,8 +326,15 @@ class Fetch:
         now, job = state(prof, take), self._job
         if now["state"] != "missing" or job is None or job.model != _model(prof):
             return now
-        if not job.over:
-            return {**now, "state": "downloading", "done": job.done, "total": job.total or now["size"], "left": job.left()}
+        if job.paused or not job.over:
+            return {
+                **now,
+                "state": "downloading",
+                "done": job.done,
+                "total": job.total or None,
+                "left": None if job.paused else job.left(),
+                "paused": job.paused,
+            }
         if job.message:
             return {**now, "state": "failed", "message": job.message, "reason": job.reason}
         return now
@@ -334,7 +343,7 @@ class Fetch:
         """Begin, or go on where an earlier try ended. Pressed twice, it is the same download."""
         now, model = state(prof), _model(prof)
         with self._lock:
-            going = self._job if self._job and not self._job.over else None
+            going = self._job if self._job and (self._job.paused or not self._job.over) else None
             if going and going.model != model:
                 return {**now, "state": "failed", "message": ANOTHER, "reason": "other"} if now["state"] == "missing" else now
             if now["state"] == "missing" and going is None:
@@ -343,11 +352,27 @@ class Fetch:
                 job.thread.start()
         return self.view(prof)
 
+    def downloading(self) -> bool:
+        job = self._job
+        return job is not None and not job.over and not job.paused
+
+    def pause(self, prof: Any, on: bool) -> None:
+        with self._lock:
+            job = self._job
+            if job is None or job.model != _model(prof) or (job.over and not job.paused) or job.paused == on:
+                return
+            if on:
+                job.paused = True
+                job.end()
+                return
+            self._job = None
+        self.start(prof)
+
     def stop(self) -> None:
         """End the download now. What has arrived stays for the next time."""
         with self._lock:
             job = self._job
-            if job is None or job.over:
+            if job is None or (job.over and not job.paused):
                 return
             self._job = None
         job.end()

@@ -110,7 +110,7 @@ it('adds the graphics filters with everything skin smoothing needs, and can stop
   expect(await screen.findByRole('link', { name: 'NVIDIA licence' })).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }));
   expect(request).toHaveBeenLastCalledWith('local', [face.id, 'pytorch']);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(change).toHaveBeenCalledWith({ stop: true });
   expect(await screen.findByText('Download cancelled.')).toBeVisible();
   request.mockRestore(); change.mockRestore();
@@ -187,7 +187,7 @@ it('a paused download on this computer can be stopped', async () => {
   const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [], job: { state: 'paused', message: 'Paused.', done: 1, total: 2 } });
   const change = vi.spyOn(app.client, 'changeParts').mockResolvedValue({ summary, parts: [person], tasks: [] });
   render(Readiness, { id: 'local' });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(change).toHaveBeenCalledWith({ stop: true });
   request.mockRestore(); change.mockRestore();
 });
@@ -202,4 +202,56 @@ it('offers the update where this computer can update itself', async () => {
   expect(await screen.findByText(/on the other device/)).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Check for updates' })).toBeNull();
   request.mockRestore();
+});
+
+it('pauses and resumes a local download without confusing a disk pause with a user choice', async () => {
+  const job = { state: 'downloading', done: 5000, total: 10000 };
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ job });
+  const change = vi.spyOn(app.client, 'changeParts')
+    .mockResolvedValueOnce({ job: { ...job, state: 'paused', manual: true, message: 'Download paused.' } })
+    .mockResolvedValueOnce({ job: { ...job, state: 'done' } });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+  expect(await screen.findByText(/Downloaded and checked/)).toBeVisible();
+  expect(change.mock.calls).toEqual([[{ pause: true }], [{ pause: false }]]);
+  request.mockRestore(); change.mockRestore();
+});
+
+it('leaving Hardware follows the current download in notices without starting over', async () => {
+  const { notices } = await import('../../src/lib/notices.svelte');
+  const { suggestions } = await import('../../src/lib/noticeSources.svelte');
+  const get = vi.spyOn(app.client, 'readiness').mockResolvedValue({ job: { state: 'done', done: 12, total: 12 } });
+  vi.useFakeTimers();
+  try {
+    const done = suggestions.download(null, { state: 'downloading', done: 6, total: 12, current: 'Face detection' });
+    expect(notices.find('model')?.progress?.done).toBe(6);
+    await vi.advanceTimersByTimeAsync(1200);
+    await done;
+    expect(get.mock.calls).toEqual([['local']]);
+    expect(notices.find('model')?.tone).toBe('ok');
+  } finally {
+    notices.list = [];
+    vi.useRealTimers();
+    get.mockRestore();
+  }
+});
+
+it('offers the speech model on this computer without a recording', async () => {
+  const had = app.caps.start;
+  app.caps.start = true;
+  const part = { id: 'faster-whisper', name: 'English speech model', weights: true, download: false, size: 486e6, licence: 'MIT' };
+  const get = vi.spyOn(app.client, 'readiness').mockResolvedValue({ parts: [part] });
+  const speech = vi.spyOn(app.client, 'speech').mockResolvedValueOnce({ name: part.name, state: 'missing', size: part.size }).mockResolvedValue({ state: 'ready' });
+  const start = vi.spyOn(app.client, 'fetchSpeech').mockResolvedValue({ state: 'downloading' });
+  try {
+    render(Readiness, { id: 'local' });
+    expect(await screen.findByText(/English speech model, 463 MB/)).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(start).toHaveBeenCalledWith('talking-head');
+    expect(await screen.findByText('The speech model is ready.')).toBeVisible();
+  } finally {
+    app.caps.start = had;
+    get.mockRestore(); speech.mockRestore(); start.mockRestore();
+  }
 });

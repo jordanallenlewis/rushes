@@ -314,8 +314,9 @@ fn message(kind: u32, record: MSIHANDLE) -> i32 {
     };
     match kind {
         INSTALLMESSAGE_ACTIONSTART => {
-            s.progress.action();
-            let note = doing(&field(record, 1));
+            let name = field(record, 1);
+            s.progress.action(&name);
+            let note = doing(&name);
             let share = s.progress.share();
             s.ui.progress(share, note);
             go_on(s)
