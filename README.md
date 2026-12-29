@@ -11,12 +11,15 @@ See why every cut was made, and change any of them.</b></p>
 <p align="center">Rushes is a free and open source AI video editor that runs on your own computer.<br>
 No account, no AI plan needed.</p>
 
-<!-- This 11.6-second loop illustrates three cuts in a NASA interview. See docs/assets/demo/MANIFEST.md. -->
+<!-- A 23.5-second loop with the real studio. What is recorded and what is drawn: docs/assets/demo/MANIFEST.md -->
 <p align="center">
-  <a href="https://rushes.cloud"><img src="docs/assets/demo/hero.webp" width="800"
-    alt="A pointer clicks “uh” three times in an interview transcript. Each blue highlight disappears with the word and the waveform shrinks. The speaker fills the screen. Captions light up in gold as Venus and Jupiter appear."></a><br>
+  <a href="https://rushes.cloud"><picture>
+    <source type="image/avif" srcset="docs/assets/demo/hero.avif">
+    <img src="docs/assets/demo/hero.webp" width="800"
+      alt="The Rushes studio at work on an interview. A video is dropped in and a storyboard appears. A part is dragged to another place. Deleting words shortens the video from 1:03.56 to 1:01.73. An “uh” leaves the sentence. Captions are switched on, the room behind the speaker is replaced by Earth at sunrise, and three computers share the work.">
+  </picture></a><br>
   <sub><a href="#example">Compare the two versions</a><br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
+  Interview and Earth: NASA · <a href="docs/assets/demo/MANIFEST.md">How this film was made</a></sub>
 </p>
 
 <p align="center">
@@ -117,7 +120,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
   NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
 </p>
 
-Both animations illustrate the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).
+The comparison illustrates the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).
 
 ## FAQ
 
