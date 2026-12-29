@@ -16,8 +16,7 @@ No account, no AI plan needed.</p>
   <a href="https://rushes.cloud"><img src="docs/assets/demo/hero.webp" width="800"
     alt="A pointer clicks “uh” three times in an interview transcript. Each blue highlight disappears with the word and the waveform shrinks. The speaker fills the screen. Captions light up in gold as Venus and Jupiter appear."></a><br>
   <sub><a href="#example">Compare the two versions</a><br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
-  NASA does not endorse Rushes.</sub>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
 </p>
 
 <p align="center">
@@ -66,7 +65,7 @@ Rather use the command line? `rushes run ./my-footage --profile talking-head` do
 
 No footage at hand? **Open the example** in the studio downloads a 33-second [NASA interview](examples/example-interview/MANIFEST.md)
 about Venus and Jupiter. If the download fails, Rushes opens the built-in recording from the
-[first video tutorial](docs/tutorials/first-video.md). NASA does not endorse Rushes.
+[first video tutorial](docs/tutorials/first-video.md).
 
 ## Install
 
@@ -105,8 +104,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
   <img src="docs/assets/demo/before-after.webp" width="800"
     alt="Two versions of an interview play side by side. On the left, blue labels mark each “uh” in the waveform. On the right, the waveform is shorter. Captions light up word by word over the speaker, Venus and Jupiter."><br>
   <sub>The original sentence on the left lasts 5.93 seconds. Cutting “uh” three times and trimming the pauses leaves 4.51 seconds on the right.<br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
-  NASA does not endorse Rushes.</sub>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
 </p>
 
 Both animations illustrate the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).

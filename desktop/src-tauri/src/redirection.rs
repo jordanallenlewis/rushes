@@ -19,19 +19,37 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-/// Says that the desktop opened the app, so it never asks twice.
+/// Says that the desktop opened the app, and when, so it never asks twice in a row. The time matters: the updater hands
+/// the arguments of the running app to the one it installs, and that one must be able to ask for itself.
 const OPENED_AGAIN: &str = "--opened-again";
+/// The desktop opens the app in a moment, even on a slow computer.
+const JUST_NOW_S: u64 = 120;
 
 /// Whether the desktop opens the app instead: this process then has nothing left to do.
 pub fn handed_over() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == OPENED_AGAIN) || !is_held() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs());
+    if opened_just_now(&args, now) || !is_held() {
         return false;
     }
     let Ok(program) = std::env::current_exe() else {
         return false;
     };
-    open_from_desktop(&program.to_string_lossy(), &command_line(&args)).is_ok()
+    open_from_desktop(&program.to_string_lossy(), &command_line(&args, now)).is_ok()
+}
+
+/// Without a time it was Rushes 0.4.2 or older that said so, before an update.
+fn opened_just_now(args: &[String], now: u64) -> bool {
+    args.iter()
+        .filter_map(|a| {
+            a.strip_prefix(OPENED_AGAIN)?
+                .strip_prefix('=')?
+                .parse::<u64>()
+                .ok()
+        })
+        .any(|then| now.abs_diff(then) < JUST_NOW_S)
 }
 
 /// Bit 0 of the policy: links made without administrator rights are refused, not only counted.
@@ -49,9 +67,9 @@ fn is_held() -> bool {
 }
 
 /// The arguments as one line. A path cannot hold a quote; a backslash before the closing quote is doubled.
-fn command_line(args: &[String]) -> String {
-    let mut line = OPENED_AGAIN.to_owned();
-    for arg in args {
+fn command_line(args: &[String], now: u64) -> String {
+    let mut line = format!("{OPENED_AGAIN}={now}");
+    for arg in args.iter().filter(|a| !a.starts_with(OPENED_AGAIN)) {
         let end = arg.len() - arg.trim_end_matches('\\').len();
         line += &format!(" \"{arg}{}\"", "\\".repeat(end));
     }
@@ -115,12 +133,26 @@ mod tests {
 
     #[test]
     fn the_arguments_go_along_and_the_app_never_asks_twice() {
-        assert_eq!(command_line(&[]), "--opened-again");
+        assert_eq!(command_line(&[], 1000), "--opened-again=1000");
         let args = ["--hidden".into(), r"C:\my clips\".into()];
         assert_eq!(
-            command_line(&args),
-            r#"--opened-again "--hidden" "C:\my clips\\""#
+            command_line(&args, 1000),
+            r#"--opened-again=1000 "--hidden" "C:\my clips\\""#
         );
+        assert!(opened_just_now(&["--opened-again=1000".into()], 1003));
+    }
+
+    #[test]
+    fn an_updated_app_asks_for_itself() {
+        // the updater hands on what the app before it was started with
+        for old in [
+            "--opened-again",
+            "--opened-again=1000",
+            "--opened-again=soon",
+        ] {
+            assert!(!opened_just_now(&[old.into()], 90_000), "{old}");
+            assert_eq!(command_line(&[old.into()], 90_000), "--opened-again=90000");
+        }
     }
 
     #[test]
