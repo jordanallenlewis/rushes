@@ -46,7 +46,10 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("hold_longer", r"\b(hold|keep|leave|show|stay)s?\b.*\blonger\b"),
     ("hold_shorter", r"\b(hold|keep|leave|show|stay)s?\b.*\bshorter\b"),
     ("keep_this", r"\b(put|bring) (this|that|it) back\b|\bkeep (this|that|it)\b|\brestore\b|\bdon'?t cut\b"),
-    ("tighter", r"\btoo slow\b|\bpauses? (are |is )?too long\b|\btighter\b|\bspeed (it |this )?up\b|\bdrags\b"),
+    (
+        "tighter",
+        r"\bshorter pauses\b|\btoo slow\b|\bpauses? (are |is )?too long\b|\btighter\b|\bspeed (it |this )?up\b|\bdrags\b",
+    ),
     ("looser", r"\blooser\b|\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
     (
         "cut_this",
@@ -187,6 +190,28 @@ def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float |
     return v if isinstance(base, float) or op == "mul" else type(base)(v)
 
 
+def _style_change(i: str, before: Any, value: Any) -> str:
+    """Say the step that fits within the limits of this setting."""
+    key, _, _ = STYLE[i]
+    if key == "captions.size":
+        if not before or value == before:
+            return f"Caption size at {value * 100:g} % of the frame height"
+        return f"Captions {abs(value / before - 1) * 100:.0f} % {'larger' if value > before else 'smaller'}"
+    if key == "captions.position":
+        where = "" if value == before else " higher" if value < before else " lower"
+        return f"Captions{where} at {value * 100:g} % of the frame height"
+    if key == "sound.music_under_db":
+        how = "" if value == before else " quieter," if value > before else " louder,"
+        return f"Music{how} {value:g} dB below the voice"
+    if key == "cut.max_pause":
+        return f"Pause limit set to {value:g} seconds"
+    if key == "moves.max_per_min":
+        return f"At most {value:g} zooms per minute"
+    if key == "sound.sfx_max_per_min":
+        return f"At most {value:g} sound effects per minute"
+    return {"no_music": "Music off", "no_sfx": "Sound effects off", "remove_fillers": "Filler removal on"}[i]
+
+
 def seconds_in(text: str) -> float:
     """The seconds a note names ("two seconds longer", "2.5 s"), else ``HOLD_DEFAULT_S``."""
     m = _SECONDS.search(normal(text))
@@ -276,7 +301,7 @@ def resolve(
         if scope == "always":
             out["warning"] = ONE_MOMENT
         if named.row:
-            return out | {"status": "applied", "cut": [named.row.sid]}
+            return out | {"status": "applied", "cut": [named.row.sid], "target": named.row.piece.get("id")}
         options = [{"cut": [r.sid], "text": r.text} for r in named.options]
         return out | {"status": "needs_pick", "why": named.ask, "options": options}
     if i is None:
@@ -286,25 +311,27 @@ def resolve(
     out["intent"] = i
     if i in STYLE:
         key, op, amount = STYLE[i]
-        if op == "mul" and base(key) is None:
+        before = base(key)
+        if op == "mul" and before is None:
             return out | {"status": "no_target", "why": f"Load a profile to change {key}."}
-        return out | {"status": "applied", "key": key, "value": style_value(key, op, amount, base(key), bounds(key))}
+        value = style_value(key, op, amount, before, bounds(key))
+        return out | {"status": "applied", "key": key, "value": value, "say": _style_change(i, before, value)}
     if scope == "always":
         out["warning"] = ONE_MOMENT
     if i == "cut_this":
         if not sentence_ref.points_here(note["text"]):  # "remove the intro", "cut to the chase"
             del out["intent"]
             return out | {"status": "not_understood", "why": "it does not say which sentence: “cut this” cuts the one on screen"}
-        cands, _p = _sentence_at(pack, t, sentences)
+        cands, piece = _sentence_at(pack, t, sentences)
         if len(cands) == 1:
-            return out | {"status": "applied", "cut": [int(cands[0]["id"])]}
+            return out | {"status": "applied", "cut": [int(cands[0]["id"])], "target": (piece or {}).get("id")}
         if not cands:
             return out | {"status": "no_target", "why": "no kept sentence is on screen there"}
         return out | {"status": "needs_pick", "options": [{"cut": [int(c["id"])], "text": c.get("text", "")} for c in cands]}
     if i == "keep_this":
         cands = _removed_at(pack, t)
         if len(cands) == 1:
-            return out | {"status": "applied", "keep": [int(cands[0]["sid"])]}
+            return out | {"status": "applied", "keep": [int(cands[0]["sid"])], "target": cands[0].get("id")}
         if not cands:
             return out | {"status": "no_target", "why": f"no removed sentence at a cut within {EDGE_S} s"}
         return out | {"status": "needs_pick", "options": [{"keep": [int(c["sid"])], "text": c.get("text", "")} for c in cands]}

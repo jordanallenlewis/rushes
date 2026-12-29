@@ -58,7 +58,7 @@
     <li class:pictured={!!picture} class:heard={!!o.hear} class:playing={playing === o.id}>
       {#if picture}
         <button class="picture" aria-label="{playing === o.id ? 'Stop' : 'Play'}: {o.short}" onclick={() => play(o)}>
-          {#if playing === o.id}<span class="screen" bind:this={screen}></span>{:else}<img src={picture} alt="" />{/if}
+          {#if playing === o.id}<span class="screen" bind:this={screen}></span>{:else}<img src={picture.src} style:filter={picture.filter} alt="" />{/if}
           <span class="play num"><Icon name={playing === o.id ? 'pause' : 'play'} size={14} />{length ? clock(Math.max(1, Math.round(length))) : ''}</span>
         </button>
       {/if}

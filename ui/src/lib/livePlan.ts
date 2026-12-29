@@ -389,17 +389,28 @@ export function fadeAt(l: Pick<LiveLayer, 'out0' | 'out1' | 'fade'>, t: number):
 const NS = 'http://www.w3.org/2000/svg';
 let serial = 0;
 
+/** The same display curves for a player and the small pictures beside it. */
+export function colourFilters(shades: Colour[], mine = `live${++serial}`) {
+  return {
+    filter: (k: number) => shades[k]?.curves ? `url(#${mine}-${k})` : '',
+    mount(stage: HTMLElement) {
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', '0');
+      svg.setAttribute('height', '0');
+      svg.style.position = 'absolute';
+      svg.innerHTML = shades.map((c, k) => (c.curves ? filterOf(`${mine}-${k}`, c) : '')).join('');
+      stage.appendChild(svg);
+      return svg;
+    },
+  };
+}
+
 export function liveBoard(plan: LivePlan, urls: LiveUrls): PlayBoard {
   const fps = rate(plan);
   const sources: PlayBoard['sources'] = {};
   for (const [name, s] of Object.entries(plan.sources)) sources[name] = { chunk: s.chunk, light: s.files.map((f) => (f ? urls.light(s.key, `light/${f}`) : '')) };
-  const mine = `live${++serial}`;
-  const shades = [plan.colour, ...plan.shades.map(([, , c]) => c)];
-  const has = (c: Colour) => !!c.curves;
-  const shade = (f: number) => {
-    const k = plan.shades.findIndex(([a, b]) => a <= f && f < b) + 1;
-    return has(shades[k]) ? `url(#${mine}-${k})` : '';
-  };
+  const colours = colourFilters([plan.colour, ...plan.shades.map(([, , c]) => c)]);
+  const shade = (f: number) => colours.filter(plan.shades.findIndex(([a, b]) => a <= f && f < b) + 1);
   const [px, py, pw, ph] = pictureIn(plan);
   const base: Draw = {
     fit: plan.fit === 'crop' ? 'cover' : 'contain',
@@ -461,12 +472,7 @@ export function liveBoard(plan: LivePlan, urls: LiveUrls): PlayBoard {
   return {
     width: plan.width, height: plan.height, fps, sources, shots, inserts, exact: true, label: '', sound: soundOf(plan, urls),
     layer: (stage) => {
-      const svg = document.createElementNS(NS, 'svg');
-      svg.setAttribute('width', '0');
-      svg.setAttribute('height', '0');
-      svg.style.position = 'absolute';
-      svg.innerHTML = shades.map((c, k) => (has(c) ? filterOf(`${mine}-${k}`, c) : '')).join('');
-      stage.appendChild(svg);
+      const svg = colours.mount(stage);
       const plates = layers.flatMap((l, i) => {
         if (!l.plate) return [];
         const e = stage.ownerDocument.createElement('div');

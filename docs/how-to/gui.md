@@ -61,6 +61,9 @@ an `.srt` or `.vtt` file when just one recording has a sound track. You can incl
 **Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
 
+The storyboard player and the small pictures beneath it use the same HDR conversion as the finished video.
+Once the picture step has run, both show the recording with the same overall exposure and colour as **Live**.
+
 **Try the example**, in the menu of the project list, adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.
 

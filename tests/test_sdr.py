@@ -291,6 +291,48 @@ def test_two_odd_clips_are_joined(take, capsys):
     assert ordinary(ing["main"]) == PLAIN and (ing["width"], ing["height"]) == (W - 2, H - 2)
 
 
+@pytest.mark.parametrize("kind", ["hlg", "sdr"])
+def test_storyboard_brightness_matches_the_render(take, capsys, kind):
+    """The shared copies already have ordinary colours. Only the displayed picture gets the take's exposure."""
+    from rushes import exposure, profiles
+    from rushes.artifacts import write_artifact
+    from rushes.serve import storyboard as board
+    from rushes.storyboard import read
+
+    src = take / "phone.mp4"
+    if kind == "hlg":
+        film(src, kind)
+    else:
+        film(src, "ten", 2, "-pix_fmt", "yuv420p")
+        assert ordinary(src) == PLAIN
+    row = read.look_at_file(src, take, take / "_rushes/hashes.json", take / "_rushes" / read.LOOK_DIR)
+    copy = read.light_copy(row, read.pieces_of(row)[0], 1)
+    still = take.parent / "still.jpg"
+    still.write_bytes(board.still(take, Path(row["dir"]).name, 0.5))
+    _, ing = ingest(take, capsys)
+    run = take.parent / "out"
+    profile = profiles.load("talking-head")
+    files = board.Boards().files(take, profile.name)
+    board._colours(run, profile, files)
+    assert "colour" not in files[src.name]
+
+    lift = exposure.filter_for({"applied": True, "gain": 2**1.2})
+    plan = {"layout": "single", "width": W, "height": H, "pre": [lift]}
+    write_artifact(run / "work/picture.json", "picture", plan)
+    board._colours(run, profile, files)
+    grade = files[src.name]["colour"]
+    rendered = shown(ing["main"], lift).mean()
+    for path in (copy["file"], still):
+        samples = shown(path)
+        assert rendered - samples.mean() > 15
+        # The player's SVG applies a table per channel, then saturation about the grey of each bar.
+        curves = [np.interp(ch, np.linspace(0, 255, len(c)), c) for ch, c in zip(samples.T, grade["curves"])]
+        rgb = np.array(curves).T
+        grey = (rgb @ [0.213, 0.715, 0.072])[:, None]
+        displayed = grey + grade["colour"] * (rgb - grey)
+        assert displayed.clip(0, 1).mean() * 255 == pytest.approx(rendered, abs=4)
+
+
 def test_the_storyboards_still_of_a_fast_hdr_recording_is_converted(tmp_path):
     """A light copy leaves out every second picture of 50 a second: the still then comes from the recording itself."""
     from rushes.serve import storyboard as board

@@ -11,6 +11,7 @@ cache keeps every stage before it.
 
 Invariants:
 
+- The studio previews the same change it applies. Test: tests/test_conversation.py::test_preview_and_change_read_the_same_setting
 - The thread is a record: deleting ``thread.json`` changes no edit. ``edits.json`` holds the result, as always.
 - ``say`` never signs off and never starts a run: who signs off (``review.signoff``, ``--no-signoff``) is the run's
   choice, made by the person (the studio's autonomy dial), never by a message.
@@ -60,13 +61,77 @@ def answer_offer(text: str, messages: list[dict], profile: str) -> dict | None:
     return None
 
 
+def _note_change(row: dict) -> dict:
+    """An applied note in the same words for the proposal and the reply."""
+    if "key" in row:
+        return {"profile": {row["key"]: row["value"]}, "say": row["say"], "t": None}
+    if "cut" in row:
+        entry = {"id": row["target"], "action": "change", "sid": row["cut"][0]}
+        say = "Remove this sentence"
+    elif "keep" in row:
+        entry = {"id": row["target"], "action": "reject"}
+        say = "Put back the removed sentence"
+    elif "change" in row:
+        entry = {"id": row["change"], "action": "change", "hold": row["hold"]}
+        what = "insert" if row["change"].startswith("broll:") else "graphic"
+        say = f"Hold the {what} for {row['hold']:g} seconds"
+    else:
+        entry = {"id": row["reject"], "action": "reject"}
+        what = {"hide_caption": "caption", "no_zoom": "zoom", "no_graphic": "graphic", "no_broll": "insert"}
+        say = f"Hide the {what[row['intent']]}"
+    return {"decision": entry, "say": say, "t": row["t"]}
+
+
+def read_change(
+    ctx: Any,
+    profile: Any,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    messages: list[dict],
+    *,
+    meant: list[int] | None = None,
+    peek: bool = False,
+) -> tuple[dict, dict | None, bool]:
+    """The proposal, its original note if any, and whether a model may try. Only this request is tried,
+    counting earlier notes so asking for the same step again takes another step."""
+    if offer := answer_offer(text, messages, profile.name):
+        parsed = {"text": text, "changes": [], "via": "rules", "message": offer.get("note", ""), **offer}
+    else:
+        parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
+    if parsed["understood"] or parsed.get("refused") or parsed.get("unavailable"):
+        return parsed, None, False
+    note = {"text": parsed.get("note", text), "scope": "video", "t": float(at or 0)}
+    probe = fb.apply_to_run(
+        ctx,
+        profile,
+        dry_run=True,
+        peek=peek,
+        direction=_merge({}, parsed, note),
+        prior_notes=fb.read_doc(ctx.take).get("notes", []),
+    )
+    row = probe["notes"][0]
+    if row["status"] == "applied":
+        change = _note_change(row) | {"stage": probe["rerun_from"]}
+        parsed = {
+            **parsed,
+            "understood": True,
+            "via": "rules",
+            "changes": [change],
+            "message": change["say"],
+            "effect": probe["effect"],
+        }
+    return parsed, note, row["status"] == "not_understood"
+
+
 def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
     when nothing read it, the note (once)."""
     doc = {"schema": "rushes.feedback/1", **{k: v for k, v in doc.items() if k != "schema"}}
     decisions = list(doc.get("decisions") or [])
     profile = dict(doc.get("profile") or {})
-    for c in parsed.get("changes") or []:
+    # The value shown for a relative note is a preview. Applying both would take the step twice.
+    for c in [] if note else parsed.get("changes") or []:
         if "decision" in c:
             decisions = [d for d in decisions if d["id"] != c["decision"]["id"]] + [c["decision"]]
         else:
@@ -89,9 +154,7 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
     said = [c["say"] for c in parsed.get("changes") or []]
     mine = next((n for n in reversed(res["notes"]) if note and n["t"] == note["t"] and n["text"] == note["text"]), None)
     if mine is not None and mine["status"] == "applied":
-        changes = [] if "key" in mine else mine.get("changes") or []
-        what = mine.get("why") or ", ".join(f"{c['op']} {c['path']}" for c in changes)
-        said = [f"Applied the note: {what}" if what else "Applied the note"]
+        said = [_note_change(mine)["say"]]
     if res["edits_changed"] or res["always"]:
         stage = res["rerun_from"]
         tail = f" The re-run starts at {stage}; the stages before it are kept." if stage else ""

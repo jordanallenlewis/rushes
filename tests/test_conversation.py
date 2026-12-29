@@ -7,7 +7,7 @@ from rushes.artifacts import read_artifact
 from rushes.pipeline import Ctx
 from rushes.profiles import load
 
-from .test_feedback import _synthetic_run
+from .test_feedback import _cli, _synthetic_run
 
 
 @pytest.fixture
@@ -302,10 +302,71 @@ def test_a_profile_without_ai_says_where_to_turn_it_on(ctx):
     assert "AI is off for this profile" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
 
 
-def test_repeat_at_same_playhead_then_replay(ctx):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bigger captions",
+        "Smaller captions",
+        "Move the captions higher",
+        "Captions lower",
+        "Shorter pauses",
+        "Too rushed",
+        "Cut the dead air",
+        "Quieter music",
+        "Music louder",
+        "No music",
+        "Music off",
+        "Fewer zooms",
+        "Fewer sound effects",
+        "No sound effects",
+    ],
+)
+def test_preview_and_change_read_the_same_setting(ctx, capsys, monkeypatch, text):
+    from rushes import llm
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import STAGE_NAMES
+
+    monkeypatch.setattr(llm, "Provider", lambda cfg: pytest.fail("asked a model"))
+    stages = {n: {"status": "done", "key": n, "secs": 1.0} for n in STAGE_NAMES}
+    stages["render"]["secs"] = 70
+    write_artifact(ctx.outdir / "state.json", "state", {"stages": stages, "history": []})
+    rc, env = _cli(capsys, "feedback", "parse", str(ctx.take), "--out", str(ctx.outdir), "--text", text, "--at", "1")
+    assert rc == 0, env
+    preview = env["data"]
+    assert preview["understood"] and preview["via"] == "rules"
+    assert not (ctx.take / "edits.json").exists() and not (ctx.take / "feedback.json").exists()
+    (change,) = preview["changes"]
+    if text == "Bigger captions":
+        assert change["say"] == "Captions 15 % larger" and change["profile"] == {"captions.size": 0.0897}
+        assert preview["effect"]["seconds"] >= 70
+    reply = conversation.turn(ctx, "change", text, 1, None, None)["reply"]
+    assert reply["status"] == "applied" and reply["rerun_from"] == change["stage"]
+    assert reply["changes"] == [change["say"]] and change["say"] in reply["text"]
+    assert change["profile"] == read_artifact(ctx.take / "edits.json", "edits")["profile"]
+
+
+def test_preview_and_change_hide_the_same_caption(ctx, capsys):
+    pack = read_artifact(ctx.outdir / "work/draft/review.json", "review_pack")
+    cap = pack["captions"][0]
+    at = (cap["t0"] + cap["t1"]) / 2
+    text = "No caption here"
+    rc, env = _cli(capsys, "feedback", "parse", str(ctx.take), "--out", str(ctx.outdir), "--text", text, "--at", str(at))
+    assert rc == 0, env
+    (change,) = env["data"]["changes"]
+    assert change["decision"]["id"] == cap["id"] and change["t"] == at
+    reply = conversation.turn(ctx, "change", text, at, None, None)["reply"]
+    assert reply["status"] == "applied" and reply["changes"] == [change["say"]]
+    assert read_artifact(ctx.take / "edits.json", "edits")["captions"] == [{"t": cap["src"], "hide": True}]
+
+
+def test_repeat_at_same_playhead_then_replay(ctx, capsys):
     from rushes import feedback
 
     for size in (0.0897, 0.1032):
+        _, env = _cli(
+            capsys, "feedback", "parse", str(ctx.take), "--out", str(ctx.outdir), "--text", "bigger captions", "--at", "1"
+        )
+        assert env["data"]["changes"][0]["profile"] == {"captions.size": size}
         conversation.turn(ctx, "change", "bigger captions", 1, None, None)
         assert read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.size"] == size
     assert not feedback.apply_to_run(ctx, ctx.profile)["edits_changed"]

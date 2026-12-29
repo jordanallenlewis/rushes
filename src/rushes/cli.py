@@ -3085,16 +3085,24 @@ def cmd_style_match(args: argparse.Namespace) -> int:
     return 0
 
 
-def _direction_effect(ctx: Any, prof: Any, parsed: dict) -> dict | None:
+def _direction_preview(ctx: Any, prof: Any, args: argparse.Namespace) -> dict:
     """Estimate the proposed change without applying it."""
-    from . import feedback, thread  # noqa: PLC0415
+    from . import directions, feedback, thread  # noqa: PLC0415
 
-    if not parsed["understood"] or not parsed["changes"]:
-        return None
-    try:
-        return feedback.apply_to_run(ctx, prof, dry_run=True, peek=True, direction=thread._merge({}, parsed, None))["effect"]
-    except (RushesError, OSError, KeyError, ValueError):
-        return None
+    parsed, _, unknown = thread.read_change(ctx, prof, args.text, args.at, args.id, thread.load(ctx.take)["messages"], peek=True)
+    if "effect" in parsed:
+        return parsed
+    if args.propose and unknown:
+        parsed = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=True)
+    parsed["effect"] = None
+    if parsed["understood"] and parsed["changes"]:
+        try:
+            parsed["effect"] = feedback.apply_to_run(
+                ctx, prof, dry_run=True, peek=True, direction=thread._merge({}, parsed, None)
+            )["effect"]
+        except (RushesError, OSError, KeyError, ValueError):
+            pass
+    return parsed
 
 
 def cmd_feedback(args: argparse.Namespace) -> int:
@@ -3127,16 +3135,13 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         return 0
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     if args.action == "parse":
-        from . import directions  # noqa: PLC0415
-
         if not (args.text or "").strip():
             raise RushesError(
                 "usage",
                 "feedback parse needs --text",
                 fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
             )
-        d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
-        d["effect"] = _direction_effect(ctx, prof, d)
+        d = _direction_preview(ctx, prof, args)
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0

@@ -143,10 +143,13 @@ understood.
 `data` holds `understood`, `via` (`rules`, `model`, or `null` when it was not understood), `message`, and `changes`: each with the `decision` entry (or a
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
 
-A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
+If the direction does not match, Rushes tries it as a [note](#notes-in-plain-words) at the playhead.
+The preview includes the resulting change and the same time estimate as a dry run of that note.
+
+A direction neither reader understands goes, with `--propose`, to the language model through the same path as `apply
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
-studio can still apply the words as a [note](#notes-in-plain-words).
+studio keeps the words as a note.
 
 ## Batch notes to a v2 proxy in one pass
 
@@ -191,13 +194,13 @@ phrasebook (`rushes.notes`) reads notes of up to 2,000 characters without a mode
 | "hold this two seconds longer", "show it a little shorter" | the b-roll insert or graphic on screen stays that much longer or shorter (no number: 1 s; never under 0.5 s) |
 | "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
 | "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
-| "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
+| "shorter pauses" or "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
 | "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
 
 Send each filler or pause request on its own. Extra words after "cut" or "remove" can turn it into a sentence cut.
 For filler removal across videos, set `cut.fillers = "remove"` in your profile.
 
-A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
+A style note starts from the video's current setting. Asking again takes another step. Applying the same saved note again leaves the setting alone. With scope
 `video` it sets a per-take value in `edits.json`. For settings that support `always`, that scope writes the key into your profile file and
 locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
 note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked

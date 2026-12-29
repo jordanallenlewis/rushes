@@ -29,6 +29,11 @@
     s.board = b;
     return () => { if (s) s.board = null; };
   });
+  $effect(() => {
+    if (!b.doc) return;
+    const svg = b.colours.mount(document.body);
+    return () => svg.remove();
+  });
   let selected = $state<string | null>(null);
   /** The part footage is looked for. */
   let finding = $state<string | null>(null);
@@ -235,7 +240,7 @@
   const thumb = $derived.by(() => {
     const t = promise?.thumbnail;
     const f = t && b.answer?.files[t.file];
-    return t && f ? { url: b.media.still(f.key, t.time), idea: t.idea } : null;
+    return t && f ? { url: b.media.still(f.key, t.time), filter: b.colours.filter(f.key), idea: t.idea } : null;
   });
 
   onMount(() => {
@@ -350,7 +355,7 @@
         {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
-      {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
+      {#if thumb}<figure class="thumb"><img src={thumb.url} style:filter={thumb.filter} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
         {@render decision()}
         {#if b.busy}{@render progress()}
@@ -389,9 +394,10 @@
             <ol class="list">
               {#each kept as p (p.id)}
                 {@const beat = b.beats.get(p.id)!}
+                {@const poster = b.poster(p.id)}
                 <li class:on={p.id === part?.id}>
                   <button class="line" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
-                    {#if b.poster(p.id)}<img src={b.poster(p.id)} alt="" />{:else}<span class="skeleton"></span>{/if}
+                    {#if poster}<img src={poster.src} style:filter={poster.filter} alt="" />{:else}<span class="skeleton"></span>{/if}
                     <span class="what"><b>{nameOf(beat)}</b><small class="muted num">{seconds(p.s)}{#if beat.seen?.kind === 'missing'}<span class="flag"><Icon name="flag" size={12} /> shot missing</span>{/if}</small></span>
                   </button>
                   {#if p.id === unfolded}<div class="open">{@render panel(p.id, false)}</div>{/if}

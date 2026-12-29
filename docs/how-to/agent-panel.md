@@ -34,6 +34,10 @@ Press **Enter** to send or **Shift+Enter** for a new line. Suggestions fill the 
 your first message. An open question leaves the box free for ordinary conversation. A request like
 “Could you cut the intro?” prompts you to choose whether to make the change or explain it.
 
+“Bigger captions”, “Captions higher”, “Shorter pauses” and “Quieter music” work without a service.
+Before a long update, the proposal names the change and estimates the time from earlier runs when it can.
+For example, “Bigger captions” shows “Captions 15 % larger”. The reply tells you what changed.
+
 Each model request includes the editing skills, your profile rules and your earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.

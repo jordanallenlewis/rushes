@@ -3,6 +3,7 @@
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
 import { addUp, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
+import { colourFilters } from './livePlan';
 import type { NewTable } from './numbers';
 import * as sb from './storyboard';
 
@@ -69,7 +70,15 @@ export class BoardSession {
   readonly busy = $derived(this.making?.state === 'running');
   /** A better version waits: the page never changes under a person's hands. */
   readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
+  // Keep the same references when the page refreshes without reloading the player.
+  private readonly colourId = `board${newId()}`;
+  readonly colours = $derived.by(() => {
+    const files = Object.values(this.answer?.files ?? {}).filter(f => f.colour);
+    const shades = colourFilters(files.map(f => f.colour!), this.colourId);
+    return { mount: shades.mount, filter: (key: string) => shades.filter(files.findIndex(f => f.key === key)) };
+  });
   readonly media: sb.Media = {
+    filter: (key) => this.colours.filter(key),
     light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
     music: (mood) => this.client.music(this.take, this.profile, mood),
@@ -77,13 +86,14 @@ export class BoardSession {
     still: (key, at) => this.client.light(this.take, key, 'still.jpg', at),
   };
 
-  poster(id: string): string | null {
+  poster(id: string) {
     const beat = this.beats.get(id);
     const part = this.now?.parts.find((p) => p.id === id);
     if (!beat || !part || !this.answer) return null;
     const at = sb.posterOf(beat, part);
     const file = this.answer.files[at.file];
-    return file && (file.kind === 'still' || file.light[Math.floor(at.at / 30)]) ? this.media.still(file.key, at.at) : null;
+    if (!file || (file.kind !== 'still' && !file.light[Math.floor(at.at / 30)])) return null;
+    return { src: this.media.still(file.key, at.at), filter: this.colours.filter(file.key) };
   }
 
   // ---- the server ----

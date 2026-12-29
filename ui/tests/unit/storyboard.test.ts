@@ -37,6 +37,24 @@ describe('proposal + edits', () => {
 });
 
 describe('playing', () => {
+  it('shows the same grade on the recording and its poster, leaving an insert alone', () => {
+    const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
+    const colour = { curves: [[0, 0.7, 1], [0, 0.7, 1], [0, 0.7, 1]] };
+    b.answer = {
+      state: 'ready', board, words, captions: {}, log: { start: {}, operations: [] },
+      files: { ...files, 'harbour.mov': { ...files['harbour.mov'], colour } },
+    } as unknown as sb.BoardAnswer;
+    const svg = b.colours.mount(document.body);
+    const filter = svg.querySelector('filter')!;
+    expect(filter.querySelector('feFuncR')?.getAttribute('tableValues')).toContain('0.7000');
+    const shots = sb.playBoard(board, b.now!, b.answer, b.media).shots;
+    expect(b.poster(A)?.filter).toBe(`url(#${filter.id})`);
+    expect(shots[0].draw?.filter).toBe(b.poster(A)?.filter);
+    b.answer = { ...b.answer, stamp: 'updated' };
+    expect(shots[0].draw?.filter).toBe(b.poster(A)?.filter);
+    expect(shots.find(s => s.picture.source === 'low-water.mp4')!.draw).toBeUndefined();
+    svg.remove();
+  });
   it('plays exactly the parts, sound and picture without a gap', () => {
     const { now, got } = play();
     expect(boardDuration(got)).toBeCloseTo(now.seconds, 2);

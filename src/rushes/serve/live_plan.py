@@ -218,7 +218,7 @@ def grade(chain: str) -> dict | None:
     return {"curves": curves, "colour": round(min(3.0, max(0.0, left)), 3)}
 
 
-def _chain(pre: list[str]) -> str:
+def colour_chain(pre: list[str]) -> str:
     """The picture plan's filters without those that look at more than one pixel (noise, sharpness): a flat patch shows
     nothing of them, and some need a real picture."""
     return ",".join(f for f in pre if not re.match(r"(hqdn3d|nlmeans|unsharp|cas|bm3d|deband|atadenoise|vaguedenoiser)\b", f))
@@ -448,7 +448,7 @@ class Plans:
         looks["colour"] = step("picture", "work/picture.json") and not stale_reason(work / "picture.json")
         plan = load_plan(work / "picture.json", ctx.profile) if looks["colour"] else {}
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
-        pre = _chain(list(plan.get("pre") or []))
+        pre = colour_chain(list(plan.get("pre") or []))
         colour = grade(pre)
         shades = []
         for a, b, params in exposure_match.timeline(plan, "main", cut, fps) if plan else []:

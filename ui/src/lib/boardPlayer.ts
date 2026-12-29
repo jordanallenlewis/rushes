@@ -37,7 +37,7 @@ export interface Draw {
   fit?: 'cover' | 'contain' | 'fill';
   /** A CSS transform about the top left corner. */
   transform?: (t: number) => string;
-  filter?: (t: number) => string;
+  filter?: string | ((t: number) => string);
   opacity?: (t: number) => number;
   clip?: string;
   /** One picture held for the whole time. */
@@ -577,9 +577,9 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     if (d) dressed.add(inner);
     else dressed.delete(inner);
     inner.style.objectFit = d?.fit ?? 'cover';
-    inner.style.transformOrigin = d ? '0 0' : '';
-    inner.style.transform = d ? d.transform?.(t) ?? '' : camera(cue, t);
-    const filter = d?.filter?.(t) ?? '';
+    inner.style.transformOrigin = d?.transform ? '0 0' : '';
+    inner.style.transform = d?.transform?.(t) ?? camera(cue, t);
+    const filter = typeof d?.filter === 'string' ? d.filter : d?.filter?.(t) ?? '';
     if (inner.style.filter !== filter) inner.style.filter = filter;
     wrap.style.clipPath = d?.clip ?? '';
   }

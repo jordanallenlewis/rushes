@@ -10,6 +10,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- The player and stills share the recording's grade with the live edit. Test: tests/test_sdr.py::test_storyboard_brightness_matches_the_render
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -397,6 +398,7 @@ def view(
     p = _profile(prof, dirs)
     boards.recall(take, run, p)
     files = boards.files(take, prof)
+    _colours(run, p, files)
     painted = boards.films.done
     tables = numbers.stamp(take)
     measured = boards.edges_ident(take, new[0], files)
@@ -452,6 +454,29 @@ def view(
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
     }
+
+
+def _colours(run: Path, profile: Any, files: dict[str, dict]) -> None:
+    """The same grade as Live, over the ordinary colours of the shared light copies. The picture step may
+    finish while the storyboard is open, so the curves travel with the files in the page's stamp."""
+    from ..artifacts import read_artifact  # noqa: PLC0415
+    from ..stages.picture import load_plan  # noqa: PLC0415
+    from .live_plan import colour_chain, grade  # noqa: PLC0415
+
+    if profile is None or not (run / "work/picture.json").is_file():
+        return
+    try:
+        plan = load_plan(run / "work/picture.json", profile)
+        ing = read_artifact(run / "work/ingest.json", "ingest")
+    except (OSError, RushesError, ValueError):
+        return
+    for role, filters in (("main", "pre"), ("cam", "cam_pre")):
+        if not ing.get(role) or not plan.get(filters):
+            continue
+        names = [c["file"] for c in ing.get("clips") or []] if role == "main" else []
+        for name in names or [(ing.get("originals") or {}).get(role, Path(ing[role]).name)]:
+            if name in files and (colour := grade(colour_chain(plan[filters]))):
+                files[name]["colour"] = colour
 
 
 def speaker_over(run: Path, prof: Any) -> bool:

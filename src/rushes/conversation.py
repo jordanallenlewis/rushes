@@ -267,28 +267,23 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = thread.answer_offer(text, msgs, profile.name) or directions.parse_to_run(
-                ctx, profile, text, at=at, selected=selected, meant=meant
-            )
-            note = {"text": parsed.get("note", text), "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
+            parsed, note, unknown = thread.read_change(ctx, profile, text, at, selected, msgs, meant=meant)
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
-                parsed = {"understood": True, "changes": []}
+                parsed, note = {"understood": True, "changes": []}, None
             refused = bool(parsed.get("refused"))
-            if refused:  # understood, and it would spoil the picture: the answer says what works instead
+            if refused:
                 reply.update(status="unchanged", text=parsed["message"])
-            if not parsed["understood"] and not refused and not parsed.get("note"):
-                probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
-                if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
-                    try:
-                        parsed = directions.parse_to_run(
-                            ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
-                        )
-                    except NoRoom:
-                        reply.update(status="noted", text="The editing skills do not fit in this model, so try “Add captions”.")
-            if parsed["understood"] or refused:
-                note = None
+            elif not pick and unknown:
+                try:
+                    parsed = directions.parse_to_run(
+                        ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
+                    )
+                    if parsed["understood"]:
+                        note = None
+                except NoRoom:
+                    reply.update(status="noted", text="The editing skills do not fit in this model, so try “Add captions”.")
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
