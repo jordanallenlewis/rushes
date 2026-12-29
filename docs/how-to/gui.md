@@ -47,14 +47,14 @@ You can make a taste, edit and export without an account. To see website saves o
 
 ## Choose plugins
 
-In **Settings → Plugins**, play a short example, try **Without plugin** or turn on sound. The examples are
-[real renders](../../src/rushes/data/plugin-samples/MANIFEST.md) supplied with the studio. They work offline.
-With reduced motion you see a still until you press Play.
+In **Settings → Plugins**, watch Cinetic animate a title between waves of light, HyperFrames time words
+to speech over a moonlit landscape and Bloodshot draw an orbit in 3D. These [silent examples](../../src/rushes/data/plugin-samples/MANIFEST.md)
+work offline. They start with a still and play while in view. **Pause examples** stops all three.
+With reduced motion, the stills stay in place until you choose **Play examples**.
 
 **Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and
 return to the same progress bar in Setup or Hardware. Use **Details** to see what happened if the test fails.
-Try a Cinetic title, words timed to speech with HyperFrames or [three layers in 3D](plugins.md#show-three-layers-in-3d)
-with Bloodshot. A plain edit needs no plugins.
+A plain edit needs no plugins.
 
 **Update** opens the [list of tested versions](plugins.md#check-for-updates). **Remove** shows projects under the open folder
 that use the plugin, the space recovered and which shared programs stay. Remove a Rushes copy only when idle.
@@ -92,7 +92,8 @@ Choose **Step by step** to review each suggestion. **Change** opens more choices
 7. Review [automatic update checks](plugins.md#check-for-updates) and privacy. Rushes waits for you to choose
    which updates to install. The desktop keeps the answer you gave during installation.
 8. Play the finished interview with sound to hear the cut. **All checks and choices** shows whether Rushes
-   used the supplied transcript and which tools it tested. Drop your recording below the player, choose
+   used the supplied transcript. Scroll to the end of the checks to see which tools ran and try them again.
+   Drop your recording below the player, choose
    **Try the example project** or select **Finish setup** to return to the studio.
 
 Press Enter on a page title to continue. **Back** returns to the previous step. **Skip for now** on the first

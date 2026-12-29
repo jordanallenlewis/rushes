@@ -11,12 +11,13 @@ Each card is a :class:`Brief` (eyebrow, title, subtitle, palette, duration, opti
 graphics stage today and a release profile's openers and feature cards later. Plain end cards centre the closing
 lines over a full-frame scrim. Only an explicit slot layout reserves the YouTube sign-off band.
 
-Look: one reading line, one accent stroke drawn from the palette, restrained motion (a 6-frame panel arrival, words
-3-4 frames apart with a short focus shift, a 0.3 s exit).
+The clean cards use one reading line, one accent stroke and a short focus shift. The full-frame waves
+title holds the opening words steady while the final word can roll into another.
 
 Invariants:
 - A personal install runs in a separate process, including font checks. Test: tests/test_graphics_cinetic_kinds.py::test_personal_font_check_runs_in_a_child
 - Restore straight colour from premultiplied pixels without changing alpha. Test: tests/test_graphics_cinetic.py::test_unpremultiply_restores_straight_alpha
+- A waves title rolls only the supplied final words. Test: tests/test_graphics_cinetic.py::test_waves_title
 - Leave timing unchanged when no beat falls within the snap window. Test: tests/test_graphics_cinetic.py::test_snap_and_onsets_follow_the_beat_only_when_close
 """
 
@@ -27,9 +28,11 @@ import importlib.util
 import math
 import os
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import numpy as np
 
@@ -180,8 +183,10 @@ def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
     if not title.strip():
         raise EngineError("bad_input", f"{kind}: the card has no title text")
     colors = {**(spec.get("colors") or {}), **(req.params.get("colors") or {})}
+    waves = spec.get("name") == "title-card/waves"
+    alternates = tuple(req.params[k] for k in ("next_word", "last_word") if req.params.get(k))
     palette = tuple(params.get("palette") or ()) or (
-        (str(colors["accent"]),) if (req.params.get("colors") or {}).get("accent") else DEFAULT_PALETTE
+        (str(colors["accent"]),) if waves or (req.params.get("colors") or {}).get("accent") else DEFAULT_PALETTE
     )
     layout = ""
     if (
@@ -206,6 +211,7 @@ def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
         exit_s=float((spec.get("motion") or {}).get("exit", {}).get("duration", 0.3)),
         endscreen_layout=layout,
         font=find_font(req.params),
+        extra={"waves": alternates} if waves else {},
         min_px=text_px(req.template, scale) or 0.0,
         start_settled=bool(req.start_settled),
         end_settled=bool(req.end_settled),
@@ -369,9 +375,26 @@ def _argb(rgba: tuple[int, int, int, int], alpha: float = 1.0) -> int:
     return (int(a * max(0.0, min(1.0, alpha))) << 24) | (r << 16) | (g << 8) | b
 
 
+@contextmanager
+def _encoder(out: Path, W: int, H: int, n: int, fps: float) -> Generator[IO[bytes], None, None]:
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}"]
+    cmd += ["-r", fps_arg(fps), "-i", "-", "-frames:v", str(n), "-c:v", "prores_ks", "-profile:v", "4444"]
+    cmd += ["-pix_fmt", "yuva444p10le", str(out)]
+    p = Pipe(cmd, stdin=True)
+    try:
+        assert p.stdin is not None
+        yield p.stdin
+    except BaseException:
+        p.abort()
+        raise
+    code, err = p.finish()
+    if code != 0:
+        raise EngineError("failed", f"cinetic graphics encode failed: {err[-400:]}")
+
+
 def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinetic: Any) -> int:
     """Render ``b`` to ``out`` (ProRes 4444 with alpha). Returns the frame count."""
-    import skia as sk  # noqa: PLC0415 - the cinetic extra; cinetic_status() checked it
+    sk = importlib.import_module("skia")  # the optional wheel lives in the renderer process
 
     if not b.font:
         raise EngineError(
@@ -379,6 +402,13 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
         )
     W, H = int(width), int(height)
     n = expected_frames(b.duration, fps)
+    if "waves" in b.extra:
+        from .cinetic_waves import frames
+
+        with _encoder(out, W, H, n, fps) as sink:
+            for frame in frames(b, W, H, n, kinetic, sk):
+                sink.write(frame.tobytes())
+        return n
     lay = plan(b, W, H)
     closing = b.kind == "end-card" and not b.endscreen_layout
     title = _fit(kinetic, b.font, b.title, lay.title_px, W, H, lay.title_y, lay.band)
@@ -418,12 +448,7 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
     stroke_h = max(2.0, (0.005 * H) if lay.panel is None else (0.025 * H))
     half = 2.4 / fps
     exit_at = math.inf if b.end_settled else b.duration - b.exit_s
-    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}"]
-    cmd += ["-r", fps_arg(fps), "-i", "-", "-frames:v", str(n), "-c:v", "prores_ks", "-profile:v", "4444"]
-    cmd += ["-pix_fmt", "yuva444p10le", str(out)]
-    p = Pipe(cmd, stdin=True)
-    try:
-        assert p.stdin is not None
+    with _encoder(out, W, H, n, fps) as sink:
         for i in range(n):
             t = i / fps
             arr = np.zeros((H, W, 4), np.uint8)
@@ -458,13 +483,7 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
                     paint = sk.Paint(AntiAlias=True, Shader=shader)
                     rect = sk.Rect.MakeXYWH(cx - half_w, y - stroke_h / 2, 2 * half_w, stroke_h)
                     c.drawRRect(sk.RRect.MakeRectXY(rect, stroke_h / 2, stroke_h / 2), paint)
-            p.stdin.write(unpremultiply(arr).tobytes())
-    except BaseException:
-        p.abort()
-        raise
-    code, err = p.finish()
-    if code != 0:
-        raise EngineError("failed", f"cinetic graphics encode failed: {err[-400:]}")
+            sink.write(unpremultiply(arr).tobytes())
     return n
 
 

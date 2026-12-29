@@ -1,9 +1,10 @@
-"""One precompiled Bloodshot film. Only the trusted installer fetches files.
+"""One precompiled Bloodshot film with two scenes. Only the trusted installer fetches files.
 
 Invariants:
 - The film, MIT licence and notices are a single reviewed set. Test: tests/test_bloodshot.py::test_install
 - Only bounded numbers reach the film. Test: tests/contracts/test_bloodshot.py::test_command
 - No usable mask means no overlay, even on a graphics card. Test: tests/test_bloodshot.py::test_invalid_plate
+- Orbit puts the stars behind the traced objects and samples one closed period. Test: tests/test_bloodshot.py::test_orbit
 """
 
 from __future__ import annotations
@@ -11,9 +12,10 @@ from __future__ import annotations
 import json
 import os
 import zipfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
+from math import cos, sin, tau
 from pathlib import Path
 from typing import IO
 
@@ -34,7 +36,7 @@ def install(spec: dict, dest: Path) -> None:
     from .. import models  # noqa: PLC0415
     from ..plugin_catalogue import digest  # noqa: PLC0415
 
-    name = "bloodshot-linux-x64.zip"
+    name = "bloodshot-scenes-linux-x64.zip"
     package = {
         "name": name,
         "size": spec["download_bytes"],
@@ -74,10 +76,18 @@ def command(root: Path, backend: str, req: GraphicsReq) -> list[str]:
     plugin_catalogue.check_request(plugin_catalogue.manifest("graphics/bloodshot"), req)
     if backend not in ("cpu", "gpu"):
         raise EngineError("bad_input", "Unknown Bloodshot renderer.")
-    colors = templates.load_spec(req.template)["colors"] | req.params.get("colors", {})
+    spec = templates.load_spec(req.template)
+    colors = spec["colors"] | req.params.get("colors", {})
     palette = [int(colors[k][1:7], 16) for k in ("accent", "text", "surface")]
-    rgb = [palette[int(i) - 1] for i in req.params["order"]]
-    params = [req.width, req.height, expected_frames(req.duration, req.fps), req.params["spacing"], *rgb]
+    params = [req.width, req.height, expected_frames(req.duration, req.fps)]
+    if spec["kind"] == "orbit":
+        if backend != "cpu":
+            raise EngineError("bad_input", "The orbit scene needs the processor.")
+        # The orbit has no layer spacing. Its middle ring is porcelain.
+        params.extend([palette[0], 0xCAE2FF, palette[1]])
+    else:
+        params.append(req.params["spacing"])
+        params.extend(palette[int(i) - 1] for i in req.params["order"])
     return [
         str(root / PROGRAM),
         "--backend",
@@ -87,7 +97,7 @@ def command(root: Path, backend: str, req: GraphicsReq) -> list[str]:
     ]
 
 
-def straight(data: bytes, pixels: int) -> np.ndarray:
+def _plate(data: bytes, pixels: int) -> np.ndarray:
     """Read one linear float RGB plate with the red matte pass in the fourth channel."""
     if len(data) != pixels * 16:
         raise EngineError("protocol", "Bloodshot did not return a complete frame and mask.")
@@ -95,11 +105,69 @@ def straight(data: bytes, pixels: int) -> np.ndarray:
     alpha = plate[:, 3:]
     if not np.isfinite(plate).all() or alpha.min() != 0 or alpha.max() != 1 or not np.any((alpha > 0) & (alpha < 1)):
         raise EngineError("protocol", "Bloodshot did not return a usable coverage mask.")
+    return plate
+
+
+def straight(data: bytes, pixels: int) -> np.ndarray:
+    plate = _plate(data, pixels)
+    alpha = plate[:, 3:]
     # Undo black premultiplication *before* applying the sRGB transfer function. Clear hidden pixels.
     linear = np.divide(plate[:, :3], alpha, out=np.zeros_like(plate[:, :3]), where=alpha > 0)
     linear.clip(0, 1, out=linear)
     rgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
     return np.rint(np.column_stack((rgb, alpha)) * 255).astype(np.uint8)
+
+
+def _orbit(req: GraphicsReq, frames: int) -> Callable[[bytes, int], np.ndarray]:
+    """Prepare the star field and tone curve once. Composite each traced frame as it arrives."""
+    import cv2
+
+    w, h = req.width, req.height
+    scale = min(w, h) / 1080
+    colors = templates.load_spec(req.template)["colors"] | req.params.get("colors", {})
+    ground = np.array(list(bytes.fromhex(colors["surface"][1:7])), np.float32)
+    tint = np.array([0.43, 0.72, 1], np.float32)
+    rng = np.random.default_rng(71937)
+    stars = rng.uniform([0, 0, 0.12, 0, 2], [w, h, 1, tau, 12], (600, 5))
+    y, x = np.ogrid[:h, :w]
+    sky = 13 * np.exp(-((x - w / 2) ** 2 + (y - h / 2) ** 2) / (420 * scale) ** 2)
+    sky = (sky + rng.uniform(-0.48, 0.48, (h, w)).astype(np.float32)).astype(np.float32)
+    dy, dx = np.mgrid[-4:5, -4:5].astype(np.float32)
+    # Compress just the highlights so the brightest porcelain keeps its colour.
+    ramp = np.linspace(0, 3, 65536, dtype=np.float32)
+    ramp = np.where(ramp < 0.49, ramp, 0.49 + 0.51 * (1 - np.exp((0.49 - ramp) * 1.95)))
+    lut = np.where(ramp < 0.0031308, ramp * 12.92, 1.055 * ramp ** (1 / 2.4) - 0.055) * 255
+
+    def finish(data: bytes, index: int) -> np.ndarray:
+        plate = _plate(data, w * h).reshape(h, w, 4)
+        linear, alpha = plate[..., :3], plate[..., 3]
+        haze = sky.copy()
+        t = index * tau / frames
+        for xx, yy, r, phi, drift in stars:
+            px, py = xx + drift * scale * cos(t + phi), yy + drift * scale * sin(t + phi) * 0.45
+            ix, iy = round(px), round(py)
+            if ix < 5 or iy < 5 or ix >= w - 5 or iy >= h - 5:
+                continue
+            value = 16 + 85 * r * r * (0.68 + 0.32 * cos(phi + t))
+            sigma = max(0.36, (0.52 + 0.58 * r * r) * scale)
+            field = ((dx + ix - px) ** 2 + (dy + iy - py) ** 2) / (2 * sigma**2)
+            haze[iy - 4 : iy + 5, ix - 4 : ix + 5] += value * np.exp(-field)
+        # Scatter the light reflected from the rims at four different radii.
+        bloom = np.zeros((h, w), np.float32)
+        for reduction, weight in ((4, 16), (10, 22), (25, 29), (64, 36)):
+            divisor = max(1, reduction * scale)
+            size = (max(1, int(w / divisor)), max(1, int(h / divisor)))
+            light = cv2.resize(linear[..., 1], size, interpolation=cv2.INTER_AREA)
+            light = cv2.GaussianBlur(light, (13, 13), 2.1)
+            bloom += cv2.resize(light, (w, h), interpolation=cv2.INTER_LINEAR) * weight
+        rgb = lut[np.clip(linear * (65535 / 3), 0, 65535).astype(np.uint16)]
+        rgb += ground * (1 - alpha[..., None]) + (haze * (1 - alpha) + bloom)[..., None] * tint
+        rgba = np.empty((h, w, 4), np.uint8)
+        rgba[..., :3] = np.rint(rgb).clip(0, 255)
+        rgba[..., 3] = 255
+        return rgba
+
+    return finish
 
 
 @contextmanager
@@ -146,8 +214,11 @@ def render(req: GraphicsReq, ctx: EngineCtx, *, root: Path) -> GraphicsRes:
         try:
             assert encoder.stdin is not None
             pixels = req.width * req.height
-            for _ in range(n):
-                encoder.stdin.write(straight(frames.read(pixels * 16), pixels).tobytes())
+            orbit = _orbit(req, n) if templates.load_spec(req.template)["kind"] == "orbit" else None
+            for index in range(n):
+                data = frames.read(pixels * 16)
+                frame = orbit(data, index) if orbit else straight(data, pixels)
+                encoder.stdin.write(frame.tobytes())
         except BaseException:
             encoder.abort()
             raise

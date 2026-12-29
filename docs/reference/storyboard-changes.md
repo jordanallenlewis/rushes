@@ -108,7 +108,7 @@ the title offered for part 1 and keep the recording if it cannot be drawn, use
 rushes storyboard edit harbour --do '[{"do":"plugin","part":1,"id":"graphics/cinetic","to":"use","fallback":"recording"}]'
 ```
 
-For [three layers in 3D](../how-to/plugins.md#show-three-layers-in-3d), use `graphics/bloodshot`
+For a [3D orbit or three layers](../how-to/plugins.md#choose-what-helps-on-one-part), use `graphics/bloodshot`
 and the part number that offers it. The default fallback is `stop`. Install the offered version first.
 Approval is a separate step.
 Set `to` to `scene` to decline on this part, `video` to decline throughout this edit or

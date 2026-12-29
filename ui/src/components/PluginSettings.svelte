@@ -8,9 +8,11 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
   import InstallStatus from './InstallStatus.svelte';
+  import PluginPlayback, { Playback } from './PluginPlayback.svelte';
   import PluginSample from './PluginSample.svelte';
 
   type Inventory = Awaited<ReturnType<typeof app.client.plugins>>;
+  const playback = new Playback();
   let { onupdates, oninventory }: { onupdates?: () => void; oninventory?: (data: Inventory) => void } = $props();
   let inventory = $state.raw<Inventory>();
   let failed = $state(false);
@@ -55,7 +57,10 @@
   }
 </script>
 
-<p class="lede">Plugins give Rushes more ways to draw a scene. You can finish a video without them.</p>
+<div class="lede">
+  <span>Plugins give Rushes more ways to draw a scene. You can finish a video without them.</span>
+  {#if inventory?.plugins.some(p => p.sample)}<PluginPlayback {playback} />{/if}
+</div>
 {#if failed}
   <p role="alert">Rushes could not check the plugins on this computer.</p>
   <button class="btn" onclick={load}>Try again</button>
@@ -67,10 +72,19 @@
   {#each inventory.plugins as p (p.id)}
     {@const update = updates.offers.find(o => o.id === p.id)}
     <section aria-label={p.name} data-plugin={p.id}>
-      <PluginSample plugin={p} />
+      <div class="sample">
+        {#if p.sample}
+          <PluginSample plugin={p} group={playback} />
+          {#if p.sample_version && p.sample_version !== p.version}
+            <p class="muted">Example made with {p.name} {p.sample_version}.</p>
+          {/if}
+        {:else}
+          <p class="muted">Example unavailable</p>
+        {/if}
+      </div>
       <div class="info">
         <header>
-          <h3><ProductLogo id={p.id} size={24} />{p.name}</h3>
+          <h3><ProductLogo id={p.id} size={24} label={p.name} /></h3>
           <span class="muted">{p.version}</span>
           {#if p.ready}<span class="ready"><Icon name="check" size={14} />Ready</span>{/if}
         </header>
@@ -126,9 +140,11 @@
 {/if}
 
 <style>
-  .lede { margin: calc(-1 * var(--s-3)) 0 var(--s-3); color: var(--c-muted); text-wrap: pretty; }
+  .lede { display: flex; align-items: center; gap: var(--s-3); margin: calc(-1 * var(--s-3)) 0 var(--s-3); color: var(--c-muted); text-wrap: pretty; }
   section { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: var(--s-6); padding-block: var(--s-6); }
   section + section { border-top: 1px solid var(--c-line); }
+  .lede :global(button) { flex: none; }
+  .sample { align-self: start; overflow: hidden; border-radius: var(--r-md); }
   .info { min-width: 0; overflow-wrap: anywhere; }
   header, .actions, .ready { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
   h3 { display: flex; align-items: center; gap: var(--s-3); white-space: nowrap; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }

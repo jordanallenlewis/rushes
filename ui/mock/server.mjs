@@ -914,6 +914,11 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
   if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
   send(res, 200, env(command, answer(b)));
 });
+Object.assign(MIME, { '.webm': 'video/webm', '.webp': 'image/webp' });
+route('GET', '/api/plugins/samples/{name}', (req, res, { name }) => {
+  if (!/^(cinetic|bloodshot|hyperframes)\.(webp|webm)$/.test(name)) return fail(res, 404, 'serve plugins', 'usage', 'Missing sample.', '');
+  sendFile(req, res, path.join(REPO, 'src', 'rushes', 'data', 'plugin-samples', name));
+});
 CAPS.first_setup = CAPS.setup && argv.includes('--first-setup');
 if (!CAPS.first_setup) {
   setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
@@ -924,9 +929,9 @@ if (!CAPS.first_setup) {
   const journal = { version: 1, revision: 0, step: 'language', done: setupDone, owner: true, dismissed: false, choices: {}, defaults: setupDefaults, writer: null };
   // Serve the reviewed examples offline. Successful installations only change this in-memory inventory.
   const plugins = [
-    ['Cinetic', 'Bring the words of a title into place one at a time.', '3.0.0', 'MIT', 50000000],
-    ['HyperFrames', 'Show each word of a phrase as the speaker says it.', '0.10.63', 'Apache-2.0', 250000000],
-    ['Bloodshot', 'Show how three layers fit together in 3D.', '0.1.0', 'MIT', 697205],
+    ['Cinetic', 'Animate your title between waves of light.', '3.0.0', 'MIT', 50000000],
+    ['HyperFrames', 'Time your words to speech over a moonlit landscape.', '0.10.63', 'Apache-2.0', 250000000],
+    ['Bloodshot', 'Add a 3D planet with orbiting rings and satellites.', '0.1.0', 'MIT', 706661],
   ].map(([name, description, version, licence, download_bytes]) => ({
     id: 'graphics/' + name.toLowerCase(), name, description, version, licence, download_bytes, sample: true,
     installable: true, state: 'install', reason: '', systems: [], mem_gb: 0, temp_bytes: 0, installed_estimate_bytes: download_bytes,
@@ -939,11 +944,6 @@ if (!CAPS.first_setup) {
     const ok = plugin?.installable && action === 'install';
     if (ok) Object.assign(plugin, { ready: true, installable: false, state: 'ready', download_bytes: 0 });
     return { run_id: crypto.randomUUID(), take: 'setup', profile: 'tools', state: ok ? 'done' : 'failed', plugin: { id, action } };
-  });
-  Object.assign(MIME, { '.webm': 'video/webm', '.webp': 'image/webp' });
-  route('GET', '/api/plugins/samples/{name}', (req, res, { name }) => {
-    if (!/^(before|cinetic|bloodshot|hyperframes)\.(webp|webm)$/.test(name)) return fail(res, 404, 'serve plugins', 'usage', 'Missing sample.', '');
-    sendFile(req, res, path.join(REPO, 'src', 'rushes', 'data', 'plugin-samples', name));
   });
   const status = () => ({ ...journal, first: !journal.dismissed && !journal.done && !listTakes().length });
   setupRoute('GET', '/api/setup', 'serve setup', status);

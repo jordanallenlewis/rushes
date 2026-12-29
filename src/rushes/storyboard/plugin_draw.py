@@ -28,7 +28,10 @@ def bind(ctx: Ctx, frozen: dict, *, probe: bool = False) -> BoundEngine:
         raise EngineError("unavailable", exc.message) from exc
     eid = frozen["id"]
     # Scope the approved grant to this selection. Do not let another program or personal copy stand in for it.
-    profile = replace(ctx.profile, values=ctx.profile.values | {"plugins.allow": [eid]})
+    values = ctx.profile.values | {"plugins.allow": [eid]}
+    if frozen.get("job") == "3d-orbit":
+        values["hardware.accel"] = "cpu"  # The orbit film uses the native CPU tracer even on a GPU-capable install.
+    profile = replace(ctx.profile, values=values)
     local = replace(ctx, profile=profile, apply_take_profile=False)
     with versions.using(versions.approved(frozen)):
         bound = select("graphics", local, choice=eid, remote="off", probe=probe)
@@ -107,9 +110,11 @@ def still(choice: dict, work: Path) -> bytes:
         engine = ManagedGraphics(choice["id"])
     if engine.offer["files_sha256"] != choice["files_sha256"]:
         raise RushesError("missing_tool", "The plugin has changed. Review the suggestion again.")
-    if choice["job"] == "3d-scene":
-        # Only the layers and colours reach the film. The studio composites the recording locally.
+    if choice["id"] == "graphics/bloodshot":
+        # A low frame rate keeps the CPU trace for a still small.
         req = GraphicsReq(resolve(choice["template"]), choice["params"], choice["duration"], 6, 288, 162)
+    elif choice["template"] in ("title-card/waves", "phrase-card/night"):
+        req = GraphicsReq(resolve(choice["template"]), choice["params"], choice["duration"], 24, 576, 324)
     else:
         params = {**choice["params"], "scale": 0.5}
         height = 106 if choice["kind"] == "phrase-card" else 210

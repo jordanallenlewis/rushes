@@ -1,0 +1,251 @@
+<!doctype html>
+<!-- Rushes phrase-card/night. The landscape draws at the seek time. The shared runtime sets the words. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; background: var(--surface); }
+  #root { position: absolute; inset: 0; overflow: hidden; font-family: var(--font); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #read { position: absolute; inset: 61% 8% 24%; display: flex; align-items: center; justify-content: center;
+          font-size: calc(102px * var(--s)); font-weight: 700; letter-spacing: -.048em;
+          color: var(--text); text-shadow: 0 3px 24px var(--surface); }
+  #line { display: block; flex: none; white-space: nowrap; }
+  .accent { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+  <canvas id="night" width="1920" height="1080"></canvas>
+  <div id="read"><div data-exit><span id="line" data-var="title" data-split="light"></span></div></div>
+</div>
+<script src="vars.js"></script>
+<script src="rushes-motion.js"></script>
+<script>
+(() => {
+  const c = document.getElementById('night').getContext('2d', { alpha: false });
+  // Size the whole line, including the words that have yet to appear, before the first seek.
+  const copy = document.getElementById('read'), line = document.getElementById('line');
+  function fit() {
+    const scale = Math.min(1, copy.clientWidth / line.offsetWidth, copy.clientHeight / line.offsetHeight);
+    line.style.transform = 'scale(' + scale + ')';
+  }
+  fit();
+  document.fonts.ready.then(fit);
+
+  // Landscape detail is seeded once. Seeking backwards must give the same picture.
+  const W = 1920, H = 1080, tau = 2 * Math.PI;
+  const { sin, cos, min, max, exp, pow } = Math;
+  const clamp = x => min(1, max(0, x));
+  const bell = x => exp(-x * x);
+  const ink = window.RUSHES_VARS.colors.surface.slice(0, 7), ice = '#e5f3ff', blue = '#a3ceff', mist = '#cae2ff';
+  function stream(seed) {
+    let n = seed;
+    return () => ((n = Math.imul(n, 1664525) + 1013904223 >>> 0) / 4294967296);
+  }
+  function noise(x, k = 1) {
+    return .5 * sin(.024 * x + k) + .25 * sin(.077 * x + 23 * k) + .14 * sin(.153 * x - 3 * k) + .08 * sin(.29 * x + 5 * k) + .03 * sin(.41 * x);
+  }
+  function vertical(ctx, y0, y1, stops) {
+    const grad = ctx.createLinearGradient(0, y0, 0, y1);
+    for (const [p, col] of stops)
+      grad.addColorStop(p, col);
+    return grad;
+  }
+  function diffuse(x, y, r, stops) {
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    stops.forEach(([p, v]) => g.addColorStop(p, v));
+    c.fillStyle = g;
+    c.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  function circle(ctx, x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, tau);
+    ctx.fill();
+  }
+  function buffer(w, h) {
+    const layer = document.createElement('canvas');
+    layer.width = w;
+    layer.height = h;
+    return layer.getContext('2d');
+  }
+
+  function moon() {
+    const m = buffer(540, 540), rng = stream(192);
+    const sky = vertical(m, 13, 530, [[0, ice], [.5, mist], [1, blue]]);
+    circle(m, 270, 270, 256, sky);
+    for (let i = 0; i < 230; i++) {
+      const x = 540 * rng(), y = 540 * rng(), r = 1 + 31 * pow(rng(), 4);
+      if ((x - 270) ** 2 + (y - 270) ** 2 > (255 - r) ** 2)
+        continue;
+      m.globalAlpha = .06 * rng();
+      circle(m, x, y, r, i % 2 ? ink : ice);
+    }
+    return m.canvas;
+  }
+  const luna = moon();
+
+  function ridge(seed, controls, tone, shine) {
+    const m = buffer(2240, 680);
+    const rng = stream(seed);
+    const pts = [];
+    for (let i = 1; i < controls.length; i++) {
+      const [x0, y0] = controls[i - 1], [x1, y1] = controls[i];
+      const n = Math.ceil((x1 - x0) / 4);
+      for (let k = 0; k < n; k++) {
+        const x = x0 + (x1 - x0) * k / n;
+        const y = y0 + (y1 - y0) * k / n + 22 * noise(x, seed) + 8 * noise(x * 4.5, seed + 3) + 6 * rng();
+        pts.push([x, y]);
+      }
+    }
+    m.translate(160, 0);
+    m.beginPath();
+    m.moveTo(-160, 680);
+    for (let [x, y] of pts)
+      m.lineTo(x, y);
+    m.lineTo(2080, 680);
+    m.closePath();
+    m.clip();
+    m.fillStyle = vertical(m, 160, 680, [[0, tone], [.9, ink]]);
+    m.fillRect(-160, 0, 2240, 680);
+    // Alpine faces share the same inked skyline. A broken edge of light follows the snow.
+    for (let j = 0; j < pts.length - 5; j++) {
+      const [x, y] = pts[j], [u, v] = pts[j + 4];
+      const light = clamp((v - y) * Math.sign(960 - x) / 17);
+      const run = (52 + 80 * rng()) * Math.sign(960 - x);
+      const depth = 25 + 210 * rng();
+      m.globalAlpha = (.035 + .37 * light) * shine;
+      m.fillStyle = ice;
+      m.beginPath();
+      m.moveTo(x, y);
+      m.lineTo(u, v);
+      for (let k = 1; k < 6; k++)
+        m.lineTo(u + run * k / 5 + 7 * rng(), v + depth * k / 5);
+      m.lineTo(x + run * .23, y + depth * .31);
+      m.closePath();
+      m.fill();
+    }
+    m.globalAlpha = 1;
+    m.fillStyle = vertical(m, 100, 660, [[0, '#0b0b0c00'], [.9, ink]]);
+    m.fillRect(-160, 0, 2240, 680);
+    return m.canvas;
+  }
+  const ranges = [
+    ridge(2, [[-160, 275], [110, 380], [370, 270], [533, 399], [654, 347], [903, 513], [979, 468], [1069, 502], [1202, 395], [1258, 425], [1490, 250], [1666, 340], [1900, 255], [2080, 240]], '#a3ceff', 1.3),
+    ridge(7, [[-160, 184], [60, 310], [225, 225], [431, 387], [506, 355], [656, 496], [717, 475], [855, 588], [1018, 525], [1110, 554], [1344, 370], [1440, 411], [1586, 304], [1687, 356], [1810, 235], [2080, 185]], '#6180a7', 1.15),
+    ridge(37, [[-160, 242], [-31, 320], [105, 243], [243, 392], [325, 365], [544, 535], [618, 503], [817, 629], [1003, 606], [1144, 621], [1314, 522], [1428, 485], [1494, 513], [1533, 448], [1727, 298], [1819, 352], [2040, 174], [2080, 150]], '#2f4156', .73),
+    ridge(81, [[-160, 188], [30, 326], [170, 459], [259, 451], [360, 524], [487, 545], [719, 635], [835, 675], [1102, 680], [1406, 579], [1498, 533], [1577, 565], [1760, 436], [1791, 377], [1950, 282], [2080, 275]], '#1a2736', .29)
+  ];
+  const star = stream(987);
+  const stars = Array.from({ length: 840 }, () => [star() * W, star() * 650, .26 + 1.65 * pow(star(), 4), star() * tau]);
+  const veil = buffer(8, 512);
+  veil.fillStyle = vertical(veil, 0, 512, [[0, '#a3ceff00'], [.38, '#a3ceff1c'], [.8, '#a3ceff90'], [.89, '#cae2ffef'], [.938, '#e5f3ff8f'], [1, '#cae2ff00']]);
+  veil.fillRect(0, 0, 8, 512);
+  const aurora = buffer(W, 700), water = buffer(W, 632);
+
+  function curtain(t, j) {
+    const layer = aurora;
+    layer.clearRect(0, 0, W, 700);
+    const radius = 2.65 - j * .8;
+    for (let k = -220; k < 1890; k++) {
+      const f = k / 1670;
+      const a = f * tau;
+      const x = f * W + 124 * sin(a * 2 + t + .41 * j) + 57 * sin(a * 3.5 - t + j) + 16 * sin(7 * a + t);
+      const y = 175 + j * 89 + 137 * sin(a * 1.3 + .85 * tau + .66 * cos(t + .47 * j)) + 34 * cos(a * 4 + t) + 12 * sin(a * 7 - .42 * j + t);
+      const intensity = .42 + .23 * cos(2 * a - .7 * j - t) + .17 * sin(a * 12 + t) + .13 * sin(a * 39 + t) + .07 * cos(a * 103 - t);
+      const height = 260 + 85 * sin(3 * a + 2 * t) + 172 * intensity;
+      layer.globalAlpha = clamp(intensity) * (.28 + .09 * j);
+      layer.drawImage(veil.canvas, x, y - height * .92, 2.8, height);
+    }
+    c.save();
+    c.globalCompositeOperation = 'screen';
+    c.filter = 'blur(' + radius + 'px)';
+    c.drawImage(layer.canvas, 0, 0);
+    c.restore();
+  }
+
+  // The shared runtime owns the word timings. Only the scenery follows the five-second cycle.
+  let shown = -1;
+  function render(second) {
+    const phase = second * 5 / window.RUSHES_VARS.duration;
+    const t = phase * tau / 5;
+    if (shown === second)
+      return;
+    shown = second;
+    const x = 960 + 21 * sin(t), y = 408 + 42 * cos(t);
+    c.fillStyle = vertical(c, 0, 660, [[0, ink], [.51, '#121923'], [1, '#5e7b9b']]);
+    c.fillRect(0, 0, W, H);
+    for (let [sx, sy, r, p] of stars) {
+      c.globalAlpha = .51 + .33 * cos(t * 2 + p);
+      circle(c, sx + 6 * sin(t + p), sy, r, mist);
+    }
+    c.globalAlpha = 1;
+    curtain(t, 0);
+    curtain(t + .59, 1);
+    const meteor = clamp((phase - 1.14) / .89);
+    if (meteor > 0 && meteor < 1) {
+      const u = 1620 - 670 * meteor, v = 8 + 184 * meteor;
+      const tail = c.createLinearGradient(u, v, u + 294, v - 80);
+      tail.addColorStop(0, ice);
+      tail.addColorStop(1, '#cae2ff00');
+      c.globalAlpha = sin(meteor * Math.PI);
+      c.fillStyle = tail;
+      c.beginPath();
+      c.moveTo(u, v - 2);
+      c.lineTo(u + 294, v - 80);
+      c.lineTo(u, v + 2);
+      c.fill();
+      circle(c, u, v, 3, ice);
+      diffuse(u, v, 32, [[0, '#e5f3ffdd'], [1, '#a3ceff00']]);
+      c.globalAlpha = 1;
+    }
+    diffuse(x, y, 543, [[0, '#e5f3ff7a'], [.54, '#a3ceff50'], [1, '#a3ceff00']]);
+    c.drawImage(luna, x - 196, y - 196, 392, 392);
+    ranges.forEach((range, k) => {
+      const shift = 16 * (k + 1) * sin(t + .35);
+      c.drawImage(range, -160 + shift, 0);
+      if (k < 3)
+        diffuse(x, 674, 665, [[0, '#a3ceff70'], [.4, '#a3ceff37'], [1, '#a3ceff00']]);
+    });
+
+    // Reflect the current sky in narrow, independently displaced strips of water.
+    const h = 631;
+    water.drawImage(c.canvas, 0, 0);
+    c.save();
+    c.beginPath();
+    c.rect(0, h, W, H - h);
+    c.clip();
+    c.fillStyle = ink;
+    c.fillRect(0, h, W, H);
+    for (let j = 0; j < 452; j += 2) {
+      const d = j / 450;
+      const w = (sin(j * 2.4 + t * 4) + .37 * cos(j * .45 - t * 2) + sin(j * .17 - 2 * t)) * (3 + 30 * d);
+      const u = h - (j * .69 + (.61 * sin(j * .33 + t * 3) + cos(j * .14 - t * 2)) * 32 * d);
+      c.globalAlpha = .72 * (1 - d);
+      c.drawImage(water.canvas, 0, min(628, u), W, 2, w, h + j, W, 2);
+    }
+    c.globalAlpha = 1;
+    const random = stream(329);
+    for (let i = 0; i < 1900; i++) {
+      const d = random(), p = random() * tau;
+      const q = random() - .5;
+      const reach = 390 + 350 * d;
+      const z = x + q * reach + 54 * sin(t * 2 + p);
+      const strength = pow(.5 + .5 * cos(t * 3 + p), 5) * bell(q * 4) * (1 - d);
+      c.fillStyle = i % 2 ? mist : blue;
+      c.globalAlpha = .78 * strength;
+      c.fillRect(z, h + 4 + 398 * d, 11 + 42 * d, 1 + 2 * d);
+    }
+    c.globalAlpha = 1;
+    c.fillStyle = vertical(c, 636, H, [[0, '#0b0b0c24'], [.37, '#0b0b0ca6'], [1, ink]]);
+    c.fillRect(0, h, W, H);
+    c.restore();
+  }
+  window.addEventListener('hf-seek', e => render(e.detail.time));
+  render(0);
+})();
+</script>
+</body>
+</html>

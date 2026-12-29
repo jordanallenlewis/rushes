@@ -9,10 +9,10 @@ Only plugins that pass their installation test are available for suggestions whe
 A failed download leaves the first edit available. Retry in **Settings → Plugins**. Existing projects keep
 their choices, and installing a plugin never approves a scene.
 
-Open [Settings → Plugins](gui.md#choose-plugins) to compare a title, spoken phrase or 3D example with the original shot.
-Choose **Cinetic** when bringing in the words of a title helps introduce the subject. Choose **HyperFrames**
-when the viewer needs to follow words in time with the speaker. Try [Bloodshot](#show-three-layers-in-3d) to show
-how three layers fit together. Keep the recording if it already explains the point.
+Watch the three silent examples in **Extras** or [Settings → Plugins](gui.md#choose-plugins).
+Each starts with a still and plays while in view. **Pause examples** stops all three. With reduced motion,
+choose **Play examples** to start them. In **Extras**, tick the plugins you want and choose **Install and continue**.
+**Change** opens the installation details.
 
 **Install** verifies the files and draws a small example. For a [graphics profile](graphics.md), allow only the
 plugins you want that taste to use. This example uses a managed copy of Cinetic for a title.
@@ -24,7 +24,14 @@ allow = ["graphics/cinetic"]
 [graphics]
 enabled = true
 engine = "graphics/cinetic"
-title_card = { template = "title-card/clean", title = "Find your rhythm", hold = 2.5 }
+title_card = { template = "title-card/waves", title = "Find your rhythm", hold = 5.0 }
+```
+
+To roll the final word as in the example, add this entry to the `graphics` list in the project's
+`edits.json` for that opening title. The words cycle back to “rhythm”. Leave it out to keep the same title.
+
+```json
+{"kind":"title-card","t":0,"params":{"next_word":"voice","last_word":"flow"}}
 ```
 
 For timed words, use `graphics/hyperframes` in both places, omit the title and set `phrase_cards = true`
@@ -33,9 +40,19 @@ separate. All three plugins work on the processor with no per-render fee. No mod
 
 ## Choose what helps on one part
 
-Tell Rushes what the viewer needs in the brief. For example, try *Title card “Find your rhythm”* or
-*Show “Long silences” as I say it* on the sample take. Make a storyboard. For plugins selected in Setup,
-a direct request can bring up a suggestion even with automatic graphics off. Unticking a plugin also
+Ask for a scene in the brief, then make a storyboard. These templates fill the frame for the chosen moment.
+Rushes draws the scene for your project and keeps the recording’s sound.
+
+- **Cinetic** frames your opening title with waves of light (`title-card/waves`).
+  Try *Title card “Find your rhythm” with waves.*
+- **HyperFrames** reveals up to five spoken words over a moonlit fjord (`phrase-card/night`).
+  On the sample take, try *Show “Long silences” as I say it over a night landscape.*
+- **Bloodshot** draws rings and satellites around a planet (`orbit/clean`).
+  Try *Add a 3D orbit.* Rushes prefers a part about planets, moons or satellites.
+
+For a simpler title or phrase, leave out the waves or landscape. Bloodshot can also
+[show how three layers fit together](#show-three-layers-in-3d).
+For plugins selected in Setup, a direct request can bring up a suggestion even with automatic graphics off. Unticking a plugin also
 leaves it out of storyboard suggestions when automatic graphics are on.
 Rushes looks for a requested title or the actual words and their timing. An instruction spoken in the
 recording cannot authorize an effect. Simple cuts, missing words, an unsuitable picture or a plugin
@@ -43,7 +60,7 @@ that cannot run here can leave a part without a suggestion.
 
 1. Select the part. Read why the plugin could help and compare **Example** with the recording.
    **Install here** shows the download size and runs the same installer as Settings. You still choose what to use.
-2. Choose **Use Cinetic** or **Use HyperFrames** to see a still with your own words. If you want the edit to
+2. Choose **Use Cinetic**, **Use HyperFrames** or **Use Bloodshot** to preview your scene. If you want the edit to
    continue when the plugin cannot draw, select **Keep the recording if drawing fails** before choosing it.
    Otherwise Rushes stops so you can retry or choose the recording. **Allow in this taste** is a separate
    choice for your own editable copy. It saves the plugin ID in the profile for other videos using that taste.
@@ -81,11 +98,6 @@ Choose **Use Bloodshot** to preview your colours. The recording and fonts stay w
 You can **Keep the recording** or use **Add a picture** when you have your own diagram.
 The same three choices under **Don’t suggest Bloodshot again** apply here. Approval saves the version,
 layer order, spacing and colours. In the finished video, **Used** shows the version that drew the scene.
-
-Under **Extras** in [first-time setup](gui.md#set-up-rushes), watch a Cinetic title appear one word at a time,
-follow the spoken words in a HyperFrames scene and see the light catch each ring as Bloodshot separates them.
-The examples play silently while in view. With reduced motion, press Play to start one.
-Tick the plugins you want and choose **Install and continue**. **Change** opens the installation details.
 
 ## Check for updates
 
@@ -129,7 +141,7 @@ The [registry](../../components/registry.yaml) lists the reviewed versions and t
   The first release uses the processor. The graphics card version needs a matching coverage mask for the edges.
   Until the steward publishes the archive, use the [local release recipe](../reference/bloodshot.md#reproduce-the-linux-release).
 
-These are individual observations on Ubuntu 24.04 x64, Python 3.12.3, FFmpeg 6.1.1 and an existing Node 22.24.0,
+The following installation tests ran on Ubuntu 24.04 x64, Python 3.12.3, FFmpeg 6.1.1 and an existing Node 22.24.0,
 with three logical CPUs available to the test. Each plugin drew 75 silent ProRes 4444 frames with transparency at 30 fps.
 
 | Plugin | Overlay in pixels | Private files | Sample time | Peak RSS |
@@ -157,8 +169,9 @@ python -m pytest -q -rs tests/test_managed_graphics.py tests/test_plugin_samples
 ```
 
 The tests check the actual word arrivals, clip dimensions, frame counts, alpha edges, overlay registration and
-the hashes of the offline examples. Two edits take the CC0 recording through sketch, choices, approval,
-render and the finished picture check. One uses both text plugins. The other installs Bloodshot offline and
-requests three layers in 3D. Each edit runs again to check that Rushes reuses the clips.
+the hashes of the offline examples. Four edits take the CC0 recording through sketch, choices, approval,
+render and the finished picture check. Two use both text plugins, first with the plain cards and then with
+waves and a night landscape. Two install Bloodshot offline to draw layers and an orbit. Each edit runs again
+to check that Rushes reuses the clips.
 To make new examples for release, follow the
 [recipe and rights record](../../src/rushes/data/plugin-samples/MANIFEST.md) and review the resulting loops.

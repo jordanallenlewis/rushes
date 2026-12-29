@@ -5,6 +5,7 @@ Invariants:
 - Only a local, tested copy can be accepted. Test: tests/test_storyboard_plugins.py::test_install_does_not_accept
 - Only the offered data can become a pin. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
 - One request for 3D offers one example, without inventing a real object's layer order. Test: tests/test_storyboard_plugins.py::test_three_layers
+- Scene styles require the maker's direction and the right job. Test: tests/test_storyboard_plugins.py::test_scene_templates
 - With automatic graphics off, existing projects can still request 3D. Test: tests/test_storyboard_plugins.py::test_direct_request
 - New projects respect Setup's choices even with automatic graphics on. Test: tests/test_storyboard_plugins.py::test_setup_suggestions
 """
@@ -37,13 +38,18 @@ _PHRASE = re.compile(
     re.I,
 )
 _TITLE = re.compile(
-    r"""\b(?:opening|intro|title) (?:card|screen)\s*(?:[:\-]|saying|reading|with)?\s*["“‘']([^"”]{1,40}?)["”’'](?!\w)""",
+    r"\b(?:(?:opening|intro|title) (?:card|screen)|opening title|title waves)(?: with waves)?"
+    r"""\s*(?:[:\-]|saying|reading|with)?\s*["“‘']([^"”]{1,40}?)["”’'](?!\w)""",
     re.I,
 )
+_COPY = re.compile(r"""["“][^"”]*["”]|(?<!\w)['‘].*?['’](?!\w)""")
 _NO = re.compile(r"\b(no|never|don['’]t|not|avoid|skip|without)\b[^.!?;]*$", re.I)
 _THREE_D = re.compile(r"\b(?:3[ -]?d|three[ -]dimensional)\b(?![ -](?:print\w*|scan\w*|glasses)\b)", re.I)
+_ORBIT = re.compile(r"\b(?:orbits?|orbiting|orbital|orrery)\b", re.I)
+_WAVES = re.compile(r"\b(?:title waves|waves? of light|(?:with|over|on|use|add) (?:moving |light )?waves)\b", re.I)
+_NIGHT = re.compile(r"\b(?:night (?:landscape|sky|scene)|moonlit|aurora|northern lights)\b", re.I)
 _DRAW = re.compile(
-    r"\b(?:add|use|show|include|draw|make|wants?|needs?|animate|render|create|in|like|asked for|request(?:ed)?|please)\b[^.!?;]*$",
+    r"\b(?:add|use|show|include|draw|make|wants?|needs?|animate|render|create|like|asked for|request(?:ed)?|please)\b[^.!?;]*$",
     re.I,
 )
 _ORDER = re.compile(r"\b(?:layer order|front to back)\s*[:=]?\s*([123])[,\s-]*([123])[,\s-]*([123])\b(?![,\s-]*\d)", re.I)
@@ -61,7 +67,7 @@ _REQUEST = (
     "reference_state",
 )
 _FROZEN = (*_META, *_REQUEST, "job", "purpose", "input_sha256", "reason", "alternative")
-_LIVE = ("files_sha256", "ready", "installable", "download_bytes")
+_LIVE = ("description", "files_sha256", "ready", "installable", "download_bytes")
 
 
 def _phrases(notes: str) -> list[list[str]]:
@@ -91,15 +97,33 @@ def _spoken(words: list[list], wanted: list[list[str]]) -> list[list]:
     return []
 
 
-def _layers(notes: str, beats: list[dict], entries: dict) -> tuple[str, str] | None:
+def _asked(pattern: re.Pattern, notes: str) -> bool:
+    return any(not _NO.search(notes[: m.start()]) for m in pattern.finditer(notes))
+
+
+def _scene_request(notes: str) -> str | None:
+    """A topic elsewhere in the brief must not change the scene being requested."""
+    for clause in re.split(r"[.!?;]", _COPY.sub("", notes)):
+        for pattern in (_THREE_D, _ORBIT):
+            for match in pattern.finditer(clause):
+                before = clause[: match.start()]
+                if _NO.search(before):
+                    continue
+                if (
+                    _DRAW.search(before)
+                    or re.fullmatch(r"\s*(?:an?\s+)?", before, re.I)
+                    or (pattern is _THREE_D and re.search(r"\bin\s+$", before, re.I))
+                ):
+                    return "orbit" if _asked(_ORBIT, clause) else "layers"
+    return None
+
+
+def _scene(notes: str, beats: list[dict], entries: dict) -> tuple[str, str] | None:
     """Choose one place for the example. Words in the recording can locate it, never ask for it."""
-    notes = _TITLE.sub("", _PHRASE.sub("", notes))
-    if not any(
-        not _NO.search(notes[: m.start()])
-        and (_DRAW.search(notes[: m.start()]) or re.search(r"(?:^|[.!?;])\s*(?:an?\s+)?$", notes[: m.start()], re.I))
-        for m in _THREE_D.finditer(notes)
-    ):
+    scene = _scene_request(notes)
+    if not scene:
         return None
+    orbit = scene == "orbit"
     if any(_NO.search(notes[: m.start()]) for m in re.finditer(r"\bBloodshot\b", notes, re.I)):
         return None
     if re.search(r"\b(?:one|single|two|four|five|six|seven|eight|nine|ten|(?!3\b)\d+)[ -]layers?\b", notes, re.I):
@@ -119,23 +143,33 @@ def _layers(notes: str, beats: list[dict], entries: dict) -> tuple[str, str] | N
     ]
     if not candidates:
         return None
-    at = next((b for b in candidates if re.search(r"\b(?:layers?|filters?)\b", b["heard"]["text"], re.I)), candidates[0])
-    return at["id"], order
+    topic = r"\b(?:orbit\w*|planets?|satellites?|moons?)\b" if orbit else r"\b(?:layers?|filters?)\b"
+    at = next((b for b in candidates if re.search(topic, b["heard"]["text"], re.I)), candidates[0])
+    return at["id"], "orbit" if orbit else order
 
 
 def _request(
-    beat: dict, words: list[list], wanted: list[list[str]], prof: Any, opening: str, layers: str = ""
+    beat: dict,
+    words: list[list],
+    wanted: list[list[str]],
+    prof: Any,
+    opening: str,
+    *,
+    scene: str = "",
+    waves: bool = False,
+    night: bool = False,
 ) -> tuple[str, dict] | None:
     """Match the most specific request with evidence. Never infer permission from the take."""
     if (beat.get("seen") or {}).get("kind") not in _ORIGINAL:
         return None  # the viewer needs to see this picture
     style = prof.get("graphics.type") or {}
     card = next((c for c in beat["cards"] if c["kind"] == "title-card"), None)
-    if opening and not beat["cards"]:
+    if opening and (card or not beat["cards"]):
+        # Use the maker's wording for this take even when the taste supplied a default title.
         card = {"text": opening}
     if card:
         title = prof.get("graphics.title_card") or {}
-        if title.get("template") not in (None, "", "title-card/clean"):
+        if title.get("template") not in (None, "", "title-card/clean", "title-card/waves"):
             return None
         params: dict[str, Any] = {"title": card["text"], "subtitle": card.get("sub") or ""}
         duration = min(float(title.get("hold") or 2.5), beat["plays"]["s"], 8.0)
@@ -143,11 +177,23 @@ def _request(
             return None
         eid, t, anchors = "graphics/cinetic", beat["at"]["t0"], []
         purpose = "Introduce the subject"
+        job = "kinetic-text"
         reason = "Cinetic can open with the title you asked for so viewers know what the video covers."
-    elif layers:
+        if waves or title.get("template") == "title-card/waves":
+            job = "title-waves"
+            reason = "Cinetic can open with your title between moving waves of light."
+    elif scene == "orbit":
+        eid, t, anchors = "graphics/bloodshot", beat["at"]["t0"], []
+        job = "3d-orbit"
+        duration = min(5.0, beat["plays"]["s"])
+        params = {}
+        purpose = "Show an orbit in 3D"
+        reason = "Bloodshot can show rings and satellites orbiting a planet in 3D."
+    elif scene:
         eid, t, anchors = "graphics/bloodshot", beat["at"]["t0"], []
         duration = min(3.0, beat["plays"]["s"])
-        params = {"order": layers, "spacing": 0.45}
+        job = "3d-scene"
+        params = {"order": scene, "spacing": 0.45}
         purpose = "Show how three layers fit together"
         reason = "You asked for 3D, so Bloodshot can show three example layers coming apart."
     elif not beat["cards"] and wanted and style.get("entrance", "words") == "words" and style.get("where", "off") == "off":
@@ -169,17 +215,29 @@ def _request(
             "accent": accent if accent.isdecimal() and int(accent) < len(anchors) else "",
         }
         purpose = "Emphasize the spoken words"
+        job = "timed-phrase"
         reason = "HyperFrames can show the words as you say them so viewers can follow the point you singled out."
+        if night:
+            job = "night-landscape"
+            reason = "HyperFrames can show each word as you say it over a moonlit landscape."
     else:
         return None
     if prof.get("graphics.engine") not in (None, "", "auto", eid, eid.split("/")[-1]):
         return None
     brand = {"accent": prof.get("brand_values.accent_color"), "card": prof.get("brand_values.card_color")}
     if any(brand.values()):
-        template = plugin_catalogue.JOBS[eid.split("/")[1]][1]
+        template = plugin_catalogue.JOBS[eid.split("/")[1]][job]
         if colors := brand_colors(templates.resolve(template), brand, beat["id"], template, lambda _line: None):
             params["colors"] = colors
-    return eid, {"params": params, "duration": duration, "t": t, "anchors": anchors, "purpose": purpose, "reason": reason}
+    return eid, {
+        "job": job,
+        "params": params,
+        "duration": duration,
+        "t": t,
+        "anchors": anchors,
+        "purpose": purpose,
+        "reason": reason,
+    }
 
 
 def _hidden(entries: dict, beat: str, eid: str) -> bool:
@@ -201,10 +259,12 @@ def _input(row: dict) -> str:
 def _valid(row: dict, spec: dict) -> bool:
     from ..engines.graphics import GraphicsReq  # noqa: PLC0415
 
-    job, template = plugin_catalogue.JOBS[spec["id"].split("/")[1]]
+    job = row.get("job")
+    if not isinstance(job, str) or job not in spec["jobs"]:
+        return False
+    template = spec["jobs"][job]["template"]
     if any(row.get(k) != spec[k] for k in _META) or (
-        row.get("job") != job
-        or row.get("kind") != template.split("/")[0]
+        row.get("kind") != template.split("/")[0]
         or row.get("template") != template
         or row.get("template_sha256") != spec["templates"][template]
         or row.get("computer") != "local"
@@ -216,11 +276,11 @@ def _valid(row: dict, spec: dict) -> bool:
         params = row["params"]
         if not isinstance(params, dict):
             return False
-        if job == "3d-scene":
-            if not {"order", "spacing"} <= params.keys():
+        if spec["id"] == "graphics/bloodshot":
+            if job == "3d-scene" and not {"order", "spacing"} <= params.keys():
                 return False
         else:
-            text = " ".join((params["title"], params.get("subtitle", "")))
+            text = " ".join(params.get(k, "") for k in ("title", "subtitle", "next_word", "last_word"))
             if not params["title"].strip() or any(
                 (c.isalpha() and "LATIN" not in unicodedata.name(c, "")) or unicodedata.category(c) in ("Cc", "So") for c in text
             ):
@@ -232,7 +292,7 @@ def _valid(row: dict, spec: dict) -> bool:
         hold = templates.load_spec(req.template)["hold"]
         if not hold["min"] <= req.duration <= hold["max"]:
             return False
-        if job == "timed-phrase":
+        if row["kind"] == "phrase-card":
             anchors = row["anchors"]
             if not 1 <= len(anchors) <= 5 or row["t"] != anchors[0][1]:
                 return False
@@ -269,9 +329,13 @@ def suggest(
         for beat in doc["beats"]:
             beat["plugin_reason"] = "This edit calls for simple cuts or has graphics switched off."
         return doc
+    directions = notes if graphics else about
     requests = {}
     if "graphics/cinetic" in selected or "graphics/hyperframes" in selected:
-        wanted = _phrases(notes if graphics else about)
+        wanted = _phrases(directions)
+        # Quoted copy is content, not an instruction to cover the recording with a scene.
+        style = _COPY.sub("", directions)
+        waves, night = _asked(_WAVES, style), _asked(_NIGHT, style)
         # Only a title supplied for this recording can stand in for a missing card.
         opening = next((m[1] for m in _TITLE.finditer(about) if not _NO.search(about[: m.start()])), "")
         said = edits.words_of(doc, {f["name"]: f.get("words") or [] for f in look["files"]}) if wanted else {}
@@ -280,31 +344,31 @@ def suggest(
                 continue
             key = b["id"]
             words = [w for w in said.get(key, {}).get("words", []) if not edits.taken_out(w[1], w[2], b["heard"]["trims"])]
-            pair = _request(b, words, wanted, prof, "" if index else opening)
+            pair = _request(b, words, wanted, prof, "" if index else opening, waves=waves, night=night)
             if pair and pair[0] in selected:
                 requests[key] = pair
     # A 3D example has flexible timing. Never displace a title or words requested at a specific time.
     # With automatic graphics off, the maker can still ask for this one scene in the brief.
     scene = None
     if "graphics/bloodshot" in selected:
-        scene = _layers(notes if graphics else about, [b for b in doc["beats"] if b["id"] not in requests], entries)
+        scene = _scene(directions, [b for b in doc["beats"] if b["id"] not in requests], entries)
     available = {}
     for b in doc["beats"]:
         key = b["id"]
         pair = requests.get(key)
         if scene and key == scene[0]:
-            pair = _request(b, [], [], prof, "", scene[1])
+            pair = _request(b, [], [], prof, "", scene=scene[1])
         if not pair:
             continue
         eid, request = pair
         if eid not in available:
             available[eid] = plugin_inventory.status(eid, work=work)
         spec = available[eid]
-        job, template = plugin_catalogue.JOBS[eid.split("/")[1]]
+        job = request["job"]
+        template = spec["jobs"][job]["template"]
         offer = {
             **{k: spec[k] for k in _META},
             **request,
-            "job": job,
             "kind": template.split("/")[0],
             "template": template,
             "template_sha256": spec["templates"][template],

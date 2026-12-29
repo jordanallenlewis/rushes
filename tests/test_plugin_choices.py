@@ -135,3 +135,16 @@ def test_layer_request(ctx_factory, tmp_path, monkeypatch):
     (result,) = read_artifact(ctx.w("graphics.json"), "graphics")["plugins"]
     assert result["suggested"] == "graphics/bloodshot" and result["used"] == "recording"
     assert result["why"] == "Bloodshot ran out of memory."
+
+
+def test_night_checks_the_words_against_captions_on_the_new_picture():
+    cue = {
+        "kind": "phrase-card",
+        "template": "phrase-card/night",
+        "params": {"title": "The hull"},
+        "box": {"x": 0, "y": 0, "w": 1, "h": 1},
+        "phrase": {"faces": [[0.4, 0.6, 0.2, 0.2]], "band": [0, 0.8, 1, 0.2]},
+    }
+    assert graphics.phrase_card_gate({"cues": [cue]}) == ({"phrase_cards": True}, {})
+    cue["phrase"]["band"][1] = 0.7
+    assert graphics.phrase_card_gate({"cues": [cue]})[0] == {"phrase_cards": False}

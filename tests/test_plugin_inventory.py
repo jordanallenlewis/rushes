@@ -50,7 +50,7 @@ def test_setup_space(monkeypatch, tmp_path):
     rows = inv.inventory()
     inv.setup_options(rows)
     assert all(r["setup_eligible"] and r["setup_suggested"] and not r["setup_reason"] for r in rows)
-    assert sum(r["download_bytes"] for r in rows) == 300_697_205
+    assert sum(r["download_bytes"] for r in rows) == 300_706_661
     assert {r["setup_disk"] for r in rows} == {tmp_path.stat().st_dev}
     assert {r["setup_available_bytes"] for r in rows} == {9 << 30}
     # Each plugin fits individually, but the browser cannot fit beside Cinetic.
@@ -117,6 +117,16 @@ def test_personal(tmp_path):
         assert row["setup_eligible"] and not row["setup_suggested"]
         assert not row["managed"] and not row["ready"] and not row["files_sha256"]
         assert str(tmp_path) not in json.dumps(row)
+
+
+@pytest.mark.parametrize("eid", [TITLE, "graphics/bloodshot"])
+def test_glow_helpers(monkeypatch, tmp_path, eid):
+    (tmp_path / "python").mkdir()
+    wheels = inv.hardware.opencv_distributions()
+    assert wheels and set(wheels) <= inv._helpers(eid, tmp_path).keys()
+    monkeypatch.setattr(inv.hardware, "opencv_distributions", lambda: [])
+    with pytest.raises(ValueError, match="OpenCV"):
+        inv._helpers(eid, tmp_path)
 
 
 def test_receipt(monkeypatch, tmp_path):

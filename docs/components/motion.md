@@ -38,7 +38,7 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 
 HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with rushes doctor). Not yet benchmarked inside Rushes.
 
-## Bloodshot (optional three-layer film, graphics/bloodshot)
+## Bloodshot (optional layers and orbit film, graphics/bloodshot)
 
 - **Tier:** core (flags: attribution)
 - **Licence:** MIT

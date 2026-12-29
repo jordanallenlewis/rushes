@@ -2,6 +2,7 @@
 
 Invariants:
 - A private copy is ready only while its files, helpers, manifest and passing sample agree. Test: tests/test_plugin_inventory.py::test_receipt
+- Cinetic and Bloodshot bind their glow effects to the installed OpenCV build. Test: tests/test_plugin_inventory.py::test_glow_helpers
 - A personal copy is never a managed install. Test: tests/test_plugin_inventory.py::test_personal
 - Setup suggests only reviewed CPU builds that fit together. Test: tests/test_plugin_inventory.py::test_setup_space
 """
@@ -164,7 +165,11 @@ def _helpers(eid: str, root: Path) -> dict[str, str]:
         shared = (
             ("numpy",) if eid == "graphics/bloodshot" or (root / "python").is_dir() else ("skia-python", "uharfbuzz", "numpy")
         )
-        for name in shared:
+        # Title waves and orbit use the studio's own OpenCV. Several wheels can supply cv2.
+        opencv = hardware.opencv_distributions()
+        if not opencv:
+            raise ValueError("Missing OpenCV")
+        for name in (*shared, *opencv):
             parts = metadata.files(name)
             if not parts:
                 raise ValueError("Missing Python helper")

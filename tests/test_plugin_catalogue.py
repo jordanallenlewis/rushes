@@ -21,10 +21,11 @@ def test_manifest():
         assert row["protocol"] == PROTOCOL and row["terms"] and row["cost"] == row["vram_gb"] == 0
         assert row["isolation"] == "subprocess" and row["output"]["alpha"] == "straight"
         assert row == plugin_catalogue.plugin(row["id"])
-        (job,) = row["jobs"].values()
-        assert row["templates"][job["template"]]
-        if row is not film:
-            assert job["params"]["title"]["maxLength"] > 0
+        assert len(row["jobs"]) == 2
+        for job in row["jobs"].values():
+            assert row["templates"][job["template"]]
+            if row is not film:
+                assert job["params"]["title"]["maxLength"] > 0
 
 
 def test_only_reviewed_jobs(monkeypatch):
@@ -47,7 +48,8 @@ def test_offline_listing(monkeypatch):
     assert {row["id"] for row in env["data"]["plugins"]} == {"graphics/cinetic", "graphics/hyperframes", "graphics/bloodshot"}
 
 
-def test_bounds_and_templates(tmp_path):
+@pytest.mark.parametrize("style", ["clean", "night"])
+def test_bounds_and_templates(tmp_path, style):
     from dataclasses import replace
 
     from rushes import templates
@@ -55,7 +57,7 @@ def test_bounds_and_templates(tmp_path):
     from rushes.engines.ports import EngineError
 
     m = plugin_catalogue.manifest("graphics/hyperframes")
-    req = GraphicsReq(templates.resolve("phrase-card/clean"), {"title": "Our words", "onsets": "0,0.4"}, 1, 30, 320, 56)
+    req = GraphicsReq(templates.resolve(f"phrase-card/{style}"), {"title": "Our words", "onsets": "0,0.4"}, 1, 30, 320, 56)
     plugin_catalogue.check_request(m, req)
     for change in (
         dict(template=tmp_path),

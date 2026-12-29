@@ -445,3 +445,71 @@ def test_direct_request(tmp_path):
     assert not any("plugin" in part for part in approve.parts_of(doc, {}, said))
     doc, _, _ = sketch(tmp_path, **{"graphics.enabled": False, "stages.skip": ["graphics"]})
     assert not plugins.visible(doc, {}, tmp_path)
+
+
+def test_scene_templates(tmp_path):
+    notes = "Add a title card with waves. Show “the hull” as I say it over a moonlit landscape. Add a 3D orbit."
+    doc, said, _ = sketch(tmp_path, notes)
+    waves, orbit, night = doc["beats"]
+    offers = plugins.visible(doc, {}, tmp_path)
+    assert [o["template"] for o in offers.values()] == ["title-card/waves", "orbit/clean", "phrase-card/night"]
+    assert offers[waves["id"]]["params"]["title"] == "Restoring an oak boat"
+    assert offers[night["id"]]["params"]["title"] == "The hull"
+    assert offers[night["id"]]["params"]["onsets"] == "0.0,0.3"
+    assert offers[orbit["id"]]["duration"] <= min(5, orbit["plays"]["s"])
+    assert not any(o["accepted"] for o in offers.values())
+    assert not any("plugin" in part for part in approve.parts_of(doc, {}, said))
+    for beat in doc["beats"]:
+        op = operation(beat)
+        plugins.stamp(doc, {}, op, tmp_path)
+        picked = plugins.chosen(beat, edit_log.add_up({}, [op])["entries"])
+        plugins.verify(picked, tmp_path)
+        other = next(t for t in plugin_catalogue.JOBS[picked["id"].split("/")[1]].values() if t != picked["template"])
+        changed = picked | {"template": other, "template_sha256": plugin_catalogue.manifest(picked["id"]).templates[other]}
+        changed["input_sha256"] = plugins._input(changed)
+        with pytest.raises(RushesError, match="request has changed"):
+            plugins.verify(changed, tmp_path)
+        declined = operation(beat, "scene")
+        plugins.stamp(doc, {}, declined, tmp_path)
+        entries = edit_log.add_up({}, [declined])["entries"]
+        assert beat["id"] not in plugins.visible(doc, entries, tmp_path)
+        assert not plugins.chosen(beat, entries)
+    plain, _, _ = sketch(tmp_path, "Just cuts. " + notes)
+    assert not plugins.visible(plain, {}, tmp_path)
+
+
+def test_scene_needs_direction_and_a_matching_part(tmp_path):
+    for notes in (
+        "A talk about orbits.",
+        "A talk about satellites in orbit.",
+        "No 3D orbit.",
+        "Show “missing” as I say it over a night landscape.",
+        "Waves of light.",
+    ):
+        doc, _, _ = sketch(tmp_path, notes, text=[*TEXT, "Add a 3D orbit ."])
+        assert not plugins.visible(doc, {}, tmp_path)
+    doc, _, _ = sketch(tmp_path, NOTES + " No waves of light. Skip the night landscape.")
+    assert [o["template"] for o in plugins.visible(doc, {}, tmp_path).values()] == ["title-card/clean", "phrase-card/clean"]
+    doc, _, _ = sketch(tmp_path, "3D orbit.", text=[*TEXT[:3], "The planet has two moons .", *TEXT[4:]])
+    (beat,) = [b for b in doc["beats"] if b.get("plugin_offer")]
+    assert "planet" in beat["heard"]["text"] and beat["plugin_offer"]["template"] == "orbit/clean"
+    doc, _, _ = sketch(tmp_path, "A talk about orbital mechanics. Show three layers in 3D.")
+    (offer,) = plugins.visible(doc, {}, tmp_path).values()
+    assert offer["template"] == "three-layers/clean"
+    doc, _, _ = sketch(tmp_path, "Show ‘night sky’ as I say it.", text=["Look up at the night sky ."])
+    (offer,) = plugins.visible(doc, {}, tmp_path).values()
+    assert offer["template"] == "phrase-card/clean"
+
+
+@pytest.mark.parametrize(
+    "brief", ["Title card “Bay” with waves.", "Add a title card with waves saying ‘Bay’.", "Opening title 'Bay' over waves."]
+)
+def test_waves_from_the_brief(tmp_path, brief):
+    first_setup.save(dict(step="privacy", choices={"extras": "saved"}, source="suggestion", revision=0, features=[CINETIC]))
+    take = tmp_path / start.create(tmp_path, "Bay.mp4")["take"]
+    start.save(take, {"about": brief})
+    start.apply(take, profile())
+    doc, _, _ = sketch(take, "", **{"graphics.enabled": False})
+    (offer,) = plugins.visible(doc, {}, take).values()
+    assert offer["template"] == "title-card/waves" and offer["params"]["title"] == "Bay"
+    assert not offer["accepted"]

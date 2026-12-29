@@ -97,11 +97,14 @@ def test_sample_files_are_checked(studio, monkeypatch, tmp_path):
     assert studio.get("/api/plugins/samples/cinetic.webm", headers={"range": "bytes=0-99"}).status_code == 206
     assert studio.get("/api/plugins/samples/hyperframes.webp").status_code == 200
     assert studio.get("/api/plugins/samples/bloodshot.webp").status_code == 200
+    assert studio.get("/api/plugins/samples/before.webm").status_code == 404
+    record = util.jload(plugins.SAMPLES / "manifest.json")
     monkeypatch.setattr(plugins, "SAMPLES", tmp_path)
-    p = tmp_path / "before.webm"
+    p = tmp_path / "cinetic.webm"
     p.write_bytes(b"sample")
-    util.jsave(tmp_path / "manifest.json", {"files": {p.name: plugins.digest(p)}})
-    path = "/api/plugins/samples/before.webm"
+    record["files"][p.name] = plugins.digest(p)
+    util.jsave(tmp_path / "manifest.json", record)
+    path = "/api/plugins/samples/cinetic.webm"
     assert studio.get(path).content == b"sample"
     p.write_bytes(b"changed")
     assert studio.get(path).status_code == 404

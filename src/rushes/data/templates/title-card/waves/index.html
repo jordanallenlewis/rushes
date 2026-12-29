@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Rushes title-card/waves. A flat title for the HTML fallback. Cinetic draws the strands and rolling type. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; }
+  #root { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface);
+          font-family: var(--font); color: var(--text); text-align: center; }
+  .copy { width: 84%; overflow-wrap: anywhere; }
+  .title { font-size: calc(100px * var(--s)); font-weight: 700; color: var(--accent); }
+  .subtitle { font-size: calc(48px * var(--s)); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+  <div class="copy" data-exit>
+    <div class="title" data-part="heavy"><span data-var="title"></span></div>
+    <div class="subtitle" data-part="normal"><span data-var="subtitle"></span></div>
+  </div>
+</div>
+<script src="vars.js"></script>
+<script src="rushes-motion.js"></script>
+</body>
+</html>

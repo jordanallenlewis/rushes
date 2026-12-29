@@ -1,21 +1,21 @@
 # Plugin examples
 
-These eight files are dedicated to the public domain under CC0-1.0. Each still shows the same
-moment at 1.8 seconds. The 2.5-second loops share the same moving landscape and speech.
+The original motion, graphics and six preview files are dedicated to the public domain under CC0-1.0.
+Each five-second WebM plays 300 silent frames at 960 × 540 and 60 fps. The studio shows its WebP still first.
 
-| Files | Picture |
-| --- | --- |
-| `before.webm`, `before.webp` | The original sun and hills drawn in `scripts/plugin_samples.py`. |
-| `cinetic.webm`, `cinetic.webp` | Cinetic Studio 3.0.0 brings in the title “Find your rhythm” and underlines it. |
-| `hyperframes.webm`, `hyperframes.webp` | HyperFrames 0.10.63 brings in “So the pacing stays natural” in time with the speaker. |
-| `bloodshot.webm`, `bloodshot.webp` | Bloodshot 0.1.0 separates three rings drawn by [the Rushes film](../../../../scripts/bloodshot/layers.c) on the processor. |
+| Files | Scene | Still frame |
+| --- | --- | --- |
+| `cinetic.webm`, `cinetic.webp` | Cinetic Studio 3.0.0 rolls the last word of a title between two waves of light. | 17 |
+| `hyperframes.webm`, `hyperframes.webp` | HyperFrames 0.10.63 reveals five words over a moonlit fjord. | 279 |
+| `bloodshot.webm`, `bloodshot.webp` | Bloodshot 0.1.0 traces a planet, rings and satellites in 3D. | 0 |
 
-The WebM files use 32.9 to 35.4 seconds of the CC0 [sample take](../../../../examples/sample-take/MANIFEST.md).
-The sample uses a synthetic stock voice. Its transcript supplies the word times. There is no music.
-The cards use the Inter typeface supplied with Rushes under the SIL Open Font License.
+The text uses the [bundled Inter typeface](../fonts/README.md) under the SIL Open Font License.
+The renderers retain their [own licences](../../../../docs/components/motion.md).
+A project renders the [chosen scene](../../../../docs/how-to/plugins.md#choose-what-helps-on-one-part)
+with its own timing and text. Installation uses a separate, smaller test drawing.
 
-To make these files again, install all three plugins in Rushes and run `python scripts/plugin_samples.py` in the source tree.
-Rushes draws each overlay through the same plugin test it runs after installation.
-FFmpeg places the overlay on the landscape and adds the sample audio.
-[The release record](manifest.json) gives the requests, versions, source revisions and SHA-256 hashes of
-the original take, templates, returned clips and all eight published files.
+To reproduce the studio files, put the reviewed 1920 × 1080 MP4 and WebP masters in
+`.look/site-plugins` and their source manifest in `.look/site-scenes/manifest.json`.
+Run `python scripts/plugin_samples.py` with FFmpeg, libvpx-vp9 and libwebp in the development environment.
+The [release record](manifest.json) identifies the renderers, source revisions, project templates,
+master hashes and six studio file hashes.

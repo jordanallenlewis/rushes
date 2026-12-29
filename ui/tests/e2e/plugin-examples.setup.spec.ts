@@ -19,18 +19,21 @@ test('setup plays each local plugin example silently, only while visible', async
   const first = page.locator('[data-plugin="graphics/cinetic"] video');
   await expect(first).toHaveJSProperty('paused', true);
   await expect(first).toHaveAttribute('poster', /cinetic\.webp/);
-  await page.getByRole('button', { name: 'Play the Cinetic example' }).press('Enter');
+  await page.getByRole('button', { name: 'Play examples' }).press('Enter');
   await expect(first).toHaveJSProperty('paused', false);
-  await page.getByRole('button', { name: 'Pause the Cinetic example' }).press('Space');
+  await page.getByRole('button', { name: 'Pause examples' }).press('Space');
   await expect(first).toHaveJSProperty('paused', true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 390, height: 600 });
   const last = page.locator('[data-plugin="graphics/bloodshot"] video');
   await last.scrollIntoViewIfNeeded();
+  await expect(last).toHaveJSProperty('paused', true);
+  await page.getByRole('button', { name: 'Play examples' }).click();
+  await last.scrollIntoViewIfNeeded();
   await expect(last).toHaveJSProperty('paused', false);
   await first.scrollIntoViewIfNeeded();
   await expect(last).toHaveJSProperty('paused', true);
-  await expect(first).toHaveJSProperty('paused', true);
+  await expect(first).toHaveJSProperty('paused', false);
 });
 
 for (const quick of [true, false]) {
@@ -63,7 +66,9 @@ for (const quick of [true, false]) {
       const target = sheet.getByRole('checkbox', { name: 'HyperFrames' });
       await expect(sheet.getByText('301 MB to download')).toBeVisible();
       await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(3);
-      await expect(sheet.locator('img[data-product][alt=""]')).toHaveCount(3);
+      await expect(sheet.locator('img[data-product][alt=""]')).toHaveCount(2);
+      await expect(sheet.locator('img[data-product="graphics/bloodshot"]')).toHaveCount(0);
+      await expect(sheet.getByText('Bloodshot', { exact: true })).toBeVisible();
       expect(requested).toEqual([]);
       if (quick) {
         await sheet.getByRole('button', { name: 'Set up everything suggested' }).click();
@@ -72,6 +77,7 @@ for (const quick of [true, false]) {
         await extras.click();
         for (const width of [390, 1440, 1920]) {
           await page.setViewportSize({ width, height: 900 });
+          await expect(sheet.getByRole('img', { name: 'Bloodshot', exact: true })).toHaveCSS('height', '30px');
           expect(await sheet.locator('.label-row').evaluateAll(rows =>
             rows.length === 3 && rows.every(r => r.scrollWidth <= r.clientWidth))).toBe(true);
         }

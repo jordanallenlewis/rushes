@@ -1,15 +1,17 @@
 # Bloodshot film release
 
-The [storyboard](../how-to/plugins.md#show-three-layers-in-3d) can suggest one scene. Three rings separate,
-pause and fit together. The first reviewed build uses the processor on Linux x64 with glibc 2.27 or newer.
+The [storyboard](../how-to/plugins.md) can suggest two scenes. Ask for a 3D orbit to see satellites circle a planet
+against a moving star field. Ask for three layers to see three rings separate, pause and fit together over the
+recording. Both scenes wait for approval. The reviewed build uses the processor on Linux x64 with glibc 2.27 or newer.
 It works offscreen without a graphics card, a display, a local model or a compiler on the editing computer.
 Windows, Mac and accelerated films still need release checks.
 
 ## What ships
 
 - [Bloodshot 0.1.0](https://github.com/anomalyco/bloodshot/tree/c39a3753b79a424d3648876a668f4be4cad7d021)
-  supplies the native Scene3D tracer. [The film](../../scripts/bloodshot/layers.c) builds the mesh,
-  camera, lighting and movement, then calls the [tracer](https://github.com/anomalyco/bloodshot/blob/c39a3753b79a424d3648876a668f4be4cad7d021/src/linux/trace/world.h)
+  supplies the native Scene3D tracer. The film builds the meshes, camera, lighting and movement for
+  [layers](../../scripts/bloodshot/layers.c) and [orbit](../../scripts/bloodshot/orbit.h),
+  then calls the [tracer](https://github.com/anomalyco/bloodshot/blob/c39a3753b79a424d3648876a668f4be4cad7d021/src/linux/trace/world.h)
   to prepare and render each frame.
   The tracer draws straight into memory. This path skips the viewer, canvas, texture decoders and GPU runtime.
 - Keep [the MIT licence](https://github.com/anomalyco/bloodshot/blob/c39a3753b79a424d3648876a668f4be4cad7d021/LICENSE)
@@ -37,37 +39,45 @@ revision=c39a3753b79a424d3648876a668f4be4cad7d021
 export RUSHES_DATA="$(mktemp -d)"
 mkdir -p "$RUSHES_DATA/downloads/bloodshot"
 source_file="$RUSHES_DATA/bloodshot.tar.gz"
-export RUSHES_TEST_BLOODSHOT="$RUSHES_DATA/downloads/bloodshot/bloodshot-linux-x64.zip"
+export RUSHES_TEST_BLOODSHOT="$RUSHES_DATA/downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
 curl --fail --location "https://codeload.github.com/anomalyco/bloodshot/tar.gz/$revision" -o "$source_file"
 python scripts/bloodshot/build.py "$source_file" "$RUSHES_TEST_BLOODSHOT"
 sha256sum "$RUSHES_TEST_BLOODSHOT"
 rushes plugins install graphics/bloodshot --yes
 rushes plugins list
-python -m pytest -q -rs tests/contracts/test_bloodshot.py tests/test_bloodshot.py tests/test_managed_graphics.py -k 'bloodshot or layers'
+python -m pytest -q -rs tests/contracts/test_bloodshot.py tests/test_bloodshot.py tests/test_managed_graphics.py -k 'bloodshot or layers or orbit'
 ```
 
-The ZIP is 697,205 bytes with SHA-256 `6441cfbbb0789ebf0e6dfc0383ec1ddd7d93e71faf04e186694380d7815b7de4`.
+The ZIP is 706,661 bytes with SHA-256 `7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed`.
 The [registry](../../components/registry.yaml) pins that digest as well as each file's digest.
 Review the licence, notices, linked libraries and [example](../../src/rushes/data/plugin-samples/MANIFEST.md)
 on each rebuild. To enable first installs over the network, publish these exact bytes as
-`bloodshot-linux-x64.zip` on the Rushes release tagged `bloodshot-0.1.0`. The local recipe above uses the
+`bloodshot-scenes-linux-x64.zip` on the Rushes release tagged `bloodshot-0.1.0`. Keep the previous layers-only
+ZIP in place for older versions of Rushes. The local recipe above uses the
 same installer with a verified download cache. Publishing is a separate steward step.
 
 ## Film input and output
 
 Rushes runs a private executable through the [graphics adapter](../../src/rushes/engines/bloodshot.py).
-The command takes `--backend cpu` or `--backend gpu` and `--params-json` with seven numbers in order.
-These are width, height, frame count, spacing and three packed RGB colours from front to back. The
-[template](../../src/rushes/data/templates/three-layers/clean/params.json) limits the order to permutations
-of 123 and spacing to 0.1 through 0.6. Each part is solid. The recording, personal fonts, source code and
-project paths stay out of this command.
+The command takes `--backend cpu` and `--params-json` with a list of numbers. The first three numbers
+give the width, height and frame count. The recording, personal fonts, source code and project paths stay
+out of this command.
+
+- [Layers](../../src/rushes/data/templates/three-layers/clean/params.json) takes four more numbers, the
+  spacing and three packed RGB colours from front to back. The template limits the order to permutations
+  of 123 and spacing to 0.1 through 0.6. The graphics card candidate can also take `--backend gpu` for layers.
+- [Orbit](../../src/rushes/data/templates/orbit/clean/params.json) takes just the three packed RGB colours
+  of the rings. The processor traces ten samples per pixel. One full turn spans the clip, without repeating
+  the first frame at the end. The five-second preview runs at 60 frames per second.
 
 The binary stream starts with `cpu` or `gpu` and a single line feed naming the renderer that actually ran.
 Every pixel has four little-endian 32-bit floats. The first three contain linear colour on black with no
-motion blur. All three parts have `matte_group=1`. The fourth float comes from red in the matching
+motion blur. All solid objects have `matte_group=1`. The fourth float comes from red in the matching
 `matte` pass, taken before EXR encoding. Rushes rejects an absent or opaque mask, a non-finite value, a
-partial frame or extra data. It divides by coverage in linear light, clears uncovered pixels and converts
-to sRGB for a silent ProRes 4444 clip with straight alpha. The checked frame count is `round(duration × fps)`.
+partial frame or extra data. For layers, it divides by coverage in linear light, clears uncovered pixels
+and converts to sRGB. For orbit, it uses the mask to place the stars behind the planet and adds a soft
+glow from the rings with OpenCV. This fills the whole frame. Both scenes produce silent ProRes 4444
+with straight alpha and a checked frame count of `round(duration × fps)`.
 
 ## Build a candidate for a graphics card
 

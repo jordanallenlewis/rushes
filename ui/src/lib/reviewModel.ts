@@ -64,9 +64,10 @@ export function decisions(pack: ReviewPack): Decision[] {
     out.push({ id: c.id, rev: c.rev, kind: 'chapter', t0: c.t, t1: c.t, label: 'Chapter', text: c.title, stale: c.stale, votable: true });
   for (const g of pack.graphics) {
     // The phrase card also carries word timings, colours and animation settings.
-    const words = g.template === 'phrase-card/clean' || g.template === 'title-card/clean'
+    const words = g.kind === 'phrase-card' || g.kind === 'title-card'
       ? [g.params?.title, g.params?.subtitle] : Object.values(g.params ?? {});
-    const p = g.template === 'three-layers/clean' ? layerOrder(g.params?.order)
+    const p = g.template === 'orbit/clean' ? '3D orbit'
+      : g.template === 'three-layers/clean' ? layerOrder(g.params?.order)
       : words.filter((v) => typeof v === 'string' && v.trim()).join(' · ');
     out.push({ id: g.id, rev: g.rev, kind: 'graphic', t0: g.out0, t1: g.out1, label: titleCase(g.kind), text: trim(p || g.template), stale: g.stale, votable: true });
   }

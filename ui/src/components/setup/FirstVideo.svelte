@@ -155,7 +155,7 @@
     <button class="btn ghost sm" onclick={() => leave(() => void emptyProject())}>Import from the cloud</button>
   {/if}
   {#if movie || deferred.length || blocked}
-    <details>
+    <details ontoggle={e => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}>
       <summary>All checks and choices</summary>
       <b>{status}</b>
       {#if blocked}<button class="btn sm" onclick={() => repair('projects')}>Check folder</button>{/if}
@@ -202,7 +202,7 @@
   .zone { display: flex; align-items: center; justify-content: center; gap: var(--s-3); width: 100%; padding: var(--s-8) var(--s-6); border-radius: var(--r-lg); border: 1px dashed var(--c-line-strong); color: var(--c-text); background: var(--c-surface); margin: var(--s-2) 0 var(--s-3); }
   .zone.over, .zone:hover { color: var(--c-text); background: var(--c-hover); }
   summary { cursor: pointer; color: var(--c-muted); }
-  details { margin-block-start: var(--s-3); font-size: var(--fs-sm); }
+  details { margin-block-start: var(--s-3); scroll-margin-block: var(--s-5); font-size: var(--fs-sm); }
   @media (min-width: 601px) { details:not([open]) { float: right; } }
   @media (max-width: 600px) { .video { text-align: center; } .transport { gap: var(--s-1); } .result { text-align: start; } }
 </style>

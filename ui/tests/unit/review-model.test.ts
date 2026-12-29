@@ -20,6 +20,9 @@ describe('decision list', () => {
     expect(text('phrase-card/clean', { title: 'Long silences', onsets: '0.0,0.34', accent: '', entrance: 'words' })).toBe('Long silences');
     expect(text('title-card/clean', { title: 'Find your rhythm', subtitle: '' })).toBe('Find your rhythm');
     expect(text('title-card/clean', { title: 'Find your rhythm', subtitle: 'Part two' })).toBe('Find your rhythm · Part two');
+    expect(text('phrase-card/night', { title: 'Look up', onsets: '0,0.6', entrance: 'words' })).toBe('Look up');
+    expect(text('title-card/waves', { title: 'The tide', subtitle: 'Part two' })).toBe('The tide · Part two');
+    expect(text('orbit/clean', {})).toBe('3D orbit');
     expect(text('three-layers/clean', { order: '312', spacing: 0.45 })).toBe('Front to back · 3, 1, 2');
   });
 

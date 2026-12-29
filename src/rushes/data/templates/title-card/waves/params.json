@@ -1,0 +1,47 @@
+{
+  "name": "title-card/waves",
+  "kind": "title-card",
+  "licence": "Apache-2.0",
+  "description": "Cinetic sets the title between two moving waves of light. Up to two more words can roll into the final slot.",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "Title card title",
+      "maxLength": 40,
+      "description": "The video's title. Its last word appears in the accent colour."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "",
+      "maxLength": 64,
+      "description": "Optional line below the title."
+    },
+    "next_word": {
+      "type": "string",
+      "default": "",
+      "pattern": "^\\S*$",
+      "maxLength": 20,
+      "description": "Optional replacement for the last word."
+    },
+    "last_word": {
+      "type": "string",
+      "default": "",
+      "pattern": "^\\S*$",
+      "maxLength": 20,
+      "description": "Optional second replacement before the original word returns."
+    }
+  },
+  "box": {"w": 1, "h": 1},
+  "anchors": ["center"],
+  "hold": {"min": 2, "max": 8},
+  "colors": {"text": "#e5f3ff", "surface": "#0b0b0c", "accent": "#a3ceff"},
+  "motion": {
+    "arrive": {"ease": "power4.out", "from": "below", "overlap_frames": 1, "delay": 0},
+    "exit": {"ease": "power4.in", "duration": 0.3},
+    "weights": {
+      "heavy": {"travel": 0.065, "duration": 0.18},
+      "normal": {"travel": 0.042, "duration": 0.145}
+    },
+    "blur": {"text": 10, "surface": 18}
+  }
+}

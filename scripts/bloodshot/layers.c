@@ -1,4 +1,4 @@
-// The only film Rushes ships for Bloodshot Scene3D. Link the reviewed tracer at release time.
+// The two scenes Rushes ships for Bloodshot Scene3D. Link the reviewed tracer at release time.
 // The command line carries numeric data only. Nothing in a project can supply a film or texture.
 #include "aov.h"
 #include <stdio.h>
@@ -102,18 +102,30 @@ static const char *draw_frame(Scene *scene, unsigned w, unsigned h, float *out, 
     return err;
 }
 
+#include "orbit.h"
+
 int main(int argc, char **argv) {
     unsigned w, h, frames, rgb24[3];
-    float gap;
+    float gap = 0;
 #ifdef RUSHES_WGPU
     bool gpu = argc == 5 && !strcmp(argv[2], "gpu");
     if (setenv("BLOODSHOT_TRACE", gpu ? "wgpu" : "cpu", 1)) return 2;
 #else
     const bool gpu = false;
 #endif
-    if (argc != 5 || strcmp(argv[1], "--backend") || (!gpu && strcmp(argv[2], "cpu")) || strcmp(argv[3], "--params-json") ||
-        sscanf(argv[4], "[%u,%u,%u,%f,%u,%u,%u]", &w, &h, &frames, &gap, rgb24, rgb24 + 1, rgb24 + 2) != 7 ||
-        !frames || frames > 960 || w < 2 || w > 4096 || h < 2 || h > 4096 || !(gap >= .1f && gap <= .6f)) return 2;
+    if (argc != 5 || strcmp(argv[1], "--backend") || (!gpu && strcmp(argv[2], "cpu")) ||
+        strcmp(argv[3], "--params-json")) return 2;
+    // A six-number orbit request omits layer spacing. Old films reject it.
+    int end = 0;
+    sscanf(argv[4], "[%u,%u,%u,%u,%u,%u]%n", &w, &h, &frames, rgb24, rgb24 + 1, rgb24 + 2, &end);
+    bool orbit = end != 0;
+    if (orbit) {
+        if (gpu) return 2; // The candidate shader supports only three solid objects.
+    } else {
+        sscanf(argv[4], "[%u,%u,%u,%f,%u,%u,%u]%n", &w, &h, &frames, &gap, rgb24, rgb24 + 1, rgb24 + 2, &end);
+        if (!end || !(gap >= .1f && gap <= .6f)) return 2;
+    }
+    if (argv[4][end] || !frames || frames > 960 || w < 16 || w > 4096 || h < 16 || h > 4096) return 2;
     V colours[3];
     for (unsigned i = 0; i < 3; ++i) {
         if (rgb24[i] > 0xffffff) return 2;
@@ -123,14 +135,16 @@ int main(int argc, char **argv) {
 #ifndef RUSHES_WGPU
     if (fputs("cpu\n", stdout) < 0) return 1;
 #endif
-    model();
+    if (orbit) orbit_model();
+    else model();
     Scene scene = {0};
     size_t pixels = (size_t)w * h;
     float *out = malloc(4 * pixels * sizeof(float));
     if (!out) return 1;
     for (unsigned j = 0; j < frames; ++j) {
         float t = frames == 1 ? .6f : (float)j / (frames - 1);
-        const char *error = draw_frame(&scene, w, h, out, colours, gap, t);
+        const char *error = orbit ? draw_orbit(&scene, w, h, out, colours, TAU * j / frames)
+                                  : draw_frame(&scene, w, h, out, colours, gap, t);
         if (error) { fprintf(stderr, "%s\n", error); return 1; }
 #ifdef RUSHES_WGPU
         // Forced device dispatch rejects software adapters and never falls back silently.

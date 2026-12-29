@@ -1,4 +1,4 @@
-"""Offscreen tests for the reviewed three-layer scene. No compiler, network, models or card needed."""
+"""Offscreen tests for both reviewed scenes. No compiler, network, models or card needed."""
 
 import hashlib
 import io
@@ -20,13 +20,16 @@ from rushes import (
     plugin_proof,
     plugin_render,
     plugin_samples,
+    templates,
     util,
     versions,
 )
 from rushes.contract import RushesError
 from rushes.engines import bloodshot
+from rushes.engines.graphics import GraphicsReq
 from rushes.engines.ports import EngineCtx, EngineError
 from rushes.storyboard import plugins
+from rushes.templates.lint import lint_template
 
 EID = "graphics/bloodshot"
 
@@ -34,7 +37,7 @@ EID = "graphics/bloodshot"
 def test_install(tmp_path, monkeypatch):
     """A cached archive still needs both notices and all three file hashes."""
     spec = plugin_catalogue.plugin(EID)
-    archive = util.user_data_dir() / "downloads/bloodshot/bloodshot-linux-x64.zip"
+    archive = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
     archive.parent.mkdir(parents=True)
     monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
 
@@ -82,6 +85,25 @@ def test_invalid_plate():
             bloodshot.straight(plate.tobytes(), 3)
     with pytest.raises(EngineError, match="complete frame"):
         bloodshot.straight(b"", 3)
+
+
+def test_orbit():
+    req = GraphicsReq(templates.resolve("orbit/clean"), {}, 5, 60, 160, 90)
+    assert not lint_template(req.template)
+    assert templates.load_spec(req.template)["box"] == {"w": 1, "h": 1}
+    finish = bloodshot._orbit(req, 300)
+    plate = np.zeros((90, 160, 4), dtype="<f4")
+    with pytest.raises(EngineError, match="mask"):
+        finish(plate.tobytes(), 0)
+    plate[25:65, 60:100] = [0.2, 0.4, 0.6, 1]
+    plate[24, 60:100] = [0.1, 0.2, 0.3, 0.5]
+    data = plate.tobytes()
+    start, later = finish(data, 0), finish(data, 75)
+    assert np.all(start[..., 3] == 255)
+    assert start[45, 80, 2] > start[45, 80, 0] > start[0, 0, 0]
+    assert not np.array_equal(start, later)
+    assert np.array_equal(start[25:65, 60:100], later[25:65, 60:100])
+    assert np.array_equal(start, finish(data, 300))
 
 
 def test_probe_checks_the_actual_device_and_mask(tmp_path, monkeypatch):
@@ -137,6 +159,10 @@ def test_devices(ctx_factory, monkeypatch):
     assert not probes
     assert plugin_proof.devices(auto, drawn=False) == {"layers": "gpu"}
     assert probes == ["gpu"]
+    orbit = {"key": "orbit", "plugin": choice | {"job": "3d-orbit"}}
+    util.jsave(auto.work / "pins/graphics.json", {"asks": [orbit]})
+    assert plugin_proof.devices(auto, drawn=False) == {"orbit": "cpu"}
+    util.jsave(auto.work / "pins/graphics.json", {"asks": [{"key": "layers", "plugin": choice}]})
     util.jsave(auto.work / "graphics.json", {"cues": [{"ask": "layers", "receipt": {"id": EID, "backend": "cpu"}}]})
     assert plugin_proof.devices(auto, drawn=True) == {"layers": "cpu"}
     (root / bloodshot.PROGRAM).write_bytes(b"changed")
@@ -177,7 +203,7 @@ def test_cpu_film(tmp_path, monkeypatch):
     archive = os.getenv("RUSHES_TEST_BLOODSHOT")
     if not archive:
         pytest.skip("needs the reviewed Linux film archive")
-    target = util.user_data_dir() / "downloads/bloodshot/bloodshot-linux-x64.zip"
+    target = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
     target.parent.mkdir(parents=True)
     shutil.copyfile(archive, target)
     monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
@@ -196,4 +222,12 @@ def test_cpu_film(tmp_path, monkeypatch):
     assert held[0, :, 3].max() == held[:, 0, 3].max() == 0
     alpha = held[..., 3]
     assert np.count_nonzero((alpha > 20) & (alpha < 230)) > 80
+
+    orbit = GraphicsReq(templates.resolve("orbit/clean"), {}, 1, 24, 256, 144)
+    scene = film.run(orbit, EngineCtx("cpu", tmp_path / "orbit", {}, lambda _: None))
+    assert scene.frames == 24 and film.receipt["template_sha256"] == plugin_catalogue.template_digest(orbit.template)
+    start, later = _rgba(scene.clip, 0), _rgba(scene.clip, 6)
+    assert start[..., 3].min() == 255
+    assert start[72, 128, 2] > 100 and start[0, 0, 2] < 30
+    assert np.mean(np.abs(start.astype(float) - later)) > 5
     assert plugin_inventory.status(EID)["ready"]

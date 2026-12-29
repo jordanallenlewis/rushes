@@ -1198,6 +1198,8 @@ test.describe('plugin choices', () => {
     });
     const s = await open(page, { owner: true, plugins: { [key]: scene } });
     const card = page.getByRole('region', { name: 'Bloodshot for this part' });
+    await expect(card.getByRole('img', { name: 'Bloodshot', exact: true })).toHaveCSS('height', '30px');
+    await expect(card.getByText('Bloodshot', { exact: true })).toHaveCount(0);
     await expect(card).toContainText(scene.reason);
     await expect(card).toContainText('Front to back · 3, 1, 2');
     await expect(card).toContainText(scene.alternative);
@@ -1213,6 +1215,26 @@ test.describe('plugin choices', () => {
     s.pluginResults = { [key]: { suggested: scene.id, used: scene.id, reason: scene.reason, version: scene.version, licence: scene.licence } };
     await page.reload();
     await expect(page.getByRole('region', { name: 'Plugin in the finished video' })).toContainText('Used Bloodshot 0.1.0 · MIT');
+  });
+
+  test('the orbit example plays locally and choosing it draws the project scene', async ({ page }) => {
+    const scene = {
+      ...suggestion, id: 'graphics/bloodshot', name: 'Bloodshot', version: '0.1.0',
+      template: 'orbit/clean', description: 'Add a 3D planet with orbiting rings and satellites.', params: {},
+      reason: 'Bloodshot can show rings and satellites orbiting a planet in 3D.', alternative: 'Keep the recording.',
+    };
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => r.fulfill({ path: join(dir, 'still.jpg'), contentType: 'image/jpeg' }));
+    const s = await open(page, { owner: true, plugins: { [key]: scene } });
+    const card = page.getByRole('region', { name: 'Bloodshot for this part' });
+    await expect(card.locator('video')).toHaveAttribute('poster', /bloodshot\.webp/);
+    await expect(card).toContainText(scene.description);
+    await card.scrollIntoViewIfNeeded();
+    await card.getByRole('button', { name: 'Pause the Bloodshot example' }).click();
+    await expect(card.locator('video')).toHaveJSProperty('paused', true);
+    expect(choice(s)).toBeUndefined();
+    await card.getByRole('button', { name: 'Use Bloodshot' }).click();
+    await expect(card.getByRole('img', { name: 'Bloodshot drawing of 3D orbit' })).toBeVisible();
+    await expect(card.locator('video')).toHaveCount(0);
   });
 
   test('a finished edit can explain a fallback without offering an unavailable plugin', async ({ page }) => {
@@ -1233,7 +1255,8 @@ test.describe('plugin choices', () => {
     const card = page.getByRole('region', { name: 'Cinetic for this part' });
     await expect(card).toContainText(suggestion.alternative);
     await expect(card).toContainText('on the computer running Rushes');
-    await expect(card.getByRole('button')).toHaveCount(0);
+    await expect(card.getByRole('button')).toHaveCount(1);
+    await expect(card.getByRole('button', { name: /the Cinetic example/ })).toBeVisible();
   });
 
   test('allowing a plugin in an editable taste is a separate choice after Use', async ({ page }) => {

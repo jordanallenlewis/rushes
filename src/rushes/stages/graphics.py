@@ -454,7 +454,14 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         voice = None
         if "time" in ov:
             t0 = float(ov["time"])
-        elif lead and end_at is None and kind != "title-card" and float(spec["box"]["w"]) >= 1 and float(spec["box"]["h"]) >= 1:
+        elif (
+            lead
+            and "plugin" not in ask
+            and end_at is None
+            and kind != "title-card"
+            and float(spec["box"]["w"]) >= 1
+            and float(spec["box"]["h"]) >= 1
+        ):
             # the card replaces the picture: it waits for the words it belongs to (cut.voice_lead_frames)
             onset = _sentence_start(sents, pieces, int(anchor["sid"])) if anchor and "sid" in anchor else t0
             onset = t0 if onset is None else onset
@@ -544,7 +551,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                     choice["template"],
                     choice["params"],
                     card["t"],
-                    "approved 3D scene" if choice["job"] == "3d-scene" else "approved card",
+                    "approved 3D scene" if choice["id"] == "graphics/bloodshot" else "approved card",
                     {"t": card["src"]} if card["src"] is not None else None,
                     cue_hold=choice["duration"],
                 )
@@ -1635,7 +1642,7 @@ def _cards(ctx: Ctx) -> dict:
         accent_text = isinstance((typography or {}).get("accent"), int)
         # An approved card uses the colours checked for its preview, even if the taste has since changed.
         settings = {k: v for k, v in extra.items() if k != "colors"} if choice else extra
-        if choice and choice["job"] == "3d-scene":
+        if choice and choice["id"] == "graphics/bloodshot":
             settings = {}  # a film with no lettering never needs the maker's font folder
         params = {**c["params"], **_extra_for(c, settings, partial(warn, at=c["out0"]), accent_text=accent_text)}
         screen = None
@@ -1687,7 +1694,7 @@ def _cards(ctx: Ctx) -> dict:
         )
         use = eng
         what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
-        if choice and choice["job"] == "3d-scene":
+        if choice and choice["id"] == "graphics/bloodshot":
             status, reason = "unsupported", "Bloodshot selected for the approved 3D scene"
         elif unsupported:
             status, reason = "unsupported", f"Cinetic does not draw {what}"
@@ -1958,6 +1965,10 @@ def phrase_card_gate(doc: dict) -> tuple[dict, dict]:
             why.append(f"{n} words, at most {PC.MAX_WORDS}")
         if len([a for a in str(p.get("accent") or "").split(",") if a.strip()]) > 1:
             why.append("more than one accent word")
+        if c.get("template") == "phrase-card/night" and box == (0, 0, 1, 1):
+            # The landscape replaces the camera. Only its reading line must clear the captions.
+            box = (0.08, 0.61, 0.84, 0.15)
+            rec = {**rec, "faces": []}
         x, y, w, h = box
         if x < MARGIN_X - eps or y < MARGIN_Y - eps or x + w > 1 - MARGIN_X + eps or y + h > 1 - MARGIN_Y + eps:
             why.append(f"box {b} leaves the title-safe area")

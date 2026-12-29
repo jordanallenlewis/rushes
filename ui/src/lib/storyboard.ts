@@ -67,7 +67,7 @@ export interface Making {
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
 export interface PluginOffer {
-  id: string; name: string; reason: string; alternative: string;
+  id: string; name: string; description?: string; reason: string; alternative: string;
   ready: boolean; installable: boolean; download_bytes: number; accepted?: boolean;
   version: string; files_sha256: string; template: string; template_sha256: string;
   params: { title?: string; order?: string; spacing?: number }; duration: number; computer: 'local'; references: string[];

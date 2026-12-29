@@ -94,14 +94,19 @@ for (const width of [1440, 390]) {
           await expect(sheet.getByRole('radio', { name: /Talking head/ })).toBeChecked();
           await expect(sheet.locator('video').first()).toHaveJSProperty('paused', true);
         }
-        if (i === 5) for (const plugin of ['Cinetic', 'HyperFrames', 'Bloodshot']) {
-          await expect(sheet.getByText(plugin, { exact: true })).toBeVisible();
-          await expect(sheet.getByRole('checkbox', { name: plugin })).toBeDisabled();
+        if (i === 5) {
+          for (const plugin of ['Cinetic', 'HyperFrames', 'Bloodshot']) {
+            await expect(sheet.getByRole('checkbox', { name: plugin })).toBeDisabled();
+          }
+          await expect(sheet.getByRole('img', { name: 'Bloodshot', exact: true })).toBeVisible();
+          await expect(sheet.getByText('Bloodshot', { exact: true })).toHaveCount(0);
         }
         if (i === 7) {
           await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible();
           await enter(page, sheet.locator('.video summary'));
           await expect(sheet.getByText('Example only')).toBeVisible();
+          await expect(sheet.locator('.video summary')).toBeInViewport({ ratio: 1 });
+          await expect(button('Test again')).toBeInViewport({ ratio: 1 });
           await shot('08-checks');
           await enter(page, button('Finish setup'));
           break;
@@ -148,6 +153,28 @@ for (const width of [1440, 390]) {
     } finally { server.stop(); }
   });
 }
+
+test('a long list of checks opens at its first row and scrolls clear of the footer', async ({ page }) => {
+  const server = await startMock(['--empty', '--first-setup']);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/setup/movie', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.data.rows) json.data.rows = Array(10).fill(json.data.rows).flat();
+      await route.fulfill({ response, json });
+    });
+    await page.goto(server.url + '#/setup/video');
+    const video = page.getByTestId('first-video');
+    await expect(video.locator('video[aria-label="Finished example"]')).toBeVisible();
+    await video.locator('summary').click();
+    await expect(video.locator('.result').first()).toBeInViewport({ ratio: 1 });
+    const last = video.getByRole('button', { name: 'Test again' });
+    await expect(last).not.toBeInViewport();
+    await page.keyboard.press('End');
+    await expect(last).toBeInViewport({ ratio: 1 });
+  } finally { server.stop(); }
+});
 
 test('a returning editor sees Projects and can repair one step without losing the caller', async ({ page }) => {
   const server = await startMock(['--first-setup']);

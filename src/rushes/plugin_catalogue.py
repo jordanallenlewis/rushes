@@ -19,9 +19,9 @@ from .engines.subprocess_adapter import PROTOCOL
 # Dispatch is closed even if another component has the same job, licence or executable name.
 WHEEL_LOCK = Path(__file__).resolve().parent / "data" / "cinetic-requirements.txt"
 JOBS = {
-    "cinetic": ("kinetic-text", "title-card/clean"),
-    "hyperframes": ("timed-phrase", "phrase-card/clean"),
-    "bloodshot": ("3d-scene", "three-layers/clean"),
+    "cinetic": {"kinetic-text": "title-card/clean", "title-waves": "title-card/waves"},
+    "hyperframes": {"timed-phrase": "phrase-card/clean", "night-landscape": "phrase-card/night"},
+    "bloodshot": {"3d-scene": "three-layers/clean", "3d-orbit": "orbit/clean"},
 }
 
 
@@ -77,8 +77,8 @@ def _manifest(c: dict) -> PluginManifest:
     from .engines.graphics_cinetic import KINDS, PARAMS
 
     key, spec = c["id"], dict(c["studio_plugin"])
-    job, template = JOBS[key]
-    if spec.pop("jobs") != {job: template} or spec["adapter"] != 1:
+    jobs = JOBS[key]
+    if spec.pop("jobs") != jobs or spec["adapter"] != 1:
         raise ValueError(f"Unsupported plugin contract for {key}")
     version = c["pinned_version"].removeprefix("v")
     scene = key == "bloodshot"
@@ -90,7 +90,7 @@ def _manifest(c: dict) -> PluginManifest:
     elif scene:
         revision = spec.pop("revision")
         files = spec.pop("files")
-        kinds = ("three-layers",)
+        kinds = ("three-layers", "orbit")
     else:
         if version != tools.HYPERFRAMES_PIN:
             raise ValueError("HyperFrames does not match the locked installation")
@@ -108,7 +108,6 @@ def _manifest(c: dict) -> PluginManifest:
         for d in sorted((templates.BUILTIN_DIR / kind).iterdir())
         if (d / "params.json").is_file()
     }
-    params = templates.load_spec(templates.resolve(template))["params"]
     m = PluginManifest(
         id="graphics/" + key,
         family="graphics",
@@ -129,13 +128,16 @@ def _manifest(c: dict) -> PluginManifest:
         jobs={
             job: {
                 "template": template,
-                "params": params,
+                "params": templates.load_spec(templates.resolve(template))["params"],
                 "scripts": [] if scene else ["Latin"],
                 "assets": [],
                 "check": "graphics.check_clip",
                 "sample": key,
-                "alternative": "Keep the recording or add your own picture of the layers." if scene else "Keep the recording.",
+                "alternative": "Keep the recording or add your own picture of the layers."
+                if job == "3d-scene"
+                else "Keep the recording.",
             }
+            for job, template in jobs.items()
         },
         output={
             "format": "ProRes 4444",
@@ -209,15 +211,16 @@ def check_request(m: PluginManifest, req: object) -> None:
     ):
         raise bad("invalid colours")
     if m.id == "graphics/bloodshot":
-        gap = req.params.get("spacing")
-        if not isinstance(gap, (int, float)) or not math.isfinite(gap) or req.params.get("order") is None:
-            raise bad("expected layer order and spacing")
+        if name == "three-layers/clean":
+            gap = req.params.get("spacing")
+            if not isinstance(gap, (int, float)) or not math.isfinite(gap) or req.params.get("order") is None:
+                raise bad("expected layer order and spacing")
         if colors.keys() - spec["colors"].keys():
             raise bad("unknown layer colour")
     scale = req.params.get("scale", 1)
     if type(scale) not in (float, int) or not 0 < scale <= 16:
         raise bad("invalid scale")
-    if name == "phrase-card/clean" and req.params.get("onsets"):
+    if spec["kind"] == "phrase-card" and req.params.get("onsets"):
         try:
             times = [float(t) for t in req.params["onsets"].split(",")]
         except ValueError as exc:

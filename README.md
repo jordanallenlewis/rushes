@@ -47,7 +47,8 @@ video with Shorts and thumbnails. For English speech it can also cut silences, r
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
 - **Choose a plugin for a scene.** Setup selects compatible plugins for new projects. [Compare examples](docs/how-to/plugins.md)
-  of Cinetic titles, HyperFrames timed words and Bloodshot 3D scenes. Untick any you don’t want.
+  of Cinetic title waves, HyperFrames words timed to speech over a moonlit landscape and a Bloodshot orbit in 3D.
+  Untick any you don’t want.
   The storyboard asks before using one on a scene. Built-in tools work offline.
   Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
   keeps approved videos on the versions you chose.

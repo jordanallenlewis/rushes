@@ -100,9 +100,15 @@ def test_managed_card(ctx_factory, eid):
 
 @pytest.mark.e2e
 @pytest.mark.parametrize(
-    "plugins", [pytest.param([CINETIC, HYPERFRAMES], marks=pytest.mark.node), [BLOODSHOT]], ids=["cards", "layers"]
+    "plugins,scene",
+    [
+        pytest.param([CINETIC, HYPERFRAMES], "cards", marks=pytest.mark.node, id="cards"),
+        pytest.param([CINETIC, HYPERFRAMES], "scenes", marks=pytest.mark.node, id="scenes"),
+        pytest.param([BLOODSHOT], "layers", id="layers"),
+        pytest.param([BLOODSHOT], "orbit", id="orbit"),
+    ],
 )
-def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins):
+def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins, scene):
     """From local sketch to the finished master, with no global plugin grant and no network or models."""
     import os
     import shutil
@@ -116,7 +122,7 @@ def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins):
     if BLOODSHOT in plugins:
         if not (film := os.getenv("RUSHES_TEST_BLOODSHOT")):
             pytest.skip("needs the reviewed Linux film archive")
-        cached = util.user_data_dir() / "downloads/bloodshot/bloodshot-linux-x64.zip"
+        cached = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
         cached.parent.mkdir(parents=True)
         shutil.copyfile(film, cached)
     elif not all(status(eid)["ready"] for eid in plugins):
@@ -137,15 +143,21 @@ def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins):
     if BLOODSHOT in plugins:
         # An explicit request for this take also works in the default taste, with automatic cards off.
         plugin_install.install(BLOODSHOT)
-        args += ["--set", "style.notes=Add a 3D animation. Layer order 3, 1, 2."]
+        brief = "Add a 3D orbit." if scene == "orbit" else "Add a 3D animation. Layer order 3, 1, 2."
+        args += ["--set", f"style.notes={brief}"]
     else:
+        brief = (
+            "Add a title card with waves. Show “Long silences” as I say it over a night landscape."
+            if scene == "scenes"
+            else "Add a title card. Show “Long silences” as I say it."
+        )
         args += [
             "--set",
             "graphics.enabled=true",
             "--set",
             'graphics.title_card={template="title-card/clean", title="Find your rhythm", hold=2.5}',
             "--set",
-            "style.notes=Add a title card. Show “Long silences” as I say it.",
+            f"style.notes={brief}",
         ]
 
     def check(*argv):
@@ -177,7 +189,15 @@ def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins):
         (cue,) = cues
         assert cue["backend"] == cue["receipt"]["backend"] == "cpu"
         assert cue["version"] == evidence[0]["version"] == status(BLOODSHOT)["version"]
-        assert cue["params"]["order"] == "312" and cue["frames"] == 90
+        if scene == "orbit":
+            assert cue["template"] == "orbit/clean" and 30 <= cue["frames"] <= 150
+            assert cue["box"] == {"x": 0, "y": 0, "w": 1, "h": 1}
+        else:
+            assert cue["params"]["order"] == "312" and cue["frames"] == 90
+    if scene == "scenes":
+        assert [c["template"] for c in cues] == ["title-card/waves", "phrase-card/night"]
+        assert [c["params"]["title"] for c in cues] == ["Find your rhythm", "Long silences"]
+        assert all(c["box"] == {"x": 0, "y": 0, "w": 1, "h": 1} for c in cues)
     clips = [Path(c["clip"]) for c in cues]
     times = [p.stat().st_mtime_ns for p in clips]
     check("run", str(take), *args)

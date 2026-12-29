@@ -1287,15 +1287,15 @@ components:
 - id: cinetic
   studio_plugin:
     name: Cinetic
-    description: Bring the words of a title into place one at a time.
-    jobs: {kinetic-text: title-card/clean}
+    description: Animate your title between waves of light.
+    jobs: {kinetic-text: title-card/clean, title-waves: title-card/waves}
     adapter: 1
     systems: [linux-x64]
     mem_gb: 0.5
     download_bytes: 50000000
     installed_estimate_bytes: 100000000
     temp_bytes: 250000000
-    dependencies: [Python, NumPy, skia-python, uharfbuzz, FFmpeg]
+    dependencies: [Python, NumPy, OpenCV, skia-python, uharfbuzz, FFmpeg]
     revision: ba59853731b5c1a8053fcdc979120f62921ce040
     licence_sha256: 4575a543ab88dad12ccea7d97e563d0bce5b448b06072e65d3264497dad326df
     scripts:
@@ -1376,8 +1376,8 @@ components:
 - id: hyperframes
   studio_plugin:
     name: HyperFrames
-    description: Show each word of a phrase as the speaker says it.
-    jobs: {timed-phrase: phrase-card/clean}
+    description: Time your words to speech over a moonlit landscape.
+    jobs: {timed-phrase: phrase-card/clean, night-landscape: phrase-card/night}
     adapter: 1
     systems: [linux-x64]
     mem_gb: 1.0
@@ -1434,25 +1434,25 @@ components:
 - id: bloodshot
   studio_plugin:
     name: Bloodshot
-    description: Show how three layers fit together in 3D.
-    jobs: {3d-scene: three-layers/clean}
+    description: Add a 3D planet with orbiting rings and satellites.
+    jobs: {3d-scene: three-layers/clean, 3d-orbit: orbit/clean}
     adapter: 1
     systems: [linux-x64]
     mem_gb: 1.0
-    download_bytes: 697205
-    installed_estimate_bytes: 696889
+    download_bytes: 706661
+    installed_estimate_bytes: 706345
     temp_bytes: 250000000
-    dependencies: [GNU C Library 2.27+, Python, NumPy, FFmpeg]
+    dependencies: [GNU C Library 2.27+, Python, NumPy, OpenCV, FFmpeg]
     revision: c39a3753b79a424d3648876a668f4be4cad7d021
     files:
-      archive_sha256: 6441cfbbb0789ebf0e6dfc0383ec1ddd7d93e71faf04e186694380d7815b7de4
+      archive_sha256: 7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed
       contents:
-        film: eabad783a2b28f46a4032b76301f13084b53e485ae36435881df0472ca727b2a
+        film: 9dac533ed9f83499f853f1a9f7541ccf92da959119e9b6cbbaefa1de37210bc8
         LICENSE: b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021
         THIRD-PARTY-NOTICES.md: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
     terms: Keep the MIT licence, copyright and third-party notices with copies of the software.
   stage: motion
-  name: Bloodshot (optional three-layer film, graphics/bloodshot)
+  name: Bloodshot (optional layers and orbit film, graphics/bloodshot)
   repo: https://github.com/anomalyco/bloodshot
   homepage: https://github.com/anomalyco/bloodshot
   licence: MIT

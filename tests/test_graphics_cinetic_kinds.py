@@ -30,6 +30,22 @@ def test_cinetic_declares_the_kinds_it_draws_and_refuses_the_rest():
         assert ei.value.kind == "bad_input" and "does not draw" in str(ei.value)
 
 
+def test_waves_title_takes_its_words_from_the_project():
+    from rushes.contract import RushesError
+    from rushes.templates import fill_params, load_spec
+
+    path = resolve("title-card/waves")
+    spec = load_spec(path)
+    assert spec["box"] == {"w": 1, "h": 1}
+    params = fill_params(spec, {"title": "A new start", "subtitle": "Day one"})
+    brief = gc.brief_from_request(GraphicsReq(path, params, 3, 30, 640, 360), {})
+    assert (brief.title, brief.subtitle) == ("A new start", "Day one")
+    assert brief.extra["waves"] == ()
+    assert brief.palette == (spec["colors"]["accent"],)
+    with pytest.raises(RushesError, match="next_word"):
+        fill_params(spec, {"next_word": "two words"})
+
+
 def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_is_chosen(ctx_factory, monkeypatch):
     """A card kind Cinetic does not draw never fails the run: the built-in renderer takes it, with one notice (#317)."""
     import io

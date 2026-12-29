@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Orbit · flat view</title>
+  <link rel="stylesheet" href="fonts.css">
+  <script src="vars.js"></script>
+</head>
+<body>
+  <!-- Colour key only. The compiled Bloodshot film draws the planet, rings and satellites. -->
+  <div data-composition-id="orbit" data-width="1920" data-height="1080" data-duration="5">
+    <svg viewBox="0 0 960 540" data-exit>
+      <rect width="960" height="540" fill="var(--surface)" />
+      <g data-part="normal" transform="translate(480 270)">
+        <circle r="46" fill="var(--accent)" />
+        <g fill="none" stroke-width="14">
+          <ellipse rx="220" ry="100" transform="rotate(-44)" stroke="var(--accent)" />
+          <ellipse rx="166" ry="149" stroke="#cae2ff" />
+          <ellipse rx="112" ry="53" transform="rotate(45)" stroke="var(--text)" />
+        </g>
+      </g>
+    </svg>
+  </div>
+  <script src="rushes-motion.js"></script>
+</body>
+</html>

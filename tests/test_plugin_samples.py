@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -12,8 +11,8 @@ import pytest
 from PIL import Image
 
 from rushes import media
-from rushes.plugin_catalogue import catalogue, digest, template_digest
-from rushes.plugin_samples import DURATION, FPS, SAMPLES, START, request
+from rushes.plugin_catalogue import catalogue, digest
+from rushes.plugin_samples import DURATION, EXAMPLES, SAMPLES, START, request
 
 from .conftest import has_ffmpeg
 
@@ -23,24 +22,24 @@ TAKE = Path(__file__).resolve().parents[1] / "examples" / "sample-take"
 def test_sample_recipe():
     record = json.loads((SAMPLES / "manifest.json").read_text(encoding="utf-8"))
     assert record["licence"] == "CC0-1.0"
-    assert record["take_sha256"] == digest(TAKE / "take.mp4")
-    assert record["audio_start_s"] == START
-    names = {"before"}
+    assert set(EXAMPLES) == {"cinetic", "hyperframes", "bloodshot"}
     for spec in catalogue():
         eid = spec["id"]
-        req = request(eid)
-        job = next(iter(spec["jobs"].values()))
-        names.add(job["sample"])
+        name = eid.split("/")[1]
         render = record["renders"][eid]
         for key in ("version", "revision", "adapter"):
             assert render[key] == spec[key]
-        assert render["request"] == {**asdict(req), "template": job["template"]}
-        assert render["template_sha256"] == template_digest(req.template)
-        assert len(bytes.fromhex(render["clip_sha256"])) == 32
-    assert record["files"] == {p.name: digest(p) for name in names for p in (SAMPLES / f"{name}.webp", SAMPLES / f"{name}.webm")}
+        template = spec["jobs"][EXAMPLES[name]]["template"]
+        assert render["template"] == template and render["template_sha256"] == spec["templates"][template]
+        assert set(render["masters"]) == {f"{name}.mp4", f"{name}.webp"}
+        assert all(len(bytes.fromhex(h)) == 32 for h in render["masters"].values())
+    files = list(SAMPLES.glob("*.web?"))
+    assert {p.name for p in files} == {f"{name}.{ext}" for name in EXAMPLES for ext in ("webp", "webm")}
+    assert sum(p.stat().st_size for p in files) < 3_000_000
+    assert record["files"] == {p.name: digest(p) for p in files}
 
 
-def test_word_anchors():
+def test_installer_word_anchors():
     words = json.loads((TAKE / "transcript.json").read_text(encoding="utf-8"))["words"]
     heard = [word for word in words if START <= word["t0"] < START + DURATION]
     params = request("graphics/hyperframes").params
@@ -49,31 +48,37 @@ def test_word_anchors():
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-@pytest.mark.parametrize("name", ["before", "cinetic", "hyperframes", "bloodshot"])
-def test_offline_comparison(name):
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_offline_scene(name):
     video = SAMPLES / f"{name}.webm"
     info = media.probe(video)
     stream = media.video_stream(info)
-    assert media.fps_of(stream) == FPS
-    assert len(media.audio_streams(info)) == 1
+    assert media.fps_of(stream) == 60 and not media.audio_streams(info)
     with Image.open(SAMPLES / f"{name}.webp") as picture:
-        assert picture.size == (stream["width"], stream["height"]) == (480, 270)
+        assert picture.size == (stream["width"], stream["height"]) == (960, 540)
         assert not picture.is_animated
-    # Count bright letters in the text band, away from the sun. The recording has no text.
+        poster = np.asarray(picture.convert("L").resize((240, 135)), dtype=float)
     data = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-threads", "1", "-i", str(video), "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-i",
+            str(video),
+            "-vf",
+            "scale=240:135",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-",
+        ]
     )
-    frames = np.frombuffer(data, np.uint8).reshape(round(FPS * DURATION), 270, 480)
-    ink = (frames[:, 98:170] > 190).sum(axis=(1, 2))
-    if name == "before":
-        assert ink.max() == 0
-    elif name == "bloodshot":
-        # The upper ring moves up as its layers separate, then returns to the middle.
-        upper = (frames[:, :72, 100:350] > 170).sum(axis=(1, 2))
-        assert upper[0] < 50 and upper[54] > 1000 and upper[-1] < 50
-    else:
-        assert ink[0] < ink[12] < ink[54]
-        assert ink[54] > 2000
-        if name == "hyperframes":
-            # “stays” and “natural” arrive separately, well after the opening words.
-            assert ink[18] < ink[33] < ink[54]
+    frames = np.frombuffer(data, np.uint8).reshape(300, 135, 240)
+    record = json.loads((SAMPLES / "manifest.json").read_bytes())["renders"]["graphics/" + name]
+    assert np.abs(frames[record["poster_frame"]] - poster).mean() < 5
+    # Every frame moves, and the seam is no larger than an ordinary transition.
+    motion = np.abs(np.diff(frames.astype(np.int16), axis=0, append=frames[:1])).mean(axis=(1, 2))
+    assert motion.min() > 0.05 and motion[-1] < 1.5 * motion[:-1].max()

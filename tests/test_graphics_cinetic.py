@@ -386,6 +386,21 @@ def test_engine_without_cinetic_is_unavailable(tmp_path, monkeypatch):
 
 @ffmpeg_only
 @pytest.mark.skipif(not gc.cinetic_status()["ok"], reason="Cinetic Studio is not installed on this machine")
+def test_waves_title(tmp_path):
+    params = {"title": "Choose wide", "next_word": "i", "last_word": "wider"}
+    req = GraphicsReq(resolve("title-card/waves"), params, 2, 12, 320, 180)
+    res = gc.cinetic.run(req, _ctx(tmp_path))
+    assert res.frames == 24 and count_frames(res.clip) == 24
+    first, second, third = [_rgba(res.clip, n) for n in (0, 8, 16)]
+    assert first[..., 3].min() == 255
+    assert not np.array_equal(first[:40], second[:40])  # the strands move above the title
+    # The middle word occupies only a sliver of the original slot.
+    widths = [np.count_nonzero((frame[80:135, :, 2] > 220).any(axis=0)) for frame in (first, second, third)]
+    assert 0 < widths[1] < widths[0] / 2 < widths[2]
+
+
+@ffmpeg_only
+@pytest.mark.skipif(not gc.cinetic_status()["ok"], reason="Cinetic Studio is not installed on this machine")
 def test_real_cinetic_install_renders_a_lower_third(tmp_path):
     _font()
     req = GraphicsReq(resolve("lower-third/clean"), {"title": "Ana Diaz", "subtitle": "Host"}, 1.0, 30.0, 640, 200)

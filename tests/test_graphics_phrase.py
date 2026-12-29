@@ -57,8 +57,8 @@ console.log(JSON.stringify(TIMES.map(at)));
 """
 
 
-def _run(tmp_path, params: dict, times: list[float], duration: float = 2.0) -> list[dict]:
-    req = GraphicsReq(resolve("phrase-card/clean"), params, duration, FPS, 1152, 118)
+def _run(tmp_path, params: dict, times: list[float], duration: float = 2.0, style: str = "clean") -> list[dict]:
+    req = GraphicsReq(resolve(f"phrase-card/{style}"), params, duration, FPS, 1152, 648 if style == "night" else 118)
     project = tmp_path / f"card-{params.get('entrance', 'words')}"
     prepare_project(req, project)
     script = _DOM.replace("TIMES", json.dumps(times))
@@ -75,9 +75,10 @@ def test_phrase_card_template_lints_clean():
 
 
 @needs_node
-def test_each_word_group_arrives_at_its_onset_in_its_final_place(tmp_path):
+@pytest.mark.parametrize("style", ["clean", "night"])
+def test_each_word_group_arrives_at_its_onset_in_its_final_place(tmp_path, style):
     params = {"title": "one small step forward", "onsets": "0,0.1,0.1,0.3", "accent": "2"}
-    rows = _run(tmp_path, params, [0.0, 0.05, 0.12, 0.29, 0.31])
+    rows = _run(tmp_path, params, [0.0, 0.05, 0.12, 0.29, 0.31], style=style)
     assert [w["text"] for w in rows[0]["words"]] == ["one", "small", "step", "forward"]
     seen = [[w["visibility"] for w in r["words"]] for r in rows]
     assert seen[0] == seen[1] == ["visible", "hidden", "hidden", "hidden"]
@@ -85,6 +86,32 @@ def test_each_word_group_arrives_at_its_onset_in_its_final_place(tmp_path):
     assert seen[4] == ["visible"] * 4
     assert rows[0]["card"]["visibility"] == "visible"  # the plate comes with the first word, never before it
     assert [w["cls"] for w in rows[0]["words"]] == ["", "", "accent", ""]  # one accent word
+
+
+@pytest.mark.node
+def test_night_landscape_uses_the_spoken_timing(tmp_path):
+    import numpy as np
+
+    from rushes import tools
+    from rushes.engines.graphics import hyperframes
+    from rushes.engines.ports import EngineCtx
+
+    from .conftest import has_ffmpeg
+    from .test_graphics import _rgba
+
+    if not tools.hyperframes_status()["ok"] or not has_ffmpeg():
+        pytest.skip("needs the pinned HyperFrames and ffmpeg")
+    params = {"title": "Good night", "onsets": "0,0.6", "accent": "1"}
+    req = GraphicsReq(resolve("phrase-card/night"), params, 1.5, 24, 480, 270)
+    result = hyperframes.run(req, EngineCtx("cpu", tmp_path, {}, lambda _: None))
+    assert result.frames == 36
+    early, late = (_rgba(result.clip, n) for n in (11, 24))
+    assert early[..., 3].min() == 255
+    assert np.abs(early[:150, :, 2].astype(int) - late[:150, :, 2]).mean() > 2
+    # The second half of the reading line stays empty until the second word is said.
+    assert (early[165:205, :240, 2] > 220).sum() > 50
+    assert (early[165:205, 240:, 2] > 220).sum() < 25
+    assert (late[165:205, 240:, 2] > 220).sum() > 50
 
 
 @needs_node

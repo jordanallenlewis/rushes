@@ -4,8 +4,9 @@ from dataclasses import replace
 
 import pytest
 
-from rushes import contracts, plugin_samples
+from rushes import contracts, plugin_samples, templates
 from rushes.engines import bloodshot
+from rushes.engines.graphics import GraphicsReq
 from rushes.engines.ports import EngineError
 
 
@@ -19,6 +20,19 @@ def test_command(tmp_path, backend):
     assert cmd[0] == str(tmp_path / bloodshot.PROGRAM) and len(cmd) == 5
     assert contracts.argv_mismatches(cmd, expected) == []
     assert contracts.argv_mismatches(cmd[:-1], expected)
+
+
+def test_orbit_command(tmp_path):
+    req = GraphicsReq(templates.resolve("orbit/clean"), {"colors": {"accent": "#0000ff"}}, 5, 60, 960, 540)
+    cmd = bloodshot.command(tmp_path, "cpu", req)
+    flags = contracts.invocation("bloodshot")["argv"]
+    expected = contracts.filled(flags, backend="cpu", params=f"[960,540,300,255,{0xCAE2FF},{0xE5F3FF}]")
+    assert contracts.argv_mismatches(cmd, expected) == []
+    for change in ({"params": {"order": "123"}}, {"params": {"spacing": 0.45}}, {"assets": {"file": tmp_path}}):
+        with pytest.raises(EngineError, match="Bloodshot"):
+            bloodshot.command(tmp_path, "cpu", replace(req, **change))
+    with pytest.raises(EngineError, match="processor"):
+        bloodshot.command(tmp_path, "gpu", req)
 
 
 def test_reject_parameters_and_assets(tmp_path):

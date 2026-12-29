@@ -897,6 +897,19 @@ def test_title_card_opens_the_video_for_its_own_hold(ctx_factory):
     assert got[0]["anchor"] == {"t": 0.0}  # the take time the edit opens on: a review veto finds it
 
 
+def test_waves_title_rolls_only_the_words_in_the_project(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    title = {"template": "title-card/waves", "title": "Find your rhythm", "hold": 5.0}
+    ctx = _ctx(ctx_factory, **{"graphics.title_card": title})
+    words = {"next_word": "voice", "last_word": "flow"}
+    edit = {"schema": "rushes.edits/2", "graphics": [{"kind": "title-card", "t": 0, "params": words}]}
+    (ctx.take / "edits.json").write_text(json.dumps(edit), encoding="utf-8")
+    (cue,) = cues(ctx)
+    assert cue["template"] == title["template"] and cue["out1"] == 5.0
+    assert cue["params"] == {"title": title["title"], "subtitle": "", **words}
+
+
 @ffmpeg_only
 def test_opening_title_is_settled_from_frame_zero(ctx_factory, fake_graphics):
     tc = {"template": "title-card/clean", "title": "Opening", "subtitle": "First line", "hold": 3.5}
@@ -1191,6 +1204,9 @@ def test_every_card_template_meets_the_minimum_text_size(name):
     from rushes.stages.qa import MIN_TEXT_PX
     from rushes.templates import text_px
 
+    if name in {"three-layers/clean", "orbit/clean"}:
+        assert text_px(resolve(name), 1.0) is None  # Bloodshot draws geometry without labels.
+        return
     lt = text_px(resolve("lower-third/clean"), 1.0)
     assert lt == 30.0 and MIN_TEXT_PX == lt
     assert text_px(resolve(name), 1.0) >= MIN_TEXT_PX

@@ -105,6 +105,7 @@ def build(source: Path, dest: Path, zig: str, sdk: Path | None = None) -> None:
         )
         maps.with_name("no-textures.c").write_text(code, encoding="utf-8")
         shutil.copyfile(Path(__file__).with_name("layers.c"), root / "layers.c")
+        shutil.copyfile(Path(__file__).with_name("orbit.h"), root / "orbit.h")
         sources = sorted(
             str(p.relative_to(root))
             for p in (root / trace).rglob("*.c")

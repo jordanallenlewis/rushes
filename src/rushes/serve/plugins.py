@@ -13,7 +13,7 @@ from starlette.routing import Route
 from .. import cache, plugin_install, plugin_inventory, plugin_preferences, util
 from ..contract import RushesError
 from ..plugin_catalogue import JOBS, digest, plugin
-from ..plugin_samples import SAMPLES
+from ..plugin_samples import EXAMPLES, SAMPLES
 from .guard import safe_name
 from .runs import LIVE, Runs
 
@@ -56,21 +56,21 @@ def allow_in_taste(name: str, eid: str, dirs: list[str]) -> None:
 
 
 def _sample(name: str) -> Path | None:
-    if name not in {f"{key}.{ext}" for key in (*JOBS, "before") for ext in ("webm", "webp")}:
+    if name not in {f"{key}.{ext}" for key in EXAMPLES for ext in ("webm", "webp")}:
         return None
     path = SAMPLES / name
     try:
         sample = util.jload(SAMPLES / "manifest.json")
         if path.is_symlink() or digest(path) != sample["files"][name]:
             return None
-        if path.stem != "before":
-            eid = "graphics/" + path.stem
-            spec = plugin(eid)
-            recorded = sample["renders"][eid]
-            if any(recorded[key] != spec[key] for key in ("version", "adapter", "revision")):
-                return None
-            if recorded["template_sha256"] != spec["templates"][recorded["request"]["template"]]:
-                return None
+        eid = "graphics/" + path.stem
+        spec = plugin(eid)
+        recorded = sample["renders"][eid]
+        if any(recorded[key] != spec[key] for key in ("version", "adapter", "revision")):
+            return None
+        template = spec["jobs"][EXAMPLES[path.stem]]["template"]
+        if recorded["template"] != template or recorded["template_sha256"] != spec["templates"][template]:
+            return None
         return path
     except (KeyError, OSError, TypeError, ValueError):
         pass
@@ -110,8 +110,7 @@ def _available(root: Path, runs: Runs, owner: bool) -> dict:
             sample_version=plugin(eid)["version"],
             projects=sorted(affected.get(eid, [])),
             busy=active or plugin_install.busy(eid),
-            sample=all(_sample(f"{key}.{ext}") for ext in ("webp", "webm"))
-            and bool(_sample("before.webp") and _sample("before.webm")),
+            sample=all(_sample(f"{key}.{ext}") for ext in ("webp", "webm")),
             **plugin_preferences.preference(eid),
         )
     if owner:

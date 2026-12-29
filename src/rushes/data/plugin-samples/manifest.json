@@ -1,94 +1,50 @@
 {
   "licence": "CC0-1.0",
   "recipe": "scripts/plugin_samples.py",
-  "take_sha256": "b919dab6173fe97364f5f4181c3e4c45c4fecc4789e26001471f78b11621ca4b",
-  "audio_start_s": 32.9,
-  "poster_s": 1.8,
   "renders": {
     "graphics/cinetic": {
       "version": "3.0.0",
       "adapter": 1,
       "revision": "ba59853731b5c1a8053fcdc979120f62921ce040",
-      "template_sha256": "b021b9e87206fb8a0c6bf14ad8cc40a8c1e343afb8aa75f7bb03a62f5805eba8",
-      "request": {
-        "template": "title-card/clean",
-        "params": {
-          "title": "Find your rhythm",
-          "colors": {
-            "surface": "#0e183500",
-            "accent": "#ffcf78"
-          }
-        },
-        "duration": 2.5,
-        "fps": 30,
-        "width": 400,
-        "height": 144,
-        "assets": {},
-        "start_settled": false,
-        "end_settled": false,
-        "typography": null
-      },
-      "clip_sha256": "be274d7a0c5162e8f2acb0e5a30582d82cc68005a4d41e2ded7a4b8e1e919d6f"
+      "template": "title-card/waves",
+      "template_sha256": "7b12a9a606c38dfdaa2a16d5491c0f961767387a0b836a771abc225c3af309ee",
+      "poster_frame": 17,
+      "masters": {
+        "cinetic.mp4": "018559b861b66b83408e5491aa3fce49934c9d54534d53389c494f12c3760045",
+        "cinetic.webp": "e5fde926e7c7fcb648535aba909d335454adf088c5cc84372d4391a629fcf585"
+      }
     },
     "graphics/hyperframes": {
       "version": "0.10.63",
       "adapter": 1,
       "revision": "b05d2ebbd8967bba2fb743bc6993e95e2ececa1ef068538888fd7550d771d2b3",
-      "template_sha256": "e76057abfe1f4821b15dd70f36ea0f43d0b1d054beb5c0d887ca23889edae6e6",
-      "request": {
-        "template": "phrase-card/clean",
-        "params": {
-          "title": "So the pacing stays natural",
-          "onsets": "0.14,0.28,0.40,0.82,1.24",
-          "accent": "4",
-          "scale": 0.56,
-          "colors": {
-            "surface": "#0e1835d9",
-            "accent": "#ffcf78"
-          }
-        },
-        "duration": 2.5,
-        "fps": 30,
-        "width": 448,
-        "height": 80,
-        "assets": {},
-        "start_settled": false,
-        "end_settled": false,
-        "typography": null
-      },
-      "clip_sha256": "7ed64107810455104e26a91640049fe3f444112b3d6e9f8c7b93dbe0fa5b92e9"
+      "template": "phrase-card/night",
+      "template_sha256": "00811f75730fa7a2d6f620a68d690da6e66bbf0ec2670bd985867a531569d1ef",
+      "poster_frame": 279,
+      "masters": {
+        "hyperframes.mp4": "9d2f790b9f869c84ef549ed35b698af02e0f1dd99d0abd5f2f9fae4ebd3a3b00",
+        "hyperframes.webp": "a47a1e63a8138b05429586077072803fd8cf1b0c016dcd0b5bc2704f8267c3b5"
+      }
     },
     "graphics/bloodshot": {
       "version": "0.1.0",
       "adapter": 1,
       "revision": "c39a3753b79a424d3648876a668f4be4cad7d021",
-      "template_sha256": "49bd1d8692aee2b47d832d9949b0fd6ec88cfe0d156cfc76bec30c4943cb7248",
-      "request": {
-        "template": "three-layers/clean",
-        "params": {
-          "order": "123",
-          "spacing": 0.53
-        },
-        "duration": 2.5,
-        "fps": 30,
-        "width": 260,
-        "height": 260,
-        "assets": {},
-        "start_settled": false,
-        "end_settled": false,
-        "typography": null
-      },
-      "clip_sha256": "e7df16bbb1d39d7448561328606eb633da88173653abd509aad75e776606e4dc"
+      "template": "orbit/clean",
+      "template_sha256": "83a50b2013cc05b4340cb8867139cdf28c1c6204805359cb3f8887f986fea902",
+      "poster_frame": 0,
+      "masters": {
+        "bloodshot.mp4": "7279d6e258b625299fb1380fe09ba23d8add112987cdcb7e4d85ac6413d01abf",
+        "bloodshot.webp": "810407dd8f53b2531280e0a90656b5c6a230091d0e300d3a7178d5db1d3aadb7"
+      }
     }
   },
   "files": {
-    "before.webm": "b5f8d1ce5650435a337762c788ef004a46a173843602128e90549dd2cb2775dc",
-    "before.webp": "1afaf9ff3ce922a21559dbc1cb697ef89449bb38acb39656ed36bf5baf9021e9",
-    "cinetic.webm": "f2f0ff0218a182bd6b01a6887f0d270781463244c8eff504a2cee4c893d1b3fd",
-    "cinetic.webp": "de5aa1f35574e39e357a39ac18cd74b6b6203658f5ad6a3f78ff780e42d5bc6a",
-    "hyperframes.webm": "96f4e9a0f7afc228a0da6ca3e479e70249042df6dfadfcf6bccccfe8a9e72756",
-    "hyperframes.webp": "1afc514972f73203dd2abcae601de4f7890a62e55191d6a3ea2f5bde8d2dd141",
-    "bloodshot.webm": "a4dc8356b5d813845c0b1bfe4f90e4862b7bb5e1a1b355122bec176ea4ed5d89",
-    "bloodshot.webp": "4feede248cd4f28779288eb68139a8c6eb61670718a871cb319b6119f8effeab"
+    "bloodshot.webm": "af6f3f3d18e4c623cf0dc4a5ef1082c337a3b113c0ba13589bf54c077338df8d",
+    "bloodshot.webp": "db375297562edca9e2caa21785e1b254dd1401aba954311ec0b537f2a1474f4c",
+    "cinetic.webm": "683c62b54fc80142c9aa9b6e64719949c23dfb6139dd2872b864da40b7a28f13",
+    "cinetic.webp": "21dd71a270fcb3b1040ddb06f2e213f55af0c724d9aa9f4e927475fe49b17d14",
+    "hyperframes.webm": "76610c6d9be0e2ceb6bca030302bd0b7ad45ca3ef58643c4660cb527cb284050",
+    "hyperframes.webp": "6759313dec7865f60ccd0f45f4f78f77aed673ab553885d32fe896370ca718c7"
   }
 }
