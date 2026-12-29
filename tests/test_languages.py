@@ -265,3 +265,22 @@ def test_shipped_take_matches_english_before_auto(sample_run):
     }
     for name, digest in before.items():
         assert hashlib.sha256((sample_run.out / "out" / name).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize(
+    ("language", "here", "allowed", "want"),
+    [
+        ("en", True, True, "small.en"),  # it hears a doubled word the multilingual model leaves out
+        ("en-GB", True, True, "small.en"),
+        ("en", False, True, "small"),  # nothing more is downloaded
+        ("en", True, False, "small"),  # the profile said so
+        ("de", True, True, "small"),
+    ],
+)
+def test_found_english_uses_the_english_model_that_is_here(ctx_factory, monkeypatch, language, here, allowed, want):
+    from rushes.engines.asr_model import profile_model
+
+    monkeypatch.setattr("rushes.speech_model.cached", lambda model: here and model == "small.en")
+    ctx = ctx_factory(**{"transcribe.language": "auto", "transcribe.english_only": allowed})
+    assert profile_model(languages.using(ctx, language).p) == want
+    assert profile_model(ctx.p) == "small"

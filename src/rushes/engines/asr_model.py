@@ -25,7 +25,8 @@ def check_language(model: str, language: str) -> None:
 def model_for(model: str, language: str, english_only: bool = True) -> str:
     """The faster-whisper model to load: the English-only ``.en`` variant of tiny/base/small/medium when the take is
     English (it spelled a names-heavy fixture better: small 0.286 -> small.en 0.214 word error rate with the same
-    vocabulary), else the name as given. Auto-detected language keeps the multilingual model."""
+    vocabulary), else the name as given. Automatic recognition starts with the multilingual
+    model; `languages.using` may choose the English one afterwards."""
     check_language(model, language)
     lang = language.split("-")[0].lower()
     return f"{model}.en" if english_only and lang == "en" and model in ENGLISH_ONLY else model
