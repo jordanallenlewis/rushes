@@ -70,7 +70,7 @@ def test_taste_opens_an_old_project_and_its_export_offline(tmp_path):
     (source / "mine.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.55\n')
     run = tmp_path / "_rushes/mine"
     (run / "work").mkdir(parents=True)
-    (run / "state.json").write_text(json.dumps({"stages": {}}))
+    (run / "state.json").write_text(json.dumps({"created": "2026-12-01T10:00:00Z", "stages": {}}))
     old = call(["status", str(tmp_path), "--profile", "mine", "--profile-path", str(source)])
     assert old[1] == 0 and old == call(["status", str(tmp_path), "--taste", "mine", "--taste-path", str(source)])
     export = tmp_path / "mine.rushes-profile.toml"
