@@ -16,7 +16,7 @@ No account, no AI plan needed.</p>
   <a href="https://rushes.cloud"><picture>
     <source type="image/avif" srcset="docs/assets/demo/hero.avif">
     <img src="docs/assets/demo/hero.webp" width="800"
-      alt="The Rushes studio at work on an interview. A video is dropped in and a storyboard appears. A part is dragged to another place. Deleting words shortens the video from 0:48 to 0:47. An “uh” leaves the sentence. Captions are switched on, the room behind the speaker is replaced by Earth at sunrise, and three computers share the work.">
+      alt="The Rushes studio at work on an interview. A video is dropped in and a storyboard appears. A part is dragged to another place. Deleting words shortens the video from 1:03.56 to 1:01.73. An “uh” leaves the sentence. Captions are switched on, the room behind the speaker is replaced by Earth at sunrise, and three computers share the work.">
   </picture></a><br>
   <sub><a href="#example">Compare the two versions</a><br>
   Interview and Earth: NASA · <a href="docs/assets/demo/MANIFEST.md">How this film was made</a></sub>

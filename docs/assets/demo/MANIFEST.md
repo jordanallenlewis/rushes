@@ -5,8 +5,8 @@ the top comes in two files. Browsers that can show AVIF take `hero.avif`, all ot
 
 | File | Pixels | Length | Rate | Frames | Size |
 |---|---|---:|---:|---:|---:|
-| `hero.avif` | 1600 × 900 | 23.50 s | 60 fps | 1,410 | 4,616,421 bytes |
-| `hero.webp` | 928 × 522 | 23.50 s | 30 and 60 fps | 747 | 5,963,916 bytes |
+| `hero.avif` | 1600 × 900 | 23.50 s | 60 fps | 1,410 | 4,598,183 bytes |
+| `hero.webp` | 928 × 522 | 23.50 s | 30 and 60 fps | 747 | 5,973,256 bytes |
 | `before-after.webp` | 1600 × 900 | 12.00 s | 33 fps | 396 | 5,984,046 bytes |
 
 ## What the pictures show
@@ -16,7 +16,7 @@ The film at the top uses the studio of Rushes 0.4.2 with a NASA interview.
 | Part | Recorded in the studio | Added for the film |
 |---|---|---|
 | Storyboard | Dropping the video, the storyboard, dragging a part to another place | Title, camera movement, larger pointer, smoother motion in the player |
-| Words | Selecting and deleting words | Title, the two running times in large type |
+| Words | Selecting four words, deleting them, the new running time | Title, the two running times in large type |
 | “Uh” | Nothing | The whole scene is drawn. The waveform comes from the voice. |
 | Captions | The switch and the captions | Title, a brighter picture of the speaker |
 | Background | The camera style menu | The speaker was cut out with BiRefNet Portrait, outside Rushes. The dividing line is drawn. |
@@ -81,7 +81,7 @@ See [NASA's media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-
 ## SHA-256
 
 ```text
-bdb97a78eb7d5e923f5757e5549b42f6e96f5fac54f5590f228edf0ecb827c28  hero.avif
-00b5f37fa8a5ceb086dff34bdc082c2188bf90fcdc562f9c41a9473039aa9d14  hero.webp
+ea4fb11c2793b3c5114e6517f244d5822e5a56b6bfafd0d29caa2daa991e8cdc  hero.avif
+a7148c5a48968decb52dbbb0ce5e532b389a9aa9ee722207765312d0de0d731c  hero.webp
 0afb39e913f65eac81d2f1e10ec38726c01af1b2a09bbca34b2f579994139f37  before-after.webp
 ```
