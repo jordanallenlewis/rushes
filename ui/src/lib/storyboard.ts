@@ -519,7 +519,7 @@ export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
     const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
     if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
-    const own = first?.otherwise ?? first?.until_then ?? first ?? { kind: 'speaker' as const };
+    const own = first?.otherwise ?? first?.until_then ?? first ?? { kind: 'scene' as const, shows: 'The picture has not been checked' };
     return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own }, proposed: first };
   };
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };

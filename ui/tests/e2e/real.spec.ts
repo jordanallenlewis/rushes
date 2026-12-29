@@ -148,11 +148,16 @@ for (const width of [1600, 320]) {
       const runs = (await r.json()).data;
       return runs.some((run: { run_id: string; state: string }) => run.run_id === data.run.run_id && run.state === 'done');
     }, { timeout: 180_000 });
+    // Opening Outputs also fetches status. Review must have the new master without a tab change.
+    await expect(review).not.toHaveAttribute('src', before!);
+    await play(review);
+    const after = await review.getAttribute('src');
+    await expect(applyButton(page)).toHaveCount(0);
+    await expect(page.getByText(/Proposed · Apply/)).toHaveCount(0);
     await page.getByRole('tab', { name: 'Outputs' }).click();
     const output = page.locator('video[aria-label="Master"]');
+    await expect(output).toHaveAttribute('src', after!);
     await play(output);
-    const after = await output.getAttribute('src');
-    expect(after).not.toBe(before);
     await page.getByRole('tab', { name: /^Review/ }).click();
     await master();
     await expect(review).toHaveAttribute('src', after!);

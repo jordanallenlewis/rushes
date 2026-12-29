@@ -98,6 +98,69 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(later.fb.notes).toEqual([{ t: 1, text: 'from elsewhere' }]);
   });
 
+  it('a late reply from before a typed change cannot bring the applied proposal back', async () => {
+    const { app, s } = await session();
+    const file = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [] };
+    let finish!: () => void;
+    vi.spyOn(app.client, 'feedback')
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...file, profile: { 'captions.position': 0.2 } }); }))
+      .mockResolvedValue(file);
+    const opening = s.loadFeedback();
+    await s.loadFeedback();
+    finish();
+    await opening;
+    expect(s.changes).toEqual([]);
+  });
+
+  it('a typed change that arrives before the first reply still recovers unsaved work', async () => {
+    const { app, s } = await session();
+    const file = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [] };
+    vi.spyOn(app.client, 'feedback').mockResolvedValue(file);
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: addNote(fb, 2, 'Keep this part.'), changes }));
+    const { s: reopened } = await session();
+    await reopened.loadFeedback(d.id);
+    expect(reopened.fb.notes).toEqual([{ t: 2, text: 'Keep this part.' }]);
+  });
+
+  it('a late reply cannot restore proposals removed by a successful save', async () => {
+    const { app, s } = await session();
+    const file = { schema: 'rushes.feedback/1' as const, profile: { 'captions.position': 0.2 }, rev: 'a' };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue(file);
+    vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'b' });
+    await s.loadFeedback();
+    let finish!: () => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(file); }));
+    const slow = s.loadFeedback();
+    await s.dropApplied([], [{ source: 'profile', path: 'profile.captions.position', op: 'set', value: 0.2 }]);
+    finish();
+    await slow;
+    expect(s.changes).toEqual([]);
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it.each([undefined, d.id])('drops an applied proposal but keeps unsaved notes (selection %s)', async (selected) => {
+    const { app, s } = await session();
+    const file = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [] };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ ...file, profile: { 'captions.position': 0.2 } });
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: addNote(fb, 2, 'Keep this part.'), changes }));
+    s.edit((fb, changes) => ({ fb: addNote(fb, 3, 'Start here.'), changes }));
+    read.mockResolvedValue(file);
+    await s.loadFeedback(selected);
+    expect(s.changes).toEqual([]);
+    expect(s.fb.notes).toHaveLength(2);
+    s.undo();
+    expect(s.changes).toEqual([]);
+    expect(s.fb.notes).toEqual([{ t: 2, text: 'Keep this part.' }]);
+    s.undo();
+    expect(s.changes).toEqual([]);
+    expect(s.fb.dirty).toBe(false);
+    s.redo();
+    expect(s.feedbackFile().profile).toBeUndefined();
+    expect(s.fb.notes).toHaveLength(1);
+  });
+
   it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {
     const { app, s } = await session();
     const id = 'move:7a2f10c3d4';

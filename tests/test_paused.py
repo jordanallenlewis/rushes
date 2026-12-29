@@ -939,10 +939,19 @@ def test_second_pause_sends_no_signal(group, monkeypatch, tmp_path, mac):
 
 @posix
 @pytest.mark.parametrize(
-    "wrapper, loss",
-    [(False, None), (True, None), (False, "supervisor"), (True, "supervisor"), (True, "threaded"), (True, "edit")],
+    "wrapper, how",
+    [
+        (False, "cancel"),
+        (True, "cancel"),
+        (False, "unbound"),
+        (True, "worker"),
+        (False, "supervisor"),
+        (True, "supervisor"),
+        (True, "threaded"),
+        (True, "edit"),
+    ],
 )
-def test_pause_reaches_a_command_in_its_own_session(tmp_path, wrapper, loss):
+def test_pause_reaches_a_command_in_its_own_session(tmp_path, wrapper, how):
     beats = tmp_path / "beats"
     command = """
 import os, sys, time
@@ -958,9 +967,11 @@ import sys, threading
 from rushes import procs
 children = procs.Children()
 def stage():
-    procs.Group(children).bind()
+    if sys.argv[3] not in ("unbound", "worker"):
+        procs.Group(children).bind()
     procs.run_group([sys.executable, '-c', sys.argv[1], sys.argv[2]], timeout=60)
-if sys.argv[3] == "threaded":
+if sys.argv[3] in ("threaded", "worker"):
+    children.bind()  # an extra worker does not inherit the calling thread's registry
     worker = threading.Thread(target=stage)
     worker.start()
     try:
@@ -971,7 +982,7 @@ if sys.argv[3] == "threaded":
 else:
     stage()
 """
-    watch = paused.Watch([sys.executable, "-c", edit, command, str(beats), str(loss)])
+    watch = paused.Watch([sys.executable, "-c", edit, command, str(beats), how])
 
     def control(command):
         os.write(watch._channel.fileno(), f"{command}\n".encode())
@@ -993,8 +1004,8 @@ else:
         until(lambda: beats.stat().st_size > at)
         control("pause")
         assert stopped(kid)
-        if loss:
-            os.kill(watch.pid if loss == "edit" else watch.proc.pid, signal.SIGKILL)
+        if how in ("edit", "supervisor", "threaded"):
+            os.kill(watch.pid if how == "edit" else watch.proc.pid, signal.SIGKILL)
         else:
             control("cancel 0")
         watch.wait(10)

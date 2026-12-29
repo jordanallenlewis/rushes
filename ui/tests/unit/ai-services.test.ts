@@ -129,8 +129,10 @@ describe('AI services controls', () => {
       own: false, routing: { mode: 'first', frames: false, services: [], pins: {}, available: ['local', 'cli:claude-code', 'cli:codex', 'anthropic'], jobs: [] },
     }));
     render(AiChoice);
-    expect(await screen.findByRole('checkbox', { name: 'Claude (Claude Code)' })).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: 'ChatGPT (Codex)' })).toBeVisible();
+    const programs = await screen.findAllByRole('checkbox', { name: /program/i });
+    expect(programs).toHaveLength(2);
+    expect(programs[0]).toHaveAccessibleName(/Claude \(Claude Code\)/);
+    expect(programs[1]).toHaveAccessibleName(/ChatGPT \(Codex\)/);
     expect(screen.getByRole('checkbox', { name: /Anthropic.*online/i })).toBeVisible();
     expect(document.body).not.toHaveTextContent('cli:');
   });
@@ -226,4 +228,5 @@ describe('Program sign-in', () => {
 
 it('never shows the id of a program', () => {
   expect(['cli:claude-code', 'cli:codex'].map(serviceName)).toEqual(['Claude (Claude Code)', 'ChatGPT (Codex)']);
+  expect(serviceName('cli:demo-program')).toBe('Demo program');
 });

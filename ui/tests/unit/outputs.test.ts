@@ -201,23 +201,31 @@ it('shows only the credit text from the current listing, even if an earlier read
   }
 });
 
-it('the open player reloads the master only when a new render replaces it', async () => {
+it.each(['running', 'idle'])('the open player loads a new master when the previous poll was %s', async (state) => {
   const { Session } = await import('../../src/lib/session.svelte');
   const { tick } = await import('svelte');
   const s = new Session('demo', 'talking-head');
   s.status = { schema: '', take: s.take, profile: s.profile, stages: { render: { status: 'done', key: 'first' } } };
+  const run = { run_id: 'edit', take: s.take, profile: s.profile };
+  vi.spyOn(app.client, 'runs').mockResolvedValueOnce(state === 'running' ? [{ ...run, state }] : []).mockResolvedValue([{ ...run, state: 'done' }]);
+  vi.spyOn(app.client, 'status').mockResolvedValue({ ...s.status, stages: { render: { status: 'done', key: 'second' } } });
   vi.spyOn(app.client, 'get').mockResolvedValue({ files: [f('out/master.mp4', 1000, 'video')] });
   vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
   try {
     render(OutputsView, { s, runs: { row: () => null } as never });
     const first = await screen.findByLabelText('Master', { selector: 'video' });
+    expect(first.getAttribute('src')).toContain('rev=first');
     s.status = { ...s.status };
+    await s.refreshRun();
     await tick();
     expect(screen.getByLabelText('Master', { selector: 'video' })).toBe(first);
-    s.status.stages.render = { status: 'done', key: 'second' };
+    // The poll can be the first to hear that the edit finished while the event stream reconnects.
+    await s.refreshRun();
     await tick();
     const next = screen.getByLabelText('Master', { selector: 'video' });
-    expect(next.getAttribute('src')).not.toBe(first.getAttribute('src'));
+    expect(next.getAttribute('src')).toContain('rev=second');
+    await s.refreshRun();
+    expect(app.client.status).toHaveBeenCalledOnce();
   } finally { cleanup(); vi.restoreAllMocks(); }
 });
 

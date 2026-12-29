@@ -6,8 +6,8 @@ other programs wherever they need them. A run binds its stage and placement thre
 new processes from those threads and kills every recorded one that is still running (its whole process group when it
 leads one, as plugins do), so the stage threads end promptly and can be joined before the run lock is released.
 
-``subprocess.Popen`` is replaced once, process-wide, by a subclass that records itself only when its creating thread is
-bound: every other caller (``rushes serve``, tests, an embedding application) sees the plain class behaviour.
+``subprocess.Popen`` is replaced once, process-wide, by a subclass that records itself for bound threads. In a supervised
+edit, it also reports separate groups from every thread so Pause reaches commands started outside a stage.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import Any
 
 _local = threading.local()
@@ -50,24 +50,6 @@ class Children:
         """Record the processes the calling thread starts from now on (a stage or placement thread)."""
         install()
         _local.children = self
-
-    @contextlib.contextmanager
-    def starting_group(self, fd: int, proc: subprocess.Popen) -> Iterator[None]:
-        """Register a separate group and share that entry with the supervisor before it can pause us."""
-        import fcntl  # noqa: PLC0415
-
-        with _starting:
-            fcntl.lockf(fd, fcntl.LOCK_EX)
-            try:
-                yield
-                self._add(proc)
-                try:
-                    os.write(fd, f"{proc.pid}\n".encode())
-                except OSError:
-                    _kill(proc)
-                    raise
-            finally:
-                fcntl.lockf(fd, fcntl.LOCK_UN)
 
     def _add(self, proc: subprocess.Popen) -> None:
         with self._lock:
@@ -177,8 +159,8 @@ class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
         if reg is not None and reg.stopped():
             raise OSError("the run was cancelled: no new process starts")
         separate = kwargs.get("start_new_session") or kwargs.get("process_group") == 0
-        if reg is not None and _groups is not None and separate:
-            with reg.starting_group(_groups, self):
+        if _groups is not None and separate:
+            with self._starting_group(_groups, reg):
                 super().__init__(*args, **kwargs)
                 self._rushes_group = True
         else:
@@ -186,12 +168,35 @@ class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
             if reg is not None:
                 reg._add(self)
 
+    @contextlib.contextmanager
+    def _starting_group(self, fd: int, reg: Children | None) -> Generator[None, None, None]:
+        """Register a separate group with the supervisor before it can pause us."""
+        import fcntl  # noqa: PLC0415
+
+        with _starting:
+            fcntl.lockf(fd, fcntl.LOCK_EX)
+            try:
+                yield
+                if reg is not None:
+                    reg._add(self)
+                try:
+                    os.write(fd, f"{self.pid}\n".encode())
+                except OSError:
+                    _kill(self)
+                    raise
+            finally:
+                fcntl.lockf(fd, fcntl.LOCK_UN)
+
 
 def install() -> None:
     """Replace ``subprocess.Popen`` with the recording subclass (once; idempotent)."""
     with _install_lock:
         if subprocess.Popen is not _TrackedPopen:
             subprocess.Popen = _TrackedPopen  # type: ignore[misc]
+
+
+if _groups is not None:  # a supervised edit can start a command before the first stage binds
+    install()
 
 
 # ------------------------------------------------------------------------------------------------ Windows Job Objects

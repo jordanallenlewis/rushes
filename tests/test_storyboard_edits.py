@@ -32,6 +32,12 @@ def test_examples(case):
     assert edits.resolve(DOC, WORDS, case["entries"]) == case["expected"]
 
 
+def test_returning_to_unchecked_footage_does_not_identify_a_speaker():
+    part = {"id": "one"}
+    doc = edits.pictured({"beats": [part], "left_out": []}, {"beats/one/seen": {"seen": {"kind": "filmed"}}})
+    assert board.seen_text(doc["beats"][0]["seen"]) == "The picture has not been checked"
+
+
 @pytest.mark.parametrize("case", DATA["edges"], ids=lambda c: c["name"])
 def test_a_start_the_final_check_would_refuse_is_named(case):
     words = {k: v | case["unclean"].get(k, {}) for k, v in WORDS.items()}

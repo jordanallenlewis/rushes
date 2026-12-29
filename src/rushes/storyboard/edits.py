@@ -188,7 +188,7 @@ def edge_text(note: dict, words: dict[str, dict]) -> str:
 
 def filmed(seen: dict | None) -> dict:
     """What a part shows without a picture laid over it."""
-    seen = seen or {"kind": "speaker"}
+    seen = seen or {"kind": "scene", "shows": "The picture has not been checked"}
     return seen.get("otherwise") or seen.get("until_then") or seen
 
 

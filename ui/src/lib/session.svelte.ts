@@ -127,6 +127,9 @@ export class Session {
   private pending: RushesEvent[] = [];
   private raf = 0;
   private statusTick = 0;
+  private statusRequest = 0;
+  private statusShown = 0;
+  private lastDone?: string;
 
   constructor(
     readonly take: string,
@@ -267,7 +270,7 @@ export class Session {
   async refresh(): Promise<void> {
     const c = app.client;
     const [status, words, edl, peaks, takes, signoff] = await Promise.allSettled([
-      c.status(this.take, this.profile),
+      this.readStatus(),
       c.words(this.take, this.profile),
       c.edl(this.take, this.profile),
       c.peaks(this.take, this.profile, 1600),
@@ -278,9 +281,8 @@ export class Session {
     if (knownTake) this.sources = takeSources(knownTake);
     else if (takes.status === 'fulfilled') this.failLoad(noProject(this.take));
     if (status.status === 'fulfilled') {
-      this.status = status.value;
-      if (this.run.run && !this.run.unneeded && this.status.unneeded) {
-        this.run = omitWork({ ...this.run, cutMode: this.status.cut_mode }, this.status.unneeded);
+      if (this.run.run && !this.run.unneeded && status.value.unneeded) {
+        this.run = omitWork({ ...this.run, cutMode: status.value.cut_mode }, status.value.unneeded);
       }
       const secs: Record<string, number> = {};
       for (const [k, v] of Object.entries(status.value.stages ?? {})) if (typeof v.secs === 'number') secs[k] = v.secs;
@@ -304,35 +306,49 @@ export class Session {
     this.ws?.close();
   }
 
+  /** Polls, view changes and render events can overlap. A late reply must not restore an older master. */
+  private async readStatus(): Promise<Status> {
+    const request = ++this.statusRequest;
+    const status = await app.client.status(this.take, this.profile);
+    if (request < this.statusShown && this.status) return this.status;
+    this.statusShown = request;
+    this.status = status;
+    return status;
+  }
+
   /** The status alone, once it was read: an edit changes what it says of the finished video. */
   async refreshStatus(): Promise<void> {
     if (!this.status) return; // `refresh` reads the first one
-    try { this.status = await app.client.status(this.take, this.profile); } catch { /* keep the last status */ }
+    try { await this.readStatus(); } catch { /* keep the last status */ }
   }
 
   async refreshRun(): Promise<void> {
     try {
       const runs = await app.client.runs();
-      this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && ['running', 'paused', 'checking'].includes(r.state)) ?? null;
+      const here = runs.filter((r) => r.take === this.take && r.profile === this.profile);
+      this.active = here.find((r) => ['running', 'paused', 'checking'].includes(r.state)) ?? null;
+      // Newest first. A short edit can finish between polls while the event stream reconnects.
+      const done = here.find(r => r.state === 'done')?.run_id;
+      const finished = this.runKnown && done && done !== this.lastDone;
       this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
       // SCHED: run state carries each stage's lane and what it waits on; re-read it now and then while a run goes.
-      if (!this.active && this.run.failed === 'qa' && ++this.statusTick % 3 === 0) {
+      if (finished || (!this.active && this.run.failed === 'qa' && ++this.statusTick % 3 === 0)) {
         // Edits, notes or a replacement recording can arrive while the strip stays open.
-        this.status = await app.client.status(this.take, this.profile);
+        await this.readStatus();
       } else if (!this.active && this.run.waitsFor?.waits_for === 'signoff' && !app.noSignoff && ++this.statusTick % 3 === 0) {
         // Signed somewhere else, or the edit changed while the build waits.
         this.signoff = await app.client.signoff(this.take, this.profile);
       } else if (this.active && ++this.statusTick % 3 === 0) {
         try {
-          const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.noSignoff ? null : app.client.signoff(this.take, this.profile)]);
-          this.status = status;
+          const [, signoff] = await Promise.all([this.readStatus(), app.noSignoff ? null : app.client.signoff(this.take, this.profile)]);
           this.signoff = signoff;
         } catch {
           /* keep the last status */
         }
       }
+      this.lastDone = done;
     } catch {
       /* the socket shows the connection state */
     }
@@ -428,37 +444,42 @@ export class Session {
   }
 
   private feedbackRead: () => void = () => undefined;
+  private feedbackRequest = 0;
   /** The feedback file was read (or could not be). */
   feedbackLoaded: Promise<void> = new Promise((done) => { this.feedbackRead = done; });
   async loadFeedback(changedId?: string): Promise<void> {
-    await this.readFeedback(changedId);
-    this.feedbackRead();
-  }
-  private async readFeedback(changedId?: string): Promise<void> {
-    if (this.fileRead && this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+    const request = ++this.feedbackRequest;
+    const previous = this.savedKey;
     try {
       const f = await app.client.feedback(this.take, this.profile);
-      if (this.fileRead && this.fb.dirty && !changedId) return;
-      // chosen before the file was here: on top of it, like what an earlier visit left
-      const drafts = [...this.back, ...(this.fb.dirty ? [{ base: this.savedKey, file: this.feedbackFile() }] : [])];
+      if (request !== this.feedbackRequest || previous !== this.savedKey) return; // another read or save won
       this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
-      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
-      // A thread removal (or its Undo) writes this vote independently of local answers.
-      // A later Save or local Undo must preserve it without discarding the other drafts.
-      if (changedId) {
-        const sync = (fb: FeedbackState) => {
-          const votes = { ...fb.votes };
-          if (saved.votes[changedId]) votes[changedId] = saved.votes[changedId];
-          else delete votes[changedId];
-          return { ...fb, votes };
+      const latest = this.fileOf(saved, changes);
+      this.savedKey = JSON.stringify(latest);
+      // A typed change can remove a proposal while unrelated notes are unsaved. Carry the local
+      // edits onto the new file, including the undo steps, so Save cannot bring the proposal back.
+      if (this.fileRead) {
+        const base = JSON.parse(previous) as Feedback;
+        const sync = (fb: FeedbackState, pending: Change[]) => {
+          const file = rebase(base, this.fileOf(fb, pending), latest);
+          const next = fromFeedback(file);
+          if (changedId) { // a thread removal or its Undo decides this vote
+            if (saved.votes[changedId]) next.votes[changedId] = saved.votes[changedId];
+            else delete next.votes[changedId];
+          }
+          return { fb: next, changes: changesFrom(file) };
         };
-        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
-        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
-        else this.settle(saved, changes);
+        if (previous !== this.savedKey || changedId) {
+          for (const step of [...this.undoStack, ...this.redoStack]) Object.assign(step, sync(step.fb, step.changes));
+          const next = this.fb.dirty ? sync(this.fb, this.changes) : { fb: saved, changes };
+          this.settle(next.fb, next.changes);
+        }
       } else {
+        // Choices made before the first reply belong on top of it, like what an earlier visit left.
+        const drafts = [...this.back, ...(this.fb.dirty ? [{ base: previous, file: this.feedbackFile() }] : [])];
         this.cameBack = this.back.length > 0 || !!this.caption;
         this.fileRead = true;
         if (drafts.length) this.undoStack = [];
@@ -475,7 +496,9 @@ export class Session {
       }
       this.fbAvailable = true;
     } catch (e) {
-      this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
+      if (request === this.feedbackRequest) this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
+    } finally {
+      if (request === this.feedbackRequest) this.feedbackRead();
     }
   }
 

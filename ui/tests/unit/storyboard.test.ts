@@ -205,6 +205,12 @@ describe('shortening and moving', () => {
 });
 
 describe('words', () => {
+  it('does not invent a speaker when returning to footage with no picture description', () => {
+    const part = { ...board.beats[0], seen: undefined };
+    const doc = sb.pictured({ ...board, beats: [part] }, sb.lay(part.id, []));
+    expect(sb.seenLines(doc.beats[0]).lines[0]).toBe('The picture has not been checked');
+  });
+
   it('says what is seen without file endings or keys', () => {
     expect(sb.seenLines(board.beats[1])).toEqual({ missing: true, lines: ['The old iron ring in the harbour wall', 'Until you have it: the speaker, on camera'] });
     expect(sb.seenLines(board.beats[2]).lines[0]).toBe('Your clip “low water”, from the word “water” on');

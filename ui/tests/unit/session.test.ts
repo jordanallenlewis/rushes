@@ -76,6 +76,25 @@ describe('Session event stream', () => {
   });
 });
 
+it('a slow status reply from before the render cannot put the previous master back', async () => {
+  const { app } = await import('../../src/lib/app.svelte');
+  const { Session } = await import('../../src/lib/session.svelte');
+  const s = new Session('t', 'p');
+  const status = (key: string) => ({ schema: '', take: 't', profile: 'p', stages: { render: { status: 'done', key } } });
+  s.status = status('first');
+  let finish!: () => void;
+  const read = vi.spyOn(app.client, 'status')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(status('first')); }))
+    .mockResolvedValue(status('second'));
+  try {
+    const slow = s.refreshStatus();
+    await s.refreshStatus();
+    finish();
+    await slow;
+    expect(s.masterUrl).toContain('rev=second');
+  } finally { read.mockRestore(); }
+});
+
 it('keeps skipped profile keys pending after Apply', async () => {
   const { app } = await import('../../src/lib/app.svelte');
   const { Session } = await import('../../src/lib/session.svelte');

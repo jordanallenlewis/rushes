@@ -33,8 +33,8 @@ const NAMES: Record<string, string> = {
   local: 'This computer', 'openai-compatible': 'Your model server', openai: 'OpenAI API', anthropic: 'Anthropic API',
   'cli:claude-code': 'Claude (Claude Code)', 'cli:codex': 'ChatGPT (Codex)',
 };
-/** The name people know a service by; an unknown one keeps its id. */
-export const serviceName = (id: string) => NAMES[id] ?? id;
+/** A newer server can offer a program this page does not know yet. */
+export const serviceName = (id: string) => NAMES[id] ?? id.replace(/^cli:/, '').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
 
 export const SENDS_TEXT: Record<AiSends, string> = {
   nothing: 'Sends nothing',

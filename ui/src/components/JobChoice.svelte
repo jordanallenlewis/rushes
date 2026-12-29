@@ -20,8 +20,8 @@
     { id: 'best', name: 'Best available', about: 'Each job goes to the service that measured best at it, among those you allow. Until you measure them, this computer comes first.' },
   ];
   const outside = $derived(routing.available.filter((s) => s !== 'local'));
-  const label = (id: string) => id.startsWith('cli:') || id === 'openai-compatible'
-    ? serviceName(id) : `${serviceName(id).replace(/ API$/, '')} (online service)`;
+  const label = (id: string) => id.startsWith('cli:') ? `${serviceName(id)} is a program you sign in to.`
+    : id === 'openai-compatible' ? serviceName(id) : `${serviceName(id).replace(/ API$/, '')} is an online service.`;
   const offered = (job: { services: string[] }) => job.services.filter((s) => s === 'local' || (mode !== 'local' && services.includes(s)));
 
   async function save() {
