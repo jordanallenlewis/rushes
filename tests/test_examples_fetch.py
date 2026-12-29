@@ -6,6 +6,7 @@ import io
 import json
 import urllib.error
 import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
@@ -206,6 +207,18 @@ def test_manifest_rejects_signed_queries_and_noncanonical_hashes(server, registr
     with pytest.raises(RushesError) as exc:
         examples.load_manifest("synthetic")
     assert "lowercase" in exc.value.message
+
+
+def test_github_release_can_redirect_to_a_temporary_signed_asset():
+    request = urllib.request.Request("https://github.com/org/project/releases/download/example/clip.mp4")
+    redirect = examples._PublicRedirects().redirect_request
+    asset = "https://release-assets.githubusercontent.com/clip.mp4?sig=temporary"
+    assert redirect(request, None, 302, "", {}, asset).full_url == asset
+    request.set_proxy("proxy.invalid", "https")
+    assert redirect(request, None, 302, "", {}, asset).full_url == asset
+    for unsafe in (asset.replace("https:", "http:"), "https://fixtures.invalid/clip.mp4?sig=temporary"):
+        with pytest.raises(RushesError):
+            redirect(request, None, 302, "", {}, unsafe)
 
 
 def test_examples_parser_has_required_nested_commands():

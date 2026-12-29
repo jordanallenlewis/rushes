@@ -64,8 +64,12 @@ storyboard leads back to the page.
 The storyboard player and the small pictures beneath it use the same HDR conversion as the finished video.
 Once the picture step has run, both show the recording with the same overall exposure and colour as **Live**.
 
-**Try the example**, in the menu of the project list, adds the bundled CC0 sample take. The studio is light or dark like your
-system; pick one yourself under **Settings**, **Appearance**.
+**Open the example** on the first page and **Try the example** in the project list open a 33-second
+[NASA interview](https://svs.gsfc.nasa.gov/14553/) about Venus and Jupiter. Rushes downloads it once
+(about 21 MB) and checks it before use. You can cancel the download. If the interview is unavailable,
+Rushes opens the built-in recording and explains why. NASA does not endorse Rushes.
+
+The studio follows your system's light or dark appearance. You can change it under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 

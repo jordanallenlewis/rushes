@@ -927,17 +927,26 @@ paths:
   /api/takes/example:
     post:
       tags: [serve]
-      summary: "Copy the bundled CC0 sample take into <root>/sample-take: {take: sample-take, path, created}"
+      summary: Open the example interview or the bundled recording
       description: |
-        Copies take.mp4, transcript.json and MANIFEST.md (each a new file, never overwriting). When <root>/sample-take
-        already holds take.mp4 nothing is copied (200, created false). 501 when this install has no bundled sample
-        (capabilities.example false); 409 when sample-take is a link or a file.
+        With interview set to start, the request waits for the verified download or its cached copy and opens
+        Example interview. If the download fails it opens the bundled recording and adds fallback: true.
+        While start waits, progress returns {done, total} in bytes and cancel stops the download. A cancelled
+        request returns {cancelled: true} without opening either project.
+        An empty object always selects the bundled recording in <root>/sample-take. Existing files are never
+        overwritten. The bundled recording is unavailable when capabilities.example is false (501).
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                interview: {type: string, enum: [start, progress, cancel]}
       responses:
         "201": {description: 'envelope, command "serve example"; data {take, path, created: true}', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
-        "200": {description: "already there (created false)", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
+        "200": {description: "Existing project, progress or cancellation", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "413": {description: "body over 64 KiB", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}

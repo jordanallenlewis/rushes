@@ -612,10 +612,13 @@ route('POST', '/api/takes', async (req, res) => {
   if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
   created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
 });
-route('POST', '/api/takes/example', (req, res) => {
+route('POST', '/api/takes/example', async (req, res) => {
   if (!CAPS.example) return fail(res, 501, 'serve example', 'usage', 'the bundled example is not available', 'add a project folder');
+  const action = (await body(req))?.interview;
+  if (action === 'progress') return send(res, 200, env('serve example', { done: 0, total: 0 }));
+  if (action === 'cancel') return send(res, 200, env('serve example', { cancelled: true }));
   if (EMPTY && !created.has('sample-take')) created.set('sample-take', { files: new Map([['take.mp4', { name: 'take.mp4', size: 922378, mtime: Date.now() / 1000, kind: 'video' }]]) });
-  send(res, created.has('sample-take') ? 201 : 200, env('serve example', { take: 'sample-take', path: path.join(SHOWN, 'sample-take'), created: created.has('sample-take') }));
+  send(res, created.has('sample-take') ? 201 : 200, env('serve example', { take: 'sample-take', path: path.join(SHOWN, 'sample-take'), created: created.has('sample-take'), ...(action === 'start' ? { fallback: true } : {}) }));
 });
 route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');

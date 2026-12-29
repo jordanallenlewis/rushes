@@ -11,6 +11,7 @@
   import AddWorker from '../components/AddWorker.svelte';
   import AiChoice from '../components/AiChoice.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import ExampleDownload from '../components/start/ExampleDownload.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorAnswer } from '../lib/doctor';
@@ -127,10 +128,7 @@
       busy = false;
     }
   }
-  async function tryExample() {
-    busy = true;
-    try { const r = await app.client.example(); await leave(() => app.go({ view: 'new', take: r.take })); } catch (e) { app.error(e, 'Could not add the example'); } finally { busy = false; }
-  }
+  let example = $state<ReturnType<typeof ExampleDownload>>();
   function dropFiles(e: DragEvent) { e.preventDefault(); over = false; files = [...(e.dataTransfer?.files ?? [])]; }
 
   function key(e: KeyboardEvent) {
@@ -248,7 +246,10 @@
         {:else if !app.caps.new_take}
           <p class="note">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in the list.</p>
         {/if}
-        {#if app.caps.example}<p class="or"><button class="btn ghost" disabled={busy} onclick={tryExample}>or try the example project</button></p>{/if}
+        {#if app.caps.example}
+          <p class="or"><button class="btn ghost" disabled={busy} onclick={() => example?.open()}>or try the example project</button></p>
+          <ExampleDownload bind:this={example} bind:busy {leave} />
+        {/if}
         {#if app.caps.hub && hub.state?.enabled && !hub.elsewhere}
           {#if hub.handle}<p class="note" role="status">Signed in as {hub.handle}.</p>
           {:else}<details class="fold account"><summary>Rushes account<small>Optional</small></summary><SignIn plain aside why="Rushes does everything without an account. One is only for sharing your own styles, rating and commenting. You can sign in later in Settings." /></details>{/if}

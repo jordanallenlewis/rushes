@@ -64,6 +64,46 @@ test('the first screen is a drop zone and nothing else', async ({ page }) => {
   expect(red).toBe(0);
 });
 
+test('the example waits for a click, shows progress and can be cancelled and opened again', async ({ page }) => {
+  const requests: string[] = [];
+  let stop!: () => void;
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  await page.route('**/api/takes/example', async (route) => {
+    const action = route.request().postDataJSON().interview;
+    requests.push(action);
+    if (action === 'progress') return route.fulfill({ json: { ok: true, data: { done: 5_000_000, total: 10_000_000 } } });
+    if (action === 'cancel') stop();
+    else if (!requests.includes('cancel')) await stopped;
+    else {
+      // The second try returns a project from the mock without fetching any footage.
+      const response = await route.fetch({ url: new URL('/api/takes', route.request().url()).href, postData: { file: 'Example interview.mp4' } });
+      return route.fulfill({ response });
+    }
+    await route.fulfill({ json: { ok: true, data: { cancelled: true } } });
+  });
+  await page.goto('');
+  const open = page.getByRole('button', { name: 'Open the example' });
+  await expect(open).toBeVisible();
+  expect(requests).toEqual([]);
+  await open.click();
+  await expect(page.getByRole('progressbar', { name: /interview/ })).toHaveJSProperty('position', 0.5);
+  await page.getByRole('button', { name: 'Cancel download' }).click();
+  await expect(open).toBeEnabled();
+  expect(requests.filter((x) => x !== 'progress')).toEqual(['start', 'cancel']);
+  await open.click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Example interview');
+});
+
+test('the built-in example explains why it opened, and the list still offers the interview', async ({ page }) => {
+  await page.goto('');
+  await page.getByRole('button', { name: 'Open the example' }).click();
+  await expect(page).toHaveURL(/#\/new\/sample-take$/);
+  await expect(page.getByRole('region', { name: 'Notices' })).toContainText('Rushes couldn’t download the interview, so it opened the built-in example.');
+  await page.goto('#/');
+  await page.getByRole('button', { name: 'List options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Try the example' })).toBeVisible();
+});
+
 test('a drop on the first screen starts a project; what is no recording starts none', async ({ page }) => {
   await page.goto('');
   const drop = async (name: string, type: string) => {

@@ -1,0 +1,8 @@
+licence = "LicenseRef-Public-Domain-USGov"
+attribution = "Footage: NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse Rushes."
+
+[[files]]
+name = "example-interview.mp4"
+url = "https://github.com/jordanallenlewis/rushes/releases/download/example-1/example-interview.mp4"
+size = 20552819
+sha256 = "e63bf87796d79fe3c6ca4735b9c82b8cd944178e735d8147b3f5a5cc5f0faed8"
