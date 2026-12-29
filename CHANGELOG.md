@@ -7,9 +7,31 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.1] - 2026-12-28
+
+Rushes 0.4.1 takes your edit into Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive, straight from the studio.
+
+    pip install -U rushes
+
+### Added
+
+- Export an editable timeline and its media for Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive from the studio’s Outputs menu.
+
+### Changed
+
+- The Account page now explains that your sign-in is only for shared styles. ([#1293](https://github.com/jordanallenlewis/rushes/pull/1293))
+- The studio now labels the two programs ChatGPT (Codex) and Claude (Claude Code). Saved choices stay the same.
+
+### Fixed
+
+- The storyboard player and its small pictures now show the same overall exposure and colour as Live once the picture step has run.
+- The studio now previews requests such as “Bigger captions” with the change and its estimated run time, and names the change in the reply.
+- When a built-in loudness target would flatten too many peaks, Rushes tries a quieter mix down to -18 LUFS and tells you the level it reached.
+
+
 ## [0.4.0] - 2026-12-28
 
-Rushes OSS 0.4.0, the free open-source version for your own computer, shows you a storyboard before it builds the video. You change the edit by hand or in plain words, and can undo each change. A desktop app for Windows and Linux is new.
+Rushes 0.4.0, a free and open source video editor for your own computer, shows you a storyboard before it builds the video. You change the edit by hand or in plain words, and can undo each change. A desktop app for Windows and Linux is new.
 
 This is what is new since 0.3.1. The sections of the two betas, further down in the changelog, list their part in full.
 
@@ -122,7 +144,7 @@ Or [get the desktop app](https://github.com/jordanallenlewis/rushes/blob/main/do
 - The podcast style says it keeps the wide view throughout. The gameplay style says it cuts silent stretches. Buttons and formats that do nothing yet are hidden.
 
 #### Name, installing, checks and documentation
-- The free open-source version is now Rushes OSS, beside the hosted service Rushes Cloud. The `rushes` command, package and licence stay the same. In the studio and guides, local AI models are those on your own computer.
+- The `rushes` command, package and licence stay the same. In the studio and guides, local AI models are those on your own computer.
 - The Mac app, which follows shortly, will open in a window that shows how to install it.
 - `rushes showcase` and `rushes montage` need an output name that ends in `.mp4`.
 - A sign-off counts again when you undo a change or go back to what you signed.
