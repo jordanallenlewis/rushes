@@ -78,6 +78,12 @@ def test_good_pr_passes_with_no_notes():
     assert "Nothing blocking" in text and "Must fix" not in text and "@contributor" in text
 
 
+def test_the_owner_is_named_without_a_mention():
+    for r in (run(), run(files=[f("src/rushes/cli.py"), f("tests/test_cli.py")])):  # one that passes, one that does not
+        text = pr_review.render(r, "a" * 40, pr_review.OWNER)
+        assert f"Thanks {pr_review.OWNER}!" in text and "@" + pr_review.OWNER not in text
+
+
 def test_missing_tests_is_a_suggestion():
     r = run(files=[f("src/rushes/cli.py"), f("changelog.d/31.fixed.md", status="added")])
     assert r.ok

@@ -365,10 +365,11 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
 
 def render(r: Report, head_sha: str, author: str) -> str:
     out = [MARKER, "### Automated PR checks", ""]
+    who = author if author.lower() == OWNER else f"@{author}"  # an @ would notify the owner about every PR of their own
     if r.ok:
-        out.append(f"Thanks @{author}! Nothing blocking from the automated checks. A maintainer reviews the change itself.")
+        out.append(f"Thanks {who}! Nothing blocking from the automated checks. A maintainer reviews the change itself.")
     else:
-        out.append(f"Thanks @{author}! A few things to fix before review; the `{CHECK_NAME}` check passes once they are done.")
+        out.append(f"Thanks {who}! A few things to fix before review; the `{CHECK_NAME}` check passes once they are done.")
     if r.must:
         out += ["", "**Must fix**", ""] + [f"- {m}" for m in r.must]
     if r.suggest:
