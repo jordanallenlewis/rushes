@@ -73,6 +73,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1148](https://github.com/jordanallenlewis/rushes/issues/1148) Studio 2: everything is saved at once, and one line says what is happening  
   _0.4.5: Shared styles; enhancement; area:ui_  
   Part of #1146.
+- [#1284](https://github.com/jordanallenlewis/rushes/issues/1284) A library of references that every edit and thumbnail uses, with proof  
+  _0.4.5: Shared styles; enhancement; area:profiles_  
+  A library of references inside Rushes: editing styles, thumbnail styles, single shots and editing skills.
 - [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
   _0.5: Short-form action reels_  
   In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
@@ -163,21 +166,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1207](https://github.com/jordanallenlewis/rushes/issues/1207) **in progress, do not start** Learn a thumbnail style from example thumbnails  
   _0.4: Steer the edit; enhancement; area:profiles_  
   "Here are thumbnails I like.
-- [#1210](https://github.com/jordanallenlewis/rushes/issues/1210) Subtitles only where they help: choose Automatic, On or Off for each video  
-  _0.4.5: Shared styles; enhancement; area:captions_  
-  Every built-in style burns subtitles into the finished video, because captions.mode = "running" and captions.burn = true sit in base.toml.
 - [#1216](https://github.com/jordanallenlewis/rushes/issues/1216) **in progress, do not start** A slow graphics check makes a paired computer look unreachable  
   _0.4: Steer the edit; bug; area:workers; platform:windows_  
   A computer that shares its graphics card with another one looks at its own hardware before it answers.
-- [#1225](https://github.com/jordanallenlewis/rushes/issues/1225) A run fails after the project folder was renamed or moved  
+- [#1274](https://github.com/jordanallenlewis/rushes/issues/1274) Thumbnails: never use a frame whose private text no crop can hide  
   _0.4: Steer the edit; bug_  
-  make an edit, then rename or move the project folder on disk.
-- [#1233](https://github.com/jordanallenlewis/rushes/issues/1233) **in progress, do not start** On a Mac, an emoji can stop an edit, and captions in other scripts are measured wrongly  
-  _0.4: Steer the edit; bug; platform:macos_  
-  An emoji in a caption or in a title can stop the edit.
-- [#1235](https://github.com/jordanallenlewis/rushes/issues/1235) Studio: "Remove filler words." cuts a whole sentence  
-  _0.4: Steer the edit; bug_  
-  In the studio, typing Remove filler words.
+  A frame of a screen recording can show private text, such as a mail address, over its whole area.
+- [#1300](https://github.com/jordanallenlewis/rushes/issues/1300) The example project shows a real recording  
+  _0.4: Steer the edit_  
+  "Open the example" on the first page opens a moving yellow square with a computer voice.
+- [#1303](https://github.com/jordanallenlewis/rushes/issues/1303) A held last picture is sometimes the one before it  
+  _0.4: Steer the edit_  
+  A part that is held past the end of a screen recording can very rarely show the wrong picture: the second-to-last one of the recording inst…
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
   _0.5: Short-form action reels; enhancement_  
   What happens
@@ -322,6 +322,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1247](https://github.com/jordanallenlewis/rushes/issues/1247) **in progress, do not start** perf(render): too few parts of a long video run at once with FFmpeg 8.1 and newer  
   _0.4: Steer the edit; bug; platform:macos_  
   Rushes puts the parts of a long video together several at a time, as many as the free memory allows.
+- [#1273](https://github.com/jordanallenlewis/rushes/issues/1273) Small faults left over from #1230  
+  _0.4: Steer the edit_  
+  What #1230 also touched and the smaller change that replaces it leaves out.
+- [#1275](https://github.com/jordanallenlewis/rushes/issues/1275) Thumbnail headlines: four small gaps  
+  _0.4: Steer the edit; bug_  
+  Left over from #1229.
 - [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
   _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
@@ -595,48 +601,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1162](https://github.com/jordanallenlewis/rushes/issues/1162) Publish, sound, picture and docs: the small faults left after #1161  
   _0.4.5: Shared styles_  
   Small things left from the changes merged in #1161.
-- [#1238](https://github.com/jordanallenlewis/rushes/issues/1238) The loudest moment without words is no longer the one that is kept  
-  _0.4: Steer the edit; P1_  
-  In a recording with a loud launch, 0.4.0b2 kept the 7 seconds of the engines without words (0:29.5 to 0:37.0).
-- [#1239](https://github.com/jordanallenlewis/rushes/issues/1239) An id Rushes made itself is refused as a phone number, so an AI service gets no request  
-  _0.4: Steer the edit; P1_  
-  A request in the studio agent box that needs an AI service can be refused before it is sent: "the outgoing text holds secrets or personal d…
 - [#1240](https://github.com/jordanallenlewis/rushes/issues/1240) Typed requests to a local model fail: incomplete changes and cut-off answers  
   _0.4: Steer the edit; P1_  
   With a local model (llama.cpp server, Qwen3.5-9B, 16k context) both of these typed requests failed, and nothing was changed:
-- [#1241](https://github.com/jordanallenlewis/rushes/issues/1241) Studio: AI settings show raw ids, and a clip of hands is described as the speaker  
-  _0.4: Steer the edit; P2_  
-  Two places in the studio say something a person would not:
-- [#1245](https://github.com/jordanallenlewis/rushes/issues/1245) A change typed in the studio is recorded as the model's and never offered to keep  
-  _0.4: Steer the edit; P1_  
-  1.
-- [#1248](https://github.com/jordanallenlewis/rushes/issues/1248) "Bigger captions" makes them smaller when the video has its own caption size  
-  _0.4: Steer the edit; bug; P2_  
-  a video has its own caption size, for example 12 % of the frame height, and someone writes "bigger captions".
-- [#1249](https://github.com/jordanallenlewis/rushes/issues/1249) Pausing an edit does not pause commands that generate media  
-  _0.4: Steer the edit; bug; P2_  
-  pausing an edit stops Rushes and the programs in its process group.
-- [#1251](https://github.com/jordanallenlewis/rushes/issues/1251) Studio: five small faults seen in a full pass (made changes still offered, "Not now" forgotten, inspector over the player)  
-  _0.4: Steer the edit; bug; P2_  
-  Found while recording a full pass through the studio (0.4.0b2, main at 159e07b17).
 - [#1252](https://github.com/jordanallenlewis/rushes/issues/1252) A word that ends before it starts is only noticed at the Shorts stage  
   _0.4: Steer the edit; bug; P2_  
   a transcript in which one word ends before it starts passes every stage except Shorts.
-- [#1253](https://github.com/jordanallenlewis/rushes/issues/1253) Subtitle files are early by the length of the intro in emphasis mode  
-  _0.4: Steer the edit; bug; P2_  
-  with captions.mode = "emphasis" and an intro before the video, captions.srt and captions.vtt are early by the length of the intro.
-- [#1254](https://github.com/jordanallenlewis/rushes/issues/1254) A time in a request for a caption setting is ignored, and the whole video changes  
-  _0.4: Steer the edit; bug; P2_  
-  "Move the captions higher from 0:01 to 0:02" moves the captions of the whole video.
 - [#1256](https://github.com/jordanallenlewis/rushes/issues/1256) Model downloads: go on after a break, never lose what is there  
   _0.4: Steer the edit; enhancement; P2_  
   1224 tried to make model downloads more robust and was reduced to installation help.
-- [#1258](https://github.com/jordanallenlewis/rushes/issues/1258) A note such as "Drop its volume by 3 dB" cuts the sentence  
+- [#1282](https://github.com/jordanallenlewis/rushes/issues/1282) Final check: a kept loud passage without words makes the voice fail the tone check  
   _0.4: Steer the edit; bug; P1_  
-  A note that starts like "cut this" is read as "cut this", whatever comes after it.
-- [#1259](https://github.com/jordanallenlewis/rushes/issues/1259) After a typed change the finished video stays empty until the page is reloaded  
-  _0.4: Steer the edit; bug; area:ui; P1_  
-  1.
+  A run that keeps a long loud passage without words fails the final check on the voice's tone, although the spoken pieces are the same as in…
 - [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible  
   _0.5: Short-form action reels_  
   The upright crop (shorts_reframe.crop_path) follows faces only.
