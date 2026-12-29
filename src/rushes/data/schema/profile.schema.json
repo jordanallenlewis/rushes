@@ -696,7 +696,7 @@
     },
     "language": {
      "type": "string",
-     "description": "Spoken language code, or auto."
+     "description": "Spoken language tag, or auto to detect speech in each recording. Unknown or mixed speech keeps all takes."
     },
     "sign_names": {
      "type": "boolean",
@@ -3767,7 +3767,7 @@
     },
     "language": {
      "type": "string",
-     "description": "Default language of the metadata."
+     "description": "Language of upload metadata. auto follows confirmed speech. Does not change audio or subtitle tags."
     },
     "title_max": {
      "type": "integer",

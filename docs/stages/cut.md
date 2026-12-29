@@ -4,6 +4,11 @@
 
 ## What it does
 
+**Automatic speech cuts require confirmed English.** With another language, a mix of languages or an uncertain result,
+Rushes keeps the recording, including long pauses and repeated words. This applies even with precise word times or a
+profile that trims speech. You can still cut words and sentences, move or remove parts in the storyboard and edit
+stretches of footage. Privacy exclusions still take priority.
+
 Builds the edit decision list (EDL): the list of source time ranges that make up the video. It drops flagged sentences, tightens long pauses (never to maximum tightness: short pauses stay as spoken and a key point keeps its pause), gives the video a lead-in beat before the first word and a tail beat after the last, snaps every boundary to a frame, validates the result, places chapters on output time, and exports an editable timeline so a human can open the same cut in an editor.
 
 With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook boundary. A `work/salience.json` hook sentence wins when it is kept and ends by 20 seconds; otherwise the hook is the first one or two complete sentences whose end is at least 4 seconds and at most 20 seconds. The insertion frame is the first frame after the sentence's last word and may never fall inside a word. If no such sentence exists, the intro stays at the start and the EDL records why. The decision and its reason are stored in `edl.json` `intro`, exported as an intro clip in the editable timeline, and listed as a vetoable `intro:` review-pack decision.
@@ -204,7 +209,7 @@ Alternatives:
 | `cut.fade_ms` | `30` | Audio fade at a cut, in ms, when `audio.joins` is `fade` or `roomtone`. The default, `crossfade`, uses `audio.crossfade_ms` (10 ms) instead. Applied by `audio`. |
 | `cut.silence_db` | `-35.0` | `silence` and `auto-editor` engines: level (dBFS) below which audio counts as silence. |
 | `cut.max_cuts_per_min` | `12.0` | Warn when there are more jump cuts per minute than this. Joins a word-level trim made are counted apart (`trims.json` `joins`, and the cut's log line), not here. |
-| `cut.fillers` | `"keep"` | `remove`: cut filler sounds (uh, um, er; per language) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
+| `cut.fillers` | `"keep"` | `remove`: cut English filler sounds (uh, um, er) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
 | `cut.repeats` | `"keep"` | Immediate repeats ("the the", "we're, we're, we're"): `keep` or `remove`. |
 | `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"), or a word broken off ("New- uh, Washington"): `keep` or `remove`. With an approved storyboard, a broken-off start it did not show goes even with `keep`; a broken-off "not" stays. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
@@ -306,7 +311,7 @@ Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fra
 
 Rules first and deterministic (`src/rushes/trims.py`):
 
-- **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl, sv), plus `cut.filler_words`. A run of fillers is one trim.
+- **Fillers:** English filler sounds, plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
   are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a
@@ -353,7 +358,7 @@ Rules first and deterministic (`src/rushes/trims.py`):
   sentence when the word before the fillers comes back after them ("other, uh... uh... other sources", however long the
   pause) and when "uh..." runs on into a lower-case word.
 
-**What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
+**What English filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
 with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
 it can run), which also turns on the verbatim prompt that makes the recogniser write "um" down; the default
 `transcribe.model = "small"` or larger for real takes. Without
@@ -368,7 +373,7 @@ their cue. Alignment is judged per word: a trim is cut only when its words and t
 stay (`why: unaligned`). When no word is aligned because the aligner could not run (no onnxruntime, the model not
 fetched, `transcribe.align = "none"`), the trims stay too, and the run says so: one `WARNING` and a `notice` event
 whose fix names only what is missing (from `work/transcribe.json` `align`), never a silent skip. Once the fix is in,
-the next run re-runs transcribe by itself and aligns. A language without an aligner is one info `notice`.
+the next run re-runs transcribe by itself and aligns.
 An older `rushes.transcribe/1` align record without all of `problem`, `fix`, `rerun` and `level` is not trusted for
 advice: cut derives the advice again from the current language, setting and aligner readiness. Its old singular
 `model` field is still exposed as the notice's `models` metadata.

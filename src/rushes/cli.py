@@ -277,6 +277,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         if turn is not None:
             summary["turn"] = history.public(turn)
         text = f"OK: {ctx.outdir}" + ran_text
+        if ctx.w("transcribe.json").is_file() and "transcribe" in st["stages"]:
+            from . import languages
+            from .artifacts import read_artifact
+
+            files = read_artifact(ctx.w("transcribe.json"), "transcribe").get("languages", {})
+            if line := languages.describe(files):
+                text += "\n" + line
+                summary["languages"] = files
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
 
@@ -1230,7 +1238,7 @@ def _filler_alignment(prof) -> tuple[dict, list[str]]:  # noqa: ANN001 - rushes.
     from .stages.transcribe import TRIM_KEYS  # noqa: PLC0415
 
     lang = str(prof.get("transcribe.language", "en") if prof else "en").split("-")[0].lower()
-    note = align.language_note(lang)
+    note = align.language_note(lang) if lang != "auto" else None
     blocked = note or align.readiness()
     data = {"ready": blocked is None, "model": align.MODEL_ID, "problem": None, "fix": None}
     if blocked is None:

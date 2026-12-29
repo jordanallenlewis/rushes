@@ -85,7 +85,7 @@ import type {
   SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
-import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
+import type { BoardAnswer, LanguageChoice, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Coming, FootageKind, FootagePanel, FoundList } from './footage';
 import type { Imports } from './imports';
@@ -608,7 +608,7 @@ export class Client {
     return env.data;
   }
   pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
-  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true; language?: LanguageChoice } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   // ---- free footage (#1100). The server asks the libraries; the page never does.

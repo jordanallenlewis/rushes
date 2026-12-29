@@ -4,7 +4,7 @@
 
 ## What it does
 
-Every built-in profile burns one line of bold text. Spoken highlights normally start at the aligned word time.
+The standard running caption is one line of bold text. Spoken highlights normally start at the aligned word time.
 After a gap of at least 60 ms, Rushes listens for the voice rising out of quiet before the first letter.
 The highlight can start up to 250 ms earlier, within the same edit piece. If the word opens a cue, the cue
 can start earlier too. Cut points and the word times in `words.json` and `words_out.json` stay unchanged.
@@ -27,10 +27,21 @@ Maps the transcript words onto output time, groups them into readable caption ch
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
 
-Burned captions use bundled Inter (Regular or Bold) by default. A brand font takes precedence; Instrument Serif, Anton
-and Abril Fatface come with Rushes and need no `font_dir`.
-For characters outside the bundled Latin subset, libass uses the system’s fallback fonts.
-Install a font covering the script or supply it in the brand’s `font_dir` when the machine lacks one.
+## Caption languages
+
+Check the [recording language](../how-to/languages.md) before adjusting the captions. Outside confirmed
+English, running captions retain the original punctuation, letter case and word joins. They show whole cues
+even if a style requests sparse emphasis or one word at a time. Separate word colours are disabled for
+Arabic and Hindi, and when the times or letter boundaries cannot support them.
+
+Rushes measures the shaped line and uses Unicode line breaks, sentence punctuation and pauses. When a word
+is too wide, it can wrap between whole letter clusters. A phrase with only one timestamp can use extra
+rows to keep every letter on screen. Check the preview if Rushes warns that it needs more lines.
+
+Burned captions normally use a brand font or bundled Inter. Instrument Serif, Anton and Abril Fatface
+also come with Rushes. For Arabic, Hindi, Japanese, Korean and Chinese, Studio offers a verified
+[Noto font pack](../models.md#caption-fonts). If the letters cannot be drawn together, Rushes warns and
+keeps the separate subtitles. With both subtitle formats disabled it stops so you can enable one.
 
 ## Status
 
@@ -116,7 +127,7 @@ Then the stage looks at what is under the captions there (#433): more of the cli
 
 **A highlight that can be read.** A gold word on a yellow bar is a yellow patch with a thin dark line round it. So every colour a caption paints words in (the spoken word, marked words) is measured against the picture under the caption: where a word-sized part of it has nearly the same colour (35 % of the part within 0.11 in Oklab, 0.14 on a vivid ground, after the scrim or box behind it) and the plain text colour stands out clearly better there (at least 1.8 times as far away), that caption keeps the plain text colour for all its words. Their times stay as they are. On cream, wheat or sand white is only 1.1 to 1.6 times as far away as gold, so the highlight stays. The caption also stays plain where the picture is busy and the highlight has less contrast than `qa.caption_legible_contrast`. With `captions.place = "off"` nothing is measured. `placement.cues` records `highlight = "plain"` and what was measured (`highlight_why`), `placement.highlight_plain` the count. qa gate `caption_legibility` measures the same on the burned captions.
 
-**The text follows the sentence, not the recogniser's guesses.** Before the words become cues:
+**English text corrections** run before the words become cues.
 
 - **Names** are spelled the way the run shows them (`rushes.vocab`). `transcribe.vocabulary` and `lint.proper` are
   trusted. Names in the title, the cards, the callouts, the B-roll phrases, the plan's topic and the text read in the
@@ -145,7 +156,7 @@ Then the stage looks at what is under the captions there (#433): more of the cli
 ## Why this tool
 
 - **pysubs2** (MIT) writes ASS. **libass** (ISC) burns it through the ffmpeg `ass` filter, so there is no browser or extra renderer.
-- The chunking rules are deterministic and tuned for speech:
+- The English rules use [phrase and punctuation lists](../../src/rushes/caption_english.py) to group the words.
   - a cue ends at a sentence end or at a natural pause longer than `captions.pause_split` (0.5 s). A sentence start
     is a hard break too where the recogniser left out the full stop: a capitalised opener ("clear effects | And
     people"; function words only, never a name or "I") or a sentence the transcript (`work/sentences.json`) ended on a
@@ -166,7 +177,7 @@ Then the stage looks at what is under the captions there (#433): more of the cli
   - a line is longer than `max_chars` only after a forced merge (below);
   - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
     "the", "to", "and", "was", ...) unless it ends the sentence, and never starts on a verb particle after an
-    unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in the stage);
+    unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in `rushes.caption_english`);
   - tiny or function-word-only chunks join a neighbour; when the joined text no longer fits the lines, the pair is
     re-split at its best phrase break instead, so a lone word such as "We" (left behind when the auxiliaries after it
     moved on) reads with the phrase it belongs to and never flashes on its own. The same holds for a one-word cue the
@@ -220,7 +231,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[captions]`, `brand_values`, `render.width`, `render.height`, `platforms`, `[face]` (the face finder for B-roll clips), `qa.caption_legible_contrast`, `transcribe.language`, and for the names `transcribe.vocabulary`, `lint.proper`, `package.title`, `graphics.title_card`, `graphics.lower_third`, `graphics.end_card`, `graphics.end_screen`, `graphics.callouts` and `broll.inserts`. Also reads `work/analysis.json`, `work/ingest.json`, the main rush and every stage's overlay file.
+`[captions]`, `brand_values`, `render.width`, `render.height`, `platforms`, `[face]` (the face finder for B-roll clips), `qa.caption_legible_contrast`, `models.auto_fetch_core`, `transcribe.language`, and for the names `transcribe.vocabulary`, `lint.proper`, `package.title`, `graphics.title_card`, `graphics.lower_third`, `graphics.end_card`, `graphics.end_screen`, `graphics.callouts` and `broll.inserts`. Also reads `work/analysis.json`, `work/ingest.json`, the main rush and every stage's overlay file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -269,10 +280,12 @@ For vertical frames, a platform profile's `safe_bottom_px` moves the caption pos
 
 ## Inputs and outputs
 
-- Input: `work/voice.wav` (when available for spoken highlights), `work/edl.json`, `work/words.json`, `work/analysis.json` (faces), `work/ingest.json`, `work/overlays/*.json`; emphasis mode also reads `work/plan.json` and optional `work/salience.json`.
+- Input: `work/voice.wav` (when available for spoken highlights), `work/edl.json`, `work/transcribe.json`, `work/words.json`, `work/analysis.json` (faces), `work/ingest.json`, `work/overlays/*.json`; emphasis mode also reads `work/plan.json` and optional `work/salience.json`.
 - `work/words_out.json`: `{schema, words: [[start, end, text]]}` in output time.
 - `work/captions.ass`: styled captions for burn-in.
 - `out/captions.srt`, `out/captions.vtt`: caption tracks when the selected mode produces cues and the corresponding output is enabled; absent in `off` mode.
+- When speech has a confirmed language, each track also has a copy with the full tag in the name, such as
+  `captions.es-MX.srt` or `captions.es-MX.vtt`.
 - `work/captions.json`: chunk count, lint notes, count of chunks ending on a function word, longest line, `cues` (output `t0`/`t1`, `text`, the first word's output start `word_t0`, source words `w0`/`w1`, `flags`; emphasis cues also carry exact `words` and `accent_i` for Shorts), `reading` (the rules used), `fast`, `late` and `short` counts, `placement` (mode, the reserved `band` with `place = "band"`, lifted and halo counts, warnings, each cue's baseline, style and box).
 - `work/overlays/captions.json`: emphasis-card timing and boxes (`layer = "caption"`); absent in running/off mode.
 

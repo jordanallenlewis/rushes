@@ -20,6 +20,7 @@ Pick the row that fits you now.
 |---|---|
 | [Install](how-to/install.md) | Linux, macOS and Windows, step by step |
 | [The studio](how-to/gui.md) | Open Rushes in your browser |
+| [Recording languages](how-to/languages.md) | Check what Rushes heard, change the language and find the subtitles |
 | [Starter styles](styles/README.md) | Ten finished styles to begin with |
 | [Every command](reference/cli.md) | Commands, options, error kinds and exit codes |
 | [Every setting](profile-reference.md) | What a profile can hold |

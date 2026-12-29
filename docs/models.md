@@ -349,3 +349,28 @@ text only. A compatible service can receive up to 12 sampled frames per draft re
 and the usual disclosure checks. No audio leaves for these jobs. Each request uses the model timeout.
 The brief and direction have up to two service attempts each. Each review has one. A failed helper stops
 and the regular run continues. Check `ai_jobs` in the report for attempts and what was sent.
+
+## Caption fonts
+
+Studio offers a Noto Sans download when the recording needs it. On the command line,
+use `rushes models fetch noto-hi` for Hindi, or replace `noto-hi` with a pack below.
+
+| Caption language | Pack |
+|---|---|
+| Arabic | `noto-ar` |
+| Hindi | `noto-hi` |
+| Japanese | `noto-ja` |
+| Korean | `noto-ko` |
+| Simplified Chinese | `noto-zh-hans` |
+| Traditional Chinese | `noto-zh-hant` |
+
+Choose the Chinese script in Studio or set `transcribe.language` to `zh-Hans` or
+`zh-Hant`. This selects the shape of the letters. It does not translate the text.
+Each pack contains the regular and bold faces and their SIL Open Font License 1.1.
+The downloader checks every file's size and SHA-256 against the
+[registry](../components/registry.yaml). Packs stay out of `--core`.
+With `models.auto_fetch_core = true` the captions step downloads a needed pack on demand.
+
+Without the pack or when a face cannot show the entire caption, Rushes keeps the
+separate subtitle files and leaves captions off the picture. After downloading a font,
+run the edit again to put the captions on the picture.

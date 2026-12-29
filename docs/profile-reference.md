@@ -126,7 +126,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `model` | string |  | Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) . |
 | `english_only` | boolean |  | With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named. |
 | `whisper_cpp_model` | string |  | Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides). |
-| `language` | string |  | Spoken language code, or auto. |
+| `language` | string |  | Spoken language tag, or auto to detect speech in each recording. Unknown or mixed speech keeps all takes. |
 | `sign_names` | boolean |  | Use repeated camera signs to spell nearby spoken English names when RapidOCR is installed. |
 | `vocabulary` | array |  | Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with the lint.proper spellings and the names in the title, cards and B-roll phrases in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. Captions spell them this way too ('ice sat' becomes ICESat). |
 | `batched` | string | `auto`, `on`, `off` | faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it is slower than one window after another), on, off. |
@@ -635,7 +635,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `tags` | array |  | Tags always added. |
 | `hashtags` | array |  | Hashtags always added (max 3 are used). |
 | `category` | string |  | Platform category id (YouTube: 22 People & Blogs, 27 Education, 28 Science & Technology, 20 Gaming). |
-| `language` | string |  | Default language of the metadata. |
+| `language` | string |  | Language of upload metadata. auto follows confirmed speech. Does not change audio or subtitle tags. |
 | `title_max` | integer | 10..100 | Maximum title length. |
 
 ## [thumbnails]

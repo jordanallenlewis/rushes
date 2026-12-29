@@ -3,7 +3,7 @@
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
 import { addUp, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
-import { colourFilters } from './livePlan';
+import { colourFilters, useFont } from './livePlan';
 import type { NewTable } from './numbers';
 import * as sb from './storyboard';
 
@@ -83,6 +83,7 @@ export class BoardSession {
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
     music: (mood) => this.client.music(this.take, this.profile, mood),
     font: (pair, level) => this.client.typeFont(this.take, pair, level),
+    captionFont: (key) => useFont(key, this.client.liveUrls(this.take, this.profile).font(key)),
     still: (key, at) => this.client.light(this.take, key, 'still.jpg', at),
   };
 
@@ -145,8 +146,8 @@ export class BoardSession {
     this.known = got.state === 'ready' ? got.log.operations : [];
   }
 
-  async make(silent = false): Promise<void> {
-    this.making = (await this.client.storyboardMake(this.take, this.profile, silent ? { silent: true } : {})).making;
+  async make(silent = false, language?: sb.LanguageChoice): Promise<void> {
+    this.making = (await this.client.storyboardMake(this.take, this.profile, language ? { language } : silent ? { silent: true } : {})).making;
     await this.refresh();
   }
   async stop(): Promise<void> {

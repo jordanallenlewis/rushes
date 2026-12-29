@@ -9,6 +9,7 @@ afterwards. For current behaviour read the [stage pages](../../stages/README.md)
 | [850-undo-any-order.md](850-undo-any-order.md) | Undo anything, in any order, and remake only what changed (#850) |
 | [both-computers.md](both-computers.md) | Both computers at work |
 | [home-computers.md](home-computers.md) | Home computers: using the other computers on your network |
+| [languages.md](languages.md) | Speech recognition, caption languages and translation of the Studio |
 | [onboarding-build-order.md](onboarding-build-order.md) | Build order: onboarding, home computers and profile sharing |
 | [onboarding.md](onboarding.md) | Onboarding: from install to a finished first video |
 | [profile-sharing.md](profile-sharing.md) | Profile sharing: share, rate and improve editing styles |

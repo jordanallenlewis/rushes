@@ -23,7 +23,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import generated_media
+from .. import generated_media, languages, speech_text
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
@@ -108,7 +108,7 @@ def describe(template: str, lead: str, chapters: list[dict], links: dict, credit
     return d
 
 
-INPUTS = ["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"]
+INPUTS = ["work/transcribe.json", "work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"]
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -177,7 +177,7 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
 @stage(
     "package",
     version=2,
-    reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
+    reads=["transcribe.language", "package", "llm", "brand_values", "publish", "lint", "platforms"],
     inputs=_inputs,
     needs=[*INPUTS, "work/broll.json", "work/ingest.json"],
     outputs=["out/meta.json"],
@@ -190,11 +190,14 @@ def package(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
-    ow, _, _ = caption_stream(words, edl, items)
+    speech = languages.confirmed(ctx)
+    ow, indices, _ = caption_stream(words, edl, items, speech)
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {}
     P = ctx.profile.section("package")
     keywords = plan.get("keywords", [])
-    transcript = " ".join(w[2] for w in ow)
+    transcript = (
+        " ".join(w[2] for w in ow) if languages.base(speech) == "en" else speech_text.join((words[i] for i in indices), speech)
+    )
     sents = [x for x in re.split(r"(?<=[.!?])\s+", transcript) if x.strip()]
     said = Said(
         transcript,
@@ -358,13 +361,14 @@ def package(ctx: Ctx) -> None:
         "video": str(ctx.o("master.mp4")),
         "thumbnail": str(ctx.o("thumbnail_1.jpg")),
         "captions": str(ctx.o("captions.srt")),
+        "captionLanguage": speech,
         "snippet": {
             "title": title,
             "description": desc,
             "tags": tags,
             "categoryId": str(P["category"]),
-            "defaultLanguage": P["language"],
-            "defaultAudioLanguage": P["language"],
+            "defaultLanguage": speech if P["language"] == "auto" else P["language"],
+            "defaultAudioLanguage": speech,
         },
         "status": status,
         "paidProductPlacementDetails": {"hasPaidProductPlacement": bool(ctx.p("publish.paid_placement"))},

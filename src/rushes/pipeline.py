@@ -481,6 +481,7 @@ class Ctx:
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
                 self.own = own_values(self, {"profile": values})
+        self.profile = importlib.import_module(".languages", __package__).saved(self.profile, self.take, self.outdir)
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)

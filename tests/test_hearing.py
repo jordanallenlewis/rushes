@@ -36,7 +36,7 @@ def _voice(seconds, seed):
 @pytest.fixture
 def take(tmp_path, monkeypatch):
     """A take of recordings and a recogniser that hears ``said`` in every sound; ``asked`` counts how often it ran."""
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     asked, said = [], {"words": SAID}
 
     def recognise(self, req, ctx):
@@ -584,3 +584,28 @@ def test_the_sample_take_is_heard_whole_and_the_same_every_time(tmp_path):
     words = [re.sub(r"[^a-z]", "", w["w"].lower()) for w in json.loads(heard[0])]
     same = SequenceMatcher(None, _script(), words, autojunk=False).get_matching_blocks()
     assert sum(b.size for b in same) == len(_script())
+
+
+@pytest.mark.parametrize("board", [True, False])
+def test_mixed_recordings_detect_once_per_file(take, monkeypatch, board):
+    ctx, _, _ = take
+    ctx.profile.values["transcribe.language"] = "auto"
+    a, b = _voice(6, 1), _voice(6, 2)
+    clips = _clips(ctx, a, b)
+    detections = iter(["es", "en"])
+
+    def decode(ctx, wav, *a, language_out, **opts):
+        if opts.get("detect_only"):
+            language_out.update(language=next(detections), confidence=0.98)
+            return []
+        word = "Hola" if T._lang(ctx) == "es" else "Hello"
+        return [dict(w=word, t0=0.5, t1=0.9)]
+
+    monkeypatch.setattr(T, "faster_whisper", decode)
+    monkeypatch.setattr(T, "_check_transcript", lambda ctx, wav, words, *args: (words, []))
+    if board:
+        _look(ctx)
+    words, record = _edit(ctx, np.concatenate([a, b]), clips=clips)
+    assert [w["w"] for w in words] == ["Hola", "Hello"]
+    assert record["confirmed"] == "" and [d["confirmed"] for d in record["languages"].values()] == ["es", "en"]
+    assert (record.get("from") == "storyboard") == board

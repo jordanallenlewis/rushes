@@ -36,7 +36,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from .. import firstaid, projects, speech_model
+from .. import firstaid, languages, projects, speech_model
 from .. import hidden as hidden_mod
 from ..bigtype import draw as type_draw
 from ..cache import LINKED, leads_out, remove_links_out
@@ -1620,7 +1620,7 @@ def build_app(cfg: Config) -> Starlette:
         if rev and not story_mod.REV.fullmatch(rev):
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
-        got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp, plans.font)
         if "strategy" in got:
             got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
@@ -1683,22 +1683,31 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         body = await _small_body(request)
         prof = profile_of(body.get("profile"))
-        run_dir(take, prof)
         if body.get("stop") is True:
+            run_dir(take, prof)
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         silent = body.get("silent") is True
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent)}, 202)
+        language = body.get("language")
+        if language is not None and silent:
+            raise RushesError("usage", "A silent recording has no speech language.", fix="Choose a recording with speech.")
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent, language)}, 202)
 
-    def make_board(take: str, prof: str, silent: bool) -> dict:
+    def make_board(take: str, prof: str, silent: bool, language: Any = None) -> dict:
         """``silent``: the person says that nobody speaks, so no speech model is fetched. Where somebody does, the
         storyboard still says that it needs the model."""
-        t, loaded = take_dir(take), _load_profile(prof)
+        t, run = run_dir(take, prof)
+        loaded = _load_profile(prof)
         start_mod.apply(t, loaded)
+        loaded = story_mod.speech_profile(t, loaded)
+        if language is None:
+            loaded = languages.saved(loaded, t, run)
         first = (
             None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
         )
         # the download serves every storyboard that waits: it ends with the last one
-        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent)
+        prepare = None if language is None else lambda: story_mod.choose_language(t, run, loaded, language)
+        with runs.hold(take) if prepare else contextlib.nullcontext():
+            return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent, prepare)
 
     def _load_profile(prof: str) -> Any:
         from ..profiles import load  # noqa: PLC0415
@@ -1756,10 +1765,12 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "speech takes a profile, or stop", fix='send {"profile": "talking-head"}')
         prof = profile_of(body.get("profile") or request.query_params.get("profile"))
         take = request.query_params.get("take")
-        t = take_dir(take) if take else None
+        t, run = run_dir(take, prof) if take else (None, None)
 
         def answer() -> dict:
             loaded = _load_profile(prof)
+            if t is not None and run is not None:
+                loaded = languages.saved(story_mod.speech_profile(t, loaded), t, run)
             if body.get("stop") is True:
                 speech.stop()
             elif request.method == "POST":

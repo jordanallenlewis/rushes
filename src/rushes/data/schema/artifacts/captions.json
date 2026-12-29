@@ -74,6 +74,11 @@
           "text": {
             "type": "string"
           },
+          "clusters": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Grapheme clusters used to measure caption reading speed."
+          },
           "reason": {
             "type": "string",
             "description": "Deterministic selection reason for an emphasis card."

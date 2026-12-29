@@ -2037,6 +2037,11 @@ paths:
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
         {words: [[text, t0, t1]], before, after, no_start?, no_end?: [[time, why]] where it has no clean start or end}; captions: part id -> [[t0, t1, text, [when each word starts]]], both in seconds of the recording. type: the words set
         large, when the style has them; scenes: the drawn scenes.
+        board.made.languages, when present, gives requested, detected and confirmed language tags and the confidence for
+        each recording. An empty confirmed tag needs review. language_fixed is true when the profile chooses the language.
+        captions without reliable word times or separable words have an empty list of starts and may include line breaks.
+        caption_fonts, when present, maps recordings to {key, lang, rtl, pack}. An empty key means that the letters
+        cannot be shown yet. A nonempty key names the verified face served under /media/{take}/@font/{key}.
         files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
         /media/{take}/@light/{key}; a found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
@@ -2136,7 +2141,18 @@ paths:
           application/json:
             schema:
               type: object
-              properties: {profile: {type: string}, stop: {type: boolean}, silent: {type: boolean, description: nobody speaks in the recordings, so no speech model is fetched first}}
+              properties:
+                profile: {type: string}
+                stop: {type: boolean}
+                silent: {type: boolean, description: nobody speaks in the recordings, so no speech model is fetched first}
+                language:
+                  description: Choose the speech language for one recording and read again. Only available with automatic detection in the profile. Use auto to clear a choice.
+                  type: object
+                  required: [file, code]
+                  additionalProperties: false
+                  properties:
+                    file: {type: string}
+                    code: {type: string, maxLength: 35, examples: [es, zh-Hant, auto]}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}

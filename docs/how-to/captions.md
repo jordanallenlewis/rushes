@@ -136,11 +136,9 @@ Look in `my-take/_rushes/talking-head/out/`. `rushes publish` can send the SRT f
 
 ## Other languages
 
-The captions are in the language you speak. Set it with `transcribe.language`, for example `de`; the default is `en`.
-Set `package.language` to the same code, so that YouTube gets the right language with the file. Rushes does not
-translate captions. The rules for commas, capital letters and repeated words work for English only; broken-off words are found in
-other languages too. For letters the
-default font does not have, your computer needs a font that has them.
+New projects detect the language of each recording. [Check the language](languages.md) at the first preview,
+or give a code such as `--set transcribe.language=de` on the command line. The confirmed language follows the
+subtitles through export and upload. Studio offers a [font pack](../models.md#caption-fonts) if needed.
 
 ## Where next
 

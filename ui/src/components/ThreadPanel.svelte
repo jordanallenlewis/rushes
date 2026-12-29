@@ -85,7 +85,21 @@
   $effect(() => keepWaiting(take, profile, { queue, undecided }));
   $effect(() => { if (s) s.unsent = queue.filter(q => !q.held).length + Number(!!undecided); });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
-  const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
+  // Offer the directions this selection accepts without requiring anyone to type the English request.
+  const tries = $derived.by(() => {
+    if (!enabled || readOnly || text || answering || confirm || phase !== 'ready') return [];
+    if (!point) return said ? [] : examples.slice(0, 2);
+    if (point.part) {
+      const part = board?.now?.parts.find(p => p.id === point?.part);
+      return !part ? [] : !part.keep ? ['Put this back'] : ['Shorten this part', 'Start with this'];
+    }
+    const kind = point.id?.split(':')[0];
+    if (kind === 'removed') return ['Put this back'];
+    if (kind === 'caption') return ['Put the captions at the top', 'Put the captions at the bottom'];
+    if (kind === 'graphic' || kind === 'broll') return ['1 second longer', 'Remove this'];
+    if (kind === 'cut') return ['1 second longer', '1 second shorter'];
+    return [];
+  });
   export function writeAnswer(id: string) {
     if (s) s.point = null;
     replyId = id;

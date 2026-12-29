@@ -4,6 +4,9 @@
 
 ## What it does
 
+Automatic selection, including script matching and model suggestions, runs only for confirmed English.
+For other languages, mixed recordings or uncertain speech, the stage writes an empty flag list.
+
 Flags sentences that should not reach the edit: dropped takes (the speaker said it again, so the last take wins), pure-filler sentences, talk aimed at the editor ("let me say that again"), and optionally short fragments. Flags are deterministic. An optional language model can add more flags, but it can only add: it never removes a flag the code set.
 
 ## Status
@@ -26,7 +29,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[retakes]` and `[llm]`, plus `transcribe.language` (with a script) and `scan.secrets`, `scan.pii` and `scan.words` (what is hidden from a hosted LLM).
+`[retakes]` and `[llm]`, plus `transcribe.language` and `scan.secrets`, `scan.pii` and `scan.words` (what is hidden from a hosted LLM).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -43,7 +46,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/sentences.json`; with a script also the script, `work/words.json`, `work/ingest.json`, `work/voice.wav` and `edits.json`.
+- The stage reads `work/sentences.json` and `work/transcribe.json`. With a script it also reads the script, `work/words.json`, `work/ingest.json`, `work/voice.wav` and `edits.json`.
 - `work/flags.json`: `{schema, flags: {"<sentence id>": ["retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "other_take"]}}`, only for flagged sentences. `model` lists the labels the LLM added. With a script, `script` holds every take of each line, the one kept, the runner-up and why.
 
 The `cut` stage (its `words` engine) drops every flagged sentence unless `edits.json` lists it under `keep`.

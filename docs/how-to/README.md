@@ -53,6 +53,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 |---|---|
 | Set loudness, music and sound effects | [sound.md](sound.md) |
 | Change the captions | [captions.md](captions.md) |
+| Check or correct the language of a recording | [languages.md](languages.md) |
 | Add names, links, chapter and end cards | [graphics.md](graphics.md) |
 | Make a card design of my own | [card-template.md](card-template.md) |
 | Show large words or drawn explanations | [drawn-scenes.md](drawn-scenes.md) |

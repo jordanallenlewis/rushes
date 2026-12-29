@@ -10,6 +10,7 @@ A sentence is left to the captions, with the reason in ``skipped``, where a card
 beat is on screen, or where no place is clear of the people in the picture.
 
 Invariants:
+- Only confirmed English can replace captions with large words. Test: tests/test_spokentype_stage.py::test_keep_other_languages_in_captions
 - Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
 - A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
 - Blocks never share a frame. Test: tests/test_spokentype_stage.py::test_close_sentences_never_share_a_frame
@@ -42,7 +43,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageFilter
 
-from .. import overlays
+from .. import languages, overlays
 from ..artifacts import read_artifact, write_artifact
 from ..bigtype import check
 from ..bigtype import draw as D
@@ -189,9 +190,8 @@ def spoken(ctx: Ctx) -> list[Said]:
     ow, src, _ = caption_stream(words, edl, items)
     listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or ""))]
     correct(ow, src, listed, seen)
-    if str(ctx.p("transcribe.language", "en")).startswith(("en", "auto")):
-        settle_capitals(ow, sentence_starts(src, sents), [*listed, *seen])
-        remove_pause_commas(ow)
+    settle_capitals(ow, sentence_starts(src, sents), [*listed, *seen])
+    remove_pause_commas(ow)
     owner = {i: s["id"] for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     out: list[Said] = []
     last = -1
@@ -1245,19 +1245,23 @@ def ink_of(cfg: dict) -> tuple[int, int, int]:
 
 
 # ------------------------------------------------------------------------------------------------ the stage
+_INPUT_DOCS = (
+    "ingest", "edl", "words", "transcribe", "sentences", "trims", "salience", "analysis",
+    "picture", "moves", "screen", "broll", "layout", "matte", "qa-heal",
+)  # fmt: skip
+
+
 def _needs(profile: Any) -> list[str]:
     if not is_on(profile):
         return []
-    base = ["ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll"]
-    out = [f"work/{n}.json" for n in (*base, "layout", "matte", "qa-heal")] + ["work/matte/**", "work/broll/**"]
+    out = [f"work/{n}.json" for n in _INPUT_DOCS] + ["work/matte/**", "work/broll/**"]
     return out + [f"work/overlays/{o}.json" for o in UNDER]
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
     if not is_on(ctx.profile):
         return []
-    names = ("ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll")
-    paths = [*(ctx.w(f"{n}.json") for n in (*names, "layout", "matte", "qa-heal"))]
+    paths = [ctx.w(f"{n}.json") for n in _INPUT_DOCS]
     others = [p for p in overlays.files(ctx) if p.stem in UNDER]
     pair = D.PAIRS.get(settings(ctx)["fonts"])
     # listed also while it is missing: its own key tells nothing in force from a change, by section
@@ -1296,6 +1300,9 @@ def spokentype(ctx: Ctx) -> None:
     cfg = settings(ctx)
     if cfg["where"] == "off":
         _empty(ctx, 'graphics.type.where = "off"', "off")
+        return
+    if languages.base(languages.confirmed(ctx)) != "en":
+        _empty(ctx, "These words stay in the captions.", "off")
         return
     if cfg["fonts"] not in D.PAIRS:
         raise StageFailed(

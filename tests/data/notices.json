@@ -10,6 +10,26 @@
     "say": "This style cuts off about 50% of your picture at the left and right. Choose a blurred border to keep the whole picture."
    }
   ],
+  "stages/captions.py::captions": [
+   {
+    "message": "Some captions need extra lines. Check the size and reading speed in the preview.",
+    "say": "Some captions need extra lines. Check the size and reading speed in the preview."
+   }
+  ],
+  "caption_fonts.py::prepare": [
+   {
+    "message": "Captions need a font. Use the separate subtitle files or download the font: model noto-hi is not downloaded",
+    "say": "Download the caption font or use the separate subtitle files."
+   },
+   {
+    "message": "Rushes cannot draw these letters together. Use the separate subtitle files.",
+    "say": "Rushes cannot draw these letters together. Use the separate subtitle files."
+   },
+   {
+    "message": "Rushes cannot draw these letters together. Use the separate subtitle files. Check the Simplified or Traditional Chinese choice.",
+    "say": "Rushes cannot draw these letters together. Use the separate subtitle files. Check the Simplified or Traditional Chinese choice."
+   }
+  ],
   "copilot.py::prepare": [
    {
     "message": "co-pilot: Cannot read bundled skill video-use (RULES.md)",

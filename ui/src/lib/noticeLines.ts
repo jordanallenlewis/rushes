@@ -98,6 +98,9 @@ const RULES: Rule[] = [
   { on: /^matte on the remote GPU/, say: 'Cutting you out of the background takes longer, because the other computer is short of graphics memory.' },
 
   // the words
+  { on: /^Some captions need extra lines\. Check the size and reading speed in the preview\.$/, say: (m) => m[0] },
+  { on: /^Captions need a font\./, say: 'Download the caption font or use the separate subtitle files.' },
+  { on: /^Rushes cannot draw these letters together\. Use the separate subtitle files\.( Check the Simplified or Traditional Chinese choice\.)?$/, say: (m) => m[0] },
   { on: /^Repaired (\d+) word (times?)\.$/, say: (m) => `I fixed the end ${m[2]} of ${many(m[1], 'word')} in the transcript.` },
   { on: /^retakes: script line\(s\) (.+) never said in the recording/, say: (m) => { const n = m[1].split(', '); return `I couldn’t find ${n.length === 1 ? 'line' : 'lines'} ${and(n)} of the script in the recording.`; } },
   { on: /^retakes: script line/, say: 'I couldn’t find every line of the script in the recording.' },

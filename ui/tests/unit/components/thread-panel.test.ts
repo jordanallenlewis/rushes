@@ -72,6 +72,20 @@ describe('ThreadPanel', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it('offers a selected caption direction without needing to type it', async () => {
+    const caps = app.caps;
+    app.caps = { ...caps, thread: true };
+    try {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const s = { point: { at: 1, id: 'caption:a' }, run: { order: [] }, lastSecs: {} } as never;
+      render(ThreadPanel, { s, take: 't', profile: 'p' });
+      await fireEvent.click(await screen.findByRole('button', { name: 'Put the captions at the top' }));
+      expect(screen.getByLabelText('Message to Rushes')).toHaveValue('Put the captions at the top');
+    } finally {
+      app.caps = caps;
+    }
+  });
+
   describe('messages that wait in line', () => {
     const write = async (value: string, button = 'Queue') => {
       await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value } });

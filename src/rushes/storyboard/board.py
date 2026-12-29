@@ -6,6 +6,7 @@ units and plan into the document. Rules and models only ever change the plan; ev
 from the recording's own words and times.
 
 Invariants:
+- Keep the words, pauses and edges of mixed and unconfirmed speech. Test: tests/test_keep_speech.py::test_mixed_board
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import broll, loud_moments, trims
+from .. import broll, languages, loud_moments, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
@@ -89,12 +90,10 @@ def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
     """The stumbles the profile takes out (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``)."""
     keys = {"filler": "cut.fillers", "repeat": "cut.repeats", "false_start": "cut.false_starts"}
     kinds = {k for k, key in keys.items() if prof.get(key, "keep") == "remove"}
-    if not kinds or not row["words"]:
+    if not kinds or not row["words"] or languages.base(row.get("language")) != "en":
         return set()
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
-    found = trims.detect(
-        row["words"], row.get("language") or "en", extra_fillers=list(prof.get("cut.filler_words") or []), sent_of=sent_of
-    )
+    found = trims.detect(row["words"], "en", extra_fillers=list(prof.get("cut.filler_words") or []), sent_of=sent_of)
     return {i for t in found if t["reason"] in kinds for i in range(t["w0"], t["w1"] + 1)}
 
 
@@ -125,24 +124,28 @@ def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: flo
 def units_of(look: dict, prof: Any) -> list[dict]:
     """Every part of the material that can be kept, dropped or moved, numbered from 1 in the order of the recordings.
     ``flag`` marks what the rules leave out: a retake, talk to the editor, a pure filler or a line cut off at the end."""
+    from .. import speech_text
     from ..stages.retakes import flag_sentences  # noqa: PLC0415
     from ..stages.transcribe import sentences_from_words  # noqa: PLC0415
 
-    max_pause = float(prof.get("cut.max_pause", 0.9))
     out: list[dict] = []
     start = 0.0
     talk = [r for r in look["files"] if r["role"] == "talk"]
+    # Just as in the full edit, one uncertain recording protects the whole
+    # sequence. Neither a shorter target nor a model may override that.
+    preserve = any(languages.base(r.get("language")) != "en" for r in talk)
+    max_pause = float("inf") if preserve else float(prof.get("cut.max_pause", 0.9))
     for r in look["files"]:
         r["start"] = round(start, 3)
         start += float(r["duration"]) or 5.0
     for r in talk:
         words = r["words"]
-        sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "en")
+        sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "")
         flags = flag_sentences(
             sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
             int(prof.get("retakes.min_shared_words", 3)),
-        ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
-        gone = removed_words(r, sents, prof)
+        ) if not preserve and prof.get("retakes.enabled", True) else {}  # fmt: skip
+        gone = set() if preserve else removed_words(r, sents, prof)
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -154,7 +157,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             if not idx:
                 continue
             flag = (flags.get(s["id"]) or [None])[0]
-            if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
+            if not preserve and s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
@@ -165,7 +168,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                 out.append(
                     {
                         "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": played, "idx": part, "trims": trimmed,
-                        "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
+                        "text": speech_text.join(words[i] for i in part) if preserve else _clean(words, part),
+                        "sentence": (r["name"], s["id"]), "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
                     | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})
@@ -178,6 +182,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
     else:
         out = _looks(look, prof)
     for n, u in enumerate(out, 1):
+        if preserve:
+            u.update(preserve=True, flag=None)
         u["n"] = n
         u["shot"] = shot_at(look, u["file"], u["t0"], u["t1"])
     return out
@@ -348,7 +354,9 @@ def _parted(units: dict[int, dict], a: int, b: int) -> bool:
 
 def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
     return sum(units[n]["s"] for n in part) + sum(
-        min(max(0.0, units[b]["t0"] - units[a]["t1"]), pause) for a, b in zip(part, part[1:]) if b == a + 1
+        min(max(0.0, units[b]["t0"] - units[a]["t1"]), float("inf") if units[a].get("preserve") else pause)
+        for a, b in zip(part, part[1:])
+        if b == a + 1
     )
 
 
@@ -450,6 +458,8 @@ def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
     """Start on the first sentence the final check accepts and end on the last one that sounds finished
     (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is over half of the video or something loud: then the part stays and the page says so."""
+    if any(u.get("preserve") for u in by_n.values()):
+        return
     row = [n for n in plan.order if n not in plan.drop]
     # what an earlier look at the same plan left out here counts too: half of what is left, again and again, is no limit
     least = 0.5 * sum(by_n[n]["s"] for n in plan.order if plan.drop.get(n) in (None, NO_START, NO_END))
@@ -548,9 +558,15 @@ def lay_out(
         us = [by_n[n] for n in part]
         length = round(_length(by_n, part), 2)
         loud = us[0].get("loud") and speaks(units)
-        text = spell(" ".join(u["text"] for u in us), plan.spelling)
+        if us[0].get("preserve"):
+            from .. import speech_text
+
+            text = speech_text.join(rows[u["file"]]["words"][i] for u in us for i in u["idx"])
+            text = spell(text, plan.spelling)
+        else:
+            text = spell(" ".join(u["text"] for u in us), plan.spelling)
         lead = 0
-        if k == 0 and text:
+        if k == 0 and text and not us[0].get("preserve"):
             text, lead = _opening(text, no_starts(us))
             text = text[:1].upper() + text[1:]
         if any(n in plan.chapters for n in part):
@@ -564,7 +580,9 @@ def lay_out(
             at |= {"words": [words[i]["w"] for i in idx[:3]], "end": [words[i]["w"] for i in idx[-2:]]}
         cuts = [t for u in us for t in u["trims"]]
         cuts += [
-            [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)] for a, b in zip(us, us[1:]) if b["t0"] - a["t1"] > 0.6
+            [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)]
+            for a, b in zip(us, us[1:])
+            if b["t0"] - a["t1"] > 0.6 and not a.get("preserve")
         ]  # a pause, or a part left out, between two units
         beat: dict[str, Any] = {
             "id": decision_key("beat", [at["file"], ms(at["t0"]), *(["again"] if us[0].get("again") else [])]),
@@ -881,6 +899,8 @@ def show(doc: dict, width: int = 92) -> str:
     beats = doc["beats"]
     lines = [doc["title"] or f"Storyboard of {doc['take'] or 'this take'}"]
     lines += ["=" * len(lines[0]), f"{clock_text(doc['seconds'])} long, {len(beats)} beats", ""]
+    if line := languages.describe(doc.get("made", {}).get("languages", {})):
+        lines += [*textwrap.wrap(line, width), ""]
     if doc.get("waiting"):
         lines += [*textwrap.wrap(doc["questions"][0]["ask"], width)]
         lines += [

@@ -39,9 +39,9 @@ No account, no AI plan needed.</p>
   <a href="https://rushes.cloud">Website</a>
 </p>
 
-Give Rushes raw footage: an interview, a talk to camera, a screen recording, a vlog, a podcast. It cuts the silences,
-retakes and filler words, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
-video with Shorts and thumbnails.
+Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podcast. It detects the language
+of each recording, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
+video with Shorts and thumbnails. For English speech it can also cut silences, retakes and filler words.
 
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
@@ -84,9 +84,9 @@ If Rushes saved you an edit, a star helps others find it.
 | Part | What Rushes does |
 |---|---|
 | **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
-| **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
+| **Cut** | Keep or cut any sentence. Automatic speech cuts work in English |
 | **Sound** | A cleaner voice, even loudness, music and effects |
-| **Captions** | One clean line with the spoken word highlighted, plus caption files |
+| **Captions** | Check the language at first preview. Get [captions in English and 13 other languages](docs/how-to/languages.md), plus SRT and VTT files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |

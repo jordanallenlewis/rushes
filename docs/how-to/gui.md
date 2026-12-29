@@ -55,11 +55,14 @@ you are in the studio by then. Choices are saved as
 you make them, and **Finish later** keeps the project in the list, with or without footage. You can leave the page during
 an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
 
-The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
-otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+The first storyboard needs a speech model once, about 486 MB for multilingual `small` on a CPU. The page offers it beforehand.
+Otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
 an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
 **Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
+
+Check the [language of each recording](languages.md) at the first preview. Beside **Spanish, heard automatically**,
+for example, select **Change language**, choose the right one and press **Read again**.
 
 The storyboard player and the small pictures beneath it use the same HDR conversion as the finished video.
 Once the picture step has run, both show the recording with the same overall exposure and colour as **Live**.

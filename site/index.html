@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rushes: open-source AI video editor that runs on your own machine</title>
-<meta name="description" content="Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It cuts silences, retakes and filler words, adds captions, B-roll, graphics and sound, and makes Shorts and thumbnails.">
+<meta name="description" content="Rushes is a free, open-source video editor that runs on your own machine. It detects the language of each recording, captions 14 languages and can cut silences, retakes and filler words in English.">
 <link rel="canonical" href="https://rushes.cloud/">
 <meta name="theme-color" content="#0a0a0b">
 <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
@@ -31,7 +31,7 @@
   "@type": "SoftwareApplication",
   "name": "Rushes",
   "url": "https://rushes.cloud/",
-  "description": "Rushes is a free, open-source video editor that runs AI on your own machine:you steer every edit, or let it run hands-off. It cuts silences, retakes and filler words, adds captions, B-roll, motion graphics and sound, checks the result, and makes Shorts, thumbnails and the title, description and chapters.",
+  "description": "Rushes is a free, open-source video editor that runs on your own machine. It detects the language of each recording, adds captions, B-roll, motion graphics and sound, checks the result, and makes Shorts, thumbnails and the title, description and chapters.",
   "applicationCategory": "MultimediaApplication",
   "applicationSubCategory": "Video editing",
   "operatingSystem": "Linux, macOS, Windows",
@@ -46,8 +46,8 @@
   "image": "https://rushes.cloud/assets/og.png",
   "featureList": [
     "Runs locally on CPU or your own GPU (NVIDIA, AMD, Intel, Apple)",
-    "Removes silences, retakes and filler words at word boundaries",
-    "Burned-in captions plus SRT and VTT files",
+    "Removes silences, retakes and filler words from English speech",
+    "Detects the language of each recording and provides captions in 14 languages plus SRT and VTT files",
     "Background blur, camera overlay, push-ins, B-roll and motion graphics",
     "Vertical Shorts, thumbnails, title, description and chapters",
     "Quality gates for loudness, true peak, A/V sync and caption reading speed",
@@ -74,7 +74,7 @@
 <div class="wrap hero">
   <span class="pill">Open source · Apache-2.0 · beta</span>
   <h1>The open-source<br>AI video editor.</h1>
-  <p class="sub">A free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It cuts the retakes, fillers and dead air, captions it, levels the sound and checks the result.</p>
+  <p class="sub">A free, open-source video editor that runs on your own machine. You steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. Rushes captions 14 languages, levels the sound and checks the result. It can also cut retakes, fillers and dead air in English.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/jordanallenlewis/rushes">View on GitHub</a>
     <a class="btn" href="#install">Install</a>
@@ -135,9 +135,9 @@
   <h2>Every stage is a mature open-source tool.</h2>
   <p class="lead">Fixed order, cached, deterministic first. A language model is optional and only proposes; code validates.</p>
   <div class="cards">
-    <div class="card"><h3>Cut</h3><p>Word-level cuts on aligned word times: retakes (the last take wins), false starts, fillers, long pauses and talk aimed at the editor.</p></div>
+    <div class="card"><h3>Cut</h3><p>Keep or cut any sentence. For English speech, Rushes can remove retakes, false starts, fillers, long pauses and talk aimed at the editor.</p></div>
     <div class="card"><h3>Sound</h3><p>De-plosive, expander, de-esser, compression and loudness to the platform target, with quiet beds and at most one SFX per minute.</p></div>
-    <div class="card"><h3>Captions</h3><p>Readable chunks from the same word times, placed clear of faces and overlays, plus SRT and VTT.</p></div>
+    <div class="card"><h3>Captions</h3><p>Check the language of each recording at the first preview. Get <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/languages.md">captions in English and 13 other languages</a>, plus SRT and VTT files.</p></div>
     <div class="card"><h3>Picture</h3><p>Grade, subject matte, background blur, camera picture-in-picture, push-ins and B-roll inserts where the phrases are spoken. Charts and maps drawn from your own table.</p></div>
     <div class="card"><h3>Gates</h3><p>Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen. Nothing ships from a failed master.</p></div>
     <div class="card"><h3>Package</h3><p>Scored title variants, a description with chapters, thumbnails ranked at feed size, vertical shorts. Export a layered timeline from the studio for Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive. Uploads are private by default.</p></div>

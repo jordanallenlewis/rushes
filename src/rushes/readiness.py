@@ -213,17 +213,19 @@ def model_part(model: dict) -> dict:
     )
 
 
-def speech_part() -> dict:
+def speech_part(model: str = "small") -> dict:
+    from .speech_model import SIZES
+
     return dict(
         id="faster-whisper",
-        name="English speech model",
-        does="Turns English speech into text",
+        name="English speech model" if model.endswith(".en") else "Multilingual speech model",
+        does="Turns speech into text",
         licence="MIT",
-        size=None,
+        size=SIZES.get(model),
         download=False,
         weights=True,
         finish=False,
-        fix="The first transcription with the default English model downloads it on that computer.",
+        fix="The first transcription downloads the speech model on that computer.",
     )
 
 
@@ -251,11 +253,11 @@ def installed(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
-def speech_cached() -> bool:
-    """The default English model (``speech_model`` knows the others)."""
+def speech_cached(model: str = "small") -> bool:
+    """A new project needs the multilingual weights even on an English installation."""
     from .speech_model import cached  # noqa: PLC0415
 
-    return cached("small.en")
+    return cached(model)
 
 
 def inventory(local: bool) -> dict:
@@ -303,6 +305,11 @@ def inventory(local: bool) -> dict:
         state = "missing" if missing else "ready" if ready else "unavailable"
         tasks.append(dict(id=eid, name=name, state=state, missing=missing))
     if local:
+        # Local font packs are offered for the current recording. They don't affect
+        # readiness to help another machine or require a hardware task.
+        for mid, model in registry.items():
+            if mid.startswith("noto-") and model["status"] != "fetched":
+                parts[mid] = model_part(model) | {"name": model["name"], "does": "Draws captions in the preview and video"}
         detectors = [
             registry[mid]
             for mid, module in (("yunet", "onnxruntime"), ("mediapipe-face-detector", "mediapipe"))

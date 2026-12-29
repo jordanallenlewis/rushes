@@ -208,7 +208,7 @@
       {#if !forBoard}
         <section class="wish" aria-label="Your video">
           {#if app.caps.start}
-            <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
+            <label class="about" for="about">What should this video be?<small>Use English or choose the shape and length below.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
             {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
             <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} cutAway={s.cutAway} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />

@@ -282,6 +282,7 @@ def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path, salience
         hardware="cpu",
         overrides=[
             'captions.mode="emphasis"',
+            'transcribe.language="en"',
             "captions.emphasis_overlays=true",
             "render.width=640",
             "render.height=360",
@@ -365,6 +366,7 @@ def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path, place)
         hardware="cpu",
         overrides=[
             'captions.mode="emphasis"',
+            'transcribe.language="en"',
             "captions.emphasis_min_gap=0",
             f'captions.place="{place}"',
             "render.width=640",

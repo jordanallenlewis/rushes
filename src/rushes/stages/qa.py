@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Check disfluencies only where the cut knows how to remove them. Test: tests/test_keep_speech.py::test_keep_speech
 - Judge the delivered sound against the target used for the mix. Test: tests/test_audio_chain.py::test_limiter_fallback
 - Compare voice tone over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_tone_checks_only_the_words
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
@@ -114,7 +115,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, cut_spans, damage, privacy, word_over_scene
+from .. import cold_open, cut_spans, damage, languages, privacy, word_over_scene
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -1912,6 +1913,25 @@ def caption_alignment_errors(
     return errors[:20]
 
 
+def drawn_cues(subs, cues: list[dict]) -> list[str]:
+    """Check the text and full visible interval also when there is no word colour."""
+    events = [e for e in subs if e.layer == 1]
+    i = 0
+    for cue in cues:
+        start, end = (round(1000 * cue[k]) for k in ("t0", "t1"))
+        text = cue["text"].replace("{", "(").replace("}", ")").replace(chr(92), "/")
+        at = start
+        while i < len(events) and events[i].start < end - 6:
+            event = events[i]
+            if abs(event.start - at) > 10 or event.plaintext != text:
+                return [f"{at} ms: caption text or time differs from the preview"]
+            i += 1
+            at = event.end
+        if abs(at - end) > 10:
+            return [f"{start} ms: missing or incomplete caption"]
+    return ["unexpected extra caption"] if i < len(events) else []
+
+
 def caption_policy_gate(r: QARun, cj: dict) -> None:
     """Check requested overlays and the actual burn-in track independently of cue timing lint."""
     import pysubs2  # noqa: PLC0415
@@ -1968,10 +1988,10 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     r.info["unrequested_cards"] = bad
     if not r.master_json.get("captions_burned") or C.get("mode", "running") != "running":
         return
-    single = C.get("lines", 1) == 1
+    single = C.get("lines", 1) == 1 and "speech" not in cj
     active = (
         active_colour(ctx.profile.section("brand_values"))
-        if highlight_mode(C) in ("spoken", "both") and C.get("show") != "word"
+        if cj.get("highlight", highlight_mode(C)) in ("spoken", "both") and C.get("show") != "word"
         else ""
     )
     brand = ctx.profile.section("brand_values")
@@ -1979,9 +1999,12 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
     if path.exists():
+        subs = pysubs2.load(str(path))
+        if "speech" in cj and not cj.get("aside"):
+            errors.extend(drawn_cues(subs, cj.get("cues", [])))
         errors.extend(
             caption_alignment_errors(
-                pysubs2.load(str(path)),
+                subs,
                 cj.get("display_words", r.words_out),
                 active,
                 single,
@@ -2118,7 +2141,7 @@ def caption_timing_gate(ctx: Ctx, fps: float, runtime: float | None = None) -> t
         min_flash_s=MIN_FLASH_S,
     )
     flagged = lambda f: [c for c in cues if f in (c.get("flags") or [])]  # noqa: E731
-    cps = lambda c: round(len(str(c["text"]).replace("\n", " ")) / max(c["t1"] - c["t0"], 1e-3), 1)  # noqa: E731
+    cps = lambda c: round(c.get("clusters", len(str(c["text"]).replace("\n", " "))) / max(c["t1"] - c["t0"], 1e-3), 1)  # noqa: E731
     info = {
         "caption_timing": errs[:20],
         "caption_fast": [{"t0": c["t0"], "cps": cps(c)} for c in flagged("fast")][:20],
@@ -2216,12 +2239,12 @@ def caption_sentences_gate(r: QARun) -> None:
     from .captions import _wk, caption_stream, sentence_starts  # noqa: PLC0415
 
     cj = r.art("work/captions.json", "captions", {}) or {}
-    if cj.get("mode") in ("emphasis", "off"):
+    if cj.get("mode") in ("emphasis", "off") or "speech" in cj:
         return
     words = r.art("work/words.json", "words", []) or []
     sents = r.art("work/sentences.json", "sentences", []) or []
     items = (r.art("work/trims.json", "trims", {}) or {}).get("items", [])
-    ow, idx, _ = caption_stream(words, r.edl, items)
+    ow, idx, _ = caption_stream(words, r.edl, items, languages.confirmed(r.ctx))
     at = {_wk(ow[k])[0] for k in sentence_starts(idx, sents) if k < len(ow)}  # by time: captions respell words
     starts = {k for k in map(_wk, r.words_out) if k[0] in at}
     gap = int(r.ctx.p("captions.min_gap_frames", 2))
@@ -2867,7 +2890,7 @@ def disfluency_family(r: QARun) -> None:
     ctx, ow = r.ctx, r.words_out
     kinds = {k for k, key in (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "false_starts"))
              if ctx.p(f"cut.{key}", "keep") == "remove"}  # fmt: skip
-    if not kinds or not ow:
+    if not kinds or not ow or languages.base(languages.confirmed(ctx)) != "en":
         return
 
     timing = (r.art("work/trims.json", "trims", {}) or {}).get("timing")
@@ -2879,7 +2902,7 @@ def disfluency_family(r: QARun) -> None:
         allowed |= _shown_positions(r, len(words), skip)
         left = trimlib.leftovers(
             words,
-            str(ctx.p("transcribe.language", "en")),
+            "en",
             extra_fillers=list(ctx.p("cut.filler_words") or []),
             max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
             max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
@@ -5468,7 +5491,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics", "cut_spans"),
-    version=18,
+    version=19,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte';
   import BeatPanel from '../components/BeatPanel.svelte';
   import BoardHistory from '../components/BoardHistory.svelte';
+  import BoardLanguage from '../components/BoardLanguage.svelte';
   import BoardStrip from '../components/BoardStrip.svelte';
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -19,7 +20,7 @@
   import { shell } from '../lib/shell.svelte';
   import { fmtBytes } from '../lib/home';
   import { leftText } from '../lib/uploads.svelte';
-  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type LanguageChoice, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -214,9 +215,9 @@
     else if (e.key === 'Escape') { titleText = b.now?.title ?? ''; (e.currentTarget as HTMLElement).blur(); }
   }
 
-  async function make(silent = false) {
+  async function make(silent = false, language?: LanguageChoice) {
     starting = true;
-    try { await b.make(silent); } catch (e) { app.error(e, 'Could not start'); } finally { starting = false; }
+    try { await b.make(silent, language); } catch (e) { app.error(e, 'Could not start'); } finally { starting = false; }
   }
   async function stop() { try { await b.stop(); } catch (e) { app.error(e, 'Could not stop'); } }
   const STEPS: Record<string, string> = {
@@ -346,6 +347,9 @@
         <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
+        {#if b.doc.made?.languages}
+          <BoardLanguage langs={b.doc.made.languages} fonts={b.answer?.caption_fonts} fixed={b.answer?.language_fixed} saved={b.doc.made.style?.['transcribe.language']} {readOnly} busy={starting || b.busy} onread={(choice) => make(false, choice)} />
+        {/if}
         {@render wish()}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}

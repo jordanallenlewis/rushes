@@ -6,6 +6,11 @@
 
 Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. Every string is checked against platform rules and your banned-word list before the stage succeeds.
 
+The confirmed [speech language](../how-to/languages.md) labels the audio and subtitles. With
+`package.language = "auto"`, the description uses that language tag too. For a Spanish recording with
+an English description, set `package.language = "en"`. The audio and subtitles keep their Spanish tag.
+This setting labels the text without translating it.
+
 ## Status
 
 **Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead and tags, and its output is validated by code.
@@ -44,7 +49,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[package]`, `[llm]`, `brand_values`, `publish`, `lint`, `platforms`.
+`[package]`, `[llm]`, `brand_values`, `publish`, `lint`, `platforms`, `transcribe.language`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -54,7 +59,7 @@ Alternatives:
 | `package.tags` | `[]` | Tags always added. |
 | `package.hashtags` | `[]` | Hashtags always added (at most 3 are used). |
 | `package.category` | `"22"` | Platform category id (22 People and Blogs, 27 Education, 28 Science and Technology, 20 Gaming). |
-| `package.language` | `"en"` | Default language of the metadata. |
+| `package.language` | `"auto"` | Use the confirmed speech language for the description, or specify a different language for the text. |
 | `package.title_max` | `100` | Maximum title length. |
 | `publish.privacy` | `"private"` | Written to the status block. |
 | `publish.made_for_kids`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
@@ -66,7 +71,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/words.json`, `work/trims.json`, `work/plan.json`, `work/graphics.json`. Not the master or its qa verdict.
+- Input: `work/edl.json`, `work/transcribe.json`, `work/words.json`, `work/trims.json`, `work/plan.json`, `work/graphics.json`. Not the master or its qa verdict.
 - `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths, and `end_screen` when the graphics stage drew one).
 - `out/description.txt`: title and description as plain text for review.
 - `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile`, `storyboard` or `neutral`).

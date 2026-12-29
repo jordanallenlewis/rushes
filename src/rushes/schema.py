@@ -344,7 +344,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             {},
         ),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
-        "language": (S, "Spoken language code, or auto.", {}),
+        "language": (
+            S,
+            "Spoken language tag, or auto to detect speech in each recording. Unknown or mixed speech keeps all takes.",
+            {},
+        ),
         "sign_names": (B, "Use repeated camera signs to spell nearby spoken English names when RapidOCR is installed.", {}),
         "vocabulary": (
             L,
@@ -2436,7 +2440,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Platform category id (YouTube: 22 People & Blogs, 27 Education, 28 Science & Technology, 20 Gaming).",
             {},
         ),
-        "language": (S, "Default language of the metadata.", {}),
+        "language": (
+            S,
+            "Language of upload metadata. auto follows confirmed speech. Does not change audio or subtitle tags.",
+            {},
+        ),
         "title_max": (I, "Maximum title length.", {"minimum": 10, "maximum": 100}),
     },
     "thumbnails": {
