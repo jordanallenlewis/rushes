@@ -42,8 +42,8 @@ Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podc
 of each recording, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
 video with Shorts and thumbnails. For English speech it can also cut silences, retakes and filler words.
 
-- **[Set up Rushes](docs/how-to/gui.md#set-up-rushes)** in one press or choose a language, computers, a taste and tools.
-  Watch a short edit before you open your own recording. You can skip setup and return from Help.
+- **[Set up Rushes](docs/how-to/gui.md#set-up-rushes)** in one press or compare three tastes on the same interview.
+  Play the finished edit offline, then drop in your own recording. You can skip setup and return from Help.
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
 - **Choose a plugin for a scene.** [Compare real examples](docs/how-to/plugins.md) of Cinetic titles,
@@ -133,7 +133,9 @@ rest of the job: it listens to and looks at the recording itself, shows a storyb
 every cut, lets you undo any one of them without starting again, keeps your taste for the next video, and checks the
 result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
-**Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
+**Can I edit by hand afterwards?** Yes. In [Review](docs/how-to/gui.md#play-and-change-the-edit-before-it-is-made),
+compare camera and caption looks on your recording. Remove a word to see the new length and listen to the join.
+You can also finish in [your own editor](docs/how-to/nle-export.md).
 
 **How is it different from other editors?** [An honest comparison](docs/explanation/comparison.md).
 

@@ -28,6 +28,8 @@ async function offline(page: Page, url: string) {
     if (req.method() === 'POST') {
       // The local status check reads no account from the web. A cached tool may run a trial.
       if (dest.pathname.endsWith('/local-models/hub') && req.postDataJSON().action === 'status') return route.continue();
+      // Saving the preference locally is allowed. An offline update check or install is not.
+      if (dest.pathname === '/api/updates' && req.postDataJSON().auto === true) return route.continue();
       if (/\/(workers|sharing|hub|plugins|hugging-face|updates|telemetry)(\/|$)/.test(dest.pathname)) unexpected.push(dest.pathname);
       if (dest.pathname.endsWith('/local-models') && req.postDataJSON().intent === 'setup') {
         for (const pick of req.postDataJSON().picks) if (pick.extra !== 0 || pick.computer !== 'local') unexpected.push(pick.job);
@@ -75,6 +77,8 @@ for (const width of [1440, 390]) {
         const heading = sheet.getByRole('heading', { name: new RegExp('Step ' + (i+1) + ' of 8') });
         await expect(heading).toBeFocused();
         await expect(button('Skip for now')).toBeVisible();
+        expect(await sheet.locator('.body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expect(sheet.locator('.page')).toHaveCSS('animation-name', 'none');
         await expect(button('Back')).toBeVisible();
         await expect(sheet.locator('footer .primary')).toBeEnabled();
         if (i === 0) {
@@ -85,12 +89,16 @@ for (const width of [1440, 390]) {
           await expect.poll(() => sheet.evaluate(el => el.contains(document.activeElement))).toBe(true);
         }
         if (i === 1) await expect(sheet.getByText('Office computer · Busy')).toBeVisible();
-        if (i === 3) await expect(sheet.locator('img').first()).toBeVisible();
+        if (i === 3) {
+          await expect(sheet.locator('video')).toHaveCount(3);
+          await expect(sheet.getByRole('radio', { name: /Talking head/ })).toBeChecked();
+          await expect(sheet.locator('video').first()).toHaveJSProperty('paused', true);
+        }
         if (i === 5) for (const plugin of ['Cinetic', 'HyperFrames', 'Bloodshot']) await expect(sheet.getByText(plugin, { exact: true })).toBeVisible();
         if (i === 7) {
-          await expect(sheet.getByText('Example only')).toBeVisible();
-          await expect(sheet.locator('video')).toBeVisible();
+          await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible();
           await enter(page, sheet.locator('.video summary'));
+          await expect(sheet.getByText('Example only')).toBeVisible();
           await shot('08-checks');
           await enter(page, button('Finish setup'));
           break;
@@ -122,7 +130,7 @@ for (const width of [1440, 390]) {
       await page.goto(server.url);
       const sheet = page.getByRole('dialog', { name: 'Set up Rushes' });
       await enter(page, sheet.getByRole('button', { name: 'Set up everything suggested' }));
-      await expect(sheet.getByText('Example only')).toBeVisible();
+      await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
       await page.reload();
@@ -185,7 +193,7 @@ test('a failed save stays open, a dropped recording waits for the owner and Esca
     await sheet.dispatchEvent('drop', { dataTransfer });
     await expect(sheet.getByText(/Waiting here until you open/)).toBeVisible();
     await enter(page, sheet.getByRole('button', { name: 'Set up everything suggested' }));
-    await expect(sheet.getByText('Example only')).toBeVisible();
+    await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible();
     expect(creates).toBe(0);
     await enter(page, sheet.getByRole('button', { name: 'Open recording' }));
     await expect(page).toHaveURL(/#\/new\/recording/);
@@ -197,7 +205,6 @@ test('a new installation needs an explicit choice after reading the report', asy
   try {
     await page.goto(server.url + '#/setup/privacy');
     const sheet = page.getByRole('dialog', { name: 'Set up Rushes' });
-    await enter(page, sheet.locator('summary').filter({ hasText: /^Usage reports$/ }));
     const reports = sheet.getByRole('switch', { name: 'Send anonymous usage reports' });
     await expect(reports).toBeDisabled();
     await expect(reports).toHaveAttribute('aria-checked', 'false');
@@ -227,5 +234,61 @@ test('offline example opens the bundled recording without asking for the online 
     await expect(page).toHaveURL(/#\/new\/sample-take/);
     expect(example).toEqual([{}]);
     expect(unexpected).toEqual([]);
+  } finally { server.stop(); }
+});
+
+test('Enter continues from the title, Escape saves a draft, and checking never installs an update', async ({ page }) => {
+  const server = await startMock(['--empty', '--first-setup']);
+  try {
+    const preferences: unknown[] = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/updates') preferences.push(req.postDataJSON());
+    });
+    await page.goto(server.url);
+    const sheet = page.getByRole('dialog', { name: 'Set up Rushes' });
+    await expect(sheet.locator('h2')).toBeFocused();
+    await expect(sheet.locator('footer .primary')).toBeEnabled();
+    await page.keyboard.press('Enter');
+    await expect(sheet.getByRole('heading', { name: /Step 2 of 8/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sheet.getByRole('heading', { name: /Step 3 of 8/ })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    expect(preferences).toEqual([]);
+    await page.getByRole('link', { name: 'Finish setup' }).click();
+    await expect(sheet.getByRole('heading', { name: /Step 3 of 8/ })).toBeFocused();
+    await sheet.getByRole('button', { name: /Updates & privacy/ }).click();
+    const auto = sheet.getByRole('switch', { name: 'Check for updates automatically' });
+    await expect(auto).toHaveAttribute('aria-checked', 'true');
+    await auto.click();
+    await expect(auto).toHaveAttribute('aria-checked', 'false');
+    await auto.click();
+    await sheet.getByRole('button', { name: 'Save and test' }).click();
+    await expect(sheet.getByRole('heading', { name: /Step 8 of 8/ })).toBeFocused();
+    expect(preferences).toEqual([{ auto: true }]);
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+  } finally { server.stop(); }
+});
+
+test('taste previews play silently, pause together and stay inside the comparison', async ({ page }) => {
+  const server = await startMock(['--empty', '--first-setup']);
+  try {
+    await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(server.url);
+    const sheet = page.getByRole('dialog', { name: 'Set up Rushes' });
+    await expect(sheet).toHaveCSS('color-scheme', 'dark');
+    await sheet.getByRole('button', { name: /Your taste/ }).click();
+    await expect(sheet.locator('.page')).toHaveCSS('animation-duration', '0.24s');
+    const previews = sheet.locator('video');
+    await expect(previews).toHaveCount(3);
+    await expect.poll(() => previews.evaluateAll(all => all.every(v => v instanceof HTMLVideoElement && !v.paused && v.muted && v.currentTime > 1))).toBe(true);
+    await expect(sheet.getByRole('button', { name: 'Pause previews' })).toBeInViewport();
+    await sheet.getByRole('button', { name: 'Pause previews' }).click();
+    await expect.poll(() => previews.evaluateAll(all => all.every(v => v instanceof HTMLVideoElement && v.paused))).toBe(true);
+    await sheet.getByText('Screen tutorial', { exact: false }).first().click();
+    await expect(sheet.getByRole('radio', { name: /Screen tutorial/ })).toBeChecked();
+    await expect(sheet.getByText(/Footage: NASA/)).toHaveCount(0);
   } finally { server.stop(); }
 });

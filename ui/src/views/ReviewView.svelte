@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
+  import { projectWords } from '../lib/wordProjection';
   import { saidOf, withCut } from '../lib/words';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -23,6 +25,8 @@
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
+  import LookPicture from '../components/LookPicture.svelte';
+  import type { Comparison } from '../lib/lookFrame';
   import ShapePanel from '../components/ShapePanel.svelte';
   import StoryboardMatch from '../components/StoryboardMatch.svelte';
   import StyleOffer from '../components/StyleOffer.svelte';
@@ -109,6 +113,16 @@
   let t = $state(0);
   let playing = $state(false);
   let filter = $state<FilterId>('all');
+  let preview = $state.raw<Comparison | null>(null);
+  $effect(() => {
+    if (preview && (playing || arrange || marking || Math.abs(preview.frame.at - t) > 0.1)) preview = null;
+  });
+  function compare(at: number) {
+    video?.pause();
+    arrange = marking = playing = false;
+    if (source === 'ba') show('master');
+    seek(at);
+  }
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
   let arrange = $state(false);
   let editCuts = $state(false);
@@ -188,6 +202,47 @@
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
   const changes = $derived([...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes]);
   const planNow = $derived(plan && changed(plan, pack, changes, s.fb.votes));
+  // Request finer peaks only when the first word edit zooms in on a long recording.
+  const zoomWave = $derived(changes.some(c => c.fb?.words) ? s.peaks : null);
+  let detailWave = $state.raw<Peaks | null>(null);
+  $effect(() => {
+    const wave = zoomWave;
+    detailWave = null;
+    if (!wave) return;
+    const count = Math.min(20000, Math.ceil(wave.duration * 65));
+    if (count <= wave.peaks.length || count < 100) return;
+    let current = true;
+    app.client.peaks(s.take, s.profile, count).then(p => {
+      if (current && p.duration === wave.duration && p.from === wave.from) detailWave = p;
+    }, () => {});
+    return () => { current = false; };
+  });
+  const projection = $derived(projectWords(plan, planNow, changes, pack, detailWave ?? s.peaks, s.words, s.edl?.pieces ?? []));
+  // Edge handles and the source overview address the unmodified edit.
+  const projected = $derived(!editCuts && !srcView && (source === 'live' || !plan) ? projection : null);
+  const toPlay = (at: number) => projected?.toPlay(at) ?? at;
+  const toPlan = (at: number) => projected?.toPlan(at) ?? at;
+  const stepBy = (delta: number) => seek(toPlan(Math.max(0, toPlay(t) + delta)));
+  const drawn = $derived(projected ? markers.map(m => ({ ...m, t0: toPlay(m.t0), t1: toPlay(m.t1) })).filter(m => m.t1 > m.t0) : markers);
+  const joinKey = $derived(projection ? projection.join + '/' + projection.duration : '');
+  let previousSpan: number | null = null;
+  $effect(() => {
+    const key = joinKey;
+    untrack(() => {
+      listening = null;
+      if (!key || !projection) {
+        if (previousSpan !== null) span = previousSpan;
+        previousSpan = null;
+        return;
+      }
+      previousSpan ??= span;
+      span = Math.min(4, projection.duration);
+      editCuts = srcView = false;
+      video?.pause();
+      if (plan) show('live');
+      seek(projection.toPlan(projection.join));
+    });
+  });
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
   const later = $derived(notShown(pack, plan, changes, s.fb.votes));
   const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
@@ -217,7 +272,7 @@
     had = n;
   });
   function show(to: typeof source, byHand = false) {
-    if (byHand) chose = true;
+    if (byHand) { chose = true; preview = null; }
     if (source === to) return;
     video?.pause();
     playing = false;
@@ -317,10 +372,10 @@
       () => (shell.slots = {}),
       commands.register([
         { id: 'review.play', title: 'Play or pause', group: 'Review', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => source !== 'ba', run: () => toggle() },
-        { id: 'review.back', title: 'Back 5 seconds', group: 'Review', keys: 'J', run: () => seek(t - 5) },
-        { id: 'review.forward', title: 'Forward 5 seconds', group: 'Review', keys: 'L', run: () => seek(t + 5) },
-        { id: 'review.frame', title: 'One frame back or forward', group: 'Review', keys: ', / . / ArrowLeft / ArrowRight', when: arrowsFree, run: (e) => seek(t + (e?.key === ',' || e?.key === 'ArrowLeft' ? -1 : 1) / fps) },
-        { id: 'review.second', title: 'One second back or forward', group: 'Review', keys: 'Shift+ArrowLeft / Shift+ArrowRight', unlisted: true, when: arrowsFree, run: (e) => seek(t + (e?.key === 'ArrowLeft' ? -1 : 1)) },
+        { id: 'review.back', title: 'Back 5 seconds', group: 'Review', keys: 'J', run: () => stepBy(-5) },
+        { id: 'review.forward', title: 'Forward 5 seconds', group: 'Review', keys: 'L', run: () => stepBy(5) },
+        { id: 'review.frame', title: 'One frame back or forward', group: 'Review', keys: ', / . / ArrowLeft / ArrowRight', when: arrowsFree, run: (e) => stepBy((e?.key === ',' || e?.key === 'ArrowLeft' ? -1 : 1) / fps) },
+        { id: 'review.second', title: 'One second back or forward', group: 'Review', keys: 'Shift+ArrowLeft / Shift+ArrowRight', unlisted: true, when: arrowsFree, run: (e) => stepBy((e?.key === 'ArrowLeft' ? -1 : 1)) },
         { id: 'review.previous', title: 'Previous decision', group: 'Review', keys: 'ArrowUp', run: () => jump(-1) },
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
         { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
@@ -354,12 +409,36 @@
     return () => off.forEach((f) => f());
   });
 
-  /** Play from just before a moment, to hear a cut. */
-  function hear(at: number) {
-    seek(at - 1);
-    if (video?.paused && source !== 'ba') void video.play();
+  // Listen in the shortened edit's clock so a long removal gets equal context on both sides.
+  let listening = $state<number | null>(null);
+  async function hear(at: number) {
+    if (plan && source !== 'live') { show('live'); await tick(); }
+    const edit = projection;
+    const join = edit?.toPlay(at) ?? at;
+    seek(edit ? edit.toPlan(Math.max(0, join - 1)) : join - 1);
+    listening = Math.min(edit?.duration ?? duration, join + 1.2);
+    if (video?.paused && source !== 'ba') await video.play();
   }
+  $effect(() => {
+    const end = listening, v = video, edit = projection;
+    if (end == null || !v || !playing) return;
+    const offset = off, fallback = source !== 'live';
+    let id = requestAnimationFrame(function check() {
+      const original = v.currentTime - offset;
+      const now = edit?.toPlay(original) ?? original;
+      if (now >= end - 0.01 || v.paused) {
+        listening = null;
+        v.pause();
+        return;
+      }
+      // Older servers play the master. Skip the gap at its first frame.
+      if (fallback && edit && edit.toPlan(now) > original + 0.04) v.currentTime = edit.toPlan(now) + offset;
+      id = requestAnimationFrame(check);
+    });
+    return () => cancelAnimationFrame(id);
+  });
   function toggle() {
+    listening = null;
     if (!video || source === 'ba') return;
     unskim();
     if (video.paused) void video.play();
@@ -387,6 +466,7 @@
   }
   function seek(x: number) {
     unskim();
+    listening = null;
     moment = null;
     t = Math.min(Math.max(0, x), duration || 0);
     if (!s.point?.id) s.point = { at: t };
@@ -1004,6 +1084,7 @@
               ></video>
               <FirstPicture {src} from={off} shown={untouched} />
               {/if}
+              {#if preview}<div class="comparison"><LookPicture picture={preview} /></div>{/if}
               <MarkLayer {marking} shape={markShape} aspect={videoAspect} bind:draft={markDraft} shown={playing ? [] : marksAt(s.fb.notes, t)} />
               {#if curMove}
                 {@const f = framingNow(curMove)}
@@ -1079,11 +1160,11 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{preview ? msg('look.preview') : source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
-        <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
+        <Transport {playing} time={toPlay(t) + off} duration={(projected?.duration ?? duration) + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
           {#if shell.phone}
             <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
             <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
@@ -1093,24 +1174,31 @@
         {#if source === 'live' && (missing.length || later)}
           <p class="standins" role="status" data-testid="stand-ins">{[later, ...missing].filter(Boolean).join(' ')}</p>
         {/if}
-        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel {pack} bind:preview onshow={compare} bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
 
+  {#if projection}
+    <div class="join-info">
+      <span role="status" class="num"><span>{fmtTime(duration, true)}</span> → <strong>{fmtTime(projection.duration, true)}</strong> {msg('review.after')}</span>
+      <button class="btn sm" onclick={() => projection && hear(projection.toPlan(projection.join))}><Icon name="play" size={12} />{msg('review.listen')}</button>
+    </div>
+  {/if}
   {#if pack || !packError}<Timeline
-    {duration}
-    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
+    duration={projected?.duration ?? duration}
+    join={projected}
+    bind:time={() => toPlay(t), (value) => { listening = null; t = toPlan(value); if (!s.point?.id) s.point = { at: t }; }}
     bind:span
-    peaks={s.peaks}
-    words={s.words}
-    pieces={s.edl?.pieces ?? []}
+    peaks={projected?.peaks ?? s.peaks}
+    words={projected?.words ?? s.words}
+    pieces={projected?.pieces ?? s.edl?.pieces ?? []}
     source={srcLayout}
     bind:sourceView={srcView}
-    notes={s.fb.notes}
-    flags={flagsNow}
+    notes={projected ? s.fb.notes.map(n => ({ ...n, t: toPlay(n.t) })) : s.fb.notes}
+    flags={projected ? flags(projected.pieces, projected.words?.words) : flagsNow}
     editCuts={editCuts && !!cuts}
-    proposed={edgesNow}
+    proposed={projected ? [] : edgesNow}
     {room}
     recording={recWave}
     {skimming}
@@ -1118,11 +1206,11 @@
     {ongone}
     {partOf}
     onback={cuts ? bringBack : undefined}
-    {onskim}
-    {markers}
+    onskim={x => onskim(x === null ? null : toPlan(x))}
+    markers={drawn}
     tracks={rows}
-    {holdOn}
-    onlayer={canEdit ? onlayer : undefined}
+    holdOn={projected ? holdOn.map(toPlay) : holdOn}
+    onlayer={canEdit ? (id, pos, mode) => onlayer(id, { t0: toPlan(pos.t0), t1: toPlan(pos.t1) }, mode) : undefined}
     onmarker={(id) => {
       const d = list.find((x) => x.id === id);
       if (d) pick(d);
@@ -1132,6 +1220,9 @@
 
 <style>
   .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
+  .join-info { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: var(--s-2) var(--s-5); padding: var(--s-2); border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
+  .join-info span span { color: var(--c-muted); }
+  .join-info strong { color: var(--c-you-text); }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
@@ -1179,6 +1270,7 @@
   .box .size.l i { border-right-width: 0; border-left-width: 4px; border-radius: var(--r-sm) 0 0 0; }
   .box .size.b i { border-top-width: 0; border-bottom-width: 4px; border-radius: 0 0 var(--r-sm) 0; }
   .box .size.l.b i { border-radius: 0 0 0 var(--r-sm); }
+  .comparison { position: absolute; inset: 0; pointer-events: none; }
   .content { position: absolute; inset: 0; transform-origin: 0 0; }
   .stage.zoomed video { cursor: grab; }
   .band { position: absolute; left: 4%; right: 4%; border: 1.5px dashed var(--edge); border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-on-media) 10%, transparent); pointer-events: none; }

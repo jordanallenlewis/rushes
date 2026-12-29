@@ -78,6 +78,7 @@ def test_language_explanation_once():
     assert languages.describe({"a": guessed, "b": guessed}).startswith("Spanish, heard automatically.")
     uncertain = languages.decision("auto", "es", 0.3)
     line = languages.describe({"a": guessed, "b": uncertain})
+    assert line.count("fillers and repeats") == 1
     assert "unclear" in line and line.count("--set transcribe.language=es") == 1
     assert "English" in line and "keeps all takes" in line
     assert not languages.describe({"a": {"silent": True}})
@@ -152,6 +153,8 @@ def test_saved_language_and_new_defaults(tmp_path):
     assert Ctx(take, run, prof).p(key) == "auto"
     (board / "proposal.json").write_text(json.dumps({"made": {"style": {key: "en"}}}))
     assert Ctx(take, board, prof).p(key) == "en"
+    (run / "state.json").write_text("[" * 100_000 + "]" * 100_000)
+    assert Ctx(take, run, prof).p(key) == "en"  # the storyboard still has a readable choice
     (run / "state.json").write_text(json.dumps({"profile_values": {key: "fr-CA"}}))
     assert Ctx(take, run, prof).p(key) == "fr-CA" and prof.get(key) == "auto"
     for override in ("de", "auto"):

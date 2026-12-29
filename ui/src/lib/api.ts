@@ -194,6 +194,10 @@ export class Client {
     return env.data;
   }
 
+  lookFrame(take: string, profile: string, at: number, signal: AbortSignal) {
+    return this.request<import('./lookFrame').LookFrame>('GET', `api/takes/${enc(take)}/look-frame`, { profile, at }, undefined, signal);
+  }
+
   get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
     return this.request<T>('GET', path, query);
   }
@@ -524,8 +528,8 @@ export class Client {
   setupTools(): Promise<{ items: { id: string; name: string; size: string; licence: string }[]; guides: string[] }> {
     return this.get('api/setup/tools');
   }
-  installBest(): Promise<Run> {
-    return this.post<Run>('api/setup/tools');
+  installBest(runtimes?: string[]): Promise<Run> {
+    return this.post<Run>('api/setup/tools', runtimes ? { runtimes } : {});
   }
   plugins(): Promise<{ plugins: Plugin[]; owner: boolean }> {
     return this.get('api/plugins');

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rushes import first_setup, model_choices, model_devices, model_tests, readiness, speech_model
+from rushes import first_setup, model_choices, model_devices, model_tests, readiness, speech_model, tools
 from rushes.contract import RushesError
 from rushes.serve.local_models import LocalModels
 
@@ -32,21 +32,58 @@ def test_unsaved_taste_recalculates_speech_without_saving(studio):
     assert not model_choices.path().exists()
 
 
-def test_incomplete_python_install_gives_just_one_command(studio, monkeypatch):
-    bare = device()
-    bare["engines"] = {}
+def test_missing_tools_offer_only_runtime_ids_and_a_separate_preview(studio, monkeypatch):
+    bare = device(engines={})
     monkeypatch.setattr(model_devices, "readings", lambda _: [bare])
-    monkeypatch.delenv("RUSHES_DESKTOP", raising=False)
     monkeypatch.setattr(readiness, "installed", lambda module: False)
-    packages = studio.answer("talking-head", [], None)["packages"]
+    monkeypatch.setattr(tools, "can_install_runtimes", lambda: True)
+    result = studio.answer("talking-head", [], None)
+    packages = result["packages"]
     assert {"speech", "face"} <= set(packages["jobs"])
-    assert all(s in packages["command"] for s in ("serve", "asr", "face"))
-    assert packages["command"].count("face") == 1
+    assert "command" not in packages and not bare["engines"]
+    assert not result["rows"][0]["options"]
+    runtimes = {r["id"]: r for r in packages["runtimes"]}
+    assert {"faster-whisper", "onnxruntime"} <= runtimes.keys()
+    assert {"face", "speech"} <= set(runtimes["onnxruntime"]["jobs"])
+    assert all(r["size"] and r["licence"] for r in runtimes.values())
+    option = packages["previews"]["speech"]
+    assert option["model"] == "small" and option["computer"] == "local"
+    pick = {k: option[k] for k in ("model", "revision", "computer", "extra")}
+    with pytest.raises(RushesError, match="unavailable"):
+        studio.answer("talking-head", [], {"intent": "setup", "picks": [dict(pick, job="speech", use=False)]})
+    bare["disk"] = 0
+    assert "packages" not in studio.answer("talking-head", [], None)
+    bare["disk"] = 10**10
     monkeypatch.setattr(readiness, "installed", lambda module: True)
     assert "packages" not in studio.answer("talking-head", [], None)
-    monkeypatch.setenv("RUSHES_DESKTOP", "managed")
+
+
+def test_only_a_source_checkout_without_an_installer_offers_one_command(studio, monkeypatch):
+    monkeypatch.setattr(model_devices, "readings", lambda _: [device(engines={})])
+    monkeypatch.delenv("RUSHES_DESKTOP", raising=False)
     monkeypatch.setattr(readiness, "installed", lambda module: False)
+    monkeypatch.setattr(tools, "can_install_runtimes", lambda: False)
+    packages = studio.answer("talking-head", [], None)["packages"]
+    assert packages["source"] and "runtimes" not in packages
+    assert all(s in packages["command"] for s in ("serve", "asr", "matte"))
+    monkeypatch.setenv("RUSHES_DESKTOP", "external")
     assert "packages" not in studio.answer("talking-head", [], None)
+
+
+def test_setup_hand_off_installs_only_reviewed_runtime_packages(monkeypatch):
+    from rushes.cli import main
+
+    seen = []
+    monkeypatch.setattr(tools, "can_install_runtimes", lambda: True)
+    monkeypatch.setattr(tools, "_packages", lambda *requirements: seen.append(requirements))
+    monkeypatch.setattr(tools, "best_plan", lambda: pytest.fail("requested all optional tools"))
+    args = ["tools", "install", "best", "--yes", "--json", "--setup-runtime"]
+    assert main([*args, "faster-whisper", "--setup-runtime", "mediapipe"]) == 0
+    assert seen == [("--only-binary=:all:", "faster-whisper>=1.2", "requests>=2.32", "mediapipe>=0.10.14,<0.10.34")]
+    assert main([*args, "unlisted"]) != 0
+    monkeypatch.setattr(tools, "can_install_runtimes", lambda: False)
+    assert main([*args, "faster-whisper"]) != 0
+    assert len(seen) == 1
 
 
 def test_stale_estimate_never_grants_more_bytes(studio):

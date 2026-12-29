@@ -4,14 +4,14 @@ import type { SectionId } from './settings';
 import type { Part } from './managed.svelte';
 
 export const steps = [
-  { id: 'language', label: 'Language', question: 'What language do you speak?', action: 'Set up everything suggested' },
-  { id: 'computers', label: 'Computers', question: 'Where should Rushes edit?', action: 'Use these choices' },
-  { id: 'projects', label: 'Projects & account', question: 'Where should projects live?', action: 'Use this folder' },
+  { id: 'language', label: 'Language', question: 'Welcome to Rushes', action: 'Set up everything suggested' },
+  { id: 'computers', label: 'Computers', question: 'Where should Rushes edit?', action: 'Continue' },
+  { id: 'projects', label: 'Projects & account', question: 'Where should Rushes save your videos?', action: 'Use this folder' },
   { id: 'taste', label: 'Your taste', question: 'How should your videos look?', action: 'Use this taste' },
   { id: 'speech', label: 'Speech & writing', question: 'How should Rushes listen?', action: 'Use these tools' },
   { id: 'extras', label: 'Extras', question: 'Would you like any extras?', action: 'Keep built-in tools' },
   { id: 'privacy', label: 'Updates & privacy', question: 'What can go online?', action: 'Save and test' },
-  { id: 'video', label: 'First video', question: 'What will you edit first?', action: 'Choose a video' },
+  { id: 'video', label: 'First video', question: 'Your first edit', action: 'Finish setup' },
 ] as const;
 export type Step = typeof steps[number]['id'];
 export type Decision = 'saved' | 'declined' | 'deferred';

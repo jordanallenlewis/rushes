@@ -74,7 +74,9 @@ def scenes_of(
         took = [t for t, _ in took]
     size = (int(first.get("width") or 1920), int(first.get("height") or 1080))
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
-    look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
+    look = json.dumps(
+        [profile.section("scenes"), profile.get("brand_values.accent_color") or "", M.chart_brand(profile)], sort_keys=True
+    )
     film = (int(profile.get("render.width") or size[0]), int(profile.get("render.height") or size[1]))
     captions = visible_captions(profile, entries)
     band = band_of(captions, *film) if captions is not None else None
@@ -138,11 +140,10 @@ def _score(
     as they are."""
     words = [Y.Word(a, b, t) for a, b, t in now]
     scene = plan.Scene(0.0, end, 0, len(words) - 1, json.loads(doc), 0.0, "")
-    cfg, accent = json.loads(look)
+    cfg, accent, chart = json.loads(look)
     try:
-        score = M.make(
-            scene, words, fps, end, M.style_of(cfg, accent), size, floor, text_px, take=Path(take) if take else None
-        ).score
+        style = M.style_of(cfg, accent, chart if numbers.is_one(scene.doc) else None)
+        score = M.make(scene, words, fps, end, style, size, floor, text_px, take=Path(take) if take else None).score
     except Exception as e:  # noqa: BLE001 - left out here as in the video
         log(f"storyboard: a drawn scene was left out ({e})")
         return str(e)[:400] or type(e).__name__

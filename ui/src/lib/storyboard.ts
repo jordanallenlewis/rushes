@@ -1,6 +1,7 @@
 // The storyboard in the page: proposal + edits, added up here so that an edit shows at once. The same sum as
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
+import { msg } from './locale';
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Colour } from './livePlan';
@@ -360,9 +361,13 @@ export function edgeText(note: EdgeNote, words: Words): string {
     : 'The end will sound cut off: there is no pause after the last word.';
   const { near } = note;
   if (!near) return said;
+  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${nearestLine(near, words, start)}”`;
+}
+
+export function nearestLine(near: NonNullable<EdgeNote['near']>, words: Words, start = true): string {
   let line = words[near.id].words.filter(([, a, c]) => (start ? a >= near.t - EPS : c <= near.t + EPS)).map(([w]) => w);
   if (line.length > NEAR_WORDS) line = start ? [...line.slice(0, NEAR_WORDS), '…'] : ['…', ...line.slice(-NEAR_WORDS)];
-  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${line.join(' ')}”`;
+  return line.join(' ');
 }
 
 function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][]): [number, number][] {
@@ -458,6 +463,45 @@ export const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} 
 export function nameOf(b: Beat): string {
   return b.title || (b.heard.text ? clip(b.heard.text, 34) : `${fileName(b.at.file)} at ${clock(b.at.t0)}`);
 }
+
+/** Rules keep usable speech in recording order. Describe the proposal's actual boundaries and cuts, including on
+ * saved boards with no written reason. The explanation belongs to the proposal, even after a part moves. */
+export function whyOf(doc: BoardDoc, b: Beat, part: Part): string {
+  if (b.keep !== part.keep) return part.keep ? msg('board.back') : msg('board.removed');
+  const why = b.why?.trim();
+  if (why) return why[0].toUpperCase() + why.slice(1) + (SENTENCE.test(why) ? '' : '.');
+  if (!part.keep) return msg('board.leftOut');
+  const { text, trims } = b.heard;
+  if (!text) {
+    const length = seconds(b.at.t1 - b.at.t0);
+    if ((b.proposed ?? b.seen)?.kind === 'still') return msg('board.still', { length });
+    return msg('board.shot', { length });
+  }
+  const i = doc.beats.findIndex((beat) => beat.id === b.id);
+  const next = doc.beats[i + 1];
+  const end = clip(text.split(/\s+/).slice(-3).join(' ').replace(/[.,;:?!…]+$/, ''), 36);
+  if (trims.length) {
+    const skipped = trims.reduce((s, [a, z]) => s + z - a, 0);
+    return msg('board.skip', { duration: seconds(skipped) });
+  }
+  if (b.next?.hide && next?.at.file === b.at.file && next.at.t0 > b.at.t1) {
+    return msg('board.gap', { end, duration: seconds(next.at.t0 - b.at.t1) });
+  }
+  if (i === 0 && text.endsWith('?')) return msg('board.question', { end });
+  if (SENTENCE.test(text)) {
+    if (b.next?.join === 'end') return msg('board.finish', { end });
+    return msg('board.split', { end });
+  }
+  if (b.next?.join === 'none' || b.next?.why === 'the voice runs on') {
+    if (/[,;:—–]["')\]]*$/.test(b.at.end?.at(-1) ?? '')) return msg('board.clause', { end });
+    if (next?.heard.text) {
+      const start = clip(next.heard.text.split(/\s+/).slice(0, 3).join(' '), 36);
+      return msg('board.short', { start });
+    }
+  }
+  if (b.next?.why === 'another view') return msg('board.view', { end });
+  return msg('board.order', { time: clock(b.at.t0), end });
+}
 /** A file the way a person would say it: "low-water_02.mp4" is "low water 02". */
 export const fileName = (file: string) => file.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
 const lower = (text: string) => (/^[A-Z][a-z]/.test(text) || /^A /.test(text) ? text[0].toLowerCase() + text.slice(1) : text);
@@ -465,7 +509,7 @@ const lower = (text: string) => (/^[A-Z][a-z]/.test(text) || /^A /.test(text) ? 
 function view(s: Seen): string {
   const shows = s.shows?.replace(/\.$/, '');
   if (s.kind === 'speaker') return 'The speaker, on camera';
-  if (s.kind === 'scene') return shows ?? 'What the camera is pointed at';
+  if (s.kind === 'scene') return shows && shows !== 'The picture has not been checked' ? shows : msg('board.original');
   if (s.kind === 'sound') return 'No picture: this is a sound recording';
   if (s.kind === 'missing') return s.say?.replace(/\.$/, '') ?? 'A shot that is not filmed yet';
   return (shows ?? `Your clip “${fileName(s.file ?? '')}”`) + (s.runs_on ? ' runs on' : '');

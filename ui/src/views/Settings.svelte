@@ -5,7 +5,7 @@
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { serviceGroups } from '../lib/aiServices';
-  import { DOCS_URL } from '../lib/home';
+  import { DOCS_URL, REPO_URL } from '../lib/home';
   import { SETTINGS_SECTIONS, modelsRunOn, sectionOf, sectionShown, type SectionId } from '../lib/settings';
   import { readPref, writePref } from '../lib/prefs';
   import { estimateText } from '../lib/setup';
@@ -115,6 +115,10 @@
           <div class="set-row">
             <div class="set-what"><span>Documentation</span><small>Opens in the browser.</small></div>
             <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the docs<Icon name="external" size={14} /></a>
+          </div>
+          <div class="set-row">
+            <div class="set-what"><span>Studio credits</span><small>Interview and images from NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse Rushes.</small></div>
+            <a class="btn" href="{REPO_URL || 'https://github.com/jordanallenlewis/rushes'}/blob/main/docs/how-to/credit-footage.md#studio-credits" target="_blank" rel="noopener noreferrer">View credits<Icon name="external" size={14} /></a>
           </div>
         </div>
         {#if app.has('telemetry')}

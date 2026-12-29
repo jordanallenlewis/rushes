@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { app } from '../../src/lib/app.svelte';
 import { managed } from '../../src/lib/managed.svelte';
+import { tools } from '../../src/lib/tools.svelte';
 import { keyOf, type Advice, type ModelOption, type ModelRow, type ModelWork } from '../../src/lib/localModels';
 import { combined, downloads, SetupDownloads } from '../../src/lib/setupDownloads.svelte';
 import Downloads from '../../src/components/setup/Downloads.svelte';
@@ -20,6 +21,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   managed.parts = null;
+  tools.runtimes = undefined;
+  downloads.skipped = [];
   downloads.progress = { work: [] };
   downloads.advice = undefined;
   downloads.defer();
@@ -90,19 +93,122 @@ it('still tests local files offline and keeps pending work for an explicit retry
   expect(api).toHaveBeenLastCalledWith('talking-head', { intent: 'setup', picks: [speech] });
 });
 
-it('explains missing runtimes once with an installation command and a way to recheck', async () => {
-  const blocked = { ...row, current: null, options: [], reason: 'Check your tools.' };
-  downloads.accept({ ...advice, rows: [blocked, { ...blocked, job: 'align' }], packages: {
-    jobs: ['speech', 'align'], command: 'uv sync --inexact --extra serve --extra asr --extra align', location: 'your checkout',
-  } });
+const blocked = { ...row, current: null, options: [], reason: 'Check your tools.' };
+const missing: Advice = { ...advice, rows: [blocked], packages: {
+  jobs: ['speech'], previews: { speech: local },
+  runtimes: [{ id: 'faster-whisper', jobs: ['speech'], name: 'Speech tools', size: 80e6, licence: 'MIT' }],
+} };
+
+it('hides the fallback command under Details only in a source copy without an installer', async () => {
+  const command = 'uv sync --inexact --extra serve --extra asr';
+  downloads.accept({ ...advice, rows: [blocked], packages: { jobs: ['speech'], command } });
   const api = vi.spyOn(app.client, 'localModels').mockResolvedValue(advice);
   render(Downloads, { speech: true });
-  expect(screen.getByText(/uv sync/)).toBeVisible();
-  expect(screen.queryByText('Check your tools.')).toBeNull();
+  expect(screen.queryByText(/uv sync/)).toBeNull();
+  downloads.accept({ ...advice, rows: [blocked], packages: { jobs: ['speech'], source: true, command } });
+  expect(await screen.findByText(/uv sync/)).not.toBeVisible();
+  expect(screen.queryByText('Install missing tools')).toBeNull();
   expect(screen.queryByText('No download needed')).toBeNull();
+  await fireEvent.click(screen.getByText('Details'));
+  expect(screen.getByText(/uv sync/)).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
   expect(api).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('486 MB to download')).toBeVisible();
+});
+
+it.each(['summary', 'speech'])('installs just the missing tools from %s and tracks the shared job', async where => {
+  downloads.accept(missing);
+  const job = { run_id: 'installer', take: 'setup', profile: 'tools' };
+  const start = vi.spyOn(app.client, 'installBest').mockResolvedValue({ ...job, state: 'running' });
+  const reading = vi.spyOn(app.client, 'localModels').mockResolvedValue(advice);
+  let finish!: () => void;
+  vi.spyOn(app.client, 'runInfo').mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ ...job, state: 'done' });
+  }));
+  vi.spyOn(app.client, 'get').mockResolvedValue({ work: [] });
+  render(Downloads, { summary: where === 'summary', speech: where === 'speech' });
+  render(Downloads);
+  expect(downloads.size).toBe('566 MB');
+  expect(screen.queryByText(/uv sync/)).toBeNull();
+  const install = screen.getByRole('button', { name: 'Install missing tools' });
+  await fireEvent.click(install);
+  expect(start).toHaveBeenCalledExactlyOnceWith(['faster-whisper']);
+  expect(install).toBeDisabled();
+  expect(await screen.findByRole('progressbar', { name: 'All downloads' })).not.toHaveAttribute('value');
+  expect(reading).not.toHaveBeenCalled();
+  finish();
+  await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+  expect(reading).toHaveBeenCalledExactlyOnceWith('talking-head', undefined);
+  await waitFor(() => expect(downloads.canInstall).toBe(false));
+});
+
+it('keeps the original local model and byte limit through the package install', async () => {
+  const queue = new SetupDownloads();
+  queue.accept(missing);
+  const start = vi.spyOn(app.client, 'installBest').mockResolvedValue({ run_id: 'one', take: 'setup', profile: 'tools', state: 'done' });
+  const reading = vi.spyOn(app.client, 'localModels').mockResolvedValueOnce(advice)
+    .mockRejectedValueOnce(new Error('Disconnected')).mockResolvedValue(advice);
+  const picks = queue.approval();
+  expect(queue.references(picks).jobs?.[0]).not.toHaveProperty('runtimes');
+  await queue.start(picks);
+  expect(start).toHaveBeenCalledExactlyOnceWith(['faster-whisper']);
+  expect(reading).toHaveBeenLastCalledWith('talking-head', { intent: 'setup', picks: [
+    { job: 'speech', model: 'small', computer: 'local', revision: 'a', extra: 486e6, use: false },
+  ] });
+  expect(reading).toHaveBeenCalledTimes(2);
+  await queue.retry();
+  expect(reading).toHaveBeenCalledTimes(3);
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+it('resumes only the selected runtimes after a pause that stopped the installer', async () => {
+  const canPause = app.caps.pause;
+  app.caps.pause = false;
+  try {
+    const queue = new SetupDownloads();
+    queue.accept(missing);
+    const job = { run_id: 'runtime', take: 'setup', profile: 'tools' };
+    const start = vi.spyOn(app.client, 'installBest').mockResolvedValueOnce({ ...job, state: 'running' })
+      .mockResolvedValueOnce({ ...job, state: 'done' });
+    const reading = vi.spyOn(app.client, 'localModels').mockResolvedValue(advice);
+    const control = vi.spyOn(app.client, 'control').mockResolvedValue({ ...job, state: 'cancelled' });
+    let cancelled!: () => void;
+    vi.spyOn(app.client, 'runInfo').mockImplementation(() => new Promise(resolve => {
+      cancelled = () => resolve({ ...job, state: 'cancelled' });
+    }));
+    const done = queue.start();
+    await waitFor(() => expect(tools.run?.run_id).toBe(job.run_id));
+    await tools.control('pause');
+    expect(control).toHaveBeenCalledWith(job.run_id, 'cancel');
+    cancelled();
+    await waitFor(() => expect(tools.installing).toBe(false));
+    expect(reading).not.toHaveBeenCalled();
+    await tools.control('resume');
+    await done;
+    expect(start.mock.calls).toEqual([[['faster-whisper']], [['faster-whisper']]]);
+    expect(reading).toHaveBeenCalledTimes(2);
+  } finally { app.caps.pause = canPause; }
+});
+
+it('does not install for a skipped job, offline, on a metered connection or after a failed runtime check', async () => {
+  const queue = new SetupDownloads();
+  queue.accept(missing);
+  const start = vi.spyOn(app.client, 'installBest').mockResolvedValue({ run_id: 'one', take: 'setup', profile: 'tools', state: 'done' });
+  const reading = vi.spyOn(app.client, 'localModels').mockResolvedValue(missing);
+  queue.skipped = ['speech'];
+  expect(queue.canInstall).toBe(false);
+  await queue.start();
+  queue.skipped = [];
+  vi.stubGlobal('navigator', { onLine: false });
+  await queue.start();
+  await queue.installMissing();
+  vi.stubGlobal('navigator', { onLine: true, connection: { saveData: true } });
+  await queue.start();
+  expect(start).not.toHaveBeenCalled();
+  await queue.retry();
+  expect(start).toHaveBeenCalledExactlyOnceWith(['faster-whisper']);
+  expect(reading).toHaveBeenCalledExactlyOnceWith('talking-head', undefined);
+  expect(queue.problem).toMatch(/could not find/);
 });
 
 it('rejoins the server batch after a reload and retries only unfinished jobs', async () => {

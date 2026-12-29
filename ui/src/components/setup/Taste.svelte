@@ -10,6 +10,7 @@
   import StylePick from '../start/StylePick.svelte';
   import GetStyle from '../styles/GetStyle.svelte';
   import SubtitleChoice from '../SubtitleChoice.svelte';
+  import TasteExamples from './TasteExamples.svelte';
   import TasteFrame from './TasteFrame.svelte';
 
   let { change = false }: { change?: boolean } = $props();
@@ -74,16 +75,20 @@
 </script>
 
 <div class="taste" class:editing={change}>
+  {#if !change}
+    <TasteExamples />
+  {:else}
   <figure>
     <div class="still" class:upright class:square={facts['render.width'] && facts['render.width'] === facts['render.height']}>
       <TasteFrame {facts} name={taste.chosen} />
     </div>
     <figcaption><b>{taste.label}</b><span>{about}</span></figcaption>
   </figure>
+  {/if}
 
   {#if taste.missing}<p role="status">Your saved taste is missing. Talking head is ready to use.</p>{/if}
   {#if change}
-    <StylePick styles={choices} picked={taste.profile} mine shape="wide" failed={taste.failed} take="" onpick={(name) => taste.select(name)} onagain={() => taste.refresh()} />
+    <StylePick picture={null} styles={choices} picked={taste.profile} mine shape="wide" failed={taste.failed} take="" onpick={(name) => taste.select(name)} onagain={() => taste.refresh()} />
     <div class="sources">
       {#if more || taste.styles.length > few.length}<button class="btn sm" onclick={() => (more = !more)}>{more ? 'Show fewer' : 'All tastes'}</button>{/if}
       {#if app.caps.look && taste.builtIns.length}
@@ -235,7 +240,6 @@
       <p>Your saved taste keeps its settings. You can still choose subtitles for new videos.</p>
     {/if}
   {/if}
-  <small>Footage: NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse Rushes.</small>
 </div>
 
 {#if looking || sharing}

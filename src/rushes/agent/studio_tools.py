@@ -732,6 +732,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/storyboard/make": {
         "stop": "rushes_job:do", "silent": "only the person knows that nobody speaks where no speech model is; without the model the tool says what is missing",
+        "language": "the tool uses the saved language for each recording. The person corrects it in the studio",
     },
     "POST /api/takes/{take}/storyboard/page": {
         "address": "rushes_storyboard_page:address", "look": "rushes_storyboard_page:look", "fresh": "rushes_storyboard_page:fresh",
@@ -770,6 +771,8 @@ BOARD: dict[str, tuple[str, ...]] = {
 
 # What a person has to do themselves, one by one: a new action beside them needs its own reason.
 COVERS |= {
+    "GET /api/takes/{take}/look-frame": _PAGE,
+    "POST /api/local-models/hub": _SIGN_IN,
     **dict.fromkeys(("GET /api/ai", "POST /api/ai/signin", "POST /api/ai/test", "POST /api/ai/choose"), _SIGN_IN),
     **dict.fromkeys(
         (
@@ -784,6 +787,7 @@ COVERS |= {
         (
             *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "local-models", "setup", "setup/tools", "telemetry", "updates")),
             "GET /api/hardware/live", "POST /api/hardware/release", "POST /api/setup/check", "GET /api/telemetry/report",
+            "POST /api/setup/storage", "POST /api/setup/movie", "GET /api/setup/movie/{key}",
             "POST /api/updates/check",
             "GET /api/updates/catalogue", "POST /api/updates/catalogue", "POST /api/updates/catalogue/check",
         ),

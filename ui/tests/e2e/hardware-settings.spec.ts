@@ -21,8 +21,13 @@ const without = (page: Page, ...caps: string[]) =>
     for (const c of caps) body.data.serve.capabilities[c] = false;
     await route.fulfill({ json: body });
   });
+const expand = async (page: Page) => {
+  await page.locator('[data-computer="local"] .disclosure').click();
+  await page.locator('[data-computer="env"] .disclosure').click();
+};
 const hardware = async (page: Page) => {
   await page.goto('#/hardware');
+  await expand(page);
   await expect(device(page, 'nvidia-0').getByRole('meter').first()).toBeVisible();
 };
 const run = async (page: Page, words: string, title: string | RegExp) => {
@@ -35,6 +40,38 @@ const run = async (page: Page, words: string, title: string | RegExp) => {
 };
 
 test.describe('hardware', () => {
+  test('three computers fit with live load, including an idle paired CPU, and keyboard details', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/workers', async route => {
+      const json = await (await route.fetch()).json();
+      json.data.workers.push({ id: 'studio', name: 'Studio', source: 'paired', state: 'ok',
+        devices: [{ name: 'Studio processor', kind: 'CPU', backend: 'cpu', on: true }] });
+      await route.fulfill({ json });
+    });
+    await page.route('**/api/hardware/live', async route => {
+      const json = await (await route.fetch()).json();
+      json.data.devices.push({ id: 'paired-studio-cpu', state: 'ready', util: 0, temp_c: null, total_mib: null, used_mib: null });
+      await route.fulfill({ json });
+    });
+    await page.goto('#/hardware');
+    const rows = devices(page).locator('[data-computer]');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.last().getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+    await expect(rows.last().getByRole('status')).toHaveText('Can smooth skin and export video.');
+    await expect(rows.first().getByRole('button', { name: /Install/ })).toHaveCount(0);
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    await expect(rows.getByRole('checkbox')).toHaveCount(0);
+    const button = rows.last().getByRole('button', { name: 'Details for Studio' });
+    await button.press('Enter');
+    await expect(rows.last().getByRole('switch')).toBeVisible();
+    await button.press('Space');
+    await expect(rows.last().getByRole('switch')).toBeHidden();
+    await rows.last().getByRole('button', { name: 'Install to separate a person…' }).press('Enter');
+    await expect(rows.last().getByRole('checkbox')).toBeFocused();
+    await expect(rows.last().getByRole('button', { name: /Download what's missing/ })).toBeVisible();
+    await expect(rows.last()).not.toContainText('Parts are missing');
+  });
+
   test('the graphics filters are added, stopped and removed in Hardware', async ({ page }) => {
     const set = (body: object) => page.evaluate((b) => fetch('mock/readiness', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.ok), body);
     const part = { id: 'pytorch', name: 'Graphics filters', size: 2.1e9, licence: 'BSD-3-Clause', download: true, finish: true, fix: '' };
@@ -42,6 +79,7 @@ test.describe('hardware', () => {
     try {
       await set({ missing: [{ task: 'Smooth skin', parts: [part] }, { task: 'Blur the background', parts: [part] }] });
       await page.reload();
+      await expand(page);
       await page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }).click();
       await expect(page.getByRole('progressbar', { name: 'Download progress' })).toBeVisible();
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -51,6 +89,7 @@ test.describe('hardware', () => {
       await expect(page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' })).toBeVisible();
       await set({ missing: [], added: [{ id: 'pytorch', name: 'Graphics filters', size: 2.1e9 }] });
       await page.reload();
+      await expand(page);
       await page.getByTestId('added-pytorch').getByRole('button', { name: 'Remove' }).click();
       await page.getByRole('button', { name: 'Remove them' }).click();
       await expect(page.getByTestId('added-pytorch')).toHaveCount(0);
@@ -178,6 +217,7 @@ test.describe('hardware', () => {
   test('a serve without live numbers still shows the states, and an offline worker within five seconds', async ({ page }) => {
     await without(page, 'hardware_live');
     await page.goto('#/hardware');
+    await expand(page);
     await expect(state(page, 'worker')).toHaveText('Ready');
     await expect(devices(page).getByRole('meter')).toHaveCount(0);
     await expect(device(page, 'nvidia-0')).toContainText('Local GPU · 16 GB');
@@ -449,6 +489,7 @@ test.describe('hardware', () => {
     const part = { id: 'wav2vec2-base-960h-onnx', name: 'Word timing', does: 'Finds where every word starts and ends, for cleaner cuts', size: 378e6, licence: 'Apache-2.0', download: true, finish: true };
     await mock({ missing: [{ task: 'Find every word', parts: [part] }], full: true });
     await page.reload();
+    await expand(page);
     const here = page.locator('[data-computer="local"] .readiness');
     await expect(here.getByLabel(/Finds where every word starts and ends/)).toBeChecked();
     await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();

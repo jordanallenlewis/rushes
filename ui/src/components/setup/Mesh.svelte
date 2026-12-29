@@ -58,8 +58,8 @@
 </script>
 
 <div class="mesh">
-  <div class="line"><strong>Device mesh</strong><button class="btn sm" bind:this={add} onclick={() => adding = true}><Icon name="plus" />Add device</button></div>
-  <p>On the other computer, turn on sharing and show a code. A job can copy whole recordings there.</p>
+  <div class="line"><strong>Pair another computer</strong><button class="btn sm" bind:this={add} onclick={() => adding = true}><Icon name="plus" />Add device</button></div>
+  <p>Turn on sharing there to get a code. Editing there may copy a whole recording.</p>
   {#each workers as w (w.id)}
     <details>
       <summary>{w.name || w.machine || 'Other computer'} · {w.state === 'ok' ? 'Available' : w.state === 'busy' ? 'Busy' : w.state === 'update' ? 'Update needed' : w.state === 'missing' ? 'Offline' : 'Off'}</summary>
@@ -102,8 +102,8 @@
   {/each}
   {#if app.caps.sharing && sharing}
     <div class="line">
-      Let others use this computer
-      <button class="switch" role="switch" aria-label="Let others use this computer" aria-checked={!!incoming} disabled={busy} onclick={() => share(!incoming)}></button>
+      Let others edit on this computer
+      <button class="switch" role="switch" aria-label="Let others edit on this computer" aria-checked={!!incoming} disabled={busy} onclick={() => share(!incoming)}></button>
     </div>
     {#if firewall?.state && firewall.state !== 'open' && !firewall.reached}
       <FirewallStep {firewall} asking={busy} />
@@ -137,7 +137,7 @@
 {/if}
 
 <style>
-  .mesh { display: grid; gap: var(--s-3); margin-top: var(--s-5); }
+  .mesh { display: grid; gap: var(--s-3); margin-top: var(--s-5); padding: var(--s-6) var(--s-7); background: var(--c-surface); border-radius: var(--r-lg); }
   .line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-3); min-height: var(--h-sm); }
   p { color: var(--c-muted); font-size: var(--fs-sm); }
   details { border-block-start: 1px solid var(--c-line); padding-block: var(--s-3); }

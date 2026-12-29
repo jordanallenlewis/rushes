@@ -15,13 +15,14 @@ type Transfer = {
   pause?: boolean; resume?: boolean; control?: (action: Control) => Promise<unknown> | void;
 };
 type Selected = { job: string; title: string; option: ModelOption; use: boolean };
+type Approval = SetupPick & { runtimes?: string[] };
 
 export function planRows(advice: Advice | undefined, picks: Picks, skipped: readonly string[]) {
   const selected: Selected[] = [];
   const blocked = [];
   for (const row of advice?.rows ?? []) {
     if (!row.enabled || skipped.includes(row.job)) continue;
-    let option = picked(row, picks);
+    let option = picked(row, picks) ?? advice?.packages?.previews?.[row.job];
     if (picks[row.job] && (!option || keyOf(option) !== picks[row.job])) {
       blocked.push({ title: row.title, job: row.job, why: 'Your choice changed. Choose the model and computer again.' });
       continue;
@@ -38,17 +39,20 @@ export function planRows(advice: Advice | undefined, picks: Picks, skipped: read
       selected.push({ job: row.job, title: row.title, option, use: !!picks[row.job] && (!row.current || keyOf(row.current) !== keyOf(option)) });
     }
   }
+  const packages = advice?.packages;
+  const runtimes = (packages?.runtimes ?? []).filter(r =>
+    selected.some(s => s.option.computer === 'local' && r.jobs.includes(s.job)));
   const groups = (advice?.devices ?? []).map(device => {
     const rows = selected.filter(s => s.option.computer === device.id);
     const files = [...new Map(rows.map(s => [s.option.revision, s.option])).values()];
-    const extra = files.reduce((n, o) => n + o.extra, 0);
-    const disk = files.reduce((n, o) => n + o.disk, 0);
+    const toolsSize = device.id === 'local' ? runtimes.reduce((n, r) => n + r.size, 0) : 0;
+    const extra = files.reduce((n, o) => n + o.extra, toolsSize);
+    const disk = files.reduce((n, o) => n + o.disk, toolsSize);
     return { ...device, rows, extra, disk, short: Math.max(0, disk - device.disk) };
   }).filter(d => d.rows.length || !d.online);
-  const packages = advice?.packages;
   const missing = blocked.filter(b => packages?.jobs.includes(b.job));
   const unavailable = [...new Set(blocked.filter(b => !missing.includes(b)).map(b => b.why))];
-  return { selected, groups, blocked, missing, unavailable };
+  return { selected, groups, blocked, missing, unavailable, runtimes };
 }
 
 export function combined(rows: Transfer[]) {
@@ -83,11 +87,15 @@ export class SetupDownloads {
   private pollId = 0;
   private observers = 0;
   private timer?: ReturnType<typeof setTimeout>;
-  private approved = $state.raw<SetupPick[]>([]);
+  private approved = $state.raw<Approval[]>([]);
   private decided = false;
+  private installingTools?: Promise<boolean>;
+  private retryTools?: string[];
 
   rows = $derived(planRows(this.advice, this.picks, this.skipped));
   get count() { return this.rows.selected.filter(s => !s.option.installed).length; }
+  get canInstall() { return !!this.rows.runtimes.length; }
+  get installing() { return tools.busy && !!tools.runtimes; }
   get desktop() { return managed.parts?.job; }
   get ffmpeg() {
     const job = this.desktop;
@@ -108,10 +116,13 @@ export class SetupDownloads {
     p.job === t.job && p.computer === t.computer && p.revision === t.revision)); }
 
   /** Capture what was on screen, before saving a taste or starting other async work. */
-  approval(withHelpers = false): SetupPick[] {
+  approval(withHelpers = false): Approval[] {
     if (this.checking) return [];
-    return this.rows.selected.flatMap(({ job, option, use }) =>
-      option.computer === 'local' || withHelpers ? [{ ...pick(job, option), extra: option.extra, use }] : []);
+    return this.rows.selected.flatMap(({ job, option, use }) => {
+      if (option.computer !== 'local' && !withHelpers) return [];
+      const runtimes = this.rows.runtimes.filter(r => r.jobs.includes(job)).map(r => r.id);
+      return [{ ...pick(job, option), extra: option.extra, use, ...(runtimes.length ? { runtimes } : {}) }];
+    });
   }
 
   /** Keep identities and explicit picks, never a byte allowance or transfer credentials. */
@@ -123,6 +134,7 @@ export class SetupDownloads {
   }
 
   restore(journal: FirstSetup) {
+    this.retryTools = undefined;
     const answer = journal.choices?.speech?.state;
     const saved = answer === 'saved';
     const jobs = saved && Array.isArray(journal.jobs) ? journal.jobs : [];
@@ -136,6 +148,7 @@ export class SetupDownloads {
   }
 
   defer() {
+    this.retryTools = undefined;
     this.decided = true;
     this.approved = [];
     this.requested = [];
@@ -185,9 +198,40 @@ export class SetupDownloads {
 
   refresh() { return this.plan(this.profile, this.draft); }
 
+  /** Adding the runtimes alone never approves weights, a paired computer or the optional plugin bundle. */
+  installMissing() {
+    this.retryTools = this.rows.runtimes.map(r => r.id);
+    return this.prepare(this.retryTools, false);
+  }
+
+  private prepare(ids: string[], retry: boolean) {
+    if (this.installingTools) return this.installingTools;
+    if (!ids.length) return Promise.resolve(false);
+    if (tools.busy) {
+      this.problem = 'Another installation is running. Try again when it finishes.';
+      return Promise.resolve(false);
+    }
+    this.problem = '';
+    const { offline, metered } = network();
+    if (offline || (metered && !retry)) {
+      this.problem = offline ? 'Connect to the internet to install these tools.' : 'Downloads are waiting on this metered connection.';
+      return Promise.resolve(false);
+    }
+    this.installingTools = tools.installRuntimes(ids).then(async ok => {
+      if (ok) {
+        await this.refresh();
+        if (this.advice && !this.rows.runtimes.some(r => ids.includes(r.id))) { this.retryTools = undefined; return true; }
+        this.problem = 'Rushes could not find the new tools. Restart Rushes and check again.';
+      } else this.problem = tools.result;
+      return false;
+    }).finally(() => { this.installingTools = undefined; });
+    return this.installingTools;
+  }
+
   async start(picks = this.approval(), profile = this.profile, retrying = false) {
     if (this.sending || !app.caps.local_models) return;
     this.problem = '';
+    this.retryTools = undefined;
     this.decided = true;
     this.approved = picks;
     if (!retrying) this.requested = picks.map(({ job, model, computer, revision }) => ({ job, model, computer, revision }));
@@ -195,11 +239,11 @@ export class SetupDownloads {
     this.profile = profile || 'talking-head';
     this.draft = null;
     const connection = network();
-    const needsNetwork = picks.some(p => p.extra > 0);
+    const needsNetwork = picks.some(p => p.extra > 0 || p.runtimes?.length);
     if (needsNetwork && (connection.offline || (connection.metered && !retrying))) {
       this.problem = connection.offline ? 'You are offline. Try again when connected.' : 'Downloads are waiting on this metered connection.';
       // A local trial needs neither the publisher nor a paired computer.
-      picks = picks.filter(p => p.extra === 0 && p.computer === 'local');
+      picks = picks.filter(p => p.extra === 0 && p.computer === 'local' && !p.runtimes?.length);
       if (!picks.length) return;
     }
     if (this.progress.work.some(t => t.active) || this.progress.preparation || this.progress.speech || this.progress.hub) {
@@ -207,12 +251,23 @@ export class SetupDownloads {
       this.problem = 'Another installation is running. Try again when it finishes.';
       return;
     }
+    const runtimes = [...new Set(picks.flatMap(p => p.runtimes ?? []))];
+    if (runtimes.length) {
+      const approved = this.approved;
+      if (!await this.prepare(runtimes, retrying) || approved !== this.approved) return;
+      this.approved = picks = picks.map(({ runtimes: _, ...p }) => p);
+      // Only the originally approved identities and byte limits can go to the model installer.
+      if (network().offline || (network().metered && !retrying)) {
+        this.problem = 'The connection changed. Check it before continuing.';
+        return;
+      }
+    }
     this.sending = true;
     ++this.pollId;
     ++this.generation;
     this.checking = false;
     try {
-      const result = await app.client.localModels(this.profile, { intent: 'setup', picks });
+      const result = await app.client.localModels(profile, { intent: 'setup', picks });
       this.accept(result);
     } catch (e) {
       this.problem = e instanceof Error ? e.message : 'The download could not start. Try again.';
@@ -223,6 +278,7 @@ export class SetupDownloads {
   }
 
   retry() {
+    if (this.retryTools) return this.prepare(this.retryTools, true);
     if (!this.approved.length) return this.refresh();
     const pending = this.approved.filter(p => !this.progress.work.some(t =>
       t.state === 'passed' && p.job === t.job && p.computer === t.computer && p.revision === t.revision));
@@ -309,7 +365,7 @@ export class SetupDownloads {
     }
     if (tools.busy) {
       const held = tools.held || tools.run?.state === 'paused';
-      items.push({ id: 'tools', name: 'Optional tools', state: held ? 'paused' : 'installing',
+      items.push({ id: 'tools', name: tools.runtimes ? 'Tools on this computer' : 'Optional tools', state: held ? 'paused' : 'installing',
         message: tools.held ? 'When you resume, unfinished tools will start over.' : tools.status,
         size: 0, done: 0, pause: !held, resume: held, control: a => tools.control(a) });
     }

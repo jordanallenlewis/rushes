@@ -68,31 +68,33 @@ appears in the finished picture in **Review**.
 
 ## Set up Rushes
 
-On a new computer, the local studio opens setup over Projects. An update leaves existing projects alone.
-**Set up everything suggested** saves the choices shown and starts the listed local downloads.
-Expand **See what’s included** first to check the sizes, licences and computers.
-Setup never signs you in, pairs a computer, grants a plugin access to a video or turns on reports for you.
+Setup fills the studio window on your first visit. An update leaves existing projects alone.
+Check the suggested edit, download size and estimated time. **Set up everything suggested** saves the
+choices shown, starts the downloads and takes you to your first video. You can try the interview offline.
+Signing in, pairing a computer, letting a plugin draw a scene and sending reports are separate choices.
 
-Choose **Step by step** to change any answer. Use the step list or the menu on a phone to jump ahead.
+Choose **Step by step** to review each suggestion. **Change** opens more choices.
 
-1. Keep English menus and choose how Rushes listens. It can [detect each recording](languages.md) separately.
-2. Check the processor, memory, graphics and video tools. [Add a device](two-computers.md) only if you want it to
-   help. A job on another computer may copy whole files. Each owner chooses whether to share.
-3. Check the projects folder and choose how often to review the edit. In a browser this folder belongs to the
-   computer running Rushes. [Sign in](account.md) if you want to load website saves. Projects stay here.
-4. Preview your taste. Changes go to a private copy for new projects. Existing edits keep their choices.
-5. Review [speech and local models](../models.md#local-models). Choose **Change** to compare models or search
-   Hugging Face. A gated model needs permission on the downloading computer. Built-in writing works offline.
-6. Try the [plugin examples](plugins.md). The download line follows the work while you continue.
-   Leave setup and find the same jobs in Tasks.
-7. Review [updates](plugins.md#check-for-updates), notices and usage reports. The desktop keeps your earlier answer.
-   Other installs check manually unless you enable daily checks.
-8. Play the short edit. **Example only** can mean the example used its transcript. Open **All checks and choices**
-   to see what worked and what still needs attention. Pick a recording or open the example project to try your first edit.
+1. Choose the [spoken language](languages.md) or let Rushes listen for it in each recording. Menus are in English.
+2. See what this computer can do. To share work, choose [Add device](two-computers.md). Editing on another
+   computer can copy whole recordings there. Each owner chooses whether to share.
+3. Check the projects folder and choose when to review the edit. The folder is on the computer running Rushes.
+   [Sign in](account.md) if you want to load tastes you saved online.
+4. Compare three tastes on the same interview. Choose **Use this taste** for new projects. Existing edits keep
+   their choices. See [Studio credits](credit-footage.md#studio-credits) for the interview and pictures.
+5. Review [speech and writing tools](../models.md#local-models). **Details** shows sizes, licences and computers.
+   Choose **Install missing tools** if offered. You can keep going while the progress bar moves or find the
+   downloads later in Tasks. Choose **Change** to compare models or search Hugging Face.
+6. Watch the [plugin examples](plugins.md) or choose **Keep built-in tools** for cuts and captions.
+7. Review [automatic update checks](plugins.md#check-for-updates) and privacy. Rushes waits for you to choose
+   which updates to install. The desktop keeps the answer you gave during installation.
+8. Play the finished interview with sound to hear the cut. **All checks and choices** shows whether Rushes
+   used the supplied transcript and which tools it tested. Drop your recording below the player, choose
+   **Try the example project** or select **Finish setup** to return to the studio.
 
-**Back** returns to the previous step. **Skip for now** on the first screen takes you to Projects.
-Escape closes the open choices, then leaves setup. **Finish setup** opens your saved place.
-Use **Run setup again** in Settings → Advanced, Help or command search at any time.
+Press Enter on a page title to continue. **Back** returns to the previous step. **Skip for now** on the first
+page takes you to Projects. Choose **Finish later** or press Escape to leave. If choices are open, Escape
+closes them first. Return with **Finish setup** in Projects or **Run setup again** in Settings → Advanced or Help.
 
 ## Start a new project
 
@@ -101,14 +103,16 @@ even if you skipped setup. With
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
 it, or press **New project** (or `N`).
 
-Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
+While you drag, the studio shows the file count or type the browser makes available. Release to see the
+recording and its filename. Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
 the first free number. The same page shows your choices.
 
 - **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
   to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
   “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
   ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
-- **Shape** (wide or upright), **Length** and **Taste**. They count for this video only, not for the taste.
+- **Shape** (wide or upright), **Length** and **Taste**. Each taste shows an example with your chosen shape.
+  These choices apply to this video only.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
 Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
@@ -137,6 +141,9 @@ The studio follows your system's light or dark appearance. You can change it und
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 
+In **Hardware**, each computer shows its devices, readiness and the load it reports. Open **Details** to choose
+devices or see which downloads are available.
+
 ## Follow the edit
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video
@@ -160,6 +167,10 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
 the taste sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
+
+In **Outputs**, only a thumbnail that passes its checks can be **Best**. Select **View picture** to inspect a
+rejected thumbnail, or **Make another** to run the thumbnail step again. When you export the master,
+**Show in folder** opens the project copy on computers that support it. The browser saves a separate download.
 
 ## Finish in another editor
 
@@ -271,6 +282,10 @@ extra footage and sound, on top of a light copy of your recording. You do not ha
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
 of these appears as soon as it is made. **Master** plays the finished video.
 
+Open **Look** to compare camera and caption treatments on a frame of your recording. The camera choices
+depend on the available shots and subject mask. Choose a picture to see it in the player without starting a run.
+Undo restores the previous choice.
+
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
 - Click a part to select it and go to it. **Reject** (`R`) turns it off.
@@ -326,7 +341,14 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 ## Choose the pictures over a part
 
-On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+On **Storyboard**, choose a part. **Why** explains the choice even without a model. If the opening runs
+into speech, use **Start at** to try the nearest clean line. Undo restores the original opening.
+
+Choose **Show numbers here** to draw a chart from a table. Fill in **What is measured** with the comparison
+period or baseline and name the **Source**. On a dark taste, each bar brings its year or category and value
+into view. **Replay** repeats the preview. The chart follows the words in the selected part.
+
+**Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
 Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
 short for that, the second one starts earlier.
@@ -382,7 +404,8 @@ Select a piece or a caption. Its words are listed in the pane on the right; a wo
   all of them. On a phone, tap.
 - With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
   switch.
-- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- The new length appears immediately. The waveform closes at the cut and zooms in on the join.
+  **Listen** plays a second on either side where available.
 - Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
   it, and **Only out of the captions** leaves the sound as it is.
 - **Cut it closer** is there for a word that the cut left out but that can still be heard a little.

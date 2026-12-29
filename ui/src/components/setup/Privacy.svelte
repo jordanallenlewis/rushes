@@ -26,9 +26,7 @@
   </p>
   <details>
     <summary>Block a phrase for one edit</summary>
-    <p>Keep private words out of shared tastes. Run the check on this computer with a local project and built-in writing.</p>
-    <code>rushes run VIDEO --set hardware.remote=off --set llm.provider=none --set 'scan.words=["private phrase"]' --to scan</code>
-    <p>Replace VIDEO with the project folder. The phrase is a search pattern. The terminal history and the project’s work files can contain it. Keep both private.</p>
+    <p>Use the guide “Hide secrets” to check for a phrase on this computer. Keep private words out of shared tastes.</p>
   </details>
   <details>
     <summary>Blur an area by hand</summary>

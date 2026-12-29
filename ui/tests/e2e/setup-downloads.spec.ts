@@ -1,5 +1,6 @@
 // Real UI, simulated computers and files. Only the local mock receives requests.
-import { expect, test } from './mock';
+import { expect, test, type Page } from './mock';
+import type { Advice } from '../../src/lib/localModels';
 
 test.use({ mock: ['--first-setup', '--empty'], launchOptions: { args: ['--disable-gpu', '--disable-software-rasterizer'] } });
 
@@ -33,7 +34,10 @@ test('keyboard setup keeps Extras and privacy usable during retry, pause and res
   };
   await press('Step by step');
   await press(/Speech & writing/);
+  const included = sheet.locator('.plan summary');
+  await included.press('Enter');
   await expect(sheet.getByText(/Small Multilingual/)).toBeVisible();
+  await included.press('Enter');
   await press(/^Get .*tools/);
   await expect(sheet.getByRole('heading', { name: 'Would you like any extras?' })).toBeVisible();
   await expect(sheet.getByText('The download stopped.')).toBeVisible();
@@ -68,4 +72,79 @@ test('keyboard setup keeps Extras and privacy usable during retry, pause and res
   await press('Save and test');
   await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible({ timeout: 15000 });
   expect(approved).toHaveLength(2);
+});
+
+// Keep the model file and its Python runtime separate. The installer must never
+// receive the empty request that would also install all the optional extras.
+async function missingSpeech(page: Page, source = false) {
+  const requests: unknown[] = [];
+  const job = { run_id: 'setup-tools', take: 'setup', profile: 'tools', state: 'running' };
+  const jobs = ['speech'];
+  await page.route(/\/api\/local-models(?:\?profile=.*)?$/, async route => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.postDataJSON().intent === 'setup') requests.push(request.postDataJSON());
+    const response = await route.fetch();
+    const json: { data: Advice } = await response.json();
+    const speech = json.data.rows.find(row => row.job === 'speech')!;
+    json.data.rows = [speech];
+    if (job.state === 'running') {
+      json.data.packages = source
+        ? { jobs, source: true, command: 'uv sync --inexact --extra serve --extra asr' }
+        : { jobs, previews: { speech: speech.current! },
+            runtimes: [{ id: 'faster-whisper', jobs, name: 'Speech tools', licence: 'MIT', size: 80e6 }] };
+      Object.assign(speech, { current: null, suggested: null, options: [] });
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.route('**/api/setup/tools', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { ok: true, data: job } });
+  });
+  await page.route('**/api/runs/setup-tools', route => route.fulfill({ json: { ok: true, data: job } }));
+  await page.goto('');
+  return { sheet: page.getByRole('dialog', { name: 'Set up Rushes' }), requests, job };
+}
+
+test.describe('missing speech tools', () => {
+  test.use({ mock: ['--first-setup', '--empty', '--no-workers'] });
+
+  for (const step of [1, 5]) {
+    test('one press installs only the missing tools on step ' + step, async ({ page }) => {
+      if (step === 5) await page.setViewportSize({ width: 390, height: 844 });
+      const { sheet, requests, job } = await missingSpeech(page);
+      if (step === 5) await sheet.getByRole('button', { name: /Speech & writing/ }).click();
+      const install = sheet.getByRole('button', { name: 'Install missing tools' });
+      await expect(sheet.getByText('566 MB to download')).toBeVisible();
+      await expect(sheet.getByText(/uv sync/)).toHaveCount(0);
+      expect(requests).toEqual([]);
+      await install.click();
+      const bar = sheet.getByRole('progressbar', { name: 'All downloads' });
+      await expect(bar).toBeVisible();
+      await expect(sheet.getByRole('button', { name: /Installing tools/ })).toBeDisabled();
+      await expect(sheet.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
+      await sheet.getByRole('button', { name: step === 1 ? /Speech & writing/ : /Language/ }).click();
+      await expect(bar).toBeVisible();
+      job.state = 'done';
+      await expect(sheet.getByText('486 MB to download')).toBeVisible();
+      await expect(bar).toBeHidden();
+      await expect(install).toHaveCount(0);
+      expect(requests).toEqual([{ runtimes: ['faster-whisper'] }]);
+    });
+  }
+
+  test('only an unsupported source checkout offers a command inside Details', async ({ page }) => {
+    const { sheet, requests } = await missingSpeech(page, true);
+    for (const step of [1, 5]) {
+      if (step === 5) await sheet.getByRole('button', { name: /Speech & writing/ }).click();
+      const command = sheet.getByText(/uv sync --inexact/);
+      await expect(command).toBeAttached();
+      await expect(command).toBeHidden();
+      await expect(sheet.getByRole('button', { name: 'Install missing tools' })).toHaveCount(0);
+      await sheet.getByText('Details', { exact: true }).click();
+      await expect(command).toBeVisible();
+      await expect(sheet.getByRole('button', { name: 'Skip for now' })).toBeEnabled();
+    }
+    expect(requests).toEqual([]);
+  });
 });

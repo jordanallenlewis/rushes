@@ -156,6 +156,38 @@ it('names only what can be finished, and how', async () => {
 const summary = { state: 'partly' as const, text: 'Partly ready. It can export video. Parts are missing to separate a person.' };
 const person = { id: 'birefnet', name: 'Person separation', does: 'Separates you from the background', size: 224e6, download: true, finish: true, licence: 'MIT' };
 
+it('leads with usable tasks, including speech that fetches its own weights, and offers only useful installs', async () => {
+  const speech = { ...person, id: 'speech', name: 'Speech model', download: false, weights: true };
+  const task = { id: 'person', name: 'Separate a person', state: 'missing', missing: [person.id] };
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({
+    summary, parts: [person, speech, face, { ...filters, download: false }],
+    tasks: [
+      { id: 'encode', name: 'Export video', state: 'ready', missing: [] },
+      { id: 'speech', name: 'Turn speech into text', state: 'missing', missing: [speech.id] },
+      ...lacking.tasks, task,
+    ],
+  });
+  const oninstall = vi.fn();
+  render(Readiness, { id: 'one', expanded: false, oninstall });
+  expect(await screen.findByText('Can export video and turn speech into text.')).toBeVisible();
+  expect(screen.queryByText(/missing/i)).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Install to separate a person…' }));
+  expect(oninstall).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce(); // choices and licences come before a download
+  request.mockRestore();
+});
+
+it('does not offer an install when a required part can only be added by the other owner', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({
+    ...lacking, parts: [face, { ...filters, download: false }],
+    summary: { state: 'not', text: 'Not ready yet.' },
+  });
+  render(Readiness, { id: 'one', expanded: false, oninstall: vi.fn() });
+  expect(await screen.findByText('Setup needed.')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  request.mockRestore();
+});
+
 it('says whether a computer is ready and with what, and names a part by what it does', async () => {
   const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [] });
   render(Readiness, { id: 'one' });

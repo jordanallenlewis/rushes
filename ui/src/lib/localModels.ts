@@ -14,8 +14,11 @@ export interface ModelRow {
   reason: string; suggested: ModelOption | null; current: ModelOption | null; options: ModelOption[];
 }
 export interface Copy { model: string; name: string; revision: string; jobs: string[]; space: number }
+export interface SetupRuntime { id: string; jobs: string[]; name: string; size: number; licence: string }
 export interface Advice {
-  packages?: { jobs: string[]; location: string; command: string };
+  packages?: {
+    jobs: string[]; source?: boolean; command?: string; previews?: Record<string, ModelOption>; runtimes?: SetupRuntime[];
+  };
   copies?: Copy[];
   work?: ModelWork[];
   rows: ModelRow[]; languages: string[];

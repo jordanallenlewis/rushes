@@ -1,1 +1,1 @@
-The studio guides new users through language, computers, projects, tastes, speech, plugins and privacy. Accept the suggestions in one press, follow downloads while you work and play a short example. Reopen setup from Settings or Help.
+New users can set up Rushes in one click or take eight steps at their own pace. Compare moving previews, install missing tools and watch a short edit of the example interview. Reopen setup from Settings or Help.

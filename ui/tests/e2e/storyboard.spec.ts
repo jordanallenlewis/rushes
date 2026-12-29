@@ -35,6 +35,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
 interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown;
+  numbers?: object;
   plugins?: Record<string, unknown>;
   pluginResults?: Record<string, unknown>;
   pluginTaste?: { allow: string[] };
@@ -60,6 +61,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
+      numbers: s.numbers,
       ...(s.pages && { pages: s.pages }),
       ...(s.plugins && { plugins: Object.fromEntries(Object.entries(s.plugins).filter(([id]) => {
         const pick = addUp({}, s.ops as Operation[]).entries[`beats/${id}/plugin`] as { decision: string } | undefined;
@@ -107,15 +109,33 @@ const TITLES = ['Eleven years under water', 'Tied to the wall', 'The water goes 
 test('says at once when the video cannot start where a part was moved to', async ({ page }) => {
   const [a] = data.board.beats;
   await open(page, { unclean: { [a.id]: { no_start: [[2.4, 'runs_on']] } } });
-  const note = page.getByText('The video cannot start here: there is no pause before the first word.');
+  const note = page.getByText('There is no pause before the first word');
   await part(page, TITLES[0]).click();
   await expect(note).toHaveCount(0);
   await page.locator('.panel-body').hover();
   await page.getByRole('button', { name: 'Start one word later' }).click();
   await expect(note).toBeVisible();
-  await expect(note).toContainText('The nearest line that can: “The boat lay under the harbour …”');
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(note).toContainText('Start at “The boat lay under the harbour …”');
+  await note.getByRole('button', { name: /Start at/ }).press('Enter');
   await expect(note).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').click();
+  await expect(note).toBeVisible();
+  await page.locator('[data-command="board.undo"]').click();
+  await expect(note).toHaveCount(0);
+});
+
+test('repairs an opening with no safe start by moving the nearest clean part in one edit', async ({ page }) => {
+  const first = data.board.beats[0];
+  const out = data.board.left_out[0];
+  await open(page, { unclean: {
+    [first.id]: { no_start: [[first.at.t0, 'runs_on']] },
+    [out.id]: { no_start: [[out.at.t0, 'runs_on']] },
+  } });
+  await page.getByRole('button', { name: /Start at “Nobody knew/ }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[1], TITLES[0], ...TITLES.slice(2)]);
+  await expect(page.getByText('There is no pause before the first word')).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').click();
+  await expect.poll(() => names(page)).toEqual(TITLES);
 });
 
 test('shows the video as parts with what is heard, seen and why', async ({ page }) => {
@@ -136,6 +156,29 @@ test('shows the video as parts with what is heard, seen and why', async ({ page 
   // no picture for a thumbnail and no other title are made up
   await expect(page.getByText('Thumbnail idea')).toHaveCount(0);
 });
+
+for (const [w, h] of [[1920, 1080], [1080, 1920], [1080, 1080]]) {
+  test(`the whole ${w} by ${h} chart fits the preview on desktop and phone`, async ({ page }) => {
+    const tables = [{ file: 'tide.csv', rows: 3, columns: [{ name: 'hour', kind: 'number' }, { name: 'metres', kind: 'number' }] }];
+    const row = { scene: { data: { kind: 'bars', file: 'tide.csv', title: 'High water', source: 'Harbour office', y: ['metres'] } } };
+    const camera = { x: [[0, 0]], y: [[0, 0]], z: [[0, 1]] };
+    const score = { w, h, fps: 30, frames: 1, palette: { paper: '#112233' }, camera, shapes: {}, nodes: [] };
+    await page.route('**/storyboard/numbers?**', (r) => r.fulfill({ json: { ok: true, data: { tables, row, scene: { score } } } }));
+    await open(page, { numbers: { tables, parts: {} } });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      if (width === 390) await page.locator('.line').first().click();
+      await page.getByRole('button', { name: 'Show numbers here' }).click();
+      await page.getByLabel('What should it show?').fill('Water level by hour');
+      await page.getByRole('button', { name: 'Make the picture' }).click();
+      const canvas = page.getByLabel('The picture as it will play');
+      await expect(canvas).toBeInViewport({ ratio: 0.99 });
+      const box = (await canvas.boundingBox())!;
+      expect(box.width / box.height).toBeCloseTo(w / h, 2);
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+  });
+}
 
 test('a dialog over the picture can be clicked', async ({ page }) => {
   await open(page);
@@ -179,6 +222,9 @@ test('remove, bring back, move and shorten with the pointer', async ({ page }) =
   await page.mouse.move(from.x + from.width / 2, from.y + 40);
   await page.mouse.down();
   await page.mouse.move(to.x + 60, to.y + 40, { steps: 6 });
+  const moving = page.locator('.cell.lifted');
+  expect((await moving.locator('.name').boundingBox())!.x).toBeGreaterThanOrEqual(from.x);
+  expect((await moving.locator('.pic').boundingBox())!.x).toBeLessThan(to.x + 80);
   await page.mouse.move(to.x - from.width / 2 - 20, to.y + 40, { steps: 3 });
   await page.mouse.up();
   await expect.poll(() => names(page)).toEqual([TITLES[3], TITLES[0], TITLES[1], TITLES[2]]);
@@ -716,11 +762,11 @@ test('a start the final check would refuse is named, and the clip there still sh
   board.beats[0].seen = { ...over('low-water.mp4', 1, 6), from: 21.72, otherwise: { kind: 'speaker' } };
   const s = await open(page, { board, words, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } }, unclean: { [A]: { no_start: [[said[1][1], 'runs_on']] } } });
   await part(page, TITLES[0]).click();
-  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('The video cannot start here');
+  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('There is no pause before the first word');
   await expect(row).toContainText('to 2023');
   await expect(note).toHaveCount(0);
   await page.getByRole('button', { name: 'Start one word later' }).first().click();
-  await expect(note).toContainText('The nearest line that can');
+  await expect(note).toContainText('Start at “');
   await page.getByRole('button', { name: 'End one word earlier' }).first().click();
   await expect(note).toHaveCount(1);
   await expect(row).toContainText('to 2023');

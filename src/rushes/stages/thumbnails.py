@@ -5,11 +5,12 @@ Invariants:
 - Only whole kept sentences support spoken headlines. Test: tests/test_thumbs_guard.py::test_a_cut_cannot_remove_a_denial
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
+- Damaged source frames stay out, including pinned moments and manual picks. Test: tests/test_damage.py::test_thumbnail_cannot_reinsert_a_damaged_frame
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
 - Without a presenter, portraits and other pictures compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span
-- A thumbnail far weaker than the best is left out, never the person's own choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
+- A thumbnail far weaker than the best is left out, never the person's own usable choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
 - Footage nobody presents fills the thumbnail in every style, and a line of words is on one thumbnail only. Test: tests/test_thumbs_burned.py::test_footage_nobody_presents_fills_three_different_covers_without_a_model
 - Words never lie over text burned into the footage. Test: tests/test_thumbs_burned.py::test_words_that_would_lie_over_burned_in_text_are_left_out
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
@@ -35,7 +36,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, made_facts, model_decision, privacy, redact, sdr
+from .. import damage, decisions, gatehelp, made_facts, model_decision, privacy, redact, sdr
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
@@ -46,7 +47,7 @@ from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
-from ..media import NOT_FULL
+from ..media import NOT_FULL, cfr_filter, fps_of, probe, video_stream
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -361,6 +362,21 @@ def candidate_analysis(
     for key in ("faces", "activity"):
         rush[key] = [s for s in rush.get(key) or [] if allowed(float(s["t"])) and not hits(bad, float(s["t"]), float(s["t"]))]
     return {"fps": analysis.get("fps", 1.0), "rushes": {role: rush}}
+
+
+def _damage_near(rush: Path, at: float, offset: float, camera: bool) -> list[tuple[float, float]]:
+    """Older analyses have no damage track. Check just the neighbourhood of a requested frame on the take clock."""
+    fps = min(60.0, fps_of(video_stream(probe(rush)) or {}))
+    start = max(0.0, at + offset - damage.MAX_S)
+    # Use the same tall, narrow luma samples as analyze, so a thin horizontal band stays visible.
+    tiny = f"{cfr_filter(fps)},scale={damage.WIDTH}:{damage.HEIGHT}:in_range=auto:out_range=full:flags=area,format=gray"
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-ss", f"{start:.6f}", "-i", rush, "-an"]
+    cmd += ["-filter_threads", "1", "-vf", tiny, "-frames:v", str(round(2 * damage.MAX_S * fps)), "-f", "rawvideo", "-"]
+    frames = np.frombuffer(run(cmd, capture_output=True).stdout, np.uint8).reshape(-1, damage.HEIGHT, damage.WIDTH)
+    return [
+        (start + s["frame"] / fps - offset, start + (s["frame"] + s["frames"]) / fps - offset)
+        for s in damage.detect(frames, fps, camera=camera)
+    ]
 
 
 def presenter_role(ctx: Ctx, ingest: dict, analysis: dict) -> str:
@@ -1824,7 +1840,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=22,
+    version=23,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1993,6 +2009,44 @@ def thumbnails(ctx: Ctx) -> None:
     screens = (
         [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if role == "main" and style_setting != "face" else []
     )
+    manual = edit.get("frame")
+    why_not = ""
+    if asked:
+        idea = asked["at"]
+        own = {
+            rush.name,
+            (ingest.get("originals") or {}).get(role, rush.name),
+            *(c["file"] for c in (ingest.get("clips") or []) if role == "main"),
+        }  # joined from clips
+        if manual is not None:
+            why_not = "you chose another moment in Review"
+        elif idea is None or asked["file"] not in own:
+            why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
+        elif any(start <= float(idea) <= end for start, end in redacted):
+            why_not = "something private is said or shown at that moment"
+        elif still_candidates:
+            why_not = "the taste gives its own picture (thumbnails.subject_still)"
+        else:
+            manual = float(idea)
+
+    damaged = take_spans(presenter)
+    if manual is not None and any(start <= float(manual) <= end for start, end in redacted):
+        manual = None
+    if manual is not None and frames_wanted and "damaged" not in presenter:
+        screen = any(start <= float(manual) <= end for start, end in screens)
+        damaged = _damage_near(rush, float(manual), offset, camera=not screen)
+
+    def broken(t: float) -> bool:
+        return any(a - 0.2 <= t <= b + 0.2 for a, b in damaged)
+
+    if manual is not None and broken(float(manual)):
+        reason = f"the recording is damaged at {float(manual):.2f} s"
+        ctx.events.notice("warning", f"Skipped the chosen thumbnail because {reason}.", stage="thumbnails")
+        manual = None
+        why_not = why_not or reason
+    if asked:
+        follow(why_not, **({} if why_not else {"source_t": round(float(asked["at"]) + offset, 3)}))
+
     rows = (
         []
         if frames_wanted <= 0
@@ -2010,7 +2064,7 @@ def thumbnails(ctx: Ctx) -> None:
             decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
             work_height=work_height,
             windows=windows,
-            excluded=redacted,
+            excluded=[*redacted, *damaged],
             moments=moments,
             loud=loud,
             position=position,
@@ -2023,26 +2077,9 @@ def thumbnails(ctx: Ctx) -> None:
             unusable=unusable,
         )
     )
-    manual = edit.get("frame")
-    if asked:
-        idea = asked["at"]
-        own = {
-            rush.name,
-            (ingest.get("originals") or {}).get(role, rush.name),
-            *(c["file"] for c in (ingest.get("clips") or []) if role == "main"),
-        }  # joined from clips
-        if manual is not None:
-            why_not = "you chose another moment in Review"
-        elif idea is None or asked["file"] not in own:
-            why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
-        elif any(start <= float(idea) <= end for start, end in redacted):
-            why_not = "something private is said or shown at that moment"
-        elif still_candidates:
-            why_not = "the taste gives its own picture (thumbnails.subject_still)"
-        else:
-            why_not, manual = "", float(idea)
-        follow(why_not, **({} if why_not else {"source_t": round(float(idea) + offset, 3)}))
-    if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
+    # A pause or a refined expression can move a face pick away from its original analysis sample.
+    rows = [row for row in rows if not broken(float(row["t"]) - offset)]
+    if manual is not None and frames_wanted > 0:
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
     style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")) and not faceless)
@@ -2062,7 +2099,7 @@ def thumbnails(ctx: Ctx) -> None:
             decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
             work_height=work_height,
             windows=shots,
-            excluded=redacted,
+            excluded=[*redacted, *damaged],
             moments=moments,
             loud=loud,
             position=position,

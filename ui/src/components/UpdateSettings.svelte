@@ -10,6 +10,7 @@
   import InstallStatus from './InstallStatus.svelte';
   import ThinBar from './ThinBar.svelte';
 
+  let { setup = false }: { setup?: boolean } = $props();
   const s = $derived(updates.standing);
   const v = $derived(updates.here);
   const far = $derived(s.progress ? howFar(s.progress) : null);
@@ -32,7 +33,7 @@
       <ThinBar label={s.title} fraction={far} text={s.progress.text} />
     {/if}
     {#if s.text}<p class="dim">{s.text}</p>{/if}
-    {#if s.command}
+    {#if s.command && !setup}
       <div class="command"><code>{s.command}</code><button class="btn sm" onclick={() => copy(s.command!, 'Copied the command.')}>Copy</button></div>
     {/if}
     {#if s.link}<a class="link" href={s.link.href} target="_blank" rel="noopener noreferrer">{s.link.label}<Icon name="external" size={12} /></a>{/if}
@@ -45,7 +46,7 @@
 
 {#if v}
   <div class="set-rows airy">
-    {#if updates.able}
+    {#if updates.able && !setup}
       <div class="set-row">
         <div class="set-what">
           <span id="st-auto">Look for updates automatically</span>

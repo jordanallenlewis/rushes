@@ -46,7 +46,7 @@
   <div class="row">
     <div class="what">
       <span id="ur-send">Send anonymous usage reports</span>
-      <small id="ur-what">After each run: the Rushes version, the kind of system, processor and graphics chip, the time per step and the kind of error. Never footage, words, names, folders, addresses or keys. Deleted after 90 days, and from backups up to 30 days later.</small>
+      <small id="ur-what">{#if setup && review}Share how long each step takes and which errors occur.{:else}After each run: the Rushes version, the kind of system, processor and graphics chip, the time per step and the kind of error. Never footage, words, names, folders, addresses or keys. Deleted after 90 days, and from backups up to 30 days later.{/if}</small>
     </div>
     <button class="switch" role="switch" aria-labelledby="ur-send" aria-describedby="ur-what" aria-checked={on} disabled={review ? !now?.collecting || (!on && !previewed) : !setup && !now} aria-disabled={busy} onclick={toggle}></button>
   </div>
@@ -56,6 +56,7 @@
   </div>
   <div id="ur-text" class="text" role="status" hidden={!report}>
     {#if report}
+      {#if setup && review}<p class="dim">Each report includes your system and hardware, the Rushes version, timings and errors. Your footage and words stay out. Reports are deleted after 90 days and from backups within another 30 days.</p>{/if}
       <p class="dim">{KIND[report.kind]}</p>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre class="mono" tabindex="0" aria-label="The text of the report">{report.reports.join('')}</pre>

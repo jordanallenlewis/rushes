@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from rushes import first_setup, media, profiles, setup_movie
-from rushes.serve.spec import example_source
 
 from .conftest import has_ffmpeg
 
@@ -17,34 +16,37 @@ MOVIE = "/api/setup/movie"
 
 
 def test_hearing():
-    transcript = json.loads((example_source() / "transcript.json").read_text(encoding="utf-8"))
-    words = [w for w in transcript["words"] if w["t1"] <= 9]
+    words = json.loads((setup_movie.INTERVIEW / "setup.json").read_text(encoding="utf-8"))["words"]
     record = {"engine": "faster-whisper", "timing": "asr", "confirmed": "en", "words": len(words)}
     assert setup_movie.heard(record, words)
     assert setup_movie.heard(dict(record, engine="whisper.cpp", timing="aligned"), words)
     for bad in ({"engine": "sidecar"}, {"timing": "sidecar"}, {"confirmed": "es"}, {"from": "storyboard"}, {"words": 0}):
         assert not setup_movie.heard(record | bad, words)
-    for change in ({"w": "Tomorrow"}, {"unheard": True}, {"t0": 0.8}, {"t1": 5.5}):
-        assert not setup_movie.heard(record, [*words[:6], words[6] | change, *words[7:]])
+    for i in (3, 12, 18):  # involved, missions, Jupiter
+        for change in ({"w": "Tomorrow"}, {"unheard": True}, {"t0": 0.01}, {"t1": 6.6}):
+            assert not setup_movie.heard(record, [*words[:i], words[i] | change, *words[i + 1 :]])
 
 
 @pytest.fixture
 def edit():
     return {
-        "runtime": 8,
+        "runtime": 5.7,
         "pieces": [
-            {"src0": 0, "src1": 3, "out0": 0, "out1": 3, "f0": 0, "f1": 90},
-            {"src0": 4, "src1": 9, "out0": 3, "out1": 8, "f0": 90, "f1": 240},
+            {"src0": 0, "src1": 2.3, "out0": 0, "out1": 2.3, "f0": 0, "f1": 69},
+            {"src0": 2.6, "src1": 4.2, "out0": 2.3, "out1": 3.9, "f0": 69, "f1": 117},
+            {"src0": 4.7, "src1": 6.5, "out0": 3.9, "out1": 5.7, "f0": 117, "f1": 171},
         ],
     }
 
 
 def test_gap(edit):
     assert setup_movie.gap_cut(edit)
-    left, right = edit["pieces"]
-    for change in ({"src0": 3}, {"src0": 5}, {"out0": 4}, {"src1": 7}):
-        assert not setup_movie.gap_cut(dict(edit, pieces=[left, right | change]))
-    assert not setup_movie.gap_cut(dict(edit, runtime=9))
+    left, middle, right = edit["pieces"]
+    for change in ({"src0": 2.3}, {"src0": 3}, {"out0": 4}, {"src1": 3.5}):
+        assert not setup_movie.gap_cut(dict(edit, pieces=[left, middle | change, right]))
+    assert not setup_movie.gap_cut(dict(edit, pieces=[left, right | {"out0": 2.3}]))
+    assert not setup_movie.gap_cut(dict(edit, pieces=[left, middle, right | {"src1": 6.1}]))
+    assert not setup_movie.gap_cut(dict(edit, runtime=6.5))
 
 
 def test_receipts(tmp_path):
@@ -139,24 +141,14 @@ def test_plugin_sample(eid, tmp_path, monkeypatch):
 
 
 def test_interview_only_when_reviewed(tmp_path, monkeypatch):
-    from rushes import examples
-
-    monkeypatch.setattr(examples, "cache_dir", lambda slug: tmp_path)
-    pinned = examples.load_manifest("example-interview").files[0]
-    cached = tmp_path / pinned.name
-    invoked = []
-    monkeypatch.setattr(setup_movie, "_ffmpeg", lambda src, *args: invoked.append(src))
-    setup_movie._interview(tmp_path)
-    cached.write_bytes(b"Incomplete")
-    setup_movie._interview(tmp_path)
-    assert not invoked
-    with cached.open("r+b") as stream:
-        stream.truncate(pinned.size)
-    setup_movie._interview(tmp_path)
-    assert not invoked  # same size, wrong content
-    monkeypatch.setattr(examples, "_intact", lambda src, file: src.name == "nasa.mp4" and file == pinned)
-    setup_movie._interview(tmp_path)
-    assert invoked == [tmp_path / "nasa.mp4"]
+    source = setup_movie._interview(tmp_path)
+    assert source.read_bytes() == (setup_movie.INTERVIEW / "setup.mp4").read_bytes()
+    assert setup_movie.SAMPLE_SHA256 in (setup_movie.INTERVIEW / "MANIFEST.md").read_text(encoding="utf-8")
+    # A wrong clip of the same size must not reach the renderer or a face check.
+    (tmp_path / "setup.mp4").write_bytes(bytes(source.stat().st_size))
+    monkeypatch.setattr(setup_movie, "INTERVIEW", tmp_path)
+    with pytest.raises(ValueError, match="interview sample changed"):
+        setup_movie._interview(tmp_path)
 
 
 def test_person_checks(tmp_path, monkeypatch):
@@ -189,13 +181,13 @@ def test_person_checks(tmp_path, monkeypatch):
 @pytest.mark.parametrize("fault", ["none", "black", "truncated", "silent", "delayed", "captions", "picture"])
 def test_export(fault, monkeypatch, edit):
     source, movie, voice = Path("recording.mp4"), Path("master.mp4"), Path("voice.wav")
-    video = {"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360, "duration": 8}
-    audio = {"codec_type": "audio", "codec_name": "aac", "duration": 8}
+    video = {"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360, "duration": 5.7}
+    audio = {"codec_type": "audio", "codec_name": "aac", "duration": 5.7}
     monkeypatch.setattr(media, "probe", lambda _: {"streams": [video, audio]})
     rng = np.random.default_rng(0)
-    recorded = rng.integers(20, 180, (270, 90, 160), dtype=np.int16)
-    out = np.concatenate([recorded[:90], recorded[120:]])
-    reference = rng.standard_normal(8 * 16000)
+    recorded = rng.integers(20, 180, (195, 90, 160), dtype=np.int16)
+    out = np.concatenate([recorded[:69], recorded[78:126], recorded[141:]])
+    reference = rng.standard_normal(round(5.7 * 16000))
     sound = reference.copy()
     if fault != "captions":
         out[30, 75:80, 20:140] += 60
@@ -204,14 +196,14 @@ def test_export(fault, monkeypatch, edit):
     elif fault == "truncated":
         out = out[:-1]
     elif fault == "silent":
-        sound[3 * 16000 :] = 0
+        sound[round(2.3 * 16000) : round(3.9 * 16000)] = 0
     elif fault == "delayed":
         sound = np.roll(sound, 800)
     elif fault == "picture":
-        out[90] = recorded[90]
+        out[117] = recorded[126]
     monkeypatch.setattr(setup_movie, "_frames", lambda path: recorded if path == source else out)
     monkeypatch.setattr(setup_movie, "_sound", lambda path: reference if path == voice else sound)
-    master = {"frames": 240, "captions_burned": True}
+    master = {"frames": 171, "captions_burned": True}
     captions = {"cues": [{"t0": 0.5, "t1": 1.5}]}
     assert setup_movie.verified_export(movie, voice, source, edit, master, captions) == (fault == "none")
 
@@ -276,7 +268,8 @@ def test_real_offline_movie(studio, tmp_path):
     result = studio.post(MOVIE, json={"speech": False, "captions": True, "language": "auto", "profile": "talking-head"})
     assert result.status_code == 200, result.text
     data = result.json()["data"]
-    assert not data["ready"] and 7 < data["seconds"] < 9
+    assert not data["ready"] and 5 < data["seconds"] < 6.5
+    assert [r["state"] for r in data["rows"] if r["step"] == "taste"] == ["ok", "ok"]
     assert first_setup.read_state()["proof"]["speech"]["checks"] == ["skipped"]
     path = MOVIE + "/" + data["key"]
     response = studio.get(path, headers={"Range": "bytes=0-99"})
@@ -285,3 +278,30 @@ def test_real_offline_movie(studio, tmp_path):
     assert not list((tmp_path / "projects").iterdir())
     assert studio.post(MOVIE, json={"release": data["key"]}).status_code == 200
     assert studio.get(path).status_code == 404
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_untimed_recognition(tmp_path, monkeypatch):
+    """The recognizer heard the sentence but left the filler sounds out. The transcript only times the cuts."""
+    from rushes import languages
+    from rushes.stages import transcribe
+
+    script = json.loads((setup_movie.INTERVIEW / "setup.json").read_text(encoding="utf-8"))
+    spoken = [w for w in script["words"] if w["w"] != "uh"]
+
+    def hear(ctx, wav, engine, align):
+        assert not (ctx.take / "transcript.json").exists() and wav.is_file()
+        assert engine == "whisper.cpp" and align == "none"
+        return {"words": spoken, "gaps": [], "record": languages.decision("en"), "ran": {}}
+
+    monkeypatch.setattr(transcribe, "hear", hear)
+    selected = profiles.load("talking-head", overrides=["transcribe.engine=whisper.cpp", "transcribe.align=none"])
+    profile = setup_movie._sample_profile(selected, {"language": "en"})
+    rows, record, words, movie = setup_movie._run(tmp_path / "listen", setup_movie._interview(tmp_path), profile, False)
+    assert movie.is_file() and setup_movie.heard(record, words)
+    assert len(words) == len(spoken)
+    assert [(row["what"], row["state"]) for row in rows if row["step"] == "speech"] == [
+        ("Heard speech", "ok"),
+        ("Example transcript", "skipped"),
+    ]

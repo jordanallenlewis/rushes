@@ -1,5 +1,19 @@
 # Credit example footage on screen
 
+## Studio credits
+
+The [interview](https://svs.gsfc.nasa.gov/14553/) about Venus and Jupiter appears in setup and the example
+project. The taste previews also use a [temperature map](https://svs.gsfc.nasa.gov/5207/) and a
+[globe showing sea level change](https://svs.gsfc.nasa.gov/4853/).
+
+> Footage: NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse Rushes.
+
+See the [interview excerpt](../../examples/example-interview/MANIFEST.md) and
+[still image credits](../assets/thumbs-target/MANIFEST.md) for the sources.
+The [three plugin examples](../../src/rushes/data/plugin-samples/MANIFEST.md) are available under CC0.
+
+## Credit footage in your own video
+
 Goal: footage you use under attribution terms carries its credit line on screen whenever it is visible. Examples are
 public-domain agency footage that asks for a "does not endorse" line, or a CC BY clip. The line stays clear of the
 captions and inside the title-safe area, and qa fails the run if credited footage is ever on screen without it.

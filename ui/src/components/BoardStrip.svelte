@@ -145,9 +145,9 @@
         {@const beat = b.beats.get(p.id)!}
         {@const box = laid.at.get(p.id)!}
         {@const poster = b.poster(p.id)}
-        <div class="cell enter" class:on={p.id === selected} class:lifted={drag?.id === p.id && drag.mode === 'move' && drag.on} style:width="{box.w}px" style:translate={drag?.id === p.id && drag.mode === 'move' && drag.on ? `${drag.dx}px 0` : undefined} style:animation-delay="{Math.min(p.n ?? 0, 12) * 30}ms">
+        <div class="cell enter" class:on={p.id === selected} class:lifted={drag?.id === p.id && drag.mode === 'move' && drag.on} style:width="{box.w}px" style:animation-delay="{Math.min(p.n ?? 0, 12) * 30}ms">
           <button class="part" data-part={p.id} aria-label={say(p)} aria-current={p.id === selected ? 'true' : undefined} onclick={(e) => click(e, p)} onpointerdown={(e) => down(e, p, 'move')} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)}>
-            <span class="pic">
+            <span class="pic" style:translate={drag?.id === p.id && drag.mode === 'move' && drag.on ? `${drag.dx}px 0` : undefined}>
               {#if poster}<img src={poster.src} style:filter={poster.filter} alt="" draggable="false" />{:else}<span class="skeleton"></span>{/if}
               {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>
               {:else if b.offers.some((o) => o.part === p.id)}<span class="need offer" title="A picture is offered here"><Icon name="image" size={12} /></span>{/if}
@@ -183,8 +183,10 @@
   .part:focus-visible { outline: none; }
   .part:focus-visible .pic { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .need { position: absolute; top: var(--s-3); right: var(--s-3); display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--c-media-scrim); color: var(--c-on-media); }
-  .lifted { z-index: 5; opacity: 0.85; cursor: grabbing; }
-  .lifted .pic { box-shadow: var(--e-pop); }
+  .lifted { z-index: 5; }
+  .lifted .part { cursor: grabbing; }
+  .lifted .grip { visibility: hidden; }
+  .lifted .pic { opacity: 0.88; box-shadow: var(--e-pop); }
   .grip { position: absolute; z-index: 3; top: 0; width: 16px; height: 92px; cursor: ew-resize; touch-action: none; }
   .grip::after { content: ''; position: absolute; top: 30px; bottom: 30px; left: 6px; width: 4px; border-radius: var(--r-xs); background: var(--c-on-media); box-shadow: 0 0 0 1px var(--c-media-scrim); }
   .grip.start { left: 0; }

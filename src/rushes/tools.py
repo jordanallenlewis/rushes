@@ -22,12 +22,14 @@ version, and a url and sha256 per platform from nodejs.org, ADR 0015), verified 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -626,12 +628,51 @@ def plan_text(plan: dict) -> str:
 
 
 def _packages(*requirements: str) -> None:
-    import sys  # noqa: PLC0415
-
     uv = os.environ.get("RUSHES_UV") or shutil.which("uv")
     cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-P", "-m", "pip", "install"]
     with tempfile.TemporaryDirectory(prefix="rushes-install-") as empty:  # uv and pip read settings from where they start
         _run([*cmd, *requirements], Path(empty), closed.install_env("python"))
+
+
+# Setup can request only these optional dependencies. The page supplies IDs, never requirements.
+# Keep the MediaPipe upper bound in step with the non-reporting builds in pyproject.toml (INV-54).
+SETUP_RUNTIMES = {
+    "faster-whisper": ("faster-whisper>=1.2", "requests>=2.32"),
+    "onnxruntime": ("onnxruntime>=1.18",),
+    "mediapipe": ("mediapipe>=0.10.14,<0.10.34",),
+}
+
+
+def can_install_runtimes() -> bool:
+    """Only change the current app engine or an isolated Python installation."""
+    if os.getenv("RUSHES_DESKTOP") and os.getenv("RUSHES_MANAGED") != "1":
+        return False
+    isolated = sys.prefix != sys.base_prefix or os.getenv("RUSHES_MANAGED") == "1"
+    return (
+        isolated
+        and os.access(sys.prefix, os.W_OK)
+        and bool(os.getenv("RUSHES_UV") or shutil.which("uv") or importlib.util.find_spec("pip"))
+    )
+
+
+def setup_runtimes(ids: Any) -> list[str]:
+    """Validate again in the installer process, independently of the studio's earlier check."""
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= len(SETUP_RUNTIMES)
+        or not all(isinstance(key, str) and key in SETUP_RUNTIMES for key in ids)
+        or len(ids) != len(set(ids))
+    ):
+        raise RushesError("usage", "Choose the missing tools shown in Setup.")
+    if not can_install_runtimes():
+        raise RushesError("usage", "Rushes cannot add tools to this installation.")
+    return ids
+
+
+def install_runtimes(ids: list[str]) -> None:
+    """Use the studio's package installer without pulling in optional plugins or image generators."""
+    requirements = [requirement for key in setup_runtimes(ids) for requirement in SETUP_RUNTIMES[key]]
+    _packages("--only-binary=:all:", *requirements)
 
 
 def _install_best_item(key: str) -> None:
@@ -645,8 +686,6 @@ def _install_best_item(key: str) -> None:
 
         install("graphics/" + key)
     elif key.startswith("birefnet-"):
-        import importlib.util  # noqa: PLC0415
-
         if importlib.util.find_spec("onnxruntime") is None:
             _packages("onnxruntime>=1.18")
         models.fetch(key)

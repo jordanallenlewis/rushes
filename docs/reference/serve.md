@@ -114,7 +114,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `GET /api/setup?version=1`, `POST /api/setup` | With `first_setup`, read the installation journal and submit named answers with the last revision. A stale revision returns 409. Only the local owner can see defaults and save. |
 | `POST /api/setup/storage {}` | Check the host’s projects, model, cache, settings and temporary folders. No paths are accepted. |
 | `POST /api/setup/movie`, `GET /api/setup/movie/{key}` | Make a private edit from the bundled clip. Read its checks, play it with range requests, then POST `{release: key}` to release it. A transcript fallback cannot prove speech. |
-| `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
+| `GET /api/setup/tools`, `POST /api/setup/tools` | list missing tools with sizes and licences. Post `{}` for all first-choice tools or `{"runtimes":["faster-whisper","onnxruntime","mediapipe"]}` with only the runtimes selected in Setup. Poll `GET /api/runs/{run_id}` for its result |
 | `GET /api/telemetry`, `POST /api/telemetry {enabled?, seen?, reset?}` | `rushes telemetry status`, `on`, `off`, `reset`: the [usage reports](telemetry.md), which are not collected yet |
 | `GET /api/telemetry/report` | `rushes telemetry show`: the exact text of a report |
 | `POST /api/setup/check {}` | a short test that says what ran where, with measured times only; one at a time (429) |

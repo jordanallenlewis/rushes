@@ -1,6 +1,7 @@
 <script lang="ts">
   // The storyboard (#849): the video as Rushes would make it, before anything is rendered. Watch it, change it, undo it.
   // The picture is a sketch drawn from the light copies; every change shows in it at once.
+  import { msg } from '../lib/locale';
   import { onMount, tick } from 'svelte';
   import BeatPanel from '../components/BeatPanel.svelte';
   import BoardHistory from '../components/BoardHistory.svelte';
@@ -21,7 +22,7 @@
   import { shell } from '../lib/shell.svelte';
   import { fmtBytes } from '../lib/home';
   import { leftText } from '../lib/uploads.svelte';
-  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type LanguageChoice, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, nearestLine, type EdgeNote, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type LanguageChoice, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -46,6 +47,7 @@
   /** A phone: the part that is folded out. Playing moves on from part to part, but folds nothing. */
   let unfolded = $state<string | null>(null);
   let screen = $state<HTMLElement>();
+  let playButton = $state<HTMLButtonElement>();
   let player = $state.raw<BoardPlayer | null>(null);
 
   const kept = $derived((b.now?.parts ?? []).filter((p) => p.keep));
@@ -158,6 +160,24 @@
     b.edit(`Moved ${named(id)} to place ${to + 1}`, Object.fromEntries(Object.entries(place(b.now!.parts, id, to)).map(([k, rank]) => [`order/${k}`, { rank }])));
     fresh();
     select(id);
+  }
+  function repairOpening(note: EdgeNote) {
+    if (!note.near || !b.now) return;
+    const { id, t } = note.near;
+    b.settle(); // keep an unfinished trim and the repair separately undoable
+    if (note.id === id) {
+      trimTo(id, 'start', t, true);
+    } else {
+      const set: Record<string, unknown> = {};
+      for (const [key, rank] of Object.entries(place(b.now.parts, id, 0))) set[`order/${key}`] = { rank };
+      if (!find(id)?.keep) set[`beats/${id}/keep`] = { keep: true };
+      if (find(id)?.t0 !== t) set[`beats/${id}/start`] = { t0: t };
+      b.edit(msg('board.started', { part: named(id) }), set);
+      fresh();
+    }
+    if (shell.phone) unfolded = id;
+    select(id);
+    void tick().then(() => playButton?.focus({ preventScroll: true }));
   }
   function moveBy(id: string, by: number) {
     const to = kept.findIndex((p) => p.id === id) + by;
@@ -362,7 +382,20 @@
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your taste is not in this storyboard' : `${ofStyle.length} pictures of your taste are not in this storyboard`}</button>{/if}
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
-        {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
+        {#each b.now!.edges ?? [] as e (e.side)}
+          <div class="question edge" role="status">
+            <Icon name="warn" />
+            {#if e.side === 'start'}
+              <div>{msg('board.opening')}
+                {#if e.near}
+                  <button class="btn sm" onclick={() => repairOpening(e)}>{msg(find(e.near.id)?.keep ? 'board.start' : 'board.restore', { line: nearestLine(e.near, b.answer!.words) })}</button>
+                {:else if b.steps.undo || b.draft}
+                  <button class="btn sm" onclick={() => undo()}>{msg('board.undo')}</button>
+                {/if}
+              </div>
+            {:else}<span>{edgeText(e, b.answer!.words)}</span>{/if}
+          </div>
+        {/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} style:filter={thumb.filter} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
@@ -382,7 +415,7 @@
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
         <div class="controls">
-          <button class="btn play" class:primary={!deciding_} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
+          <button bind:this={playButton} class="btn play" class:primary={!deciding_} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
           <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
@@ -461,6 +494,7 @@
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }
   .flag { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-warning); }
   .question { display: flex; gap: var(--s-4); color: var(--c-text); }
+  .edge button { display: flex; margin-top: var(--s-2); height: auto; min-height: var(--h-md); white-space: normal; text-align: left; overflow-wrap: anywhere; }
   .question :global(svg) { flex: none; margin-top: var(--s-1); color: var(--c-warning); }
   .thumb { display: flex; align-items: center; gap: var(--s-5); max-width: 380px; margin: 0; }
   .thumb img { width: 144px; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }

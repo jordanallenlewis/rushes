@@ -5,6 +5,7 @@ smooth.
 Invariants:
 - A frame depends on the score and its number alone. Test: tests/test_scenes_draw.py::test_the_same_score_gives_the_same_frame
 - A fast frame is made of enough moments to leave no gaps. Test: tests/test_scenes_draw.py::test_fast_frames_are_blurred
+- The bright edge of a column ends at the value. Test: tests/test_scenes_draw.py::test_column_light
 """
 
 from __future__ import annotations
@@ -36,6 +37,63 @@ def moments(score: dict, f: int, scale: float) -> int:
     return int(min(MOST, max(STILL, math.ceil(far / GAP))))
 
 
+def _sky(paper: np.ndarray, column: np.ndarray) -> np.ndarray:
+    """Only the soft backdrop needs the whole frame. Keep a small ramp and expand it straight into the frame."""
+    y, x = np.mgrid[:128, :128] + 0.5
+    light = np.maximum(0, 1 - np.hypot(x / 128 - 0.78, y / 128 - 0.48) / 0.72)
+    return np.round(paper + (column**3 / 255**2 - paper) * 0.19 * light[:, :, None]).astype(np.uint8)
+
+
+def _glow(img: np.ndarray, x: float, y: float, r: float, face: np.ndarray, strength: float) -> None:
+    """A small, local pool of light, with no frame-sized blur."""
+    h, w = img.shape[:2]
+    left, right = max(0, int(x - r)), min(w, math.ceil(x + r))
+    top, bottom = max(0, int(y - r * 0.66)), min(h, math.ceil(y + r * 0.66))
+    if right <= left or bottom <= top:
+        return
+    a, b = np.ogrid[top:bottom, left:right]
+    weight = strength * np.maximum(0, 1 - np.hypot(b + 0.5 - x, (a + 0.5 - y) / 0.66) / r)
+    patch = img[top:bottom, left:right]
+    patch[:] = np.round(patch + (face - patch) * weight[:, :, None])
+
+
+def _column(img: np.ndarray, p: np.ndarray, k: float, paper: np.ndarray, face: np.ndarray, cap: np.ndarray) -> None:
+    """Match scenePlayer.ts. The first and last points of column_shape are at zero, the middle two at the value,
+    even when growing downwards. Clip the light to the actual rounded outline."""
+    left, right = p[-1, 0] / _ONE, p[0, 0] / _ONE
+    zero, tip = p[0, 1] / _ONE, p[len(p) // 2, 1] / _ONE
+    height, wide = abs(tip - zero), right - left
+    if height < 0.01 or wide <= 0:
+        return
+    r = min(32 * k, wide * 3, height * 0.15)
+    if r > 12 * k:
+        _glow(img, (left + right) / 2, tip, r, face, 0.32 * min(1, (r / k - 12) / 7))
+
+    h, w = img.shape[:2]
+    x0, x1 = max(0, round(left)), min(w, round(right))
+    y0, y1 = max(0, round(min(tip, zero))), min(h, round(max(tip, zero)))
+    if x1 <= x0 or y1 <= y0:
+        return
+    light = min(1.0, height / (320 * k))
+    deep = face * face / 255
+    base = paper + (deep - paper) * (0.16 + 0.09 * light)
+    middle = paper + (deep - paper) * (0.48 + 0.25 * light)
+    end = paper + (face - paper) * (0.6 + 0.4 * light)
+    end += (cap - end) * (0.35 * light)
+    rows = np.arange(y0, y1) + 0.5
+    along = (rows - zero) / (tip - zero)
+    colours = np.array([np.interp(along, [0, 0.62, 1], stops) for stops in zip(base, middle, end)]).T
+    colours[abs(rows - tip) < 4 * k] = cap
+    # Compute one colour per row, then copy it across, leaving a fine highlight on the leading edge.
+    mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.fillConvexPoly(mask, p - np.array([x0, y0], np.int32) * _ONE, 1, shift=_BITS)
+    patch = cv2.repeat(np.round(colours).astype(np.uint8)[:, None, :], 1, x1 - x0)
+    edge = max(0, round(left + min(wide / 4, 1.2 * k)) - x0)
+    if edge:
+        patch[:, :edge] = np.round(colours + (cap - colours) * 0.26)[:, None, :]
+    cv2.copyTo(patch, mask, img[y0:y1, x0:x1])
+
+
 class Painter:
     def __init__(self, score: dict, width: int, height: int):
         self.score = play.ready(score)
@@ -44,6 +102,9 @@ class Painter:
         self.w, self.h = width * self.fine, height * self.fine
         self.scale = self.w / score["w"]
         self.palette = {k: rgb(v) for k, v in score["palette"].items()}
+        self.sky = None
+        if "cap" in self.palette and any(n["kind"] == "turn" and n["fill"] == "column" for n in score["nodes"]):
+            self.sky = _sky(self.palette["paper"], self.palette["column"])
         self.shapes = {
             k: [(c, [np.asarray(p, float).reshape(-1, 2) for p in polys]) for c, polys in v] for k, v in score["shapes"].items()
         }
@@ -86,7 +147,10 @@ class Painter:
         return tuple(float(v) for v in np.round(c))
 
     def _moment(self, img: np.ndarray, t: float, f: int, jx: float, jy: float) -> None:
-        img[:] = np.round(self.palette["paper"]).astype(np.uint8)
+        if self.sky is not None:
+            cv2.resize(self.sky, (self.w, self.h), dst=img)
+        else:
+            img[:] = np.round(self.palette["paper"]).astype(np.uint8)
         cx, cy, z = play.camera(self.score, t)
         k = self.scale * z
         dx = self.w / 2 - (self.score["w"] / 2 + cx) * k + jx
@@ -130,7 +194,11 @@ class Painter:
         s, at = op["s"] * k, (op["x"] * k + ox, op["y"] * k + oy)
         parts = [(fixed(p * s + at), round(op["width"] * s * part)) for p, part in play.rings(op["pairs"], op["u"])]
         for p, _ in parts if op["fill"] else ():
-            cv2.fillPoly(img, [p], self._colour(op["fill"], op["mix"]), cv2.LINE_AA, _BITS)
+            if self.sky is not None and op["fill"] == "column":
+                face, cap = (np.array(self._colour(role, op["mix"])) for role in ("column", "cap"))
+                _column(img, p, k, self.palette["paper"], face, cap)
+            else:
+                cv2.fillPoly(img, [p], self._colour(op["fill"], op["mix"]), cv2.LINE_AA, _BITS)
         for p, width in parts:
             if width > 0:
                 cv2.polylines(img, [p], True, self._colour(op["line"], op["mix"]), width, cv2.LINE_AA, _BITS)

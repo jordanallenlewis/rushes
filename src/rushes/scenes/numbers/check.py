@@ -324,6 +324,16 @@ def _stairs(score: dict, n: dict, d: dict, want: float | None, last: int, s: Ser
     return None
 
 
+def _reading(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A moving readout may only hold the value of its indicated row."""
+    if len(n["value"]) != len(d["rows"]) or n["format"] != d["format"]:
+        return "a different set of readings"
+    for (_, value, mode), row in zip(n["value"], d["rows"]):
+        if mode != "hold" or value != s.table.number(row, d["column"]):
+            return "a reading outside the table"
+    return None
+
+
 def _counter(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     """The counter stands on every value that was the highest, in their order, and on nothing else on any frame."""
     high = _highest(s)
@@ -341,6 +351,7 @@ _MEASURE = {
     "dot": _dot,
     "stairs": _stairs,
     "counter": _counter,
+    "reading": _reading,
     "level": _level,
     "mean": _mean,
     "line": _line,

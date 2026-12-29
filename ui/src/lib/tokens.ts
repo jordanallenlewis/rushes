@@ -215,6 +215,9 @@ export function tokensCss(): string {
     block(":root[data-theme='light'][data-contrast='more']", lm),
     `@media (prefers-color-scheme: light) { ${block(":root[data-contrast='more']:not([data-theme])", lm)} }`,
     block(":root[data-density='comfortable']", comfy),
+    // First-run pages stay dark without changing the studio preference behind them.
+    block('.setup-dark', d, 'color-scheme: dark; '),
+    block(":root[data-contrast='more'] .setup-dark", dm),
     wideAccents('p3', 'color(display-p3 1 .775 0)', 'color(display-p3 .42 .785 1)'),
     wideAccents('rec2020', 'color(rec2020 1 .81 0)', 'color(rec2020 .515 .8 1)'),
   ].join('\n');

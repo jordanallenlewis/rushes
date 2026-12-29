@@ -1115,7 +1115,7 @@ HEARD = "Rushes hears somebody speak in it. To know what is said, it needs the s
 def choose_language(take: Path, run: Path, profile: Any, choice: Any) -> None:
     """Remember one recording's language. The supplied file name is only ever a key in the map."""
     if profile.get("transcribe.language") != "auto":
-        raise RushesError("usage", "This style sets the language.", fix="Set transcribe.language to auto in the style first.")
+        raise RushesError("usage", "This taste sets the language.", fix="Set transcribe.language to auto in the taste first.")
     name, code = (choice.get("file"), choice.get("code")) if isinstance(choice, dict) else (None, None)
     recordings = [p.name for p in read.material(take) if not p.is_symlink() and p.suffix.lower() not in read.STILL_EXT]
     if not (

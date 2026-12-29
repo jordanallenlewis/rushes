@@ -1,14 +1,16 @@
-"""A fresh first edit on the bundled recording. No project, network service or previous run is an input.
+"""A fresh first edit of the bundled NASA interview. No project, network service or previous run is an input.
 
 Invariants:
 - Only new, correctly timed recognition can prove hearing. Test: tests/test_setup_movie.py::test_hearing
-- A cut must shorten the known gap and preserve both phrases. Test: tests/test_setup_movie.py::test_gap
+- Shorten a known hesitation and preserve the words around it. Test: tests/test_setup_movie.py::test_gap
 - Never certify blank, truncated or silent output. Test: tests/test_setup_movie.py::test_export
+- Transcript timing cannot count as a recognition result. Test: tests/test_setup_movie.py::test_untimed_recognition
 - A selected model requires the requested computer and revision. Test: tests/test_setup_movie.py::test_receipts
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -23,12 +25,14 @@ from pathlib import Path
 
 import numpy as np
 
-from . import closed, devices, languages, model_choices, model_trial, procs, profiles, settings, util
+from . import closed, devices, examples, languages, model_choices, model_trial, procs, profiles, settings, util
 from .artifacts import read_artifact
 from .contract import RushesError
-from .serve.spec import example_source
 
-SAMPLE_SECONDS = 9
+INTERVIEW = examples.EXAMPLES_DIR / "example-interview"
+SAMPLE_SHA256 = "4789902ac6c47422cc1a2d202b1f349227c2dec1be5339988ebdd1bf8ab09461"
+SAMPLE_SECONDS = 6.5
+PHRASES = re.compile(r"\binvolved\b.*\bmissions\b.*\bVenus\b.*\bJupiter\b", re.I)
 FPS = 30
 RATE = 16000
 PLUGINS = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames", "graphics/bloodshot": "Bloodshot"}
@@ -41,7 +45,7 @@ def _row(step: str, what: str, state: str, text: str, **details) -> dict:
 
 
 def heard(record: dict, words: list[dict]) -> bool:
-    """The sample has two phrases separated by silence. Matching text alone can come from a sidecar."""
+    """Check the words around the two hesitations. Matching text alone can come from a sidecar."""
     if (
         record.get("engine") not in ("faster-whisper", "whisper.cpp")
         or record.get("from")
@@ -59,18 +63,28 @@ def heard(record: dict, words: list[dict]) -> bool:
         previous = end
         if not word.get("unheard"):
             text = word["w"].lower().strip(" .,!?")
-            if (text == "welcome" and 0.6 < end < 1.8) or (text == "today" and 3.8 < end < 5.2):
+            if (
+                (text == "involved" and 0.7 < end < 1.8)
+                or (text == "missions" and 3.0 < end < 4.1)
+                or (text == "jupiter" and 5.6 < end <= SAMPLE_SECONDS)
+            ):
                 found.add(text)
-    return len(found) == 2
+    return len(found) == 3
 
 
 def gap_cut(edit: dict) -> bool:
+    """Keep the opening, the missions and both planets. Only trim between those phrases."""
     pieces = edit["pieces"]
+    pauses = ((2.08, 2.65), (3.95, 4.73))
     return (
         0 < edit["runtime"] < SAMPLE_SECONDS
-        and any(p["src0"] <= 0.9 and p["src1"] >= 2.55 for p in pieces)
-        and any(p["src0"] <= 4.25 and p["src1"] >= 8.6 for p in pieces)
-        and any(2.55 <= a["src1"] < b["src0"] <= 4.25 and abs(a["out1"] - b["out0"]) < 0.001 for a, b in zip(pieces, pieces[1:]))
+        and len(pieces) > 1
+        and pieces[0]["src0"] <= 0.35
+        and pieces[-1]["src1"] >= 6.25
+        and all(
+            any(start <= a["src1"] < b["src0"] <= end for start, end in pauses) and abs(a["out1"] - b["out0"]) < 0.001
+            for a, b in zip(pieces, pieces[1:])
+        )
     )
 
 
@@ -93,7 +107,7 @@ def _sound(path: Path) -> np.ndarray:
 
 
 def verified_export(movie: Path, reference: Path, source: Path, edit: dict, master: dict, captions: dict) -> bool:
-    """Read the delivery from disk, including the frames on either side of the cut and the sound of both phrases."""
+    """Read the delivery from disk. Check the frames at each cut and the sound in every piece."""
     from . import audiolab, media
 
     info = media.probe(movie)
@@ -113,7 +127,7 @@ def verified_export(movie: Path, reference: Path, source: Path, edit: dict, mast
     recorded, delivered = _frames(source), _frames(movie)
     if len(delivered) != expected or len(recorded) != SAMPLE_SECONDS * FPS:
         return False
-    # The reviewed sample has a detailed, moving background. A black frame or the wrong source fails even at a join.
+    # Compare the interview against the source at each cut. A black frame or the wrong source fails even at a join.
     changes = []
     for piece in edit["pieces"]:
         n = piece["f1"] - piece["f0"]
@@ -138,10 +152,11 @@ def verified_export(movie: Path, reference: Path, source: Path, edit: dict, mast
                 return False
     signal = _sound(movie)[round(offset * RATE / FPS) :]
     voice = _sound(reference)
-    split = round(edit["pieces"][0]["out1"] * RATE)
-    if len(voice) < split or len(signal) < len(voice) - RATE // FPS:
+    frames = edit["pieces"][-1]["f1"]
+    if min(len(voice), len(signal)) < (frames - 1) * RATE / FPS:
         return False
-    for part in (slice(None, split), slice(split, len(voice))):
+    for piece in edit["pieces"]:
+        part = slice(round(piece["f0"] * RATE / FPS), round(piece["f1"] * RATE / FPS))
         a, b = voice[part], signal[part]
         if not len(b) or not np.isfinite(b).all() or b.std() < 0.001 or abs(audiolab.lag_samples(a, b, RATE)) > RATE / (2 * FPS):
             return False
@@ -149,7 +164,9 @@ def verified_export(movie: Path, reference: Path, source: Path, edit: dict, mast
 
 
 def _story(ctx, words: list[dict], captions: dict) -> bool:
+    from .stages.plan import rules_topic
     from .storyboard import board, propose
+    from .trims import is_filler
 
     file = {
         "name": "take.mp4",
@@ -165,9 +182,13 @@ def _story(ctx, words: list[dict], captions: dict) -> bool:
     units = board.units_of(look, ctx.profile)
     plan = propose.rules_plan(look, units, ctx.profile)
     plan.title = read_artifact(ctx.w("plan.json"), "plan")["topic"].strip()
+    if not plan.title:
+        # A hesitation in the middle of a phrase can leave the uncut transcript without a usable title.
+        spoken = " ".join(w["w"] for w in words if not is_filler(w["w"]))
+        plan.title, _ = rules_topic([spoken])
     story = board.lay_out(look, units, plan, ctx.profile)
     text = " ".join(b["heard"]["text"] for b in story["beats"] if b["keep"])
-    if not 2 <= len(story["title"]) <= 150 or not re.search(r"welcome\b.*\btoday", text, re.I):
+    if not 2 <= len(story["title"]) <= 150 or not PHRASES.search(text):
         return False
     if ctx.p("captions.mode") == "off":
         return True
@@ -175,7 +196,7 @@ def _story(ctx, words: list[dict], captions: dict) -> bool:
         return False
     cues = captions.get("cues", [])
     text = " ".join(cue["text"] for cue in cues)
-    if not re.search(r"welcome\b.*\btoday", text, re.I):
+    if not PHRASES.search(text):
         return False
     if ctx.p("captions.burn"):
         from . import caption_fonts, captions_place
@@ -222,22 +243,14 @@ def _plugin_result(eid: str, root: Path) -> dict:
         return _row("extras", PLUGINS[eid], "failed", "Could not draw the sample.")
 
 
-def _interview(root: Path) -> None:
-    """Make a short private input only if the reviewed public-domain NASA interview is already available."""
-    from . import examples
-
-    try:
-        review = examples.load_manifest("example-interview")
-        file = review.files[0]
-        cached = examples.cache_dir(review.slug) / file.name
-        if cached.is_symlink() or not cached.is_file() or cached.stat().st_size != file.size:
-            return
-        copy = root / "nasa.mp4"
-        shutil.copyfile(cached, copy)
-        if examples._intact(copy, file):
-            _ffmpeg(copy, "-an", "-t", "2", "-vf", "scale=640:360", "-threads", "2", root / "person.mp4")
-    except CHECK_ERRORS:
-        (root / "person.mp4").unlink(missing_ok=True)
+def _interview(root: Path) -> Path:
+    """Give the edit and optional face checks a private copy of the same reviewed excerpt."""
+    source = root / "person.mp4"
+    shutil.copyfile(INTERVIEW / "setup.mp4", source)
+    with source.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != SAMPLE_SHA256:
+            raise ValueError("The interview sample changed.")
+    return source
 
 
 def _person_check(model: model_choices.Model, interview: Path, folder: Path) -> str:
@@ -454,9 +467,7 @@ def _run(folder: Path, source: Path, profile: profiles.Profile, transcript: bool
     shutil.copyfile(source, take)
     if transcript:
         # An explicitly limited route. The recognition run never gets these words, this job's directory or its cache.
-        doc = util.jload(example_source() / "transcript.json")
-        doc["words"] = [w for w in doc["words"] if w["t1"] <= SAMPLE_SECONDS]
-        util.jsave(folder / "transcript.json", doc)
+        shutil.copyfile(INTERVIEW / "setup.json", folder / "transcript.json")
         profile = replace(
             profile,
             values={**profile.values, "transcribe.engine": "sidecar", "transcribe.language": "en", "transcribe.align": "none"},
@@ -471,12 +482,10 @@ def _run(folder: Path, source: Path, profile: profiles.Profile, transcript: bool
     words = read_artifact(ctx.w("words.json"), "words")
     captions = read_artifact(ctx.w("captions.json"), "captions")
     movie = ctx.o("master.mp4")
-    if not gap_cut(edit) or not _story(ctx, words, captions):
-        raise ValueError("The sample did not keep both phrases.")
+    if not _story(ctx, words, captions):
+        raise ValueError("The sample did not keep the interview.")
     if master["captions_burned"] != bool(ctx.p("captions.burn") and ctx.p("captions.mode") != "off"):
         raise ValueError("The captions were missing.")
-    if not verified_export(movie, ctx.w("voice_edit.wav"), source, edit, master, captions):
-        raise ValueError("The movie did not play correctly.")
     ran = devices.ran(ctx.outdir, {"cpu": {}, "gpus": []})
     steps = _local_steps(ran, util.jload(ctx.outdir / "state.json")["stages"])
     rows = []
@@ -488,13 +497,30 @@ def _run(folder: Path, source: Path, profile: profiles.Profile, transcript: bool
         details = {k: record[k] for k in ("model", "revision", "digest", "version", "engine") if k in record}
         rows.append(
             _row(
-                "speech", "Heard speech", "ok", "Heard both lines in English.", seconds=steps["transcribe"]["seconds"], **details
+                "speech",
+                "Heard speech",
+                "ok",
+                "Heard the interview in English.",
+                seconds=steps["transcribe"]["seconds"],
+                **details,
             )
         )
+        if len(edit["pieces"]) == 1:
+            # Without alignment the recognizer usually leaves out hesitations. Preserve its own
+            # verified receipt, but show where the timing for the cut came from.
+            rows.append(_row("speech", "Example transcript", "skipped", "Used the interview transcript to time the cuts."))
+            checks, _, _, timed = _run(folder.parent / "timed", source, profile, True)
+            return rows + checks, record, words, timed
+    if not gap_cut(edit):
+        raise ValueError("The edit missed the hesitation or cut into speech.")
+    if not verified_export(movie, ctx.w("voice_edit.wav"), source, edit, master, captions):
+        raise ValueError("The movie did not play correctly.")
     rows.extend(
         [
-            _row("taste", "Made a storyboard", "ok", "Kept both lines.", seconds=steps["plan"]["seconds"]),
-            _row("taste", "Shortened the pause", "ok", "Kept both sides of the cut.", seconds=steps["cut"]["seconds"]),
+            _row(
+                "taste", "Made a storyboard", "ok", "Kept the sentence about Venus and Jupiter.", seconds=steps["plan"]["seconds"]
+            ),
+            _row("taste", "Shortened a hesitation", "ok", "Kept the words on both sides.", seconds=steps["cut"]["seconds"]),
             _row(
                 "computers",
                 "Exported with sound",
@@ -512,25 +538,7 @@ def _run(folder: Path, source: Path, profile: profiles.Profile, transcript: bool
 def _edit(root: Path, data: dict, dirs: list[str]) -> dict:
     from . import model_decision, speech_model
 
-    source = root / "sample.mp4"
-    _ffmpeg(
-        example_source() / "take.mp4",
-        "-t",
-        str(SAMPLE_SECONDS),
-        "-threads",
-        "2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "12",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "160k",
-        source,
-    )
+    source = _interview(root)
     rows = []
     try:
         selected = profiles.load(data.get("profile", "talking-head"), dirs)
@@ -538,9 +546,6 @@ def _edit(root: Path, data: dict, dirs: list[str]) -> dict:
         selected = profiles.load("builtin:talking-head")
         rows.append(_row("taste", "Taste", "failed", "Could not open this taste. Used the built-in example."))
     profile = _sample_profile(selected, data)
-    if profile.get("cut.max_pause") >= 1.6 or profile.get("cut.pre_roll") + profile.get("cut.post_roll") >= 1.5:
-        profile.values.update({"cut.max_pause": 0.9, "cut.pre_roll": 0.35, "cut.post_roll": 0.45})
-        rows.append(_row("taste", "Example trim", "ok", "Shortened the pause only in this example."))
     if selected.get("hardware.remote") == "on" or "remote" in selected.section("hardware.where").values():
         rows.append(_row("computers", "Paired computer", "skipped", "The example stayed here."))
     if selected.get("llm.provider") not in ("none", "auto"):
@@ -591,8 +596,6 @@ def make(root: Path, destination: Path, data: dict, dirs: list[str]) -> dict:
     """A supervised, offline process. Keep the model store but start with a new edit cache."""
     dirs = [str(d.resolve()) for d in profiles.search_path(dirs)]
     with tempfile.TemporaryDirectory(dir=root, prefix=".rushes-check-", ignore_cleanup_errors=True) as folder:
-        if any(r["job"] in PEOPLE and r["computer"] == "local" for r in data.get("models", [])):
-            _interview(Path(folder))
         env = model_trial._environment(2)
         env.update(
             RUSHES_SETTINGS=str(settings.path().resolve()),

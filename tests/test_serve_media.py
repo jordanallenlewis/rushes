@@ -1,5 +1,6 @@
 """rushes serve: media with Range, the draft 404, live frames, before / after frames and waveform peaks."""
 
+import base64
 import io
 import json
 import os
@@ -188,6 +189,84 @@ def obs_root(tmp_path):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r={rate}:d=2", "-f", "lavfi", "-i",
                         "sine=d=2", "-shortest", "-c:v", "libx264", "-preset", "ultrafast", str(take / name)], check=True)  # fmt: skip
     return tmp_path / "root"
+
+
+def test_look_frame_matches_the_cut_and_reuses_only_the_same_camera_mask(obs_root):
+    """The rounded look has no mask. The cutout of the same take covers frames 9–14 of its first piece."""
+    import subprocess
+
+    take = obs_root / "obs-take"
+    work = take / "_rushes/talking-head/work"
+    other = take / "_rushes/cutout/work"
+    work.mkdir(parents=True)
+    (other / "matte").mkdir(parents=True)
+    ing = {"main": str(take / "screen.mkv"), "cam": str(take / "cam.mkv"), "offsets": {"cam": 0.2}}
+    edl = {"out_fps": 30, "pieces": [{"src0": 0.1, "src1": 1.1, "out0": 0, "out1": 1, "f0": 0, "f1": 30}]}
+    for folder in (work, other):
+        (folder / "edl.json").write_text(json.dumps(edl))
+        (folder / "ingest.json").write_text(json.dumps(ing))
+    name = "0000-000009-000015"
+    rec = {"piece": 0, "out": [9, 15], "frames": 6}
+    matte = {"role": "cam", "rush": "cam.mkv", "pieces": {name: rec}}
+    (other / "matte.json").write_text(json.dumps(matte))
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=0.2",
+         "-vf", "drawbox=w=160:h=180:color=white:t=fill", "-pix_fmt", "gray16le", "-c:v", "ffv1",
+         "-threads", "1", str(other / f"matte/{name}.mkv")], check=True,
+    )  # fmt: skip
+    c = make_client(obs_root)
+    url = "/api/takes/obs-take/look-frame"
+    assert c.get(url).status_code == 401
+    for bad in ("-1", "NaN", "3"):
+        assert c.get(url, params={"at": bad}, headers=AUTH).status_code == 400
+    r = c.get(url, params={"at": 0.1}, headers=AUTH)
+    assert r.status_code == 200 and r.headers["cache-control"] == "private, no-store"
+    data = r.json()["data"]
+    assert data["at"] == 9 / 30 and data["role"] == "cam"
+    assert data["settings"]["camoverlay.style"] == "rounded"
+    assert data["settings"]["captions.highlight"] == "spoken"
+    assert "ingest.cam" not in data["settings"]
+
+    def image(key):
+        return Image.open(io.BytesIO(base64.b64decode(data[key].split(",", 1)[1])))
+
+    assert image("main").size == (640, 360) and image("cam").size == (320, 180)
+    mask = image("mask").convert("L")
+    assert mask.getpixel((10, 10)) > 250 and mask.getpixel((mask.width - 10, 10)) < 5
+    ing["offsets"]["cam"] = 0
+    (other / "ingest.json").write_text(json.dumps(ing))
+    own = c.get(url, params={"at": 0.1}, headers=AUTH).json()["data"]
+    assert own["at"] == 0.1 and "mask" not in own and "role" not in own
+    assert "cam" in own and "main" in own and not (work.parent / "out/master.mp4").exists()
+
+
+def test_look_frame_follows_a_held_frame_and_ignores_stale_masks(tmp_path, monkeypatch):
+    from rushes.serve import media
+
+    take = tmp_path / "one"
+    work = take / "_rushes/talking-head/work"
+    (work / "matte").mkdir(parents=True)
+    source = take / "clip.mp4"
+    source.touch()
+    (work / "ingest.json").write_text(json.dumps({"main": str(source), "offsets": {"main": 0.5}}))
+    piece = {"src0": 1, "src1": 3, "out0": 0, "out1": 2, "f0": 0, "f1": 60, "hold": [[10, 16]]}
+    (work / "edl.json").write_text(json.dumps({"out_fps": 30, "pieces": [piece]}))
+    (work / "matte/0000.mkv").touch()
+    matte = work / "matte.json"
+    matte.write_text(json.dumps({"role": "main", "pieces": {"0000": {"frames": 60}}}))
+    times = []
+    monkeypatch.setattr(media.sdr, "filters", lambda _: "")
+    monkeypatch.setattr(media, "_poster_frame", lambda src, at, plain: times.append(at) or b"main")
+    monkeypatch.setattr(media, "frame_png", lambda src, at, height: b"alpha")
+    client = make_client(tmp_path)
+    url = "/api/takes/one/look-frame?at=0.4"
+    shown = client.get(url, headers=AUTH).json()["data"]
+    assert "cam" not in shown and shown["role"] == "main" and "mask" in shown
+    assert round(times[0] * 30) == 45 + 9  # the last good frame before the hold, including the recording offset
+    os.utime(matte, (1, 1))
+    assert "mask" not in client.get(url, headers=AUTH).json()["data"]
+    source.unlink()
+    assert client.get(url, headers=AUTH).status_code == 404
 
 
 def test_sources_payload_includes_picture_delay_without_http(tmp_path, monkeypatch):

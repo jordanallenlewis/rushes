@@ -11,7 +11,7 @@ import pytest
 from rushes import script_takes as ST
 from rushes.artifacts import read_artifact, write_artifact
 
-from .conftest import has_ffmpeg
+from .conftest import has_ffmpeg, heard_voice
 
 LINES = [
     "Satellites measure the temperature of the ocean every single day.",
@@ -141,6 +141,8 @@ def ctx_of(tmp_path, *, edits=None, **values):
     prof.values.update({"retakes.script": "script.txt", **values})
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
     (tmp_path / "script.txt").write_text("# the script\n" + "\n\n".join(LINES) + "\n")
+    heard_voice(ctx.w("voice.wav"), clips[-1]["t1"])
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "language": "en", "confirmed": "en"})
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
     ing = {"main": "joined.mp4", "duration": clips[-1]["t1"], "fps": 30.0, "clips": clips}

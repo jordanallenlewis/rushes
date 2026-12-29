@@ -71,7 +71,10 @@ You can **Keep the recording** or use **Add a picture** when you have your own d
 The same three choices under **Don’t suggest Bloodshot again** apply here. Approval saves the version,
 layer order, spacing and colours. In the finished video, **Used** shows the version that drew the scene.
 
-You can also try these examples under **Extras** in [first-time setup](gui.md#set-up-rushes).
+Under **Extras** in [first-time setup](gui.md#set-up-rushes), watch a Cinetic title appear one word at a time,
+follow the spoken words in a HyperFrames scene and see the light catch each ring as Bloodshot separates them.
+The examples play silently while in view. With reduced motion, press Play to start one.
+Choose **Change** to install a plugin or **Keep built-in tools** to continue without one.
 
 ## Check for updates
 
@@ -80,8 +83,9 @@ plugins, local models and supporting programs. Expand **Full versions** to compa
 **Check for updates** checks now. If automatic checks are on, the studio checks the [signed list](../reference/updates.md) when it
 first has a free moment and every 24 hours while open. A failed automatic check waits a day too.
 
-**Look for updates automatically** keeps the desktop’s choice. Other installs start with manual checks. Automatic
-checks wait while offline or on a metered connection. You can still see the last verified list and its date.
+Setup suggests **Check for updates automatically** and keeps any choice you made in the desktop installer.
+Change it later with **Look for updates automatically** in Settings. Checks wait while offline or on a
+metered connection. You choose when to install each update. You can still see the last verified list and its date.
 Rushes compares versions on this computer. Opening a project sends nothing about its contents.
 
 - Choose **Update** for one item. **Update all** covers the eligible plugins, models and programs listed here.

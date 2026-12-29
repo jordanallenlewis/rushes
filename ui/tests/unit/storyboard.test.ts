@@ -1,4 +1,5 @@
 import { render } from '@testing-library/svelte';
+import BeatPanel from '../../src/components/BeatPanel.svelte';
 import BeatPictures from '../../src/components/BeatPictures.svelte';
 import { Client } from '../../src/lib/api';
 import { BoardSession } from '../../src/lib/boardSession.svelte';
@@ -224,10 +225,38 @@ describe('shortening and moving', () => {
 });
 
 describe('words', () => {
+  it('explains the speech boundaries on a saved rules board, before the picture controls', () => {
+    const first = { ...board.beats[0], title: '', why: '', heard: { text: 'The boat lay under the harbour', trims: [] },
+      seen: { kind: 'scene' as const, shows: 'The picture has not been checked.' }, next: { join: 'none' } };
+    const doc = { ...board, beats: [first, ...board.beats.slice(1)] };
+    const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
+    b.answer = { state: 'ready', board: doc, words, captions: {}, log: { start: {}, operations: [] }, files } as unknown as sb.BoardAnswer;
+    const view = render(BeatPanel, { b, id: A, onremove() {}, onback() {}, onmove() {}, onstep() {} });
+    expect(view.getByText('Splitting before “Nobody knew who” keeps this part short without interrupting the voice.')).toBeTruthy();
+    expect(view.getByText('Original footage')).toBeTruthy();
+    expect([...view.container.querySelectorAll('dt')].slice(0, 3).map((dt) => dt.textContent)).toEqual(['Heard', 'Why', 'Seen']);
+    view.unmount();
+  });
+
+  it('honours a written reason, actual cuts in the recording, and later decisions to remove or restore a part', () => {
+    const [a, b, c, d] = board.beats;
+    const parts = sb.resolve(board, words, {}).parts;
+    const explain = (beat: sb.Beat, keep = beat.keep) => sb.whyOf(board, beat, { ...parts.find((p) => p.id === beat.id)!, keep });
+    expect(explain(b)).toBe('The riddle that keeps you watching.');
+    expect(explain({ ...a, from: 'rules', why: '', next: { join: 'cut', hide: true } })).toBe('Cutting after “for eleven years” skips 1.5 s of the same shot.');
+    expect(explain({ ...c, why: '' })).toBe('The cut keeps the line together by skipping 0.1 s within it.');
+    expect(explain({ ...d, why: '' })).toBe('Ending on “two old tractors” lets the speaker finish the sentence.');
+    expect(explain({ ...a, why: '', heard: { text: '', trims: [] } })).toContain('3.5 s shot fits the running time');
+    expect(explain(b, false)).toBe('You removed this part from the video.');
+    expect(explain(board.left_out[0], true)).toBe('You brought this part back into the video.');
+  });
+
   it('does not invent a speaker when returning to footage with no picture description', () => {
     const part = { ...board.beats[0], seen: undefined };
     const doc = sb.pictured({ ...board, beats: [part] }, sb.lay(part.id, []));
-    expect(sb.seenLines(doc.beats[0]).lines[0]).toBe('The picture has not been checked');
+    expect(doc.beats[0].seen?.kind).toBe('scene');
+    expect(sb.seenLines(doc.beats[0]).lines[0]).toBe('Original footage');
+    expect(sb.seenLines({ ...part, seen: { kind: 'scene', shows: 'A boat.' } }).lines[0]).toBe('A boat');
   });
 
   it('says what is seen without file endings or keys', () => {

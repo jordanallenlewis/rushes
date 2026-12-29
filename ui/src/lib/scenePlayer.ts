@@ -209,6 +209,46 @@ export function moment(score: Score, f: number): Op[] {
 }
 
 const channels = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const blend = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
+const rgb = (v: number[], alpha = 1) => `rgb(${v.map(Math.round).join(' ')} / ${alpha})`;
+
+/** The light behind a dark chart and on its columns matches scenes/draw.py. The first and last points of
+ * column_shape sit at zero, the middle two at the value, also for negative values and partway through a rise. */
+function column(c: CanvasRenderingContext2D, p: number[], op: Op, paper: number[], face: number[], cap: number[]) {
+  const x = op.x + p[p.length - 2] * op.s, wide = op.x + p[0] * op.s - x;
+  const zero = op.y + p[1] * op.s, tip = op.y + p[p.length / 2 + 1] * op.s;
+  const height = Math.abs(tip - zero);
+  if (height < 0.01 || wide <= 0) return;
+  const light = Math.min(1, height / 320);
+  const deep = face.map((v) => v * v / 255);
+  const r = Math.min(32, wide * 3, height * 0.15);
+  if (r > 12) {
+    c.save();
+    c.translate(x + wide / 2, tip);
+    c.scale(1, 0.66);
+    const glow = c.createRadialGradient(0, 0, 0, 0, 0, r);
+    glow.addColorStop(0, rgb(face, 0.32 * unit((r - 12) / 7)));
+    glow.addColorStop(1, rgb(face, 0));
+    c.fillStyle = glow;
+    c.fillRect(-r, -r, r * 2, r * 2);
+    c.restore();
+  }
+  const gradient = c.createLinearGradient(x, zero, x, tip);
+  gradient.addColorStop(0, rgb(blend(paper, deep, 0.16 + 0.09 * light)));
+  gradient.addColorStop(0.62, rgb(blend(paper, deep, 0.48 + 0.25 * light)));
+  gradient.addColorStop(1, rgb(blend(blend(paper, face, 0.6 + 0.4 * light), cap, 0.35 * light)));
+  c.save();
+  c.beginPath();
+  trace(c, p, true, op.s, op.x, op.y);
+  c.clip();
+  c.fillStyle = gradient;
+  c.fillRect(x, zero, wide, tip - zero);
+  c.fillStyle = rgb(cap, 0.26);
+  c.fillRect(x, zero, Math.min(wide / 4, 1.2), tip - zero);
+  c.fillStyle = rgb(cap);
+  c.fillRect(x, tip, wide, Math.sign(zero - tip) * Math.min(4, height));
+  c.restore();
+}
 
 function trace(to: CanvasRenderingContext2D | Path2D, p: number[], close: boolean, s = 1, x = 0, y = 0): void {
   for (let i = 0; i < p.length; i += 2) to[i ? 'lineTo' : 'moveTo'](p[i] * s + x, p[i + 1] * s + y);
@@ -236,18 +276,29 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
   const c = canvas.getContext('2d');
   if (!c) return;
   const palette = Object.fromEntries(Object.entries(score.palette).map(([k, v]) => [k, channels(v)]));
-  const colour = (role: string, mix: [string, number][]) => {
+  const tint = (role: string, mix: [string, number][]) => {
     let v = palette[role];
-    for (const [to, k] of mix) if (k > 0) v = v.map((a, i) => a + (palette[to][i] - a) * Math.min(1, k));
-    return `rgb(${v.map(Math.round).join(' ')})`;
+    for (const [to, k] of mix) if (k > 0) v = blend(v, palette[to], Math.min(1, k));
+    return v;
   };
+  const colour = (role: string, mix: [string, number][]) => rgb(tint(role, mix));
+  const lit = palette.cap && palette.column && score.nodes.some((n) => n.kind === 'turn' && n.fill === 'column');
   const wide = canvas.width / score.w, high = canvas.height / score.h;
   const scale = high < 0.98 * wide ? high : wide; // a picture of the film's shape stands whole in a sketch of another one
   const { x, y, z } = score.camera;
   const k = scale * value(z, f);
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.fillStyle = colour('paper', []);
-  c.fillRect(0, 0, canvas.width, canvas.height);
+  if (lit) {
+    c.scale(canvas.width, canvas.height);
+    const sky = c.createRadialGradient(0.78, 0.48, 0, 0.78, 0.48, 0.72);
+    sky.addColorStop(0, rgb(blend(palette.paper, palette.column.map((v) => v ** 3 / 255 ** 2), 0.19)));
+    sky.addColorStop(1, rgb(palette.paper));
+    c.fillStyle = sky;
+    c.fillRect(0, 0, 1, 1);
+  } else {
+    c.fillStyle = colour('paper', []);
+    c.fillRect(0, 0, canvas.width, canvas.height);
+  }
   c.setTransform(k, 0, 0, k, canvas.width / 2 - (score.w / 2 + value(x, f)) * k, canvas.height / 2 - (score.h / 2 + value(y, f)) * k);
   c.lineCap = c.lineJoin = 'round';
   const put = (key: string, px: number, py: number, s: number, mix: [string, number][], flat = false) => {
@@ -280,7 +331,9 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
       }
     } else if (n.kind === 'turn') {
       const rings = n.pairs.map(([a, b]) => a.map((v, i) => v * (1 - op.u) + b[i] * op.u));
-      if (n.fill) {
+      if (lit && n.fill === 'column') {
+        for (const p of rings) column(c, p, op, palette.paper, tint('column', op.mix), tint('cap', op.mix));
+      } else if (n.fill) {
         c.fillStyle = colour(n.fill, op.mix);
         for (const p of rings) { c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.fill('evenodd'); }
       }

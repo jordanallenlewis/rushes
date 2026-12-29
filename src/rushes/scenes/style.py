@@ -28,6 +28,7 @@ class Style:
     wrap: int = 20
     made: str = ""  # the material of made scenes (`rushes.scenes.tableau.LOOKS`), when the style has one
     own: str = ""  # the accent somebody chose, "" for the one that comes with the look
+    display: str = ""  # the video's title face for a picture of numbers
 
 
 def _mix(a: str, b: str, k: float) -> str:

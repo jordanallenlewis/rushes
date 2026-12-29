@@ -123,6 +123,8 @@ path = "hatch_build.py"
 "examples/sample-take/MANIFEST.md" = "rushes/data/sample-take/MANIFEST.md"
 "examples/example-interview/media.toml" = "rushes/data/examples/example-interview/media.toml"
 "examples/example-interview/MANIFEST.md" = "rushes/data/examples/example-interview/MANIFEST.md"
+"examples/example-interview/setup.mp4" = "rushes/data/examples/example-interview/setup.mp4"
+"examples/example-interview/setup.json" = "rushes/data/examples/example-interview/setup.json"
 "components/registry.yaml" = "rushes/data/registry.yaml"
 # The agent skills (first-party and vendored, each vendored set with its LICENSE), for `rushes skills install`.
 "skills" = "rushes/data/skills"

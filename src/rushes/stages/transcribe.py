@@ -4,6 +4,7 @@ Invariants:
 - The selected revision runs for detection and transcription. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
 - A different revision or helper invalidates the storyboard and stage caches. Test: tests/test_speech_choice.py::test_reuse_checks_the_whole_package
 - Exact word times bypass a stale word timing choice. Test: tests/test_speech_choice.py::test_changed_aligner_needs_a_new_choice_only_when_used
+- Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_explained_once_without_a_key_change
 - Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
@@ -175,7 +176,7 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 "or give exact word times in a transcript.json sidecar",
                 detail="Word timing is unavailable. Choose automatic timing.",
             )
-        # The speech-language notice covers all unavailable cuts together.
+        # The speech-language summary explains unavailable cuts once, even for several recordings.
         return "none", note[0]
     choice = _choice(ctx, "align")
     if choice.get("reason") or (choice.get("computer") and align.model_missing()):

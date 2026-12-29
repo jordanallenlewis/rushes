@@ -15,8 +15,10 @@ class Tools {
   log = $state('');
   plugin = $state.raw<Run['plugin']>();
   catalogue = $state.raw<Run['catalogue']>();
+  runtimes = $state.raw<string[]>();
   revision = $state(0);
   private observed = '';
+  private runtimeDone?: (ok: boolean) => void;
   get busy() { return this.installing || this.held; }
   get status() {
     if (this.held || this.run?.state === 'paused') return 'Installation paused.';
@@ -31,8 +33,9 @@ class Tools {
   async control(action: 'pause' | 'resume' | 'cancel') {
     if (this.held && !this.installing) {
       this.held = false;
-      if (action === 'resume') return this.retry();
+      if (action === 'resume') { void this.retry(); return; }
       this.result = 'Installation cancelled.';
+      this.finishRuntimes(false);
       return;
     }
     if (!this.run) return;
@@ -44,19 +47,35 @@ class Tools {
   }
   rejoin(runs: Run[]) {
     const job = runs.find(r => r.take === 'setup' && r.profile === 'tools' && live(r));
-    if (job && job.run_id !== this.observed && !this.busy) void this.install(job, job.plugin, job.catalogue);
+    if (job && job.run_id !== this.observed && !this.busy) {
+      const ids = job.argv?.filter((_, i, argv) => argv[i - 1] === '--setup-runtime');
+      void this.install(job, job.plugin, job.catalogue, ids?.length ? ids : undefined);
+    }
   }
-  retry() { return this.install(undefined, this.plugin, this.catalogue); }
+  retry() { return this.install(undefined, this.plugin, this.catalogue, this.runtimes); }
+  installRuntimes(ids: string[]): Promise<boolean> {
+    if (this.busy || !ids.length) return Promise.resolve(false);
+    // Windows may cancel and restart this same request on pause. Keep its continuation until it ends.
+    return new Promise(resolve => {
+      this.runtimeDone = resolve;
+      void this.install(undefined, undefined, undefined, ids);
+    });
+  }
+  private finishRuntimes(ok: boolean) {
+    this.runtimeDone?.(ok);
+    this.runtimeDone = undefined;
+  }
   installPlugin(id: string, action: 'install' | 'update' = 'install') {
     return this.install(undefined, { id, action });
   }
   update(id: string, revision: string, action: 'update' | 'undo' = 'update') {
     return this.install(undefined, undefined, { id, action, revision });
   }
-  async install(existing?: Run, plugin?: Run['plugin'], catalogue?: Run['catalogue']) {
+  async install(existing?: Run, plugin?: Run['plugin'], catalogue?: Run['catalogue'], runtimes?: string[]) {
     if (this.busy) return;
     this.plugin = plugin;
     this.catalogue = catalogue;
+    this.runtimes = runtimes;
     this.installing = true;
     this.failed = this.held = false;
     this.log = this.result = '';
@@ -65,7 +84,7 @@ class Tools {
       // window has checked for newer releases while this job was paused.
       if (!existing && catalogue && !catalogue.revision) throw new Error('Review the versions in Settings, Updates.');
       let job = this.run = existing ?? await (catalogue ? app.client.applyUpdate(catalogue, network().offline)
-        : plugin ? app.client.installPlugin(plugin.id, plugin.action) : app.client.installBest());
+        : plugin ? app.client.installPlugin(plugin.id, plugin.action) : app.client.installBest(runtimes));
       this.observed = job.run_id;
       while (live(job)) {
         job = this.run = await app.client.runInfo(job.run_id);
@@ -83,12 +102,14 @@ class Tools {
         }
         this.log = this.log || job.envelope?.error?.message || '';
       }
-      if (!catalogue && (this.plan || !plugin)) await this.load();
+      if (!runtimes && !catalogue && (this.plan || !plugin)) await this.load();
+      if (runtimes && !this.held) this.finishRuntimes(job.state === 'done');
     } catch (e) {
       this.held = false;
       this.failed = true;
       this.result = catalogue ? 'Rushes could not check the update.' : 'Rushes could not check the installation.';
       this.log = e instanceof Error ? e.message : '';
+      if (runtimes) this.finishRuntimes(false);
     } finally { this.installing = false; this.run = undefined; this.revision++; }
   }
 }

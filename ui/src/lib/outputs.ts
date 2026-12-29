@@ -1,6 +1,7 @@
 // Everything a run made (#29), in one place: serve lists out/ (GET /outputs) and serves its text files
 // (/media/.../file/{name}). Against an older serve without them, the gallery probes the files it knows by name
 // through the media endpoints, and says which text outputs need a newer server.
+import { msg } from './locale';
 import { ApiError, type Client } from './api';
 
 export type OutputKind = 'video' | 'image' | 'audio' | 'json' | 'text' | 'other';
@@ -151,9 +152,11 @@ export const fileName = (path: string): string => path.replace(/^out\//, '');
 export const shortText = (path: string): string => path.replace(/\.\w+$/, '.txt');
 
 /** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
-export function outputItems(files: OutputFile[], draft = false, choose = false): OutputItem[] {
+export function outputItems(files: OutputFile[], draft = false, choose = false, checks: Record<string, ThumbnailInfo> = {}): OutputItem[] {
   const g = grouped(files);
-  const first = g.thumbnails?.[0]?.path ?? null;
+  g.thumbnails?.sort((a, b) => rankThumbnails(checks[a.path], checks[b.path]));
+  // A run with no usable pictures gets the ordinary file icon, even in the Master row.
+  const first = g.thumbnails?.find(f => !gateLine(checks[f.path])?.bad)?.path ?? null;
   const items: OutputItem[] = [];
   const master = g.video?.find((f) => f.path === 'out/master.mp4');
   if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
@@ -207,7 +210,7 @@ export function generatedNote(text: string | undefined): string {
 }
 
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
-export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+export interface ThumbnailInfo { judged_best?: boolean; score?: number | { rank?: number; total?: number }; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
 export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
   try {
@@ -221,10 +224,21 @@ export function thumbnailInfo(text: string | undefined): Record<string, Thumbnai
 /** A thumbnail's check result as one line. */
 export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: boolean } | null {
   if (!info) return null;
-  if (info.needs_a_look) return { text: 'Needs a look', bad: true };
-  const fails = info.fails ?? Object.entries(info.gates ?? {}).filter(([, ok]) => !ok).map(([name]) => name.replaceAll('_', ' '));
-  if (info.pass === false) return { text: `Fails ${fails.join(', ') || 'a check'}`, bad: true };
-  return { text: 'Passes checks', bad: false };
+  if (info.needs_a_look) return { text: msg('thumb.look'), bad: true };
+  const gates = Object.entries(info.gates ?? {});
+  const fails = new Set([...(Array.isArray(info.fails) ? info.fails : []), ...gates.filter(([, ok]) => !ok).map(([name]) => name.replaceAll('_', ' '))]);
+  if (info.pass === false || fails.size) return { text: fails.size ? msg('thumb.fails', { checks: [...fails].join(', ') }) : msg('thumb.check'), bad: true };
+  if (info.pass !== true && !gates.length) return null;
+  return { text: msg('thumb.passes'), bad: false };
+}
+
+/** Only a checked pass can lead. Preserve file order on ties and for older unscored runs. */
+function rankThumbnails(a?: ThumbnailInfo, b?: ThumbnailInfo) {
+  const passA = gateLine(a)?.bad === false, passB = gateLine(b)?.bad === false;
+  if (!passA || !passB) return Number(passB) - Number(passA);
+  const rank = (s?: ThumbnailInfo['score']) => typeof s !== 'number' && s?.rank && s.rank > 0 ? s.rank : Infinity;
+  const total = (s?: ThumbnailInfo['score']) => typeof s === 'number' ? s : s?.total ?? 0;
+  return Number(!!b?.judged_best) - Number(!!a?.judged_best) || rank(a?.score) - rank(b?.score) || total(b?.score) - total(a?.score);
 }
 
 export const EDITORS = [

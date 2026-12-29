@@ -172,16 +172,17 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
         backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }
-    rows.push(...componentRows(w, pairedState(w, true)));
+    rows.push(...componentRows(w, pairedState(w, true), live));
   }
   return rows;
 }
 
-function componentRows(w: PairedWorker, state: DeviceRow['state']): DeviceRow[] {
+function componentRows(w: PairedWorker, state: DeviceRow['state'], live?: HardwareLive | null): DeviceRow[] {
   return (w.components ?? []).map((part, i) => ({
     ...part, id: `component-${w.id}-${i}`, worker: w.id, toggles: null, on: false,
     state: state.tone === 'danger' ? state : { text: 'Not shared', tone: 'muted' },
-    size: '', does: '', about: '', warning: null, ...meters(undefined),
+    size: '', does: '', about: '', warning: null,
+    ...meters(part.kind === 'CPU' ? live?.devices.find(d => d.id === `paired-${w.id}-cpu`) : undefined),
   }));
 }
 

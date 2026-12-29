@@ -1187,8 +1187,8 @@ def test_two_reels_with_a_picture_of_one_name_each_name_their_own(tmp_path):
 GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}
 STAYS = {
     "agent", "bench", "cache", "contract", "deps", "doctor", "draft", "edits", "eval", "examples", "feedback", "footage", "keep",
-    "log", "look", "mcp", "models", "profile", "project", "qa", "review", "review-pack", "select", "serve", "setup", "signoff",
-    "skills", "stages", "status", "storyboard", "style", "style-match", "telemetry", "thread", "tools", "version",
+    "log", "look", "mcp", "models", "plugins", "profile", "project", "qa", "review", "review-pack", "select", "serve", "setup", "signoff",
+    "skills", "stages", "status", "storyboard", "style", "style-match", "taste", "telemetry", "thread", "tools", "updates", "version",
     "worker",
 }  # fmt: skip
 

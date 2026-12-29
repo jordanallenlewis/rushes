@@ -829,7 +829,7 @@ function aiServices(profile) {
   return {
     profile, provider: on('local') ? 'auto' : choice.service, own, here: own, can_choose: mockProfiles.has(profile),
     none: { sends: 'nothing', in_use: on('none') },
-    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') },
+    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') && !argv.includes('--no-local-server') },
     providers: [
       { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
       { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? choice.model : null, in_use: on('openai') },
@@ -963,20 +963,20 @@ if (!CAPS.first_setup) {
       label, path: i ? label : 'Videos/Rushes', free: 90e9, reserve: 10e9, disk: 1, ok: true,
     })),
   }));
-  // Use the same CC0 master as the rest of the mock. A mock never certifies a recogniser.
+  // Serve the public-domain interview excerpt offline. A mock never certifies a recogniser.
   const examples = new Set();
   setupRoute('POST', '/api/setup/movie', 'serve setup movie', b => {
     if (b.release) { examples.delete(b.release); return {}; }
     const key = crypto.randomBytes(16).toString('hex');
     examples.add(key);
-    return { key, seconds: 51.033333, ready: false, rows: [
+    return { key, seconds: 6.5, ready: false, rows: [
       { what: 'Speech', where: hardware.name, state: 'skipped', text: 'The example uses a transcript.', step: 'speech' },
       { what: 'Example', where: hardware.name, state: 'ok', text: 'The example has sound.', step: 'video' },
     ] };
   });
   route('GET', '/api/setup/movie/{key}', (req, res, p) => {
     if (!examples.has(p.key)) return fail(res, 404, 'serve setup movie', 'usage', 'The example closed.', 'Make it again.');
-    sendFile(req, res, path.join(REPO, 'examples', 'sample-take', 'take.mp4'), { 'Cache-Control': 'no-store' });
+    sendFile(req, res, path.join(REPO, 'examples', 'example-interview', 'setup.mp4'), { 'Cache-Control': 'no-store' });
   });
 }
 // Like serve: the anonymous usage reports. Nobody collects them yet; `--reports` is a serve with an address, on which

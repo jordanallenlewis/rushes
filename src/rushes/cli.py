@@ -1949,6 +1949,12 @@ def cmd_plugins(args: argparse.Namespace) -> int:
 def cmd_tools(args: argparse.Namespace) -> int:
     from . import tools  # noqa: PLC0415
 
+    if args.setup_runtime:
+        if args.tool != "best" or args.action != "install" or not args.yes:
+            raise RushesError("usage", "Confirm the selected tools in Setup.")
+        tools.install_runtimes(args.setup_runtime)
+        _out(args, {"runtimes": args.setup_runtime}, "Installed the selected tools")
+        return 0
     if args.tool == "best":
         plan = tools.best_plan()
         text = tools.plan_text(plan)
@@ -3880,6 +3886,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="default: hyperframes",
     )
     p.add_argument("--force", action="store_true", help="install: reinstall even when the pinned install is complete")
+    p.add_argument("--setup-runtime", action="append", help=argparse.SUPPRESS)
     p.add_argument(
         "--yes",
         action="store_true",

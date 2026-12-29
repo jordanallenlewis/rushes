@@ -218,6 +218,6 @@ def describe(files: dict[str, dict]) -> str:
     else:
         line = "The speech language is unclear or differs between recordings."
     return (
-        f"{line} Rushes captions the speech and keeps all takes. Only English has automatic cuts. "
+        f"{line} Rushes captions the speech and keeps all takes, including fillers and repeats. Only English has automatic cuts. "
         "To correct the language, read again with --set transcribe.language=es (replace es with your language code)."
     )

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import __version__, model_advice, model_choices, model_copies, model_devices, model_tests, origin, profiles, readiness
+from .. import model_advice, model_choices, model_copies, model_devices, model_tests, origin, profiles, readiness, tools
 from ..contract import RushesError
 from .model_work import Work
 
@@ -18,47 +18,53 @@ if TYPE_CHECKING:
     from .hub_models import HubModels
 
 
-def _packages(rows: list[dict]) -> dict | None:
-    """Give the owner a matching command only when a required Python runtime is actually absent."""
-    if os.getenv("RUSHES_DESKTOP") not in (None, "external"):
+def _packages(rows: list[dict], profile: profiles.Profile, device: dict) -> dict | None:
+    """Preview what would fit after installing local tools. Never pass this preview to Work.start."""
+    blocked = {row["job"] for row in rows if row["enabled"] and not row["options"]}
+    if not blocked:
         return None
-    requires = {
-        "speech": ("asr", ("faster_whisper", "ctranslate2")),
-        "align": ("align", ("onnxruntime",)),
-        "face": ("face", ("onnxruntime",)),
-        "landmarks": ("face", ("mediapipe",)),
-        "matte": ("matte", ("onnxruntime",)),
-        "thumbnail": ("matte", ("onnxruntime",)),
-        "depth": ("matte", ("onnxruntime",)),
-        "audiotag": ("audiotag", ("onnxruntime",)),
+    missing = {key for key in tools.SETUP_RUNTIMES if not readiness.installed(readiness.PACKAGES[key][1])}
+    if not readiness.installed("ctranslate2"):
+        missing.add("faster-whisper")
+    if platform.system() != "Darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+        missing.discard("mediapipe")
+    engines = {
+        m.engine: m.module.replace("_", "-")
+        for m in model_choices.catalogue()
+        if m.job in blocked and m.module.replace("_", "-") in missing
     }
-    extras, jobs = [], []
-    for row in rows:
-        job = row["job"]
-        if not row["enabled"] or row["options"] or job not in requires:
-            continue
-        extra, modules = requires[job]
-        if not all(readiness.installed(m) for m in modules):
-            jobs.append(job)
-            if extra not in extras:
-                extras.append(extra)
-    if not jobs:
+    if not engines:
         return None
-    pinned = f"rushes[serve,{','.join(extras)}]=={__version__}"
-    prefix = Path(sys.prefix)
-    if (Path(__file__).resolve().parents[3] / "uv.lock").is_file():
-        location = "the Rushes source folder"
-        command = "uv sync --inexact --extra serve" + "".join(f" --extra {e}" for e in extras)
-    elif (prefix / "pipx_metadata.json").is_file():
-        location = "a terminal on this computer"
-        command = f'pipx runpip rushes install "{pinned}"'
-    elif (prefix / "uv-receipt.toml").is_file():
-        location = "a terminal on this computer"
-        command = f'uv tool install "{pinned}"'
-    else:
-        location = "the active Rushes Python environment"
-        command = f'python -m pip install "{pinned}"'
-    return dict(jobs=jobs, location=location, command=command)
+    cpu = device | {"engines": {key: ["cpu"] for key in engines}}
+    previews = {
+        row["job"]: row["current"]
+        for row in model_advice.advise(profile, [cpu])["rows"]
+        if row["job"] in blocked and row["current"]
+    }
+    if not previews:
+        return None
+    if not tools.can_install_runtimes():
+        if os.getenv("RUSHES_DESKTOP") or not (Path(__file__).resolve().parents[3] / "uv.lock").is_file():
+            return None
+        extras = dict.fromkeys(readiness.PACKAGES[engines[o["engine"]]][2] for o in previews.values())
+        command = "uv sync --inexact --extra serve" + "".join(f" --extra {extra}" for extra in extras)
+        return dict(jobs=list(previews), source=True, command=command)
+
+    # Approximate compressed wheels and their dependencies in uv.lock. A shared tool is counted once.
+    sizes = {"faster-whisper": 80, "onnxruntime": 30, "mediapipe": 105}
+    runtimes = []
+    for key in tools.SETUP_RUNTIMES:
+        jobs = [job for job, o in previews.items() if engines[o["engine"]] == key]
+        if key == "onnxruntime" and key in missing:
+            # Faster Whisper also needs ONNX Runtime for voice activity detection.
+            jobs.extend(job for job in previews if job == "speech")
+        if jobs:
+            runtimes.append(
+                dict(
+                    id=key, jobs=jobs, name=readiness.PACKAGES[key][0], size=sizes[key] * 10**6, licence=readiness.licences()[key]
+                )
+            )
+    return dict(jobs=list(previews), previews=previews, runtimes=runtimes)
 
 
 @dataclass
@@ -119,7 +125,7 @@ class LocalModels:
             devices = model_devices.readings(loaded)
             model_tests.include(devices)
             advice = model_advice.advise(loaded, devices)
-            if packages := _packages(advice["rows"]):
+            if packages := _packages(advice["rows"], loaded, devices[0]):
                 advice["packages"] = packages
             if action is not None and "picks" in action:
                 advice["work"] = self.work.start(action, advice, devices)

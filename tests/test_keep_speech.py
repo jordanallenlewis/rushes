@@ -67,6 +67,20 @@ def test_keep_speech(tmp_path, lang, text):
     assert not run.gates
 
 
+def test_legacy_english_transcript_keeps_the_same_retakes(tmp_path):
+    ctx, words = transcript(tmp_path, "en", "Today we will swim. Today we will run.")
+    retakes(ctx)
+    assert read_artifact(ctx.w("flags.json"), "flags") == {"0": ["retake"]}
+    current = ctx.w("flags.json").read_bytes()
+    ctx.w("flags.json").unlink()
+
+    # A saved transcript from before language tags, reopened with the new auto default.
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": "sidecar"})
+    retakes(ctx)
+    assert ctx.w("flags.json").read_bytes() == current
+    assert heard(build_edl(ctx), words) == "Today we will run."
+
+
 def test_manual_and_private(tmp_path):
     ctx, words = transcript(tmp_path, "es", SWIM + " Todo muy muy bien.")
     w = words[-3]

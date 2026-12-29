@@ -147,7 +147,7 @@ class Uploads {
   }
 
   /** Files for a project. Returns the names of those that are no recording: the page says so in one line. */
-  add(take: string, files: Iterable<File>): string[] {
+  add(take: string, files: Iterable<File>, prepared?: { file: File; look: Promise<FirstLook | null> }): string[] {
     const no: string[] = [];
     for (const file of files) {
       const reason = refusedFile(file);
@@ -155,7 +155,9 @@ class Uploads {
       const id = ++this.last;
       const as = this.free(take, plainFileName(file.name));
       this.files.set(id, { file: named(file, as), mark: '', stop: new AbortController() });
-      void firstLook(file).then((seen) => {
+      const look = prepared?.file === file ? prepared.look : firstLook(file);
+      if (prepared?.file === file) prepared = undefined;
+      void look.then((seen) => {
         if (!seen) return;
         if (this.files.has(id) || this.arrived.has(id)) this.looks[id] = seen;
         else if (seen.still) URL.revokeObjectURL(seen.still);

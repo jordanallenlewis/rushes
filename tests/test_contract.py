@@ -77,10 +77,12 @@ def test_contract_lists_every_subcommand():
         flags = {s for a in p._actions if a.help != argparse.SUPPRESS for s in a.option_strings}
         hidden = {s for a in p._actions if a.help == argparse.SUPPRESS for s in a.option_strings}
         assert flags <= set(c["commands"][name]["flags"]), name
-        # Only the private hand-off between the studio and its update process and pending taste actions are hidden.
+        # Private installer hand-offs and pending taste actions stay out of the public CLI.
         assert not hidden & set(c["commands"][name]["flags"]), name
         if name == "updates":
             assert hidden == {"--expected", "--revision"}
+        elif name == "tools":
+            assert hidden == {"--setup-runtime"}
         else:
             assert not hidden or name in {"profile", "taste"}, name
     assert "contract" in c["commands"]

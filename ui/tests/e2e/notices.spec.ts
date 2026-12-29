@@ -244,6 +244,29 @@ test('a missing model is suggested once, downloads in place, and "Not now" holds
   await expect(card(page, 'Downloaded: cleaner cuts between words.')).toBeVisible({ timeout: 10_000 });
 });
 
+test('the word timing offer stays in the bell while working on an item', async ({ page }) => {
+  await set(page, 'readiness', { missing: [WORDS] });
+  await page.goto('#/take/sample-take/talking-head/run');
+  const suggestion = card(page, 'Cleaner cuts between words');
+  await expect(suggestion).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('#/take/sample-take/talking-head/review');
+    await expect(page.locator('li.dec').first()).toBeVisible();
+    await expect(suggestion).toHaveCount(0);
+    await page.getByRole('button', { name: /^Notices/ }).click();
+    const offer = page.getByRole('listitem').filter({ hasText: 'Cleaner cuts between words' });
+    await expect(offer.getByRole('button', { name: 'Download' })).toBeVisible();
+    if (width === 390) await offer.getByRole('button', { name: 'Not now' }).click();
+    else await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Notices' })).toHaveCount(0);
+    await expect(suggestion).toHaveCount(0);
+  }
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip')).toBeVisible();
+  await expect(suggestion).toHaveCount(0);
+});
+
 test('a download that fails can be tried again; nothing is suggested that cannot be downloaded', async ({ page }) => {
   await set(page, 'readiness', { missing: [WORDS], fails: 'Not enough disk space. Free some space and try again.' });
   await page.goto('#/take/sample-take/talking-head/run');

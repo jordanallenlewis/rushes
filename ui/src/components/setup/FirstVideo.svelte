@@ -12,9 +12,20 @@
     journal: FirstSetup; features: string[]; repair: (step: Step) => void; leave: (show: () => void) => Promise<void>;
     blocked: boolean; own: boolean; waitingFiles: File[];
   } = $props();
+  const original = new URL('../../../../examples/example-interview/setup.mp4', import.meta.url).href;
   let movie = $state.raw<SetupMovie>();
   let problem = $state('');
   let running = $state(false);
+  let player = $state<HTMLVideoElement>();
+  let paused = $state(true);
+  let muted = $state(false);
+  let position = $state(0);
+  const elapsed = (time: number) => '0:' + String(Math.floor(time)).padStart(2, '0');
+  function toggle() {
+    if (!player) return;
+    if (!player.paused) player.pause();
+    else void player.play().catch(() => problem = 'Could not play the example. Try again.');
+  }
   let seen = $state(false);
   let beforeCut = false;
   let over = $state(false);
@@ -42,6 +53,8 @@
     running = true;
     problem = '';
     seen = beforeCut = false;
+    paused = true;
+    position = 0;
     if (movie) release(movie.key);
     movie = undefined;
     try {
@@ -75,23 +88,42 @@
 
 <div class="video" data-testid="first-video">
   {#if movie}
-    <!-- Spoken captions are drawn into the movie by the selected taste. -->
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video src={app.client.setupVideo(movie.key) + '#t=0.65'} controls playsinline preload="auto" aria-label="Finished example"
-      onseeking={() => beforeCut = false}
-      ontimeupdate={(e) => {
-        const v = e.currentTarget;
-        if (v.paused || v.seeking) return;
-        if (v.currentTime < 1.8) beforeCut = true;
-        if (v.currentTime > 3 && beforeCut && !v.muted && v.volume > 0) seen = true;
-      }}
-      onerror={() => problem = 'This window could not play the movie. Try the example project.'}></video>
+    <div class="player">
+      <button class="screen" tabindex="-1" onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>
+        <!-- The exported movie includes the captions. All controls are outside its picture. -->
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video bind:this={player} src={app.client.setupVideo(movie.key) + '#t=0.8'} playsinline preload="auto" aria-label="Finished example"
+          bind:paused bind:muted onseeking={() => beforeCut = false}
+          ontimeupdate={(e) => {
+            const v = e.currentTarget;
+            position = v.currentTime;
+            if (v.paused || v.seeking) return;
+            if (v.currentTime < 1.8) beforeCut = true;
+            if (v.currentTime > 4.1 && beforeCut && !v.muted && v.volume > 0) seen = true;
+          }}
+          onerror={() => problem = 'This window could not play the movie. Try the example project.'}></video>
+      </button>
+      <div class="transport">
+        <button class="btn ghost" aria-label={paused ? 'Play example' : 'Pause example'} onclick={toggle}><Icon name={paused ? 'play' : 'pause'} size={18} /></button>
+        <span class="num">{elapsed(position)}</span>
+        <input type="range" aria-label="Example position" min="0" max={movie.seconds} step={0.01} value={position}
+          oninput={e => { if (player) player.currentTime = e.currentTarget.valueAsNumber; }} />
+        <span class="num">{elapsed(movie.seconds)}</span>
+        <button class="btn ghost" aria-label={muted ? 'Unmute example' : 'Mute example'} onclick={() => muted = !muted}><Icon name={muted ? 'sound-off' : 'sound'} size={18} /></button>
+        {#if document.fullscreenEnabled}<button class="btn ghost" aria-label="Full screen" onclick={() => player?.requestFullscreen()}><Icon name="expand" /></button>{/if}
+      </div>
+    </div>
+  {:else if running || waiting}
+    <div class="player">
+      <video src={original + '#t=0.8'} playsinline muted preload="auto" aria-label="Original interview"></video>
+    </div>
   {/if}
   <div class="line" role="status">
-    <b>{status}</b>
     {#if waiting}<span>Downloads are running. You can choose a video now.</span>
-    {:else if running}<span>Cutting and exporting the sample here…</span>
-    {:else if movie}<span>{movie.seconds.toFixed(1)} s · {ready ? 'Played across the cut' : movie.ready && !seen ? 'Play with sound across the cut.' : transcript ? 'Made with the example transcript.' : 'Play the finished cut.'}</span>{/if}
+    {:else if running}<span>Cutting and captioning the interview on this computer…</span>
+    {:else if movie}
+      <span>{ready ? 'Your edit is ready.' : movie.ready && !seen ? 'Play the video with sound to check the cut.' : transcript ? 'Rushes used the interview transcript for this edit.' : 'Play the finished interview.'}</span>
+    {/if}
   </div>
   {#if problem}
     <p role="alert">{problem}</p>
@@ -101,23 +133,23 @@
   {#if own}
     <input type="file" multiple hidden aria-label="Choose recordings" accept="video/*,audio/*,.mkv,.mts" bind:this={picker}
       onchange={(e) => { void files([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
-    <button class="zone" class:over data-testid="setup-drop" onclick={() => picker?.click()}
+    <button class="zone" aria-label="Choose a video" class:over data-testid="setup-drop" onclick={() => picker?.click()}
       ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => over = false}
       ondrop={(e) => { e.stopPropagation(); e.preventDefault(); over = false; void files([...(e.dataTransfer?.files ?? [])]); }}>
-      <Icon name="upload" /> Drop a recording or choose files
+      <Icon name="upload" size={23} /> Drop your video here or choose a file
     </button>
   {:else}<p>Put your recording in the projects folder on the computer running Rushes.</p>{/if}
   {#if app.caps.example}
-    {#if own}<button class="btn ghost sm" disabled={opening} onclick={() => example?.open()}>Try the example project</button>{/if}
+    <button class="btn ghost sm" disabled={opening} onclick={() => example?.open()}>Try the example project</button>
     <ExampleDownload bind:this={example} bind:busy={opening} {leave} />
   {/if}
   {#if own && app.caps.imports}
     <button class="btn ghost sm" onclick={() => leave(() => void emptyProject())}>Import from the cloud</button>
   {/if}
-  {#if movie}<button class="btn ghost sm" onclick={() => leave(() => app.closeSetup())}>Finish setup</button>{/if}
   {#if movie || deferred.length || blocked}
     <details>
       <summary>All checks and choices</summary>
+      <b>{status}</b>
       {#if blocked}<button class="btn sm" onclick={() => repair('projects')}>Check folder</button>{/if}
       {#each movie?.rows ?? [] as row}
         <div class="result">
@@ -143,14 +175,24 @@
 
 <style>
   .video { min-width: 0; }
-  video { display: block; width: 100%; max-height: min(30dvh, 250px); aspect-ratio: 16 / 9; border-radius: var(--r-md); background: black; }
+  .player { border-radius: var(--r-lg); background: var(--c-surface); overflow: hidden; }
+  .screen { display: block; width: 100%; border: 0; padding: 0; background: black; cursor: pointer; }
+  video { display: block; width: 100%; aspect-ratio: 16/9; object-fit: contain; }
+  .transport { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-sm); }
+  .transport input { flex: 1; min-width: 0; accent-color: var(--c-text); }
+  .transport button { padding: 0; width: var(--h-touch); min-height: var(--h-touch); }
+  .line { text-align: center; }
+  .line span { width: 100%; }
+  .video > .btn { color: var(--c-muted); }
   .line, .result { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--s-3); padding-block: var(--s-3); }
   .line span, small { font-size: var(--fs-sm); color: var(--c-muted); }
   .result { border-bottom: 1px solid var(--c-line); }
   .result span { flex: 1 1 15rem; }
   small { display: block; }
-  .zone { display: flex; align-items: center; justify-content: center; gap: var(--s-3); width: 100%; padding: var(--s-4); border-radius: var(--r-sm); border: 1px dashed var(--c-line-strong); color: var(--c-muted); background: transparent; }
+  .zone { display: flex; align-items: center; justify-content: center; gap: var(--s-3); width: 100%; padding: var(--s-8) var(--s-6); border-radius: var(--r-lg); border: 1px dashed var(--c-line-strong); color: var(--c-text); background: var(--c-surface); margin: var(--s-2) 0 var(--s-3); }
   .zone.over, .zone:hover { color: var(--c-text); background: var(--c-hover); }
   summary { cursor: pointer; color: var(--c-muted); }
   details { margin-block-start: var(--s-3); font-size: var(--fs-sm); }
+  @media (min-width: 601px) { details:not([open]) { float: right; } }
+  @media (max-width: 600px) { .video { text-align: center; } .transport { gap: var(--s-1); } .result { text-align: start; } }
 </style>
