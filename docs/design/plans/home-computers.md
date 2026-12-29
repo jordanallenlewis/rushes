@@ -1,6 +1,6 @@
 # Home computers: using the other computers on your network
 
-Status: design. Built parts are named as such; everything else is planned. Work packages `H*`, `T5` and `C2*` are
+Status: design. Built parts are named as such; everything else is planned. Work packages `H*` and `T5` are
 listed with their dependencies and checks in [onboarding-build-order.md](onboarding-build-order.md). Screens:
 [onboarding.md](onboarding.md). Related issues: #56, #84, #93, #147, #318, #595.
 
@@ -538,57 +538,14 @@ the network, anyone who can send a web page to either computer, the internet.
 | File names reach the PC | A sent file is named `input<ext>` | The take's name is absent from the bytes sent |
 | A stolen laptop | Remove it on the PC's page: its certificate, connections, running jobs and files go at once | Remove during a run: the GPU is free within 3 s and the folder is empty |
 | An update request used to install bad code | Version number only, signed release manifest, hashed lock, never older than the installed version | A URL, a path, an older version, a changed manifest, a wrong key: refused |
-| The hosted service is used to reach home | It can only offer a project; a person presses **Start** in the studio (section 13) | Every message type not on the list is dropped; an offer alone starts nothing |
 
 Sections 4, 5 and this table are the security note for the pull requests that build them. An adversarial review by
-people and agents who did not write the code (`H17a`) is a release condition for pairing, hosted projects and the
-service connection.
+people and agents who did not write the code (`H17a`) is a release condition for pairing and hosted projects.
 
 **Privacy.** Footage goes directly between the person's own computers. Discovery, pairing and jobs never touch a Rushes
 server. The worker keeps no transcript; its log has job ids, engine names and times only.
 
-## 13. Choosing your own computers from rushes.cloud
-
-On rushes.cloud a person can pick a computer of their own for a run instead of the hosted GPUs (planned):
-
-> **Where should this run?**
-> ◉ Rushes Cloud   ○ Gaming PC: RTX 5080, 16 GB, free   ○ This studio's computer: RTX 4070
-> On your own computers your footage stays at home. Rushes Cloud never receives it.
-
-A web page cannot safely reach into a home network, and opening a router port is ruled out. So the studio connects
-**outwards**, and only small messages pass.
-
-1. In the studio: **Connect to rushes.cloud**, off until pressed (`C2a`). Sign-in uses the device flow of
-   [profile-sharing.md](profile-sharing.md) section 9, with its own permission, `compute`. While the studio runs, it
-   keeps one outgoing WebSocket.
-2. rushes.cloud lists the studio's computers: its own and the ones paired with it. The PC never talks to the service.
-3. The person picks a style and a computer and presses **Continue in my studio**. This sends an **offer**: the style's
-   id and version, and the chosen computer. Nothing else.
-4. The studio shows the offer as a new project with both choices made. The person adds the footage **there** and
-   presses **Start**. The desktop app comes to the front; for the browser studio the page links to it.
-5. rushes.cloud shows the stage, percent and time left, then "Finished. It is in your studio."
-
-| Direction | Messages, 4 KB at most each; anything else is dropped |
-|---|---|
-| Studio to service | `hello`: computers with a random id, the name the person gave, GPU, memory, free or busy. `progress`: offer id, state, stage, percent, seconds left |
-| Service to studio | `offer`: id, style id and version, computer id. `withdraw`: id |
-
-**What the service sees:** the names and GPUs of the computers, the style chosen, and progress. **What it never sees:**
-footage, results, transcripts, file or project names, addresses, keys. The messages have no field for them, and a test
-on recorded traffic proves it. The setup screen says both lists in plain words.
-
-**If the service were compromised** it could show false progress and put up to 5 offers in front of the person. It
-could not start a run, because only **Start** in the studio does. Either side can disconnect, which ends the socket and
-deletes the list.
-
-**The link to the browser studio** is an ordinary link to `http://127.0.0.1:<port>/#/offer/<id>`. The studio's own
-cookie signs the person in; without it, the page says to run `rushes`. The service never gets the studio's token, and
-`serve/guard.py` keeps refusing requests from other sites, so no new door opens on the local API.
-
-**What it does not do:** take footage on the web page for your own computer, or play the result there. The studio must
-be open on one computer at home.
-
-## 14. Risks
+## 13. Risks
 
 | Risk | Sign | Answer |
 |---|---|---|

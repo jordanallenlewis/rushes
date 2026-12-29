@@ -1,6 +1,5 @@
 """The mark and the wordmark's first letter are one shape."""
 
-import re
 import runpy
 from pathlib import Path
 
@@ -11,6 +10,8 @@ SCRIPT = ROOT / "scripts/build_brand.py"
 def test_every_mark_is_the_wordmarks_r():
     brand = runpy.run_path(str(SCRIPT))
     assert brand["main"](["--check"]) == 0
+    # A mark left on disk after the script stops drawing it would escape --check.
+    assert set(brand["BRAND"].glob("rushes*-mark*.svg")) <= brand["texts"]().keys()
 
 
 def test_the_mark_is_only_scaled_and_moved():
@@ -19,24 +20,6 @@ def test_the_mark_is_only_scaled_and_moved():
     a, b = brand["outline"](r), brand["outline"](brand["fit"](r, 342, 256, 256))
     scales = {round((q[0] - b[0][0]) / (p[0] - a[0][0]), 6) for p, q in zip(a, b, strict=True) if abs(p[0] - a[0][0]) > 1}
     assert len(scales) == 1
-
-
-def test_the_cloud_mark_cuts_the_same_r_out_of_a_cloud():
-    brand = runpy.run_path(str(SCRIPT))
-    mark = re.search(r' d="([^"]+)"', (ROOT / "docs/assets/brand/rushes-mark.svg").read_text())[1]
-    for name in ("rushes-cloud-mark.svg", "rushes-cloud-mark-white.svg", "rushes-cloud-mark-16.svg"):
-        svg = (ROOT / "docs/assets/brand" / name).read_text()
-        assert 'fill-rule="evenodd"' in svg
-        cloud, r = re.search(r' d="([^"]+)"', svg)[1].split("ZM", 1)
-        assert cloud.count("A") == 3
-        a = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", mark)]
-        b = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", r)]
-        assert len(a) == len(b)
-        xs = {round((b[i] - b[0]) / (a[i] - a[0]), 2) for i in range(0, len(a), 2) if abs(a[i] - a[0]) > 20}
-        assert len(xs) == 1, name  # one scale: the r is only scaled and moved
-        xmin, xmax = min(b[::2]), max(b[::2])
-        assert 100 < xmin and xmax < 412, name  # the r sits inside the cloud
-    assert brand["CLOUD"]["mark"] != brand["CLOUD"]["16"]
 
 
 def test_the_optical_centre_is_the_documented_point():

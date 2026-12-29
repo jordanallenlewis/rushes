@@ -3,9 +3,6 @@
 Thanks for helping. Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It is glue and judgement on top of mature open-source tools, so the most valuable
 contributions are usually small and concrete.
 
-This repository is Rushes OSS, the free, open source version for your own computer. Rushes Cloud, the hosted service, is
-separate; how to reach its support is on [rushes.cloud](https://rushes.cloud).
-
 ## Start in 5 minutes
 
 [Get involved](docs/get-involved.md) is the one page that says where to start: issues by size, the official skills,

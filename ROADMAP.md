@@ -4,9 +4,8 @@ What 1.0 promises and which milestones gate it are on the [road to 1.0](docs/ROA
 for every milestone; to take one, see [Get involved](docs/get-involved.md) and the [changelog](CHANGELOG.md) for
 released changes.
 
-Ways to use Rushes: Rushes OSS, the free, open source version on your own computer (available now, with a
-[desktop app](docs/desktop.md) from 0.4), and Rushes Cloud, the hosted service (opening soon at
-[rushes.cloud](https://rushes.cloud)). This roadmap is for Rushes OSS. See [which one to use](docs/explanation/surfaces.md).
+Rushes is free and open source. It runs on your own computer and includes a [desktop app](docs/desktop.md) from 0.4.
+See [how to use Rushes](docs/explanation/surfaces.md).
 
 ## Roadmap by version
 

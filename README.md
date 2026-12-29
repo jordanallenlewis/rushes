@@ -8,7 +8,7 @@
 <p align="center"><b>Raw recording in, finished video out.<br>
 See why every cut was made, and change any of them.</b></p>
 
-<p align="center">Rushes is an open-source AI video editor that runs on your own computer.<br>
+<p align="center">Rushes is a free and open source AI video editor that runs on your own computer.<br>
 No account, no AI plan needed.</p>
 
 <!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to
@@ -73,8 +73,7 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 A **desktop app** for Windows and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)). The Mac app
 follows shortly; on a Mac the install above works now.
 
-This repository is **Rushes OSS**, the free, open source version for your own computer.
-**[Rushes Cloud](https://rushes.cloud)** is the hosted service, for people without the hardware. It opens soon.
+[Compare the command line, studio, desktop app and agent skill](docs/explanation/surfaces.md).
 
 If Rushes saved you an edit, a star helps others find it.
 
@@ -110,10 +109,6 @@ Real footage from a public NASA interview, edited in one run. [Make it yourself]
 with the measurements and sources.
 
 ## FAQ
-
-**What is the difference between Rushes OSS and Rushes Cloud?** Rushes OSS is free, open source and runs on your own
-computer. Rushes Cloud is a hosted service that edits on rented computers. Rushes OSS works without it
-([compare them](docs/explanation/surfaces.md)).
 
 **Do I need a graphics card?** No. One makes the picture steps much faster ([hardware](docs/hardware.md)).
 

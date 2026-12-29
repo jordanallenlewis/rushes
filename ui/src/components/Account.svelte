@@ -44,7 +44,7 @@
       {#if about && about !== 'offline' && !about.may_write}<p class="note"><Icon name="warn" size={14} /><span>{stop}</span>{#if about.why_not?.code !== 'read_only'}<ToAccount />{/if}</p>{/if}
       <div class="set-rows">
         <div class="set-row">
-          <div class="set-what"><span>What this computer may do</span><small>Publish and withdraw your styles, rate, comment and report, as {hub.handle}, each time you confirm it.</small><small>It cannot see your e-mail address, change your account or use Rushes Cloud.</small></div>
+          <div class="set-what"><span>What this computer may do</span><small>Publish and withdraw your styles, rate, comment and report, as {hub.handle}, each time you confirm it.</small><small>This sign-in is only for shared styles on {hub.site}. Rushes cannot see your e-mail address or change your account.</small></div>
         </div>
         {#if hub.accountPage}
           <div class="set-row">

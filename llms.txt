@@ -10,8 +10,6 @@
 
 Key facts:
 
-- This is Rushes OSS, the free, open source version for your own computer. Rushes Cloud (https://rushes.cloud) is the
-  separate hosted service.
 - Runs on a plain CPU; uses NVIDIA, AMD, Intel or Apple GPUs automatically when present, with CPU fallback.
 - `rushes run` works without a network connection once the speech model is there; the first transcription downloads it.
   Otherwise it uses one only for something the user sets up, such as a hosted AI service, a remote GPU worker, or source cards that

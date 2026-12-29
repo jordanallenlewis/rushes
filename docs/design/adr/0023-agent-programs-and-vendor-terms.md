@@ -57,6 +57,6 @@ Scripts of the user's own are described. An application that starts the user's `
 
 ## Consequences
 - People who already use these programs keep the option, and know what is not settled.
-- Rushes Cloud and shared installs use keys only.
+- `rushes.cloud` and shared installs use API keys only.
 - The maintainer accepts Anthropic's commercial terms before a release bundles or offers Claude Code as a feature.
 - `rushes agent` stays a beta command until then, and for Codex until OpenAI's answer is clear.

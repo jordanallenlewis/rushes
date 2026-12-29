@@ -9,7 +9,7 @@ video and is meant to be driven by a person or an AI agent. It is in beta.
 
 ## At a glance
 
-| | Rushes | Cloud editors | Desktop NLEs | AI shorts tools | Cut-only CLI tools |
+| | Rushes (free and open source) | Cloud editors | Desktop NLEs | AI shorts tools | Cut-only CLI tools |
 |---|---|---|---|---|---|
 | **Local / offline** | Yes. `rushes run` uses the network only for what you turn on, such as an LLM endpoint you name, a remote worker or source cards, and to fetch a speech model the first time ([SECURITY.md](../../SECURITY.md)) | Usually web or hosted apps; some have desktop clients that still depend on the service | Yes, runs on your machine | Typically hosted: you upload or link a video | Yes |
 | **Price** | Free | Usually a free tier plus paid plans per seat | Free to paid, one-off or subscription | Usually a free tier plus paid plans by minutes | Free |

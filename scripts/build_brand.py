@@ -2,8 +2,7 @@
 """Draw every Rushes mark from one shape: the ``r`` of the wordmark.
 
 ``docs/assets/brand/rushes-wordmark.svg`` is the source. The mark is its first letter with the same lean, only scaled
-and moved. The Rushes Cloud mark is the same r cut out of a cloud. Run it after changing the wordmark; ``--check``
-fails when a file no longer matches.
+and moved. Run this script after changing the wordmark. ``--check`` fails when a file no longer matches.
 
     uv run python scripts/build_brand.py [--check]
 """
@@ -27,23 +26,6 @@ Segment = tuple[str, list[Point]]
 # OPTICAL of the way from the middle of its box to its centre of weight, judged by eye. On the 512 mark that is
 # (245.4, 232.7): box centre (256, 256), centre of weight (238.4, 217.2). Lockups beside text keep the box centre.
 OPTICAL = 0.6
-
-# Rushes Cloud: the r cut out of a cloud, three circles standing on a flat base (cloud units, 200 wide).
-CLOUD_R = 99.2, 69.0  # where the r's optical centre sits in the cloud
-CLOUD_MID = 99.4, 67.6  # the point of the cloud put at the canvas centre, judged by eye like the r's
-CLOUD = {"mark": (2.42, 0.50), "16": (2.52, 0.58)}  # cloud scale and r scale on the 512 canvas
-CLOUD_ARCS = ((42, (38.825, 40.120), 0), (58, (147.963, 36.740), 0), (44, (156.0, 124.0), 1))  # radius, end, large
-CLOUD_START = 42.0, 124.0
-
-
-def cloud_path(s: float, x: float, y: float) -> str:
-    """The cloud scaled by ``s`` and moved by (x, y), as SVG path data."""
-
-    def p(a: float, b: float) -> str:
-        return f"{a * s + x:.1f} {b * s + y:.1f}"
-
-    arcs = "".join(f"A{r * s:.1f} {r * s:.1f} 0 {big} 1 {p(*end)}" for r, end, big in CLOUD_ARCS)
-    return f"M{p(*CLOUD_START)}{arcs}Z"
 
 
 def letter_r() -> list[Segment]:
@@ -201,20 +183,6 @@ ICONS = {  # file: (size, share, ink, ground)
 }
 
 
-def cloud_mark(fill: str, kind: str, label: str) -> str:
-    """The Rushes Cloud mark: the 512 mark's r, optically centred, cut out of the cloud."""
-    q, k = CLOUD[kind]
-    mark = [(c, [(round(x, 1), round(y, 1)) for x, y in p]) for c, p in fit(letter_r(), 342, 256, 256)]
-    ox, oy = (round(v, 1) for v in optical(outline(mark)))
-    x, y = 256 - CLOUD_MID[0] * q, 256 - CLOUD_MID[1] * q
-    dx, dy = CLOUD_R[0] * q + x - ox * k, CLOUD_R[1] * q + y - oy * k
-    r = "".join(c + " ".join(f"{px * k + dx:.1f} {py * k + dy:.1f}" for px, py in p) for c, p in mark)
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" '
-        f'aria-label="{label}">\n  <path fill="{fill}" fill-rule="evenodd" d="{cloud_path(q, x, y)}{r}"/>\n</svg>\n'
-    )
-
-
 def texts() -> dict[Path, str]:
     """Every vector file, by path."""
     r = letter_r()
@@ -235,9 +203,6 @@ def texts() -> dict[Path, str]:
     style = "<style>path{fill:#000000}@media (prefers-color-scheme:dark){path{fill:#ffffff}}</style>"
     for p in (BRAND / "favicon.svg", ROOT / "site/assets/brand/favicon.svg", ROOT / "ui/public/favicon.svg"):
         out[p] = svg(16, "Rushes", f'{style}\n  <path d="{tab}"/>')
-    out[BRAND / "rushes-cloud-mark.svg"] = cloud_mark("#000000", "mark", "Rushes Cloud mark")
-    out[BRAND / "rushes-cloud-mark-white.svg"] = cloud_mark("#ffffff", "mark", "Rushes Cloud mark in white")
-    out[BRAND / "rushes-cloud-mark-16.svg"] = cloud_mark("#000000", "16", "Rushes Cloud mark for 16 pixels")
     out[BRAND / "icon-mac.svg"] = mac_icon(r)
     word = (BRAND / "rushes-wordmark.svg").read_text(encoding="utf-8")
     white = word.replace('fill="#000000"', 'fill="#ffffff"')

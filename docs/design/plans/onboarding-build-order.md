@@ -2,8 +2,8 @@
 
 Status: plan. It covers [onboarding.md](onboarding.md), [home-computers.md](home-computers.md) and
 [profile-sharing.md](profile-sharing.md). Each package is one pull request with code, tests, docs and a changelog
-fragment. Names: `F` foundations, `O` onboarding, `H` home computers, `T` desktop app, `P` profile sharing, `C` the
-connection to rushes.cloud. No dates are planned.
+fragment. The letters stand for foundations (`F`), onboarding (`O`), home computers (`H`), the desktop app (`T`) and
+profile sharing (`P`). No dates are planned.
 
 ## 1. Order
 
@@ -16,18 +16,17 @@ same time.** Packages already on `main` are left out of the rows.
 | 2 | F5, F7, O1, H1, H4, H5b, P2 |
 | 3 | O2, O3, O4, O7, O9, H2, P3, P4 |
 | 4 | O6, O8, H3, T4, P5, P12 |
-| 5 | H5a, H6, H10, H12, T6a, T6b, T6c, P6, C2a |
+| 5 | H5a, H6, H10, H12, T6a, T6b, T6c, P6 |
 | 6 | O10, H7, H8a, H9, H15, H16, H19a, P7, P9 |
 | 7 | H11, H13, H19b, H19d, P10 |
 | 8 | H19c, T5 |
-| 9 | H20, C2c |
-| 10 | H17a |
+| 9 | H17a, H20 |
 
 **Later:** H8b, H14a, H14b, H18a, H18b, H18c, H19e, P13.
 
 **On `main`:** H0 (#704), H0b (#711), H21 (#709), T0 and T1 (#708; the desktop app is not released).
 
-**Longest chain:** H1a, H1, H2, H3, H6, H19a, H19b, H19c, C2c, H17a. `H1`, `H5b`, `H19a` and `P4` are the largest;
+**Longest chain:** H1a, H1, H2, H3, H6, H19a, H19b, H19c, H20. `H1`, `H5b`, `H19a` and `P4` are the largest;
 split them when that shows, and keep their tests.
 
 **Files several packages touch.** Merge in this order and keep each change small:
@@ -58,7 +57,6 @@ contact without its row in SECURITY.md.
 | Updating Rushes on the PC | On, signed releases only, can be switched off on the PC |
 | Licence of shared profiles | CC0-1.0. The author is still named |
 | The hub | Open API, signed nightly snapshot, no account to browse and download |
-| rushes.cloud and your own computers | The page sends an offer, the studio starts it, the service never sees media |
 | Plain-HTTP worker with a shared token | Removed in a later release, with a warning from the release that brings pairing |
 
 ## 3. Packages
@@ -112,13 +110,13 @@ contact without its row in SECURITY.md.
 | H13 | Earliest finish and your choice | H9, H12 | #93, #56, #84 | New rule in `pipeline.placement`; `hardware.place`; live selects; reasons in `schedule.json`; a computer that leaves is replaced by one that runs the same model; with only the processor left, ask | Made-up machines with known best answers; a choice moves the stage on a fake worker; kill, sleep and game with only a processor left: the question appears and nothing runs before the answer; cache keys equal |
 | H15 | Wake and stay awake | H5a, H10 | | Wake-on-LAN, `systemd-inhibit`, `caffeinate`, test button | Packet bytes; inhibitor gone after a killed run; one real PC woken by cable |
 | H16 | Equal versions | H5a, H5b | | `POST /v1/update`. Desktop install: ask the desktop updater to check now. Command line: signed release manifest and lock, beside the old version, switch back on failure | Address, path, older version, changed manifest and wrong key refused; a failed check returns to the old version; on a desktop install the engine never changes without the app |
-| H17a | Security review and guide | H11, H15, H16, H19d, C2c | | Adversarial review by people and agents who did not write the code: pairing, transport, local page, hosted projects, the connection to rushes.cloud; fuzz `decode_value`; the worker guide matches the code | Every row of the security table in [home-computers.md](home-computers.md) 12 has a named test; no open high finding |
+| H17a | Security review and guide | H11, H15, H16, H19d | | Adversarial review by people and agents who did not write the code: pairing, transport, local page and hosted projects; fuzz `decode_value`; the worker guide matches the code | Every row of the security table in [home-computers.md](home-computers.md) 12 has a named test; no open high finding |
 | H18d | GPU path for depth bokeh and face sharpening | | #318 | Frame work for pieces with a depth map or `bokeh.face_sharpen` through PyTorch, as the static-plate path does | Same picture as the NumPy path within one 8-bit code; subject untouched outside the face ellipse; frames per second recorded on a real card; falls back when GPU memory is short |
 | H19a | A separate project host on the PC | H2, H6 | | `rushes serve` for one paired studio with its own settings, data, profile folder and root; route allow-list; profile files copied by hash; the laptop's studio passes requests on | Each refused route; the PC owner's settings and profiles unchanged after a run; a second studio cannot see it; a profile with a logo, a colour table and a music folder renders as on the laptop; `plugins`, `generate` and `publish` keys refused by name |
 | H19b | Take there, results home | H19a, O5 | | Upload the take once, fetch `out/` and the review files, deletion rules of 7.4; skin, bokeh and export on the PC's GPU | Cut the cable during upload, run and download: each goes on; the PC folder is empty after Done; stage records name the PC's GPU for matte, skin, bokeh and its encoder for export |
 | H19c | Offer the faster way | H19b, H13 | | Compare the mixed plan and the whole project; ask the first time; choose by hand at any time | Planned and real time differ by under 30 % on the matrix |
 | H19d | AI through the laptop | H19a | | The host sends text requests back through the paired connection; the laptop calls its own service with its own key; until then AI is off on a hosted project and the page says so | The key is absent from the PC's disk, the host's environment and the traffic; laptop away: the step is skipped with a notice |
-| H20 | Real hardware matrix | H8a, H15, H18d, H19c, H19d, T5, T6a, T6b, T6c | | The matrix of [home-computers.md](home-computers.md) 14 | A sheet per pair: a 10-minute take on a laptop with skin, bokeh and export on the PC's GPU, against the laptop alone; clean Windows 11 on a Public network; drops of 60 s and 170 s; a game during matte |
+| H20 | Real hardware matrix | H8a, H15, H18d, H19c, H19d, T5, T6a, T6b, T6c | | The matrix of [home-computers.md](home-computers.md) 13 | A sheet per pair: a 10-minute take on a laptop with skin, bokeh and export on the PC's GPU, against the laptop alone; clean Windows 11 on a Public network; drops of 60 s and 170 s; a game during matte |
 
 Later:
 
@@ -140,7 +138,7 @@ Later:
 | Id | Title | After | Issues | Build | Acceptance |
 |---|---|---|---|---|---|
 | T3 | Managed FFmpeg | | | A pinned separate FFmpeg build with libass per system, recorded in `components/registry.yaml`, instead of asking for winget or Homebrew | Hash checked; licence text shipped; captions render; a good installed FFmpeg is preferred |
-| T4 | Keys, files, notices | O7 | | Keychain, files used in place, start at sign-in, coming forward for an offer from rushes.cloud | The key is only in the keychain; a moved file gives a clear message; native commands limited to the app page |
+| T4 | Keys, files, notices | O7 | | Keychain, files used in place, start at sign-in | The key is only in the keychain; a moved file gives a clear message; native commands limited to the app page |
 | T5 | Tray and lending role | H11 | | Tray with status, Pause, Open, Quit; role choice on first start | The tray follows the worker state within 2 s; Quit releases the reservation |
 | T6a | Windows installer | T3, T4, H5b | | Signed installer with the firewall rule and the updater | Clean Windows 11: install without a warning, update, remove; the rule is Private only; a changed update file is refused |
 | T6b | macOS app | T3, T4, H5b | | Signed and notarized app with the local network texts and the updater | Clean macOS 15: no warning; discovery works after the permission dialog |
@@ -157,20 +155,13 @@ their unit tests use a fake hub.
 | P2 | Import and lock | P1 | #50 | `*.lock.json`; `hub:` in `profiles.find` and `_find_extends` before the path check; the `handle--slug` name; schema version and migrate | A changed built-in is detected, `cut.fillers` included; "as it was made" gives equal effective values; two styles at version 4 get two run folders; `hub:` works with `RUSHES_AGENT_GUARD=1`; a run opens no socket |
 | P3 | History and restore | P2 | #396 | `.history/` snapshots in every write path; history, diff, restore | Each writer leaves one entry; a restore is itself an entry |
 | P4 | Hub API | P2 | | `docs/reference/hub-api.yaml`; contract tests the client and the hub both run | The contract tests pass against a fake hub; client and hub refuse the same 200 bad files |
-| P5 | Client and sign-in | P4 | | Device flow with separate permissions (`hub`, `compute`) and the confirmation page; `rushes profile get, try, update, fork, publish, remove` | Fake hub; a `hub` token opens nothing else; the page names what is approved, place and time; refused in agent sessions; switched off means no request |
+| P5 | Client and sign-in | P4 | | Device flow with only the `hub` permission and the confirmation page; `rushes profile get, try, update, fork, publish, remove` | Fake hub; a `hub` token opens nothing else; the page names what is approved, place and time; refused in agent sessions; switched off means no request |
 | P6 | Styles pages | O2, P5 | #397 | Browse, one style, share; **See shared styles** in the setup and New project | Mock hub full, empty and down; script tags shown as text; both themes; keyboard |
 | P7 | Ratings, likes, replies | P6 | | Stars, aspects, two texts, order, "used it" opt-in, a report button on every text | Score formula table; no self-rating; one per person; option groups by keyboard |
 | P9 | Send a suggestion | P6 | | Rows with reasons from changed settings | A key outside the list or the limits refused; the author's fixed keys respected; base version kept |
 | P10 | Review a suggestion | P9 | | Before and after when the author asks; accept by row; a new version with credit | Property test: accepted rows and nothing else change; moved-on rows ask again |
 | P12 | Signed snapshot | P4, H1 | | Read the nightly file and its signed index (date, block list), two public keys, fallback when the hub is down | Hub off: browse and get work; a changed file, an older index and a wrong key refused; key change; a blocked version warns on update |
 | P13 | Colour tables (later) | P10 | | `.cube` files rebuilt from their numbers | Fuzzed parser; comments gone; colour difference under one 8-bit code |
-
-### The connection to rushes.cloud
-
-| Id | Title | After | Issues | Build | Acceptance |
-|---|---|---|---|---|---|
-| C2a | Connect the studio to rushes.cloud | H3, P5 | | One outgoing WebSocket, off until pressed; the four messages of [home-computers.md](home-computers.md) 13; an offer becomes a new project that waits for footage and **Start** | Fake relay: any other message is dropped; an offer starts nothing; recorded traffic holds no file name, take name, path or address; off means no connection |
-| C2c | Choose your own computer on rushes.cloud | C2a, H13, H19c, P6 | | **Where should this run?** with the person's computers; **Continue in my studio**; progress | End to end: choose the PC on the page, add footage in the studio, the run uses that PC, the page shows Finished; studio off, PC asleep and disconnect each have their sentence; desktop app and browser studio |
 
 ## 4. Existing issues
 

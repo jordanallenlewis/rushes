@@ -1,4 +1,4 @@
-# Command line, studio, desktop or hosted: which one to use
+# Choosing between the command line, studio, desktop app and AI agent
 
 Rushes is one engine with several ways in. The Python engine and its JSON contract (`rushes contract`) do all the
 work; each surface is a thin client over them. A feature built once in the engine reaches every surface, and a run
@@ -10,14 +10,10 @@ started in one can be opened in another.
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
 | **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Beta | Asking an agent to make a whole video for you, or to work on it with you: [connect one](../how-to/mcp.md) |
 | **[Desktop app](../desktop.md)** | New with Rushes 0.4 | Editing on your own computer every day, without a terminal |
-| **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
-**Rushes OSS** is the free, open source version, on your own computer. The command line, the studio and the agent skill
-are part of it and available now. The desktop app is part of it too; its installers come with Rushes 0.4, without a paid
-certificate, so Windows and macOS ask once at first start
-([what you see](../desktop.md#the-first-time-you-open-it)). **Rushes Cloud** is a hosted service run on rented
-GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for Rushes OSS
-([brand rules](../assets/brand/README.md)).
+Rushes is free and open source. You can use the command line, studio and agent skill on your own computer.
+The desktop installers come with Rushes 0.4. They have no paid certificate, so Windows and macOS
+[ask whether you trust them](../desktop.md#the-first-time-you-open-it) the first time you open them.
 
 The desktop app for the Mac follows shortly. The [command line install](../how-to/install.md#macos) works on a Mac now.
 
@@ -26,7 +22,7 @@ The desktop app for the Mac follows shortly. The [command line install](../how-t
 `rushes serve` runs on your machine. It reads your take folders, uses your GPU and reaches your local models, exactly
 as the command line does. The browser is only the window. So the desktop app has no editing capability that
 the studio lacks: anything that looks at your machine, such as finding a local model, belongs in the engine, where
-every local surface gets it. Only a hosted service cannot see your machine.
+every surface gets it.
 
 ## Command line
 
@@ -50,12 +46,6 @@ same version ([how](../desktop.md#always-in-sync)).
   from the menu; a notification when a run ends; updates itself, engine included.
 - **Against:** it is tied to the computer it runs on, the first start downloads an engine that takes about 2 GB on disk, and closing it stops a run
   (it asks first). For work on another machine's GPU, use the studio there.
-
-## Rushes Cloud, hosted (opening soon)
-
-- **For:** no install and no GPU, from any device, and a way to try Rushes before installing Rushes OSS.
-- **Against:** your footage has to be uploaded, rented GPUs cost money, and it cannot use the models or tools on your
-  computer. Rushes OSS works without it.
 
 ## Which one should I use?
 

@@ -38,6 +38,7 @@ describe('the account', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(answer).toHaveBeenCalledWith(true, 'sam');
     expect(screen.getByText('sam')).toBeInTheDocument();
+    expect(screen.getByText('This sign-in is only for shared styles on hub.example. Rushes cannot see your e-mail address or change your account.')).toBeInTheDocument();
     expect(screen.queryByTestId('signin-code')).toBeNull();
   });
   it('says that the site ended the sign-in, and shows no name any more', async () => {

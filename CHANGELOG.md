@@ -9,7 +9,7 @@ writes them in below.
 
 ## [0.4.0] - 2026-12-28
 
-Rushes OSS 0.4.0, the free open-source version for your own computer, shows you a storyboard before it builds the video. You change the edit by hand or in plain words, and can undo each change. A desktop app for Windows and Linux is new.
+Rushes 0.4.0, a free and open source video editor for your own computer, shows you a storyboard before it builds the video. You change the edit by hand or in plain words, and can undo each change. A desktop app for Windows and Linux is new.
 
 This is what is new since 0.3.1. The sections of the two betas, further down in the changelog, list their part in full.
 
@@ -122,7 +122,7 @@ Or [get the desktop app](https://github.com/jordanallenlewis/rushes/blob/main/do
 - The podcast style says it keeps the wide view throughout. The gameplay style says it cuts silent stretches. Buttons and formats that do nothing yet are hidden.
 
 #### Name, installing, checks and documentation
-- The free open-source version is now Rushes OSS, beside the hosted service Rushes Cloud. The `rushes` command, package and licence stay the same. In the studio and guides, local AI models are those on your own computer.
+- The `rushes` command, package and licence stay the same. In the studio and guides, local AI models are those on your own computer.
 - The Mac app, which follows shortly, will open in a window that shows how to install it.
 - `rushes showcase` and `rushes montage` need an output name that ends in `.mp4`.
 - A sign-off counts again when you undo a change or go back to what you signed.
