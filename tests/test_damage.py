@@ -291,7 +291,7 @@ def test_camera_holds_cover_the_frames_the_render_reads(fps, offset):
 
     p = {"src0": 59.98, "src1": 60.98, "out0": 0, "out1": 1, "f0": 0, "f1": 30}
     rate = Fraction(str(fps))
-    assert Fraction(cfr_filter(fps).split("=")[1]) == rate
+    assert Fraction(cfr_filter(fps).partition("fps=")[2].partition(":")[0]) == rate
     first = round((Fraction("59.98") + Fraction(str(offset))) * rate)
     bad = [damage.on_grid(1810, 1814, 30, fps)]
     a, b = bad[0]
