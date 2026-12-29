@@ -7,6 +7,26 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.2] - 2026-12-28
+
+Rushes 0.4.2 now plays the storyboard in the Linux app and repairs ten more faults.
+
+    pip install -U rushes
+
+### Fixed
+
+- Moving or renaming a project now keeps the draft linked to its video and preserves which version is current. ([#1225](https://github.com/jordanallenlewis/rushes/pull/1225))
+- Settings now names each service and its kind, and the storyboard no longer assumes unchecked footage shows the speaker. ([#1241](https://github.com/jordanallenlewis/rushes/pull/1241))
+- After you type a change, a slow reply can no longer put an applied setting back on the list in Review. ([#1245](https://github.com/jordanallenlewis/rushes/pull/1245))
+- Repeated requests to adjust captions, music or pacing now stop at the allowed limits even when you apply feedback directly. ([#1248](https://github.com/jordanallenlewis/rushes/pull/1248))
+- Pausing or resuming an edit now also pauses or resumes the programs that generate media for it. ([#1249](https://github.com/jordanallenlewis/rushes/pull/1249))
+- Review no longer offers a finished change again when you have unsaved notes. ([#1251](https://github.com/jordanallenlewis/rushes/pull/1251))
+- Rushes now asks before changing the whole video when a note names a time such as the first minute or a range in seconds. ([#1254](https://github.com/jordanallenlewis/rushes/pull/1254))
+- Asking Rushes to remove a symbol or emoji no longer removes the sentence on screen. ([#1258](https://github.com/jordanallenlewis/rushes/pull/1258))
+- Review and Outputs now load the new video even if the connection drops while the edit finishes. ([#1259](https://github.com/jordanallenlewis/rushes/pull/1259))
+- The storyboard now plays on Linux and keeps moving silently if the sound clock stops. ([#1297](https://github.com/jordanallenlewis/rushes/pull/1297))
+
+
 ## [0.4.1] - 2026-12-28
 
 Rushes 0.4.1 takes your edit into Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive, straight from the studio.
