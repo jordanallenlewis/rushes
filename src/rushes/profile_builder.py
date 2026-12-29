@@ -53,16 +53,16 @@ class Question:
 
 
 _QUESTIONS = (
-    Question("name", "Profile name", "text", (), "My Channel", "A name for this channel or video format."),
+    Question("name", "Taste name", "text", (), "My Channel", "A name for this channel or video format."),
     Question(
         "base_profile",
-        "Base profile",
+        "Base taste",
         "choice",
         ("talking-head", "screen-tutorial", "podcast-2cam", "vlog", "gameplay", "short-vertical"),
         "talking-head",
         "The built-in format closest to the videos you make.",
     ),
-    Question("description", "Description", "text", (), "", "Optional one-line description of this profile."),
+    Question("description", "Description", "text", (), "", "Optional one-line description of this taste."),
     Question("brand_font_family", "Brand font family", "text", (), "", "Installed font family used by captions and thumbnails."),
     Question(
         "brand_font_file",
@@ -96,7 +96,7 @@ _QUESTIONS = (
         "choice",
         ("rounded", "circle", "cutout"),
         "rounded",
-        "Shape of the camera overlay when the base profile uses one.",
+        "Shape of the camera overlay when the base taste uses one.",
     ),
     Question(
         "camoverlay_corner",
@@ -111,7 +111,7 @@ _QUESTIONS = (
     Question("pacing", "Pacing", "choice", ("calm", "natural", "tight"), "natural", "How firmly pauses are tightened."),
     Question("intro", "Intro", "file", (), "", "Optional intro clip path."),
     Question("outro", "Outro", "file", (), "", "Optional outro clip path."),
-    Question("render_fps", "Frame rate", "number", (), None, "Optional output frame rate; blank follows the base profile."),
+    Question("render_fps", "Frame rate", "number", (), None, "Optional output frame rate; blank follows the base taste."),
     Question("render_width", "Width", "integer", (), None, "Optional output width in pixels."),
     Question("render_height", "Height", "integer", (), None, "Optional output height in pixels."),
 )
@@ -137,13 +137,13 @@ def defaults() -> dict[str, Any]:
 
 def profile_slug(name: object) -> str:
     if not isinstance(name, str) or not name.strip():
-        raise ProfileBuilderError("Profile name is required")
+        raise ProfileBuilderError("Taste name is required")
     clean = name.strip()
     if len(clean) > 80 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", clean):
-        raise ProfileBuilderError("Profile name may use letters, numbers, spaces, underscores and hyphens only")
+        raise ProfileBuilderError("Taste name may use letters, numbers, spaces, underscores and hyphens only")
     slug = re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
     if why := profiles.name_problem(slug):
-        raise ProfileBuilderError(f"{clean} cannot be the name of a profile: {why}")
+        raise ProfileBuilderError(f"{clean} cannot be the name of a taste: {why}")
     return slug
 
 
@@ -302,9 +302,9 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
             extra=[str(profiles.BUILTIN)],
         )
     except profiles.ProfileError as e:
-        raise ProfileBuilderError(f"Base profile: {e}") from e
+        raise ProfileBuilderError(f"Base taste: {e}") from e
     changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
-    description = answer["description"] or f"Profile for {answer['name']}"
+    description = answer["description"] or f"Taste for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
         **base.source,
@@ -315,7 +315,7 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     candidate = profiles.Profile(answer["name"], Path(f"{profile_slug(answer['name'])}.toml"), flat, source)
     errors = profiles.validate(candidate)
     if errors:
-        raise ProfileBuilderError("The answers do not make a valid profile: " + "; ".join(errors))
+        raise ProfileBuilderError("The answers do not make a valid taste: " + "; ".join(errors))
 
     return candidate, answer, changed
 
@@ -325,7 +325,7 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
     candidate, answer, changed = draft_profile(given, keys)
     description = candidate.get("description")
-    lines = ["# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written."]
+    lines = ["# Built by `rushes taste new --ask`. Only settings that differ from the selected base are written."]
     lines.extend(f"# Answer: {q.label} = {_shown(answer[q.id])}" for q in _QUESTIONS)
     builtin_base = f"builtin:{answer['base_profile']}"
     lines += [
@@ -353,7 +353,7 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
         **changed,
     }
     if parsed != expected:
-        raise ProfileBuilderError("The profile draft did not contain exactly the validated answers")
+        raise ProfileBuilderError("The taste draft did not contain exactly the validated answers")
     return text
 
 
@@ -442,8 +442,8 @@ def _publish_with_path_lock(temporary: Path, candidate: Path, slug: str) -> None
     """No genuine no-replace primitive here (no hard links, no renameat2): refuse rather than risk overwriting a
     profile another writer creates between a check and a replacing rename."""
     raise ProfileBuilderError(
-        f"Could not save profile '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
-        "rename, so a new profile cannot be published safely here; save to another folder"
+        f"Could not save taste '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
+        "rename, so a new taste cannot be published safely here; save to another folder"
     )
 
 
@@ -452,7 +452,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
         os.link(temporary, candidate, follow_symlinks=False)
         return
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Taste '{slug}' already exists") from e
     except OSError:
         pass
     try:
@@ -463,7 +463,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
             return
         _publish_with_path_lock(temporary, candidate, slug)
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Taste '{slug}' already exists") from e
 
 
 def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overwrite: bool) -> None:
@@ -479,7 +479,7 @@ def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overw
     except ProfileExistsError:
         raise
     except OSError as e:
-        raise ProfileBuilderError(f"Could not save profile '{slug}': {e.strerror or e}") from e
+        raise ProfileBuilderError(f"Could not save taste '{slug}': {e.strerror or e}") from e
     finally:
         try:
             temporary.unlink()
@@ -491,8 +491,8 @@ def _publish_with_dir_fd_lock(temporary: str, filename: str, slug: str, director
     """No genuine no-replace primitive here (no hard links, no renameat2): refuse rather than risk overwriting a
     profile another writer creates between a check and a replacing rename."""
     raise ProfileBuilderError(
-        f"Could not save profile '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
-        "rename, so a new profile cannot be published safely here; save to another folder"
+        f"Could not save taste '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
+        "rename, so a new taste cannot be published safely here; save to another folder"
     )
 
 
@@ -507,7 +507,7 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
         )
         return
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Taste '{slug}' already exists") from e
     except OSError:
         pass
     try:
@@ -515,7 +515,7 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
             return
         _publish_with_dir_fd_lock(temporary, filename, slug, directory_fd)
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Taste '{slug}' already exists") from e
 
 
 def save_profile(
@@ -581,7 +581,7 @@ def publish_text(
     if overwrite and candidate.is_file() and not candidate.is_symlink():
         from .profile_history import snapshot  # noqa: PLC0415
 
-        snapshot(candidate, "the profile builder replaced it")
+        snapshot(candidate, "the taste builder replaced it")
     if not _supports_profile_dir_fd():
         _save_profile_by_path(root, filename, slug, text, overwrite)
         return candidate
@@ -621,9 +621,9 @@ def publish_text(
             else:
                 _publish_no_replace_by_dir_fd(temporary, filename, slug, directory_fd)
         except FileExistsError as e:
-            raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+            raise ProfileExistsError(f"Taste '{slug}' already exists") from e
         except OSError as e:
-            raise ProfileBuilderError(f"Could not save profile '{slug}': {e.strerror or e}") from e
+            raise ProfileBuilderError(f"Could not save taste '{slug}': {e.strerror or e}") from e
     finally:
         if fd >= 0:
             os.close(fd)

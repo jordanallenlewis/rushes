@@ -16,7 +16,7 @@
     'short-vertical': 'Short and quick, with every spoken word marked.', 'voiceover-essay': 'A told story over pictures.', 'news-explainer': 'A clear, brisk explanation.',
     vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'Two people talking, in the wide picture all the way.',
   };
-  const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A style of your own.');
+  const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A taste of your own.');
   const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');
   const SIZE = { wide: { 'render.width': 1920, 'render.height': 1080 }, upright: { 'render.width': 1080, 'render.height': 1920, 'captions.max_chars': 18, 'captions.size': 0.056, 'captions.position': 0.708 } };
   const facts = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
@@ -27,8 +27,8 @@
 </script>
 
 <fieldset>
-  <legend>Style</legend>
-  {#if failed}<p role="alert">The styles could not be loaded. <button class="btn sm" onclick={onagain}>Try again</button></p>
+  <legend>Taste</legend>
+  {#if failed}<p role="alert">The tastes could not be loaded. <button class="btn sm" onclick={onagain}>Try again</button></p>
   {:else}
     {#if !styles}<div class="grid" aria-busy="true">{#each [0, 1, 2, 3, 4, 5, 6, 7] as n (n)}<div class="face" aria-hidden="true"><span class="pic skeleton"></span><span class="words"><b class="skeleton line"></b></span></div>{/each}</div>{/if}
     {#each headed ? groups : styles ? [{ name: '', items: groups.flatMap((g) => g.items) }] : [] as g (g.name)}
@@ -39,7 +39,7 @@
       {/each}
     </div></div>
     {/each}
-    <p class="about"><span>{chosen ? says(chosen) : ''}</span>{#if app.caps.hub}<a class="btn sm ghost" href="#/styles" onclick={() => { hub.forTake = take; hub.forProfile = picked; }}><Icon name="search" size={14} />Find more styles</a>{/if}</p>
+    <p class="about"><span>{chosen ? says(chosen) : ''}</span>{#if app.caps.hub}<a class="btn sm ghost" href="#/styles" onclick={() => { hub.forTake = take; hub.forProfile = picked; }}><Icon name="search" size={14} />Browse tastes</a>{/if}</p>
   {/if}
 </fieldset>
 

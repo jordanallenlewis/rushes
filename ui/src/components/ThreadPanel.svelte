@@ -415,8 +415,8 @@
 {/if}
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
-    {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService && !target}<small>{offHere ? 'AI is off for this profile. Choose a service in Profiles to ask questions.' : 'Choose a service in Settings for questions.'}</small>{/if}
+    {#if readOnly}<small>Choose an installed taste to send messages.</small>{/if}
+    {#if noService && !target}<small>{offHere ? 'AI is off for this taste. Choose a service in the Taste Library to ask questions.' : 'Choose a service in Settings for questions.'}</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}

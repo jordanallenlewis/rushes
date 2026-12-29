@@ -35,8 +35,8 @@ sources = [
 ]
 ```
 
-Profile paths are relative to the profile file. `cards` in `edits.json` takes `{url, phrase}` or `{url, trigger}`
-only: a source with a local `html` or `screenshot` belongs in the profile. Local material paths are not GUI safe-set keys.
+Taste paths are relative to the profile file. `cards` in `edits.json` takes `{url, phrase}` or `{url, trigger}`
+only: a source with a local `html` or `screenshot` belongs in the taste. Local material paths are not GUI safe-set keys.
 
 Each match stays inside its sentence and lasts at most `max_s`. A sentence shorter than `min_s` gets no card. The take's own screen recording is never turned into a
 source card. The registered card box makes later graphics and camera moves avoid it. The card itself keeps out of the

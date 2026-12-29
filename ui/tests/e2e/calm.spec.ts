@@ -180,7 +180,7 @@ test.describe('New project, a profile that asks less than usual', () => {
       });
       await page.goto('#/new/sample-take');
       const row = page.getByTestId('asks-less');
-      await expect(row).toContainText('This style starts hands-off. You usually work guided.');
+      await expect(row).toContainText('This taste starts hands-off. You usually work guided.');
       await onScreen(page.getByRole('button', { name: 'Make the video' }));
       if (phone) for (const b of await row.getByRole('button').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

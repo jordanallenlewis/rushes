@@ -1,6 +1,6 @@
 """The profile schema: every key a profile may set, its type and what it does.
 
-This file is the single source of truth. `rushes profile schema` writes the JSON Schema
+This file is the single source of truth. `rushes taste schema` writes the JSON Schema
 (src/rushes/data/schema/profile.schema.json) and docs/profile-reference.md is generated from it.
 Defaults live in the built-in `base` profile (data/profiles/base.toml); a test keeps the two in sync.
 """
@@ -277,7 +277,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "cam_as_main_when_alone": (
             B,
             "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. "
-            "Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists.",
+            "Off by default so tastes that require gameplay or screen footage still fail when only a camera file exists.",
             {},
         ),
         "audio": (S, "Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio.", {}),
@@ -1001,7 +1001,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
             "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
-            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music tastes use 8).",
             {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
         ),
         "sfx": (
@@ -2822,37 +2822,37 @@ SPEC: dict[str, dict[str, tuple]] = {
         "storyboard": (
             S,
             "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings "
-            "and the words) run until a person approved it. auto: the profile approves it once the full words are there. "
+            "and the words) run until a person approved it. auto: the taste approves it once the full words are there. "
             "off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked "
             "against it. An agent can neither approve nor change this.",
             {"enum": ["ask", "auto", "off"]},
         ),
         "level": (
             S,
-            "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), "
+            "How often the studio asks for decisions with this taste: hands-off (it decides and writes down why), "
             "guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = "
-            "the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
+            "the level you chose last. It is yours alone: a shared taste never holds it, and the command line does not read it.",
             {"enum": ["", "hands-off", "guided", "hands-on"]},
         ),
     },
     "style": {
         "notes": (
             S,
-            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
-            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
-            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            'Your taste in plain words ("tight cuts, big bold captions, no music"). `rushes taste notes '
+            "<name>` shows how the words map to settings (docs/how-to/house-style.md). The profile file keeps the words "
+            "so you can use them again after an upgrade. Read by no stage. Empty = none.",
             {"maxLength": 8000},
         ),
         "choose": (
             L,
             "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
-            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "every other key stays as the taste sets it. Keys in locks never. Empty = every key a take may set "
             "(rushes.setkeys.SAFE_SET_KEYS).",
             {"items": {"type": S}},
         ),
         "targets": (
             D,
-            "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
+            "Targets for this taste, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
             "Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the "
             "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
@@ -2960,11 +2960,11 @@ SPEC: dict[str, dict[str, tuple]] = {
 }
 
 TOP: dict[str, tuple] = {
-    "name": (S, "Profile name (defaults to the file name).", {}),
-    "description": (S, "One line: what kind of video this profile is for.", {}),
+    "name": (S, "Taste name (defaults to the file name).", {}),
+    "description": (S, "One line: what kind of video this taste is for.", {}),
     "extends": (
         S,
-        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "Taste this one builds on. Write only the differences. Tables keyed by entry name (broll.inserts, "
         "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
         "entry of that name, an empty entry removes it (docs/profiles.md).",
         {},
@@ -2978,24 +2978,24 @@ TOP: dict[str, tuple] = {
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
     "locks": (
         L,
-        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        'Keys the creator settled for every video (an "always" note writes one); taste explain marks them [locked].',
         {"items": {"type": S}},
     ),
     "provenance": (
         D,
-        "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+        "Where imported values came from: dotted key -> source (written by rushes style import; taste explain shows it).",
         {"additionalProperties": {"type": S}},
     ),
     "share": (
         D,
-        "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). "
+        "Written by rushes taste export: what a shared taste is and where it came from (docs/reference/shared-styles.md). "
         "No stage reads it.",
         {
             "additionalProperties": False,
             "properties": {
                 "format": {"type": I, "description": "Version of this table."},
                 "id": {"type": S, "description": "handle/name on a hub; empty in a file exported without one."},
-                "version": {"type": I, "description": "Version of the style: whole numbers, counted by the hub."},
+                "version": {"type": I, "description": "Version of the taste: whole numbers, counted by the hub."},
                 "schema": {"type": I, "description": "Version of the profile settings."},
                 "made_with": {"type": S, "description": "Rushes version that wrote the file."},
                 "licence": {"type": S, "description": "Always CC0-1.0."},
@@ -3102,12 +3102,14 @@ def json_schema(ports: list[Port] | None = None) -> dict[str, Any]:
 
 def reference_markdown(ports: list[Port] | None = None) -> str:
     lines = [
-        "# Profile reference",
+        "# Taste settings",
         "",
-        "Generated from `src/rushes/schema.py` by `rushes profile schema --markdown`. Do not edit by hand.",
+        '<a id="profile-reference"></a>',
         "",
-        "Every key below can be set in any profile; unset keys inherit from the profile named in `extends`, and finally from the",
-        "built-in `base` profile. `rushes profile explain <name>` prints the effective value of each key and the file it came from.",
+        "Generated from `src/rushes/schema.py` by `rushes taste schema --markdown`. Do not edit by hand.",
+        "",
+        "Set any of these keys in the profile file for your taste. Missing values come from the taste named in `extends`,",
+        "then from `base`. `rushes taste explain <name>` prints each value and the file it came from.",
         "",
         "## Top level",
         "",

@@ -61,7 +61,7 @@ rushes models fetch --core      # about 400 MB, once; the first run also fetches
 rushes serve --open             # the studio, in your browser
 ```
 
-Rather use the command line? `rushes run ./my-footage --profile talking-head` does the whole edit.
+Rather use the command line? `rushes run ./my-footage --taste talking-head` does the whole edit.
 
 No footage at hand? **Open the example** in the studio downloads a 33-second [NASA interview](examples/example-interview/MANIFEST.md)
 about Venus and Jupiter. If the download fails, Rushes opens the built-in recording from the
@@ -90,7 +90,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
-| **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
+| **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes |
 | **Your editor** | Export from the studio or command line to [DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Your AI agent** | [Let an agent drive it](docs/agents.md), or connect one [over MCP](docs/how-to/mcp.md) |
@@ -122,7 +122,7 @@ without a model. Try “Open with part 3 and leave out part 2.”
 
 **Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
 rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for
-every cut, lets you undo any one of them without starting again, keeps your style for the next video, and checks the
+every cut, lets you undo any one of them without starting again, keeps your taste for the next video, and checks the
 result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 **Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
@@ -131,7 +131,7 @@ result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 ## Contributing
 
-A profile for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
+A taste for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
 with a [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 and the [contributing guide](CONTRIBUTING.md). Ask for help or show
 an edit on [Discord](https://rushes.cloud/discord); questions and ideas others should find later go to

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The sidebar: where you are in the app. Projects (and the recent ones, each with its state as a dot), Settings, and
   // at the foot the runs that are going and the version. It folds to a rail of icons; a phone gets the same list as a sheet.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { rememberRow, rowSeen } from '../lib/capsSeen';
   import { commands } from '../lib/commands.svelte';
@@ -12,6 +12,7 @@
   import { hub } from '../lib/hub.svelte';
   import { shell } from '../lib/shell.svelte';
   import { uploads } from '../lib/uploads.svelte';
+  import SignIn from './styles/SignIn.svelte';
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
@@ -44,18 +45,44 @@
   // who is signed in, from this computer's own files: nobody is asked
   $effect(() => { if (app.caps.hub) void hub.load(); });
   // the account's row comes with the answer about shared styles: where it was shown last time, its place is kept until then
-  const accountShown = $derived(!!hub.state && !hub.elsewhere && (!!hub.handle || !!hub.state.enabled));
+  const accountShown = $derived(!!hub.state && !hub.elsewhere && (hub.signedIn || !!hub.state.enabled));
   const accountSeen = rowSeen('account');
   $effect(() => { if (hub.state) rememberRow('account', accountShown); });
   const onAccount = $derived(app.route.view === 'settings' && app.route.section === 'account');
+  let inline = $state(false);
+  const showSignIn = $derived(inline && !hub.signedIn && !onAccount);
+  function signIn() {
+    const panel = document.querySelector<HTMLElement>('main [aria-label="Sign in"]');
+    if (!panel) inline = true;
+    if (!hub.signing) void hub.signIn();
+    if (panel) {
+      shell.navOpen = false;
+      void tick().then(() => panel.querySelector<HTMLElement>('.go')?.focus());
+    }
+  }
+  async function dismiss() {
+    inline = false;
+    await tick();
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(shell.phone ? '.sheet-nav [data-testid="account-entry"]' : '.sidebar [data-testid="account-entry"]')?.focus();
+  }
+  $effect(() => { if (inline && (hub.signedIn || !accountShown || onAccount)) void dismiss(); });
   const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'hardware' && app.route.view !== 'profiles' && app.route.view !== 'styles' && app.route.view !== 'setup'));
 </script>
 
 {#snippet account(sheet: boolean)}
   {#if accountShown && hub.state}
-    <a class="row" href="#/settings/account" data-testid="account-entry" aria-current={onAccount ? 'page' : undefined} aria-label={hub.handle ? `Account: ${hub.handle}` : undefined} title={shell.rail && !sheet ? hub.handle || 'Sign in' : undefined} onclick={() => (shell.navOpen = false)}>
-      {#if hub.handle}<AccountMark handle={hub.handle} size={shell.rail && !sheet ? 20 : 16} />{:else}<Icon name="person" />{/if}<span class="txt one">{hub.handle || (hub.state.signin?.state === 'confirm' ? 'Finish signing in' : 'Sign in')}</span>
-    </a>
+    {#if hub.signedIn}
+      <a class="row" href="#/settings/account" data-testid="account-entry" aria-current={onAccount ? 'page' : undefined} aria-label="Account: {hub.label}" title={hub.label} onclick={() => (shell.navOpen = false)}>
+        <AccountMark size={shell.rail && !sheet ? 20 : 18} /><span class="txt one">{hub.state.maker || hub.label}</span>
+      </a>
+    {:else if showSignIn && sheet === shell.phone}
+      <div class="sign"><SignIn first plain aside why="" {dismiss} /></div>
+    {:else}
+      {@const text = hub.state.signin?.state === 'confirm' ? 'Finish signing in' : hub.signing ? 'Signing in…' : 'Sign in'}
+      <button class="row" data-testid="account-entry" aria-label={text} aria-current={onAccount ? 'page' : undefined} title={shell.rail && !sheet ? text : undefined} onclick={signIn}>
+        <Icon name="person" /><span class="txt one">{text}</span>
+      </button>
+    {/if}
   {:else if !hub.state && accountSeen && app.has('hub')}
     <span class="row hold" aria-hidden="true"></span>
   {/if}
@@ -74,7 +101,7 @@
       </ul>
     {/if}
     <span class="grow"></span>
-    <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
+    <a class="row" href="#/profiles" aria-label="Taste Library" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Taste Library' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Taste Library</span></a>
     {#if app.has('setup')}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' && !onAccount ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
@@ -83,7 +110,7 @@
   </nav>
 {/snippet}
 
-<aside class="sidebar" class:rail={shell.rail} aria-label="Sidebar">
+<aside class="sidebar" class:rail={shell.rail && !showSignIn} aria-label="Sidebar">
   <div class="head" {...dragRegion()}>
     <a href="#/" class="brand" aria-label="Rushes beta, all projects">{#if shell.rail}<Logo size={20} />{:else}<Wordmark height={18} /><span class="beta">Beta</span>{/if}</a>
   </div>
@@ -104,6 +131,7 @@
 
 <style>
   .sidebar { flex: none; display: flex; flex-direction: column; width: var(--w-sidebar); min-height: 0; padding: 0 var(--s-4) var(--s-4); border-right: 1px solid var(--c-line); background: var(--c-bg); transition: width var(--m-panel) var(--ease-panel); overflow: hidden; }
+  .sign { padding: var(--s-4); overflow: auto; max-height: 55vh; }
   .sidebar.rail { width: var(--w-rail); }
   .head { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-4); }
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }

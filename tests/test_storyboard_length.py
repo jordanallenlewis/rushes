@@ -228,7 +228,7 @@ def test_a_length_that_was_chosen_is_not_asked_again():
     prof.source["cut.selector_target_s"] = "edits.json"
     assert why() == "this video was set to about 1:00"
     prof.source["cut.selector_target_s"] = "mine.toml"
-    assert why() == "your profile asks for about 1:00"
+    assert why() == "your taste asks for about 1:00"
 
 
 @pytest.fixture

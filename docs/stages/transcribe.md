@@ -125,7 +125,7 @@ the parts it leaves out ("Speech not understood"), where it can be brought back;
 |---|---|---|
 | `transcribe.engine` | `"auto"` | `auto` uses a sidecar file if present, else whisper.cpp (when `whisper-cli` and a model are configured), else faster-whisper, else none. Also `whisper.cpp`, `faster-whisper`, `sidecar`, `none`. |
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
-| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
+| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in tastes load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
 | `transcribe.sign_names` | `true` | Use camera signs for English names with `rushes[ocr]`. Set to `false` to skip the picture pass. |
@@ -273,12 +273,12 @@ whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushe
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only transcribe
-rushes run <take> --profile talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
-rushes run <take> --profile talking-head --set transcribe.sentence_gap=1.2 --only transcribe
+rushes run <take> --taste talking-head --only transcribe
+rushes run <take> --taste talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
+rushes run <take> --taste talking-head --set transcribe.sentence_gap=1.2 --only transcribe
 ```
 
-To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the profile.
+To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the taste.
 
 ## How to update the tool
 

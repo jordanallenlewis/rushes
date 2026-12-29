@@ -122,11 +122,11 @@ Alternatives:
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. Empty: the folder of the font above when it comes with Rushes, else Inter's. |
 
 **No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
-and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
+and file size and adds no detail. The frame keeps the taste's aspect ratio, and its sides are the smallest even
 sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
-(after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
+(after rotation) is smaller in both directions, so a landscape rush under a vertical taste keeps the taste's size.
 It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
-the log of the run says it (`render: 640x360 for the 640x360 source (not upscaled to 1920x1080; ...)`). A profile or platform that needs a
+the log of the run says it (`render: 640x360 for the 640x360 source (not upscaled to 1920x1080; ...)`). A taste or platform that needs a
 fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
@@ -139,7 +139,7 @@ manifest beside the clip (`<clip>.json`). The grid multiplies 1, 4, 16, 64, ... 
 step per beat on the given beat grid (else every 0.5 s); each tile is cut from the middle of a real frame at its own
 aspect, touching tiles come from different files, and `montage.seed` fixes the layout. `montage.tilt` tips the last wall back like a floor over 24 frames.
 `montage.resolve_to` (an SVG or PNG logo) resolves the wall into the mark: the cells it covers keep their tiles, the
-others fade, and the mark holds 1.25 s with no picture change. No tile covers the profile's one-line caption read or a
+others fade, and the mark holds 1.25 s with no picture change. No tile covers the taste's one-line caption read or a
 `--protect` box (a face). The manifest's gates: `montage_read_clear`, `montage_sources_supplied`,
 `montage_mark_coverage` (lit cells within 2 % of the mask's area), `montage_mark_shape` (they hold at least 92 % of
 the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often to 1024, when either fails) and
@@ -178,12 +178,12 @@ With `intro.place = "after_hook"` (the default) the video opens on speech. The a
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only render
-rushes run <take> --profile talking-head --set hardware.accel=cpu --only render
-rushes run <take> --profile talking-head --set hardware.codec=hevc --set hardware.quality=22 --only render
-rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set render.outro=./outro.mp4 --only render
-rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set intro.place=start --from cut
-rushes run <take> --profile vlog --set render.width=3840 --set render.height=2160 --only picture captions render
+rushes run <take> --taste talking-head --only render
+rushes run <take> --taste talking-head --set hardware.accel=cpu --only render
+rushes run <take> --taste talking-head --set hardware.codec=hevc --set hardware.quality=22 --only render
+rushes run <take> --taste talking-head --set render.intro=./intro.mp4 --set render.outro=./outro.mp4 --only render
+rushes run <take> --taste talking-head --set render.intro=./intro.mp4 --set intro.place=start --from cut
+rushes run <take> --taste vlog --set render.width=3840 --set render.height=2160 --only picture captions render
 ```
 
 ## How to update the tool

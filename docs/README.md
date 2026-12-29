@@ -20,9 +20,11 @@ Pick the row that fits you now.
 |---|---|
 | [Install](how-to/install.md) | Linux, macOS and Windows, step by step |
 | [The studio](how-to/gui.md) | Open Rushes in your browser |
-| [Starter styles](styles/README.md) | Ten finished styles to begin with |
+| [Taste Library](profiles.md) | Make a taste, reuse it or share it as a file |
+| [Your Rushes account](how-to/account.md) | Find website saves and published tastes in the Taste Library |
+| [Starter tastes](styles/README.md) | Ten finished tastes to begin with |
 | [Every command](reference/cli.md) | Commands, options, error kinds and exit codes |
-| [Every setting](profile-reference.md) | What a profile can hold |
+| [Every setting](profile-reference.md) | What a taste can hold |
 | [Every stage](stages/README.md) | What each step of an edit does, with its settings and its guide |
 | [Hardware](hardware.md) and [models](models.md) | What runs on your computer, and what to download |
 

@@ -1223,7 +1223,7 @@ def test_the_storyboard_command_keeps_the_take_and_output_folders(publish, proje
     fix = publish("--out", str(out), "--set", "review.storyboard=ask")["fix"]
     command = fix.split("`")[1]
     words = _as_cmd_reads(command) if os.name == "nt" else shlex.split(command)
-    assert words == ["rushes", "storyboard", "make", str(project.take), "--profile", P, "--out", str(out)]
+    assert words == ["rushes", "storyboard", "make", str(project.take), "--taste", P, "--out", str(out)]
 
 
 @pytest.mark.e2e

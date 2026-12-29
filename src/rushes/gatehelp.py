@@ -182,7 +182,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "resolution": GateHelp(
         "The picture is the wrong size.",
         "render.width",
-        "The master is not the size the profile asks for.",
+        "The master is not the size the taste asks for.",
         "Check render.width and render.height, then re-run the render.",
         rerun_from="render",
     ),
@@ -252,7 +252,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "cut.max_pause",
         "The video is longer than a target platform allows.",
         "Cut it shorter (cut.max_pause, retakes.enabled, or remove sections in edits.json), or take that platform out of "
-        "the profile's platforms list.",
+        "the taste's platforms list.",
     ),
     "edl_valid": GateHelp(
         "Check the order and length of the clips in the edit.",
@@ -384,7 +384,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "Read work/captions.json lint; raise captions.max_chars or captions.max_cps, or edit the transcript.",
     ),
     "lint": GateHelp(
-        "Check the captions for words your profile blocks.",
+        "Check the captions for words your taste blocks.",
         None,
         "The captions contain words the content lint blocks.",
         "Read out/qa.json info.lint; fix the transcript, or adjust the lint word lists (lint.*).",
@@ -498,17 +498,17 @@ GATE_HELP: dict[str, GateHelp] = {
     "caption_alignment": GateHelp(
         "The highlighted word in the captions does not match what is being said.",
         "captions.highlight",
-        "A word lights up more than 80 ms early or late, or a caption takes more lines than the profile allows "
+        "A word lights up more than 80 ms early or late, or a caption takes more lines than the taste allows "
         "(times in out/qa.json).",
         "Re-run from the captions stage; if it persists, re-run transcribe so the word times are right, or set "
         'captions.highlight = "none".',
         rerun_from="captions",
     ),
     "requested_cards": GateHelp(
-        "The video shows a card the profile did not ask for.",
+        "The video shows a card the taste did not ask for.",
         "graphics.enabled",
-        "Cards are off unless the profile turns them on; out/qa.json lists each one that got in.",
-        "Re-run from the graphics stage. If you want the card, turn it on in the profile; for none at all set "
+        "Cards are off unless the taste turns them on; out/qa.json lists each one that got in.",
+        "Re-run from the graphics stage. If you want the card, turn it on in the taste; for none at all set "
         "graphics.enabled = false.",
         rerun_from="graphics",
     ),
@@ -595,14 +595,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "An available first-choice tool did not deliver its result.",
         None,
         "The master missed the first choice for {tool_jobs}.",
-        "For {tool_jobs}, {tool_fix}. Check the choice in the profile and the result in out/qa.json.",
+        "For {tool_jobs}, {tool_fix}. Check the choice in the taste and the result in out/qa.json.",
     ),
     "expect_features": GateHelp(
         "Check the video for a missing effect.",
         None,
-        "A feature the profile expects (qa.expect_features) was not used in this video; out/qa.json notices name it "
+        "A feature the taste expects (qa.expect_features) was not used in this video; out/qa.json notices name it "
         "and out/features.json lists what was used. Always a warning, never a failure.",
-        "Turn on the stage that makes the feature in the profile, or remove the name from qa.expect_features.",
+        "Turn on the stage that makes the feature in the taste, or remove the name from qa.expect_features.",
     ),
     "broll_no_flash": GateHelp(
         "A different picture flashes briefly between shots.",

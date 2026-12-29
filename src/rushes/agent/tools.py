@@ -156,7 +156,7 @@ class ToolSpec:
             props["name"]["default"] = _commands()["run"]["inputSchema"]["properties"]["profile"]["default"]
         for key in ("profile", "name"):
             if key in props:
-                props[key]["description"] = "Built-in or user-config profile name"
+                props[key]["description"] = "Built-in or user-config taste name"
         if "set" in props:
             props["set"]["items"]["pattern"] = "^[^=-][^=]*=.*$"
         if "frames" in props:
@@ -230,13 +230,13 @@ _T: list[ToolSpec] = [
     ),
     ToolSpec(
         "rushes_profile_show",
-        "A profile's resolved keys (after extends, hardware and --set).",
+        "A taste's resolved keys (after extends, hardware and --set).",
         "profile",
         "show",
     ),
     ToolSpec(
         "rushes_profile_validate",
-        "Validate a profile (unknown keys with a did-you-mean, bad values).",
+        "Validate a taste (unknown keys with a did-you-mean, bad values).",
         "profile",
         "validate",
     ),
@@ -358,8 +358,8 @@ def _no_project_in(value: str, root: Path, what: str) -> str:
 def _bare_name(value: str, what: str) -> str:
     if why := name_problem(value):
         raise _refuse(
-            f"{what} {short(value)!r} must be a bare profile name: {why}",
-            fix="agent tools take built-in or user-config profiles by name; a profile file is the user's to pass on the CLI",
+            f"{what} {short(value)!r} must be a bare taste name: {why}",
+            fix="agent tools take built-in or user-config tastes by name. Only you can pass a profile file on the command line",
         )
     return value
 
@@ -378,7 +378,7 @@ def _other_key(key: str) -> str:
     near = difflib.get_close_matches(short(key), sorted(AGENT_SET_KEYS), n=3, cutoff=0.6)
     own = sorted(k for k in AGENT_SET_KEYS if k.partition(".")[0] == key.partition(".")[0])[:12]
     said = f"did you mean {' or '.join(near)}? " if near else f"of this section you may set {', '.join(own)}. " if own else ""
-    return f"{said}Agents may set only creative and quality keys; every other one belongs in a style the person writes"
+    return f"{said}Agents may set only creative and quality keys; every other one belongs in a taste the person writes"
 
 
 def _check_set(items: list[str]) -> None:

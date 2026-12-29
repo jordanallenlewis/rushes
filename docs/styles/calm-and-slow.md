@@ -3,7 +3,7 @@
 Long pauses stay. Soft colours, small captions, a fade at both ends.
 
 File: [`calm-and-slow.rushes-profile.toml`](../../examples/styles/calm-and-slow.rushes-profile.toml). It builds on the built-in `talking-head`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -13,7 +13,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 ## What it is not for
 
 - Teaching or selling: the pace is too slow.
-- Complete silence between lines. Even here a pause is shortened to 1.9 seconds, the most Rushes allows. For guided breathing with long gaps set `cut.engine` to `none` in your own profile.
+- Complete silence between lines. Even here a pause is shortened to 1.9 seconds, the most Rushes allows. For guided breathing with long gaps set `cut.engine` to `none` in your own taste.
 
 ## What you need
 
@@ -32,7 +32,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 | Setting | Reason |
 |---|---|
-| `cut.max_pause = 1.9` | The longest pause a shared style can keep. |
+| `cut.max_pause = 1.9` | The longest pause a shared taste can keep. |
 | `cut.key_pause = 1.9` | The same after an important line. |
 | `cut.key_post = 1.2` | When a longer pause is shortened, more than a second stays. |
 | `cut.post_roll = 0.9` | The voice may fade away. |

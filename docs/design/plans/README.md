@@ -7,6 +7,7 @@ afterwards. For current behaviour read the [stage pages](../../stages/README.md)
 | File | What it plans |
 |---|---|
 | [850-undo-any-order.md](850-undo-any-order.md) | Undo anything, in any order, and remake only what changed (#850) |
+| [account.md](account.md) | Signing in with a Rushes account and keeping tastes across computers |
 | [both-computers.md](both-computers.md) | Both computers at work |
 | [home-computers.md](home-computers.md) | Home computers: using the other computers on your network |
 | [onboarding-build-order.md](onboarding-build-order.md) | Build order: onboarding, home computers and profile sharing |

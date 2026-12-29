@@ -301,7 +301,7 @@ def choose_for(name: str, dirs: list[str], service: str, model: str | None = Non
                 f"{', '.join(on)} {'builds' if len(on) == 1 else 'build'} on {name} and would start to use another AI service",
                 fix=f"choose for {on[0]} first",
             )
-        profile_edit.put(path, text, "the AI service for this profile")
+        profile_edit.put(path, text, "the AI service for this taste")
         return [n for n in children if after[n] == _OFF != before[n]]
 
 
@@ -349,7 +349,7 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
         if not key:
             return {"service": service, "ok": False, "sent": False, "message": f"{env} is not set"}
         if cfg.get("provider") != p.id or not cfg.get("model"):
-            fix = f'set llm.provider = "{p.id}" and llm.model in the profile'
+            fix = f'set llm.provider = "{p.id}" and llm.model in the profile file'
             return {"service": service, "ok": False, "sent": False, "message": f"no model to ask: {fix}"}
         run = {**cfg, "api_key_env": env}
     timeout = LOCAL_TIMEOUT_S if service == "local" else TEST_TIMEOUT_S

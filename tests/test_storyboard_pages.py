@@ -55,7 +55,7 @@ def test_a_page_is_suggested_where_the_style_knows_its_address(it):  # noqa: F81
     known(it, cards__sources=[{"phrase": "the boat", "url": BOAT}])
     (o,) = offered(it)
     assert (o["address"], o["part"], o["word"].lower(), o["heard"]) == (BOAT, A, "the boat", False)
-    assert "your style" in o["why"] and o["seconds"] >= 1
+    assert "your taste" in o["why"] and o["seconds"] >= 1
     known(it, cards__sources=[], graphics__links={"the boat": {"label": "Boats", "url": "boats.example.org/log"}})
     assert offered(it)[0]["address"] == BOAT
 

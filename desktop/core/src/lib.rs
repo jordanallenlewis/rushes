@@ -12,5 +12,6 @@ pub mod links;
 pub mod managed;
 pub mod restarts;
 pub mod runs;
+pub mod signin;
 pub mod state;
 pub mod updates;

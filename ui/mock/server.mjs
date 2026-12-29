@@ -518,9 +518,9 @@ route('POST', '/api/profile/save', async (req, res) => {
   if (save.error) return fail(res, 400, 'profile save', 'usage', save.error, 'send answers and overwrite only');
   const { answers } = save;
   const draft = profileDraft(answers);
-  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the profile answers and preview them again');
+  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the taste answers and preview them again');
   const slug = profileSlug(answers.name);
-  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in profile`, 'save it under another name');
+  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in taste`, 'save it under another name');
   if (mockProfiles.has(slug) && !save.overwrite) return fail(res, 409, 'profile save', 'locked', `Profile '${slug}' already exists`, 'send "overwrite": true to replace it');
   if (save.copyOf && profileChoices.get(save.copyOf)?.service === 'none') profileChoices.set(slug, { service: 'none', model: null });
   mockProfiles.set(slug, Object.keys(set.set).length ? withSet(draft.toml, set.set) : draft.toml);
@@ -536,11 +536,11 @@ route('POST', '/api/profile/preview', async (req, res) => {
   // {"profile": name}: a profile as it is saved; otherwise the answers (and set) of one that is not saved yet
   let stage = 'render';
   if (typeof b.profile === 'string') {
-    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no profile ${b.profile}`, 'choose a profile from the list');
+    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no taste ${b.profile}`, 'choose a taste from the list');
     if (/^enabled = true$/m.test((mockProfiles.get(b.profile) ?? '').split('[bokeh]')[1]?.split('[')[0] ?? '')) stage = 'bokeh';
   } else {
     const got = draftOf(b);
-    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the profile answers');
+    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the taste answers');
     if (got.set['bokeh.enabled'] === true) stage = 'bokeh';
   }
   const id = `pv-${previews.size + 1}`;
@@ -1450,7 +1450,7 @@ route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
   const { rows } = pastOf(take);
   const at = (op) => { const part = op ? rows.slice(0, rows.findIndex((r) => r.op === op) + 1) : rows; const off = pastOff(part); return new Map(part.filter((r) => r.set && !off.has(r.op)).map((r) => [r.set[0], r])); };
   const [a, b] = [at(url.searchParams.get('a')), at(url.searchParams.get('b'))];
-  const WORD = { cut: 'A cut', keep: 'A sentence that stays', captions: 'A caption', cold_open: 'The opening', profile: 'A style setting' };
+  const WORD = { cut: 'A cut', keep: 'A sentence that stays', captions: 'A caption', cold_open: 'The opening', profile: 'A taste setting' };
   const rowsOf = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.has(k) !== b.has(k));
   send(res, 200, env('edits compare', { differences: rowsOf.map((k) => ({ entry: k, say: `${WORD[k.split('/')[0]] ?? 'A graphic'}: only in the ${a.has(k) ? 'first' : 'second'}`, was: a.get(k)?.say ?? null, now: b.get(k)?.say ?? null })) }));
 });
@@ -1815,7 +1815,7 @@ route('POST', '/api/takes/{take}/keep', async (req, res, p, url) => {
   const answers = b.close ? {} : (b.answers ?? {});
   const written = Object.keys(answers).filter((key) => answers[key] === 'always');
   if (written.length && KEEP_BUILT_IN && !b.name) return fail(res, 400, 'keep', 'usage', `${prof(url)} is built in, so it is not changed`, 'save a copy under a name of your own');
-  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a profile named taken', 'choose another name');
+  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a taste named taken', 'choose another name');
   keepAnswers.set(k, { ...(keepAnswers.get(k) ?? {}), ...answers });
   send(res, 200, env('keep', { profile: b.name ?? prof(url), file: null, written, undo: written.length && !b.name ? 1 : null, answers }));
 });

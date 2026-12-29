@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { applyButton, ownServer as test } from './util';
 
-// "Make this part of your style?" (#392): Apply asks the learn rules, and the offer shows in Review with the takes behind it.
+// "Make this part of your taste?" (#392): Apply asks the learn rules, and the offer shows in Review with the takes behind it.
 const row = (key: string, current: unknown, proposed: unknown, why: string) => ({
   key, current, proposed, why, rule: 'profile', confidence: 0.75, evidence: { takes: ['monday', 'tuesday', 'friday'], decisions: [], of: 4 },
 });

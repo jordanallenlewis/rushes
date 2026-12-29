@@ -85,7 +85,7 @@ encoded once, because the later steps would show it squeezed. So is an old film 
 ## Keep a project off the internet
 
 Press **Never for this project** in the panel, or run `rushes project private harbour`. Rushes then asks no library about
-these recordings, whoever asks it to: not in another style, not with `--out`, not for a project you make or delete later,
+these recordings, whoever asks it to: not in another taste, not with `--out`, not for a project you make or delete later,
 and not from a folder whose recordings are links to these. A mark set during a search or a download stops it. A project file
 that is damaged counts as private too. `--clear` takes the mark off for all of them; an agent cannot.
 

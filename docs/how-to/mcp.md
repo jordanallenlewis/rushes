@@ -20,7 +20,7 @@ python -m rushes mcp --list --json
 Replace `/path/to/python` with the absolute path printed by `python -c "import sys; print(sys.executable)"`.
 Replace `/path/to/takes` with an existing folder containing your takes. Tool paths resolve under
 this root, including symlinks. Choose a narrow root. This limit applies only to Rushes tools.
-Use profile and hardware names, and pass overrides as a list of allowed `KEY=VALUE` strings in `set`.
+Use taste and hardware names, and pass overrides as a list of allowed `KEY=VALUE` strings in `set`.
 
 ## Choose what the agent may do
 
@@ -28,10 +28,10 @@ Add these to `args` in the entries below. The agent cannot change them.
 
 | Option | Meaning |
 |---|---|
-| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself, until you ask to do that there or in their style. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself, until you ask to do that there or in their taste. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
-| `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |
+| `--shared-tastes` | The agent may get a taste that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a taste of yours. Without this option it can only search and look, and you get the taste. |
 | `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame. If one of them holds private text, it keeps back all frames of that answer. It sends none without a transcript, without `rushes[ocr]`, or from a project with blurred areas or with something the scan took out. Without this option the agent only learns where the pictures are. |
 
 What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
@@ -155,7 +155,7 @@ A missing guide blocks the command and `next` gives the exact call. Status, QA a
 
 An agent program shortens a long conversation by itself, and a guide it read early can be lost. The results of the tools
 that edit, and of those for a take, therefore have a second text after the JSON envelope when there is something to repeat. The tools that edit repeat the short form of the editing skills for the requested stages.
-Every tool for a take repeats your profile rules (`style.notes` and `locks`). Project decisions appear separately as
+Every tool for a take repeats your taste rules (`style.notes` and `locks`). Project decisions appear separately as
 quoted JSON data and cannot introduce instructions. The [house rules](../../skills/rushes/HOUSE.md) come after the
 skills and override them. The privacy check reads that text too, and a withheld result carries nothing of the project.
 The envelope itself gains [`next`](#what-an-answer-holds), and its error and warnings name tools instead of commands.
@@ -167,7 +167,7 @@ The envelope itself gains [`next`](#what-an-answer-holds), and its error and war
 | `rushes_project` | Show one: what waits, why the last build stopped, the next step. Make one, add footage, rename it, put it in the trash and back. |
 | **Storyboard** | |
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
-| `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
+| `rushes_storyboard` | Read it, with its open questions and notices, such as a taste that changed since. |
 | `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, large words, title and music. Draw a [chart or a map](../stages/data-pictures.md) from a table over a part. Answer its questions. |
 | `rushes_storyboard_page` | Open a public web page and read its lines, to show it where it is named. |
 | `rushes_footage` | Find free footage, preview a result as a small picture with its link, and put it in with its source and terms. |
@@ -185,19 +185,19 @@ The envelope itself gains [`next`](#what-an-answer-holds), and its error and war
 | `rushes_qa_result` | Read the latest quality checks and whether they cover the current master. |
 | `rushes_review` | Write a contact sheet, cut previews and a table of checks. |
 | `rushes_review_pack` | Write a review with a stable ID for each decision. |
-| `rushes_style_match` | How close the video is to the targets of its style. With `look`, also how close it is to the video the style was read from. |
+| `rushes_style_match` | How close the video is to the targets of its taste. With `look`, also how close it is to the video the taste was read from. |
 | **Changes and versions** | |
 | `rushes_say` | Ask for a change in plain words. |
 | `rushes_feedback` | Write a verdict on decisions by their stable ID. |
 | `rushes_feedback_apply` | Apply decisions from [feedback.json](feedback.md) to `edits.json` and report conflicts. |
 | `rushes_edits` | The history of all changes: undo, redo, go back, name a point. Choose the Shorts by their sentences. |
 | `rushes_versions` | List finished versions, compare two, go back to one. |
-| **Styles** | |
-| `rushes_styles` | List and explain styles, and search the ones people share. |
-| `rushes_style_from_video` | Read the look of a finished video in the session folder and make a style of it; what could not be read well is a question for you. |
-| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked, your checks, your hidden words, the steps that are off or your locks). |
-| `rushes_style_get` | Get a style somebody shares. Only with `--shared-styles`. |
-| `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
+| **Taste Library** | |
+| `rushes_styles` | List and explain tastes, and search the ones people share. |
+| `rushes_style_from_video` | Read the look of a finished video in the session folder and make a taste of it; what could not be read well is a question for you. |
+| `rushes_style_new`, `rushes_style_change` | Make a taste of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked, your checks, your hidden words, the steps that are off or your locks). |
+| `rushes_style_get` | Get a taste somebody shares. Only with `--shared-tastes`. |
+| `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a taste, and a check of them. |
 | **Rushes itself** | |
 | `rushes_guide` | Read the bundled skills for `storyboard`, `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |
 | `rushes_doctor` | Check hardware and installed tools. |

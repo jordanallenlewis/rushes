@@ -105,7 +105,8 @@ def _command() -> re.Pattern[str]:
     return re.compile(rf"`(rushes [^`]+|pip install [^`]+)`|(?<![\w`/.\[-])({line})")
 
 
-_NAMES = {"write": "save", "do": "changes"}  # an option whose argument has another name
+# Map both the old and new command-line options to the same tool arguments.
+_NAMES = {"write": "save", "do": "changes", "taste": "profile", "taste-path": "profile_path", "shared-tastes": "shared_styles"}
 
 
 def _known(tool: str) -> dict:
@@ -137,6 +138,8 @@ def _call(words: list[str], own: dict) -> tuple[str, dict] | None:
         return None
     if words[:2] == ["mcp", "--list"]:
         return "", {}
+    if words[0] == "taste":
+        words = ["profile", *words[1:]]
     action = words[1].partition("|")[0] if len(words) > 1 else None
     found = TOOL_OF.get((words[0], action)) if action else None
     rest = words[2:]

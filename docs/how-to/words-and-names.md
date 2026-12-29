@@ -18,7 +18,7 @@ Name every extra you use: the new list replaces the old one ([extras](install.md
 After that everything is read on your own computer. Then make the words:
 
 ```bash
-rushes run my-take --profile talking-head --to transcribe
+rushes run my-take --taste talking-head --to transcribe
 ```
 
 Without speech recognition and without a transcript in the folder, the run goes on with no words. It then cuts by
@@ -32,7 +32,7 @@ language = "de"             # default "en"; "auto" lets the model decide
 model = "large-v3-turbo"    # default "small"
 ```
 
-A larger model hears more and takes longer. Put the lines in [your own profile](first-run-profile.md#make-a-profile), or
+A larger model hears more and takes longer. Put the lines in [your own taste](first-run-profile.md#make-a-profile), or
 use `--set transcribe.language=de` for one run.
 
 Taking out "um" and repeated words inside a sentence works for English only so far. It needs the exact place of each

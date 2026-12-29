@@ -67,7 +67,7 @@ def test_cli_history_diff_and_restore(tmp_path, capsys):
     capsys.readouterr()
     assert main(["profile", "history", "mine", *pp, "--json"]) == 0
     vs = json.loads(capsys.readouterr().out)["data"]["versions"]
-    assert len(vs) == 1 and vs[0]["reason"].startswith("rushes profile notes --write")
+    assert len(vs) == 1 and vs[0]["reason"].startswith("rushes taste notes --write")
     assert main(["profile", "diff", "mine@1", "mine", *pp, "--json"]) == 0
     rows = {r["key"]: r for r in json.loads(capsys.readouterr().out)["data"]}
     assert rows["sound.music"]["mine@1"] == "auto" and rows["sound.music"]["mine"] == "none"
@@ -132,7 +132,7 @@ def test_cli_export_then_import_round_trips_and_asks_before_replacing(tmp_path, 
     assert P.load("mine", [str(dest)]).get("captions.max_chars") == 20
     assert main(["profile", "import", str(out), "--dir", str(dest), "--yes"]) == 0
     assert P.load("mine", [str(dest)]).get("captions.max_chars") == 28
-    assert H.versions(dest / "mine.toml")[-1]["reason"].startswith("before rushes profile import")
+    assert H.versions(dest / "mine.toml")[-1]["reason"].startswith("before rushes taste import")
 
 
 def test_import_refuses_an_invalid_profile(tmp_path, capsys):
@@ -174,7 +174,7 @@ def test_import_refuses_program_before_replacing(tmp_path, capsys, program_setti
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
     table = next((t for t in ("generate.providers", "thumbnails.creative") if key.startswith(t)), key)
-    assert f"{table}: does not belong in a shared style" in message or "nested more than" in message
+    assert f"{table}: does not belong in a shared taste" in message or "nested more than" in message
     assert (dest / "mine.toml").read_text() == MINE
     assert not H.versions(dest / "mine.toml")
 
@@ -246,7 +246,7 @@ def test_import_refuses_a_file_that_builds_on_another_profile_of_yours(tmp_path,
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--profile-path", str(d), "--dir", str(dest), "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
-    assert "extends: a shared style builds on a built-in profile only" in message
+    assert "extends: a shared taste builds on a built-in taste only" in message
     assert not dest.exists()
 
 
@@ -285,7 +285,7 @@ def test_a_shared_profile_never_chooses_the_server_or_the_key(tmp_path, capsys, 
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
     table = "generate.providers" if key.startswith("generate") else key
-    assert f"{table}: does not belong in a shared style" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert f"{table}: does not belong in a shared taste" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not dest.exists()
     assert f"{key}: chooses a server or a key of this machine" in H.refusals({key: value})
     (tmp_path / "own").mkdir()
@@ -314,7 +314,7 @@ def test_an_agent_cannot_bring_back_how_much_a_person_is_asked(tmp_path, capsys,
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert main(argv) == 2
     error = json.loads(capsys.readouterr().out)["error"]
-    assert "cannot decide what you are asked" in error["message"] and "rushes profile restore mine@1" in error["fix"]
+    assert "cannot decide what you are asked" in error["message"] and "rushes taste restore mine@1" in error["fix"]
     assert (d / "mine.toml").read_text() == MINE + now and len(H.versions(d / "mine.toml")) == 1  # nothing was touched
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
     assert main(argv) == 0  # a person may

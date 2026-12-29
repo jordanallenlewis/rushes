@@ -4,21 +4,21 @@ Every full run can also make upright clips from the finished edit. Each one is a
 around the speaker, with its own captions and loudness. This guide shows how to set how many you get and how long they
 are, and what you can and cannot choose.
 
-The commands use the built-in profile `talking-head`. With `--set` a value holds for one run. To keep it, put it in
-[your own profile](../profiles.md).
+The commands use the built-in taste `talking-head`. With `--set` a value holds for one run. To keep it, put it in
+[your own taste](../profiles.md).
 
 ## Make one with every video
 
 You need to do nothing: `shorts.count` is 1.
 
 ```bash
-rushes run my-take --profile talking-head
+rushes run my-take --taste talking-head
 ```
 
 The clip is `out/short_1.mp4` in the run folder (`my-take/_rushes/talking-head/`). `out/shorts.json` lists each clip
 with its words, its start and end in the edit, and its score. In the studio, open **Outputs** to watch it.
 
-These profiles ask for another number: `gameplay` 2, `podcast-2cam` and `voiceover-essay` 3, `short-vertical` 0
+These tastes ask for another number: `gameplay` 2, `podcast-2cam` and `voiceover-essay` 3, `short-vertical` 0
 (there the whole video is upright already).
 
 ## Set how many and how long
@@ -41,7 +41,7 @@ A short take needs a lower `min_s`. The edited sample take is about 33 seconds l
 two with these values:
 
 ```bash
-rushes run my-take --profile talking-head --set shorts.count=3 --set shorts.min_s=8 --set shorts.max_s=20 --only shorts
+rushes run my-take --taste talking-head --set shorts.count=3 --set shorts.min_s=8 --set shorts.max_s=20 --only shorts
 ```
 
 When a run makes fewer Shorts, Rushes deletes the clips with higher numbers from `out/`. For example, going from two
@@ -89,7 +89,7 @@ Shorts follow `captions.mode`: `running` shows one line with the spoken word hig
 words, `off` none. `[captions]` holds for the long video too. For one run with bare Shorts:
 
 ```bash
-rushes run my-take --profile talking-head --set captions.mode=off --only shorts
+rushes run my-take --taste talking-head --set captions.mode=off --only shorts
 ```
 
 The line sits above the buttons and the title that the upright platforms draw.
@@ -99,8 +99,8 @@ The line sits above the buttons and the title that the upright platforms draw.
 Run the steps up to the captions, then the Shorts. The long video is not rendered:
 
 ```bash
-rushes run my-take --profile talking-head --to captions
-rushes run my-take --profile talking-head --only shorts
+rushes run my-take --taste talking-head --to captions
+rushes run my-take --taste talking-head --only shorts
 ```
 
 `out/` then holds the clips and no `master.mp4`. `rushes publish --short 1` refuses such a run, because it asks for a

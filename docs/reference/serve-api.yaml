@@ -9,7 +9,7 @@
 #     only cancel, pause and resume of a run may come without a body and without it.
 #  2. Take ids are ONE path segment: a folder directly under --root. Profile, stage and media names are single safe
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$; a profile holds no dot). Anything else is 404 (confinement; nothing is
-#     revealed), for a profile name 400.
+#     revealed), for a taste name 400.
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
 #     Run state is running | paused | checking | waiting | done | failed | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with the run (run_id, state, pid and the rest of the Run schema).
@@ -42,7 +42,7 @@
 #     t_out?, piece?} and `device` {stage, backend: cpu|gpu:<name>|remote:<machine>, engine?}, both in-stage.
 # 15. GET /api/takes items carry `sources` (file, role, numbers); /status stays the CLI's `rushes status` envelope.
 #     Media are streamed from disk (Range with 206, multi-range, If-Range / ETag, HEAD); a take's own source files only through the routes of note 19.
-# 18. New project (home page): GET /api/profiles lists the profiles a run can use (name, description; no paths; not
+# 18. New project (home page): GET /api/profiles lists the tastes a run can use (name, description; no paths; not
 #     "base"). POST /api/takes {name, exist_ok?} makes one take folder under --root (one mkdir, never through a link;
 #     201, 200 with created false for an existing folder when exist_ok, else 409 locked; "profiles" and "example" are
 #     reserved). GET /api/takes/{take}/files lists its video and audio files (regular files only; hidden names, such
@@ -83,7 +83,7 @@ info:
     cookie). Host must be the bound address (or localhost on loopback) with the port; a request with an Origin must
     come from that same origin. No CORS. Usage reports are not collected. The internet is
     used only by requests that say so: signing in to and testing AI services, downloads, /api/updates/check, and /api/hub
-    (shared styles), and by what a run or a question to the agent uses by the profile's choice.
+    (shared tastes), and by what a run or a question to the agent uses by the profile's choice.
     A refusal of a /api/hub route carries data.code, a word that does not change: off, closed, unreachable, signed_out,
     no_key, no_index, expired, blocked, not_listed, not_found, bad_answer, bad_signature, old_index, agent, confirm,
     not_here (from another device or through a proxy), changed, version_conflict, gone (withdrawn already), removed (taken down by the hub), hub_full, busy, resting,
@@ -216,7 +216,7 @@ paths:
   /api/look/video/{name}:
     put:
       tags: [cli]
-      summary: "Read the look of a finished video (raw body), as rushes profile suggest <video> --look: {id, rows, cannot, not_read, summary}"
+      summary: "Read the look of a finished video (raw body), as rushes taste suggest <video> --look: {id, rows, cannot, not_read, summary}"
       description: |
         The video streams to a private temporary folder, is read on this computer and deleted before the answer. Rows with
         ask true could not be read well: pick is null until the person answers. The last eight readings stay in memory. At most 8 GiB, or the server's upload limit when that is smaller (413).
@@ -259,7 +259,7 @@ paths:
   /api/look/save:
     post:
       tags: [cli]
-      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings, brand (the parts a brand file of the base profile decides instead)}. A profile that exists is never replaced"
+      summary: "Save a look as a new profile, as rushes taste suggest <video> --look --as NAME: {name, path, open, kept, settings, brand (the parts a brand file of the base profile decides instead)}. A profile that exists is never replaced"
       requestBody:
         required: true
         content:
@@ -280,7 +280,7 @@ paths:
   /api/ai:
     get:
       tags: [serve]
-      summary: "AI services for a profile's [llm], report only: {profile, own (the profile or one it builds on names its service), here (its own file does), can_choose (a choice can be saved in it), provider, routing: {mode, frames, services, available, pins, jobs}, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      summary: "AI services for a taste's [llm], report only: {profile, own (the profile or one it builds on names its service), here (its own file does), can_choose (a choice can be saved in it), provider, routing: {mode, frames, services, available, pins, jobs}, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
         - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string}, description: "Omit for the default across all profiles."}
@@ -956,14 +956,14 @@ paths:
   /api/profiles:
     get:
       tags: [cli]
-      summary: "rushes profile list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the profiles a run of this server can use, without base; no paths)"
+      summary: "rushes taste list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the tastes a run of this server can use, without base; no paths)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/profiles/{profile}/explain:
     get:
       tags: [cli]
-      summary: "rushes profile explain <profile> --json: [{key, label, about, value, from}] (from ends in [locked] for a key in locks); the style panel's settings"
+      summary: "rushes taste explain <profile> --json: [{key, label, about, value, from}] (from ends in [locked] for a key in locks); the taste panel's settings"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -971,7 +971,7 @@ paths:
   /api/profiles/{profile}/history:
     get:
       tags: [cli]
-      summary: "rushes profile history <profile> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
+      summary: "rushes taste history <profile> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -979,7 +979,7 @@ paths:
   /api/profiles/{profile}/restore:
     post:
       tags: [cli]
-      summary: "rushes profile restore <profile>@<n> --json: put a kept version of your own profile back (the current file is kept as a version first); a built-in is refused"
+      summary: "rushes taste restore <profile>@<n> --json: put a kept version of your own profile back (the current file is kept as a version first); a built-in is refused"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -997,14 +997,14 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
+      summary: "rushes taste learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
     post:
       tags: [cli]
-      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own profile (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the profile version to restore"
+      summary: "rushes taste learn <profile> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own profile (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the profile version to restore"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -1023,7 +1023,7 @@ paths:
   /api/profiles/{profile}/notes:
     post:
       tags: [cli]
-      summary: "rushes profile notes <profile> [--text T] [--write [--accept K,... | --rows JSON]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, label, current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
+      summary: "rushes taste notes <profile> [--text T] [--write [--accept K,... | --rows JSON]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, label, current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -1045,7 +1045,7 @@ paths:
   /api/profiles/{profile}/update:
     post:
       tags: [cli]
-      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer"
+      summary: "rushes taste update <profile>: what the newest version of the shared taste changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1063,7 +1063,7 @@ paths:
   /api/profiles/{profile}/back:
     post:
       tags: [cli]
-      summary: "Undo an update of a shared style: the version before; everything you changed yourself stays as it is now {style, from, version, done}. Asks no hub"
+      summary: "Undo an update of a shared taste: the version before; everything you changed yourself stays as it is now {style, from, version, done}. Asks no hub"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1082,7 +1082,7 @@ paths:
   /api/profiles/{profile}/remove:
     post:
       tags: [cli]
-      summary: "rushes profile remove <profile>: delete a profile that builds on a shared style (a copy stays in its history). Without yes it only says so"
+      summary: "rushes taste remove <profile>: delete a profile that builds on a shared taste (a copy stays in its history). Without yes it only says so"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1097,7 +1097,7 @@ paths:
   /api/profiles/{profile}/publish:
     post:
       tags: [cli]
-      summary: "rushes profile publish <profile>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, description, settings, status, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the style's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
+      summary: "rushes taste publish <profile>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, description, settings, status, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the taste's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1115,13 +1115,15 @@ paths:
   /api/hub:
     get:
       tags: [cli]
-      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, account_page, has_key, handle, ending (signed out, and the site has not heard of it yet), here (false from another device or through a proxy: then nothing about the account is in the answer), account (false with --no-account), profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|confirm|done|failed, code, link, handle, message, why, offline} or null, look: the quick look there is (GET /api/hub/looks/{id}) or null}. Asks nobody. Never the sign-in itself"
+      summary: "rushes taste hub: whether shared tastes are on here and who is signed in {enabled, address, account_page, has_key, handle, signed_in, legacy, label, connection (temporary cache key), permissions, session_only, picture_on, picture, maker, store_locked, ending (signed out, and the site has not heard of it yet), here (false from another device or through a proxy: then nothing about the account is in the answer), account (false with --no-account), profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|confirm|done|failed, method, attempt, session_only, label, code, link, handle, message, why, offline} or null, look: the quick look there is (GET /api/hub/looks/{id}) or null}. Asks nobody. Never the sign-in itself"
+      parameters:
+        - {name: signin, in: query, description: "Return only the local attempt and state for the desktop window.", schema: {enum: [1]}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [cli]
-      summary: "Switch shared styles on the internet on or off ([hub] enabled in settings.toml)"
+      summary: "Switch shared tastes on the internet on or off ([hub] enabled in settings.toml)"
       requestBody:
         required: true
         content:
@@ -1135,7 +1137,7 @@ paths:
   /api/hub/styles:
     get:
       tags: [cli]
-      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null. drawn on a card: what it is drawn from while it has no sample. With shelves=1 (alone, for the first page of everything) also shelves: [{id: featured or a kind, styles, more}], never an empty one, and a style on one of them"
+      summary: "rushes taste search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null. drawn on a card: what it is drawn from while it has no sample. With shelves=1 (alone, for the first page of everything) also shelves: [{id: featured or a kind, styles, more}], never an empty one, and a taste on one of them"
       parameters: [{name: shelves, in: query, schema: {const: "1"}}, {name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: screen, in: query, description: "sorted out by this server, which reads on until some fit; page in the answer is the last one read", schema: {enum: [wide, upright, square]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1147,7 +1149,7 @@ paths:
   /api/hub/styles/{handle}/{name}:
     get:
       tags: [cli]
-      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your profiles that build on it), your_versions, measured (numbers measured on the preview), used {videos, tried, version} (your own use of it, known on this computer only; version is the one a rating of yours is about: the newest of the one you tried last, the ones you have and the ones you finished a video with; 0 when that is not known) and takes {writing, rating_kind, videos} (what the hub takes now)"
+      summary: "rushes taste look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your tastes that build on it), your_versions, measured (numbers measured on the preview), used {videos, tried, version} (your own use of it, known on this computer only; version is the one a rating of yours is about: the newest of the one you tried last, the ones you have and the ones you finished a video with; 0 when that is not known) and takes {writing, rating_kind, videos} (what the hub takes now)"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1160,7 +1162,7 @@ paths:
   /api/hub/styles/{handle}/{name}/poster.jpg:
     get:
       tags: [media]
-      summary: "The style's preview picture, fetched by this server, compared with the hub's signed list and painted again as a JPEG. 404 when that version has none"
+      summary: "The taste's preview picture, fetched by this server, compared with the hub's signed list and painted again as a JPEG. 404 when that version has none"
       parameters: [{$ref: "#/components/parameters/hub_version"}, {$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {description: the picture, content: {image/jpeg: {}}}
@@ -1172,7 +1174,7 @@ paths:
   /api/hub/styles/{handle}/{name}/clip.mp4:
     get:
       tags: [media]
-      summary: "The style's preview clip (MP4, at most 8 MB), fetched by this server, compared with the hub's signed list and passed on with Range support. 404 when that version has none"
+      summary: "The taste's preview clip (MP4, at most 8 MB), fetched by this server, compared with the hub's signed list and passed on with Range support. 404 when that version has none"
       parameters: [{$ref: "#/components/parameters/hub_version"}, {$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {$ref: "#/components/parameters/range"}]
       responses:
         "200": {description: the clip, content: {video/mp4: {}}}
@@ -1186,7 +1188,7 @@ paths:
   /api/hub/styles/{handle}/{name}/compare:
     post:
       tags: [cli]
-      summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried, settings: [{key, label, about, value, usual}], facts, drawn, gone}. Made from the style's file and lock: settings is all that the installed style does differently from the built-in one it builds on, facts and drawn are the settings of a card as they really are, gone names what this Rushes no longer has. version: the one the page shows, else the newest. It fetches and checks the style, and stores nothing of it"
+      summary: "What the taste does differently from a taste of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried, settings: [{key, label, about, value, usual}], facts, drawn, gone}. Made from the taste's file and lock: settings is all that the installed taste does differently from the built-in one it builds on, facts and drawn are the settings of a card as they really are, gone names what this Rushes no longer has. version: the one the page shows, else the newest. It fetches and checks the taste, and stores nothing of it"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [with], properties: {with: {type: string}, version: {type: integer, minimum: 1}}}}}}
       responses:
@@ -1264,7 +1266,7 @@ paths:
   /api/hub/styles/{handle}/{name}/get:
     post:
       tags: [cli]
-      summary: "rushes profile get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a profile of yours that builds on it; it never replaces one. yes needs seen or version (400 without); 409 changed with data.latest when the version that was seen is not the newest any more, and then nothing is done"
+      summary: "rushes taste get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a taste of yours that builds on it; it never replaces one. yes needs seen or version (400 without); 409 changed with data.latest when the version that was seen is not the newest any more, and then nothing is done"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1283,7 +1285,7 @@ paths:
   /api/hub/styles/{handle}/{name}/fork:
     post:
       tags: [cli]
-      summary: "rushes profile fork: as get, but all values are copied and later versions do not reach it"
+      summary: "rushes taste fork: as get, but all values are copied and later versions do not reach it"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1302,7 +1304,7 @@ paths:
   /api/hub/styles/{handle}/{name}/look:
     post:
       tags: [serve]
-      summary: "A quick look: the first 30 seconds of a project drafted in this style, in the cache folder of this computer {id, style, take, state: running|done|failed|stopped, step, part, seconds, started, error: {message, fix} or null}. The project is only read, no list of runs has it, and it ends the look before it. It needs seen or version, as get does"
+      summary: "A quick look: the first 30 seconds of a project drafted in this taste, in the cache folder of this computer {id, style, take, state: running|done|failed|stopped, step, part, seconds, started, error: {message, fix} or null}. The project is only read, no list of runs has it, and it ends the look before it. It needs seen or version, as get does"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [take], properties: {take: {type: string}, version: {type: integer, minimum: 1, description: "this very version, chosen on purpose"}, seen: {type: integer, minimum: 1, description: "the version the person was shown: 409 changed when it is not the newest any more"}}}}}}
       responses:
@@ -1355,7 +1357,7 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
     post:
       tags: [serve]
-      summary: "Keep a style, or take it out {styles: [card]}. Nobody is told; the hub is asked for the style only when this server has not shown it since it started"
+      summary: "Keep a taste, or take it out {styles: [card]}. Nobody is told; the hub is asked for the taste only when this server has not shown it since it started"
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [style, saved], properties: {style: {type: string}, saved: {type: boolean}}}}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1369,7 +1371,7 @@ paths:
   /api/hub/styles/{handle}/{name}/try:
     post:
       tags: [cli]
-      summary: "rushes profile try: start a draft of one take with the style {run_id, state, profile, style, notes}; installs no profile. The draft is /media/{take}/{profile}/draft. It needs seen or version, as get does"
+      summary: "rushes taste try: start a draft of one take with the taste {run_id, state, profile, style, notes}; installs no profile. The draft is /media/{take}/{profile}/draft. It needs seen or version, as get does"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1388,7 +1390,7 @@ paths:
   /api/hub/styles/{handle}/{name}/rating:
     post:
       tags: [cli]
-      summary: "rushes profile rate, in your name and public. Without version it is about used.version of the style, else the newest there is (the command does not look at finished videos and says the version before it asks)"
+      summary: "rushes taste rate, in your name and public. Without version it is about used.version of the taste, else the newest there is (the command does not look at finished videos and says the version before it asks)"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1426,7 +1428,7 @@ paths:
   /api/hub/styles/{handle}/{name}/report:
     post:
       tags: [cli]
-      summary: "rushes profile report: for the people who run the hub"
+      summary: "rushes taste report: for the people who run the hub"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1445,7 +1447,7 @@ paths:
   /api/hub/styles/{handle}/{name}/describe:
     post:
       tags: [serve]
-      summary: "Change what people read about a style of yours without a new version; what is not named stays. videos is the whole list, only where the hub keeps such links (takes.videos)"
+      summary: "Change what people read about a taste of yours without a new version; what is not named stays. videos is the whole list, only where the hub keeps such links (takes.videos)"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {good_for: {type: string, maxLength: 200}, not_for: {type: string, maxLength: 200}, videos: {type: array, maxItems: 6, items: {type: object, additionalProperties: false, required: [title, url], properties: {title: {type: string, maxLength: 100}, url: {type: string, maxLength: 300}}}}}}}}}
       responses:
@@ -1461,7 +1463,7 @@ paths:
   /api/hub/styles/{handle}/{name}/withdraw:
     post:
       tags: [cli]
-      summary: "rushes profile withdraw: take a style of yours, or one version, out of the hub. Without yes it only says so"
+      summary: "rushes taste withdraw: take a taste of yours, or one version, out of the hub. Without yes it only says so"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1480,7 +1482,7 @@ paths:
   /api/hub/updates:
     get:
       tags: [cli]
-      summary: "rushes profile update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked}]}"
+      summary: "rushes taste update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked}]}"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1488,10 +1490,38 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/library:
+    get:
+      tags: [serve]
+      summary: "Only on this computer. Read one dated list {styles, published, as_of, offline}. Website saves require approval. Published entries give id, name, latest, status and verified."
+      parameters:
+        - {name: list, in: query, schema: {enum: [saved, published], default: saved}}
+        - {name: cached, in: query, schema: {enum: [0, 1], default: 0}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: Clear downloaded website saves or choose whether to show the public maker picture and name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {type: object, additionalProperties: false, required: [clear], properties: {clear: {const: true}}}
+                - {type: object, additionalProperties: false, required: [picture], properties: {picture: {type: boolean}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/hub/account:
     get:
       tags: [serve]
-      summary: "Ask the site whether it still knows the sign-in: {handle, may_write, why_not: null or {code, message}, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
+      summary: "Ask the site for the current desktop identity and permissions, or for a legacy sign-in: {handle, may_write, why_not: null or {code, message}, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1502,12 +1532,12 @@ paths:
   /api/hub/signin:
     post:
       tags: [cli]
-      summary: "rushes profile sign-in: {state, code, link, handle, message, why, offline}. Show both; the person opens link in a browser. This server waits for the answer: poll GET /api/hub"
+      summary: "Start a browser sign-in or request a code. Returns the signin fields of GET /api/hub. On store_locked offer unlock or session_only."
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false}
+            schema: {type: object, additionalProperties: false, properties: {method: {enum: [browser, code], default: browser}, session_only: {type: boolean}, unlock: {type: boolean}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1519,12 +1549,12 @@ paths:
   /api/hub/signin/answer:
     post:
       tags: [serve]
-      summary: "Whether the account the site named (signin.state confirm, signin.handle) is the person's own. Nothing is saved before yes. No ends the sign-in, also one that still waits, and gives it back. The answer is GET /api/hub"
+      summary: "For a code grant, send yes with the displayed handle and attempt to confirm the account. No ends the sign-in, also one that still waits, and gives it back. The answer is GET /api/hub"
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, required: ["yes"], properties: {"yes": {type: boolean}, handle: {type: string}}}
+            schema: {type: object, additionalProperties: false, required: ["yes"], properties: {"yes": {type: boolean}, handle: {type: string}, attempt: {type: string}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1534,7 +1564,7 @@ paths:
   /api/hub/signout:
     post:
       tags: [cli]
-      summary: "rushes profile sign-out: end the sign-in, here and on the hub {signed_out, told}: `told` is false when the hub could not be asked"
+      summary: "rushes taste sign-out: end the sign-in, here and on the hub {signed_out, told}: `told` is false when the hub could not be asked"
       requestBody:
         required: true
         content:
@@ -2036,7 +2066,7 @@ paths:
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
         {words: [[text, t0, t1]], before, after, no_start?, no_end?: [[time, why]] where it has no clean start or end}; captions: part id -> [[t0, t1, text, [when each word starts]]], both in seconds of the recording. type: the words set
-        large, when the style has them; scenes: the drawn scenes.
+        large, when the taste has them; scenes: the drawn scenes.
         files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
         /media/{take}/@light/{key}; a found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
@@ -2050,10 +2080,10 @@ paths:
         loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
         send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
         the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
-        pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style,
+        pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the taste,
         fit?: {run?: [[share of the clip, year]], read?, at_s?, window?, cumulative?, layout?: screen|screen+cam},
         fits?: [{insert, phrases: [[word]], fit}], looked?}]. fit decides which part of a clip shows and whether the speaker stays
-        over it. read: the years were read in its picture; looked: its picture was looked at for years. fits is there where several inserts of the style show one file: for each picture the insert it names holds,
+        over it. read: the years were read in its picture; looked: its picture was looked at for years. fits is there where several inserts of the taste show one file: for each picture the insert it names holds,
         else the one whose phrase its first words are, else fit. words[<part>].times: the times named there, [[second, sentence start, sentence end, first
         year, last year]], 9999 is now. speaker: whether the speaker can stay over a clip.
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
@@ -2079,7 +2109,7 @@ paths:
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
         pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
-        each clip shows, as in pictures; only the server writes it; an empty fit: the style said something before and does not any more), beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},
+        each clip shows, as in pictures; only the server writes it; an empty fit: the taste said something before and does not any more), beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},
         sound {music, place}, brief (text, at most 2000 characters), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/fit of a
@@ -2559,7 +2589,7 @@ paths:
   /api/takes/{take}/shorts:
     get:
       tags: [cli]
-      summary: "rushes edits shorts <take> --profile P --json (capability shorts): {sentences: [{id, t0, t1, text, opening (the copy of a line in front of the edit)}] in the order of the finished video, chosen: [{from, to, t0, t1, dur, text, note (sentences in between that are not in the finished video)}, or {from, to, message, fix} when it cannot be made], changed (the next run makes others than there are), off (the style leaves Shorts out), written}"
+      summary: "rushes edits shorts <take> --profile P --json (capability shorts): {sentences: [{id, t0, t1, text, opening (the copy of a line in front of the edit)}] in the order of the finished video, chosen: [{from, to, t0, t1, dur, text, note (sentences in between that are not in the finished video)}, or {from, to, message, fix} when it cannot be made], changed (the next run makes others than there are), off (the taste leaves Shorts out), written}"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

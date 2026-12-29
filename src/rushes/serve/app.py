@@ -394,7 +394,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(rel, fix or "list takes with GET /api/takes") from None
 
     def rerun_cmd(take: str, prof: str) -> str:
-        return f"rushes run {take} --profile {prof}"
+        return f"rushes run {take} --taste {prof}"
 
     async def cli(argv: list[str], warnings: list[str] | None = None) -> Response:
         from ..cli import call  # noqa: PLC0415
@@ -469,12 +469,12 @@ def build_app(cfg: Config) -> Starlette:
         if set(body) == {"profile"} and body["profile"]:
             profile_of(_text(body["profile"], "profile"))
         elif "answers" not in body or set(body) - {"answers", "set"}:
-            raise RushesError("usage", "invalid profile preview", fix="send a profile name or answers with optional set")
+            raise RushesError("usage", "invalid taste preview", fix="send a taste name or answers with optional set")
         try:
             async with heavy:
                 seconds, frames = await anyio.to_thread.run_sync(preview.render, body, profile_dirs())
         except ProfileNotFound as e:
-            raise _NotFound(str(e), "choose a profile from GET /api/profiles", plain=True) from e
+            raise _NotFound(str(e), "choose a taste from GET /api/profiles", plain=True) from e
         key = secrets.token_hex(12)
         picture = {"take": spec.PREVIEW_TAKE, "profile": key, "stage": "render", "at": 0}
         status = {
@@ -522,7 +522,7 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix="fix the profile answers and preview them again") from e
+            raise RushesError("usage", str(e), fix="fix the taste answers and preview them again") from e
         return _ok("profile save", {"path": str(path), "name": path.stem})
 
     @handle("serve open")
@@ -3331,10 +3331,12 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
     from .looks import Looks  # noqa: PLC0415
-    from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
+    from .shared import SignIn  # noqa: PLC0415 - the hub's client only where the studio is
+    from .shared import routes as hub_routes
 
     looks = Looks(runs)
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
+    signing = SignIn()
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file, signing)
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
@@ -3400,7 +3402,7 @@ def build_app(cfg: Config) -> Starlette:
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
-            end = runs.shutdown(stop_services, makers.shutdown, speech.stop, finder.shutdown, looks.shutdown)
+            end = runs.shutdown(stop_services, makers.shutdown, speech.stop, finder.shutdown, looks.shutdown, signing.shutdown)
             tg.cancel_scope.cancel()
         while pickup.count_going() and (left := end - time.monotonic()) > 0:
             await anyio.sleep(min(left, pickup_mod.LOOK_S))

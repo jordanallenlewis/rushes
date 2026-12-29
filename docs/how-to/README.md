@@ -9,9 +9,10 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Install Rushes and check it | [install.md](install.md) |
 | Install the desktop app | [../desktop.md](../desktop.md) |
 | Work in the browser studio | [gui.md](gui.md) |
-| Get a first style from a few questions, or from a video I like | [first-run-profile.md](first-run-profile.md) |
+| Sign in and find my website saves | [account.md](account.md) |
+| Get a first taste from a few questions, or from a video I like | [first-run-profile.md](first-run-profile.md) |
 | Edit my recordings in the look of a finished video | [copy-a-look.md](copy-a-look.md) |
-| Start from a finished style | [../styles/README.md](../styles/README.md) |
+| Start from a finished taste | [../styles/README.md](../styles/README.md) |
 | Add optional parts | [add-ons.md](add-ons.md) |
 | Try the latest `main` | [nightly.md](nightly.md) |
 
@@ -70,7 +71,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Set the title, description and thumbnails | [titles-and-thumbnails.md](titles-and-thumbnails.md) |
 | Upload to YouTube | [publish.md](publish.md) |
 | Finish in another editor | [nle-export.md](nle-export.md) |
-| Write down my style and measure each run against it | [house-style.md](house-style.md) |
+| Write down my taste and measure each run against it | [house-style.md](house-style.md) |
 
 ## Computers and models
 

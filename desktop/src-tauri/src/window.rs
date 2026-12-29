@@ -3,7 +3,7 @@
 use rushes_desktop_core::background::{self, Do, Event, Now, OnClose, Phase, HIDDEN_ARG};
 use rushes_desktop_core::engine::Ready;
 use rushes_desktop_core::state::Theme;
-use rushes_desktop_core::{footage, http, links, updates};
+use rushes_desktop_core::{footage, http, links, signin, updates};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -46,6 +46,12 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
             }
             if is_studio(&goes, url) && url.path().starts_with(updates::ASKS) {
                 crate::update::asked(&goes, url);
+                return false;
+            }
+            if is_studio(&goes, url) && url.path() == signin::WATCH {
+                if crate::update::from_page(&goes, url) {
+                    watch_signin(&goes);
+                }
                 return false;
             }
             // an answer given in the browser arrived, such as a sign-in: the window comes back by itself
@@ -213,6 +219,41 @@ pub fn current_route(app: &AppHandle) -> Option<String> {
     is_studio(app, &url)
         .then(|| url.fragment().map(str::to_string))
         .flatten()
+}
+
+/// A hidden WebView can suspend JavaScript timers. Follow only an explicit sign-in,
+/// on the same engine, without asking the site or reading the person's account.
+fn watch_signin(app: &AppHandle) {
+    use std::sync::atomic::AtomicU64;
+    use std::time::{Duration, Instant};
+
+    static WATCH: AtomicU64 = AtomicU64::new(0);
+    let Some(ready) = app.state::<Shared>().ready() else {
+        return;
+    };
+    let mine = WATCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    thread::spawn(move || {
+        let mut attempt = String::new();
+        let until = Instant::now() + Duration::from_secs(305);
+        let current = || {
+            WATCH.load(Ordering::SeqCst) == mine
+                && app
+                    .state::<Shared>()
+                    .ready()
+                    .is_some_and(|now| now.port == ready.port && now.token == ready.token)
+        };
+        while current() && Instant::now() < until {
+            if let Ok(answer) = http::get(&ready, signin::STATUS, Duration::from_secs(2)) {
+                match signin::next(&answer.body, &mut attempt) {
+                    signin::Next::Wait => {}
+                    signin::Next::Show if current() => return bring_forward(&app),
+                    _ => return,
+                }
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    });
 }
 
 pub fn bring_forward(app: &AppHandle) {

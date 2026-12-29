@@ -26,7 +26,7 @@ every surface gets it.
 
 ## Command line
 
-- **For:** repeatable (a run is a command plus a profile), easy to automate, nothing extra to run.
+- **For:** repeatable (a run is a command plus a taste), easy to automate, nothing extra to run.
 - **Against:** no player. Pair it with `rushes review` for contact sheets, or open the same folder in the studio.
 
 ## Studio in the browser

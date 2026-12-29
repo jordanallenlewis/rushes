@@ -3,7 +3,7 @@
 A still frame, the sound of the tool, no music. Captions sit at the top, so the bench stays free.
 
 File: [`made-by-hand.rushes-profile.toml`](../../examples/styles/made-by-hand.rushes-profile.toml). It builds on the built-in `vlog`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -12,7 +12,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 ## What it is not for
 
-- **Silent work**, such as painting or knitting. The cut removes stretches quieter than -50 dB that last longer than 1.9 seconds. Set `cut.engine` to `none` in your own profile to keep everything.
+- **Silent work**, such as painting or knitting. The cut removes stretches quieter than -50 dB that last longer than 1.9 seconds. Set `cut.engine` to `none` in your own taste to keep everything.
 - Fast recipe clips with music: take [fast-upright-short](fast-upright-short.md).
 - Long stretches in which nothing can be heard but the room. The last check refuses them between two spoken lines. A tool that can be heard may run as long as it likes.
 

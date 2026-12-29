@@ -3,7 +3,7 @@
 Both people stay in the picture, pauses stay human, and nothing plays under the voices.
 
 File: [`two-person-interview.rushes-profile.toml`](../../examples/styles/two-person-interview.rushes-profile.toml). It builds on the built-in `podcast-2cam`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 

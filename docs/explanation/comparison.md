@@ -16,7 +16,7 @@ video and is meant to be driven by a person or an AI agent. It is in beta.
 | **Open source** | Apache-2.0 | Usually not | Mostly not (a few are) | Usually not | Often yes |
 | **Scriptable / CLI / agent-drivable** | CLI with a versioned JSON contract; MCP server `rushes mcp` (optional extra) ([docs](agent-sessions.md)) | Varies: some offer an API or agent features | Varies: scripting and plugin support differ widely | Varies: some offer an API | Yes, they are command-line programs |
 | **Talking-head polish** (cut-out, captions, moves) | Subject matte and background blur, skin evening, captions (running or emphasis), push-ins and punch-ins driven by what is said, camera overlay ([stages](../stages/README.md)) | Often captions, noise removal and some cut-out or eye-contact tools | Broad manual tooling; AI helpers vary | Auto captions and subject-following reframing are common | Usually cuts only, with no captions or cut-out |
-| **Multicam / screen** | Screen recording with a camera overlay placed clear of the action; extra camera and audio files synced automatically. Speaker-driven camera switching is **not** shipped (the `podcast-2cam` profile shows the wide camera for the whole video) | Some offer automatic multicam | Mature multicam editing, done by hand | Mostly single-source input | Usually not covered; many export timelines to an NLE |
+| **Multicam / screen** | Screen recording with a camera overlay placed clear of the action; extra camera and audio files synced automatically. Speaker-driven camera switching is **not** shipped (the `podcast-2cam` taste shows the wide camera for the whole video) | Some offer automatic multicam | Mature multicam editing, done by hand | Mostly single-source input | Usually not covered; many export timelines to an NLE |
 
 ## What other kinds of tools do better than Rushes
 
@@ -27,7 +27,7 @@ Being honest about this is the point of the page.
   you can also take single sentences and words out, but no shared, multi-user editing.
 - **Desktop NLEs** are full manual editors with mobile or tablet versions in some cases, large template and effects
   libraries, and mature multicam and colour tools. Rushes has no mobile app and no template marketplace; it ships
-  profiles you write and read as text.
+  tastes you write and read as text.
 - **AI shorts tools** specialise in turning a long video into many short clips, often with a score per clip, and
   many publish to social platforms in one click. Rushes can cut vertical shorts with a deterministic window finder,
   but it does not predict virality and does not post to social platforms (publishing is YouTube only, private by
@@ -38,7 +38,7 @@ Being honest about this is the point of the page.
 
 ## What Rushes is for
 
-- **One profile per video type**, a text file you can version, share and re-run. Change one key and only the stages
+- **One taste per video type**, a text file you can version, share and re-run. Change one key and only the stages
   that read it, and those that use their results, run again.
 - **Deterministic first.** Cuts, retake detection, captions, loudness and QA gates are code; a language model is
   optional and only proposes, and code validates.

@@ -1,23 +1,25 @@
-# Profile reference
+# Taste settings
 
-Generated from `src/rushes/schema.py` by `rushes profile schema --markdown`. Do not edit by hand.
+<a id="profile-reference"></a>
 
-Every key below can be set in any profile; unset keys inherit from the profile named in `extends`, and finally from the
-built-in `base` profile. `rushes profile explain <name>` prints the effective value of each key and the file it came from.
+Generated from `src/rushes/schema.py` by `rushes taste schema --markdown`. Do not edit by hand.
+
+Set any of these keys in the profile file for your taste. Missing values come from the taste named in `extends`,
+then from `base`. `rushes taste explain <name>` prints each value and the file it came from.
 
 ## Top level
 
 | Key | Type | What it does |
 |---|---|---|
-| `name` | string | Profile name (defaults to the file name). |
-| `description` | string | One line: what kind of video this profile is for. |
-| `extends` | string | Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
+| `name` | string | Taste name (defaults to the file name). |
+| `description` | string | One line: what kind of video this taste is for. |
+| `extends` | string | Taste this one builds on. Write only the differences. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
-| `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
-| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
-| `share` | object | Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
+| `locks` | array | Keys the creator settled for every video (an "always" note writes one); taste explain marks them [locked]. |
+| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; taste explain shows it). |
+| `share` | object | Written by rushes taste export: what a shared taste is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
 
 ## [stages]
 
@@ -86,7 +88,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
 | `clips` | string |  | Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
-| `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
+| `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so tastes that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
 | `audio_track` | integer or string | 0.. | Which audio stream of the main file (or of the ingest.audio file) is the voice: auto reads the stream titles and takes the one marked edit, raw, mic or voice (in that order), never one marked mix, desktop, game or music, else the first; a number is the stream index (0 = first); other text picks the first stream whose title contains it. ingest.json records the choice and why. |
 | `sync` | string | `xcorr`, `none` | How extra files are synced to the main file: xcorr (audio cross-correlation) or none. |
@@ -310,7 +312,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `beat_align` | boolean |  | Start each section's track on the phase that puts one of its beats on the crossfade (beats from the licence file's bpm and beat0, else a built-in beat tracker). |
 | `ambience` | string | `auto`, `roomtone`, `pack`, `none` | A continuous room bed in gaps, ducked another 24 dB under actual speech, so no cut drops to digital silence: auto = the take's own room tone when it is within 12 dB of the level, else the pack's room air; roomtone; pack; none. |
 | `ambience_db` | number | -60..-40 | Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 pause-floor ceiling). |
-| `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8). |
+| `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music tastes use 8). |
 | `sfx` | string | `subtle`, `energetic`, `off` | Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. subtle uses soft whooshes and clicks; energetic also supports push-ins; off. |
 | `sfx_on` | array |  | Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins and push-ins), moments (hits, fails, wins, reveals and scene changes in work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). With sfx_family also scenes (the changes of the drawn scenes) and type (the large spoken words). The default is graphics only; camera moves stay silent. |
 | `sfx_family` | string | `off`, `soft`, `clean`, `deep` | Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its frame, with quiet around the main message (soft, clean or deep). Where nobody pauses they lie under the words, at least 12 dB below each and off the beginning of the stressed ones. They replace the pack and generated sounds. off = each sound is chosen on its own. |
@@ -709,16 +711,16 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `signoff` | boolean |  | Ask for cut approval before picture and sound work. Wait for look and package approval before rendering (`rushes signoff`, docs/how-to/sign-off.md). `rushes run --no-signoff` skips both stops for one run. |
-| `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the profile approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
-| `level` | string | ``, `hands-off`, `guided`, `hands-on` | How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it. |
+| `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the taste approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
+| `level` | string | ``, `hands-off`, `guided`, `hands-on` | How often the studio asks for decisions with this taste: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared taste never holds it, and the command line does not read it. |
 
 ## [style]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
-| `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
-| `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
+| `notes` | string |  | Your taste in plain words ("tight cuts, big bold captions, no music"). `rushes taste notes <name>` shows how the words map to settings (docs/how-to/house-style.md). The profile file keeps the words so you can use them again after an upgrade. Read by no stage. Empty = none. |
+| `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the taste sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
+| `targets` | object |  | Targets for this taste, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]
 
