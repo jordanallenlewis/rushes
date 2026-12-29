@@ -1,1 +1,0 @@
-Captions keep the speaker’s letters, spacing and punctuation. SRT and WebVTT files, Final Cut captions and YouTube uploads carry the confirmed speech language. You can choose a different language for the title and description.
