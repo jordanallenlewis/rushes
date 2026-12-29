@@ -487,6 +487,7 @@ def _take_ctx(tmp_path: Path, fit: str = "reframe"):
     write_artifact(ctx.w("edl.json"), "edl", edl)
     plan = {"layout": "single", "fit": "crop", "pre": [], "width": MW, "height": MH, "pip": None, "plugins_skipped": []}
     write_artifact(ctx.w("picture.json"), "picture", plan)
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "language": "en", "confirmed": "en"})
     write_artifact(ctx.w("sentences.json"), "sentences", [{"id": i, "t0": a, "t1": b, "text": t} for i, a, b, t in SENTS])
 
     source = []

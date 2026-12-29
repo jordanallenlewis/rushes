@@ -728,6 +728,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/storyboard/make": {
         "stop": "rushes_job:do", "silent": "only the person knows that nobody speaks where no speech model is; without the model the tool says what is missing",
+        "language": "the tool uses the saved language for each recording. The person corrects it in the studio",
     },
     "POST /api/takes/{take}/storyboard/page": {
         "address": "rushes_storyboard_page:address", "look": "rushes_storyboard_page:look", "fresh": "rushes_storyboard_page:fresh",

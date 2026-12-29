@@ -152,6 +152,8 @@ def test_saved_language_and_new_defaults(tmp_path):
     assert Ctx(take, run, prof).p(key) == "auto"
     (board / "proposal.json").write_text(json.dumps({"made": {"style": {key: "en"}}}))
     assert Ctx(take, board, prof).p(key) == "en"
+    (run / "state.json").write_text("[" * 100_000 + "]" * 100_000)
+    assert Ctx(take, run, prof).p(key) == "en"  # the storyboard still has a readable choice
     (run / "state.json").write_text(json.dumps({"profile_values": {key: "fr-CA"}}))
     assert Ctx(take, run, prof).p(key) == "fr-CA" and prof.get(key) == "auto"
     for override in ("de", "auto"):

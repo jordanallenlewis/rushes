@@ -1188,7 +1188,7 @@ GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}
 STAYS = {
     "agent", "bench", "cache", "contract", "deps", "doctor", "draft", "edits", "eval", "examples", "feedback", "footage", "keep",
     "log", "look", "mcp", "models", "profile", "project", "qa", "review", "review-pack", "select", "serve", "setup", "signoff",
-    "skills", "stages", "status", "storyboard", "style", "style-match", "telemetry", "thread", "tools", "version",
+    "skills", "stages", "status", "storyboard", "style", "style-match", "taste", "telemetry", "thread", "tools", "version",
     "worker",
 }  # fmt: skip
 

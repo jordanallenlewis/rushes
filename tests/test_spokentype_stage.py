@@ -79,6 +79,7 @@ def run(ctx_factory, monkeypatch, session_clip):
         for name, doc in {
             "edl": edl,
             "ingest": ingest,
+            "transcribe": {"engine": "faster-whisper", "language": "en", "confirmed": "en"},
             "words": words,
             "sentences": [{"id": 0, "w0": 0, "w1": len(text) - 1, "t0": 0.5, "t1": end, "text": SENTENCE}],
             "analysis": {"fps": 5.0, "width": 640, "rushes": {"main": track}},

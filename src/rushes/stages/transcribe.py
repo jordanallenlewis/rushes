@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_one_info_notice_and_no_key_change
 - Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
@@ -168,7 +169,7 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 "or give exact word times in a transcript.json sidecar",
                 detail="Word timing is unavailable. Choose automatic timing.",
             )
-        # The speech-language notice covers all unavailable cuts together.
+        _unaligned_notice(ctx, "notice", f"{what} ({note[0]})", note[1], None)
         return "none", note[0]
     auto_fetch = bool(ctx.p("models.auto_fetch_core", False))
     if auto_fetch and align.model_missing():  # checked on its own: onnxruntime missing too must not stop the fetch
