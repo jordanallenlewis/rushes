@@ -3,8 +3,9 @@
 // drawing the picture can replace this one.
 //
 // Invariants:
-// - Sound is the clock. The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in
-//   Web Audio at exact times with FADE s fades at the ends of each piece. Time never waits for a picture.
+// - Sound is the clock. If it stops, the picture runs silently on the page clock until the next play.
+//   The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in Web Audio at exact
+//   times with FADE s fades at the ends of each piece. Time never waits for a picture.
 // - A picture that is not ready, or whose file is missing, shows its still (with "Picture on its way") instead.
 //   A video is shown only while it is within MAX_DRIFT frames of the clock; until the still has loaded, the last
 //   picture of the same shot stays under it, so a pause or a seek never flashes black.
@@ -320,7 +321,8 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   let dead = false;
   let run = 0; // counts play and pause, so a late start gives up
   let t0 = 0;
-  let anchor = Infinity; // the context time at which output time t0 is heard
+  let anchor = Infinity; // the clock reading at output time t0
+  let silent = false;
   let ctx: AudioContext | null = null;
   let frame = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -335,15 +337,22 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   const bad = new Set<string>();
   const closing = new AbortController();
 
-  /** The context time of what is being heard now. */
+  const startTime = () => silent ? performance.now() / 1000 : ctx!.currentTime + 0.08;
+
+  /** The context time of what is being heard now, or page time without sound. */
   function heard(): number {
+    if (silent) return performance.now() / 1000;
+    const current = ctx!.currentTime;
     const stamp = ctx!.getOutputTimestamp?.();
-    if (!stamp?.performanceTime) return ctx!.currentTime;
+    if (!stamp?.performanceTime || !stamp.contextTime) return current;
+    const estimate = stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000;
+    // WebKitGTK 2.50 puts the stamp further into the future every second, leaving the estimate at zero.
+    if (estimate < current - 0.2) return current;
     // currentTime moves in the steps of the audio buffer, so it only bounds the estimate, loosely
-    return Math.min(ctx!.currentTime + 0.03, stamp.contextTime! + (performance.now() - stamp.performanceTime) / 1000);
+    return Math.min(current + 0.03, estimate);
   }
-  const now = () => (playing && ctx ? Math.min(duration, Math.max(position, t0 + heard() - anchor)) : position);
-  const rolling = () => playing && !!ctx && heard() >= anchor;
+  const now = () => (playing ? Math.min(duration, Math.max(position, t0 + (heard() - anchor))) : position);
+  const rolling = () => playing && heard() >= anchor;
 
   // ---- sound ----
 
@@ -389,7 +398,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
 
   /** Fetch and place the sound of the next `ahead` seconds, and let go of what is behind. */
   function feed(ahead = AHEAD): void {
-    if (!ctx || dead) return;
+    if (!ctx || dead || silent) return;
     const t = now();
     const needed = new Set<string>();
     pieces.forEach((p, n) => {
@@ -443,6 +452,10 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   function hush(): void {
     if (ctx) {
       for (const { node, gain } of scheduled.values()) {
+        if (silent) {
+          node.stop();
+          continue;
+        }
         const at = ctx.currentTime;
         gain.gain.cancelScheduledValues(at);
         gain.gain.setValueAtTime(gain.gain.value, at);
@@ -459,7 +472,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     const long = music.el.duration;
     const at = (m.from ?? 0) + t;
     const want = Number.isFinite(long) && long > 0 ? at % long : at; // a track shorter than the video starts again
-    if (!rolling()) {
+    if (silent || !rolling()) {
       if (!music.el.paused) music.el.pause();
       return;
     }
@@ -866,24 +879,43 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     async play() {
       if (dead || !board || playing) return;
       if (position >= duration - EPS) position = 0;
-      if (!ctx) {
-        ctx = new AudioContext();
-        setMusic();
+      let moved = performance.now();
+      silent = false;
+      try {
+        if (!ctx) {
+          ctx = new AudioContext();
+          setMusic();
+        }
+        void ctx.resume().catch(() => undefined);
+      } catch {
+        silent = true;
       }
-      void ctx.resume();
       playing = true;
       const mine = ++run;
       t0 = position;
       anchor = Infinity;
       feed();
-      // start when the first sound is there, but never wait long for it
+      // Leave room for the sound to start, or for the page clock to take over, within half a second.
       const first = [...blocks.values()];
-      const until = performance.now() + 500;
+      const until = moved + 200;
       while (first.some((b) => b.buffer === undefined) && performance.now() < until) await new Promise((r) => setTimeout(r, 10));
       if (dead || mine !== run) return;
-      anchor = ctx.currentTime + 0.08;
+      anchor = startTime();
+      let last = anchor; // movement before the first sample doesn't advance the picture
       feed();
       timer = setInterval(() => {
+        const current = ctx?.currentTime ?? 0;
+        if (current > last) {
+          last = current;
+          moved = performance.now();
+        } else if (!silent && performance.now() - moved >= 350) {
+          // Even a running context can stand still. Don't let a late start replay old sound.
+          t0 = now();
+          silent = true;
+          anchor = startTime();
+          hush();
+          music?.el.pause();
+        }
         feed();
         if (now() >= duration - EPS) tick(); // a hidden page has no animation frames
       }, 100);
@@ -900,7 +932,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       if (dead || !board || !Number.isFinite(t)) return;
       hush();
       position = t0 = Math.max(0, Math.min(t, duration));
-      if (playing && anchor !== Infinity) anchor = ctx!.currentTime + 0.08;
+      if (playing && anchor !== Infinity) anchor = startTime();
       feed(playing ? AHEAD : BLOCK);
       tick();
     },
