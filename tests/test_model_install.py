@@ -75,7 +75,7 @@ def test_prepare_locally_then_try_only_verified_bytes(parts, monkeypatch, intent
 
 
 def test_two_destinations_and_reconnect_without_a_second_approval(parts, monkeypatch):
-    speech, face = model("small.en"), model("yunet")
+    speech, face = model("small"), model("yunet")
     chosen = []
     key = "a" * 16
     reports = iter([dict(message="Offline."), dict(job=dict(key=key, state="done"))])
@@ -104,7 +104,7 @@ def test_two_destinations_and_reconnect_without_a_second_approval(parts, monkeyp
 
 
 def test_refusal_does_not_cancel_an_installed_local_test(parts, monkeypatch):
-    speech, face = model("small.en"), model("yunet")
+    speech, face = model("small"), model("yunet")
     monkeypatch.setattr(
         readiness, "check", lambda *a, **kw: dict(job=dict(key="a" * 16, state="declined", message=readiness.SAY["no"]))
     )
@@ -136,7 +136,7 @@ def test_shared_uses_one_download_but_separate_samples(parts, monkeypatch):
 
 
 def test_recheck_the_total_before_sending_any_request(parts):
-    speech, face = model("small.en"), model("yunet")
+    speech, face = model("small"), model("yunet")
     with pytest.raises(RushesError, match="space"):
         request(model_work.Work(parts), [device(disk=speech.size)], (speech, "local"), (face, "local"))
     assert not parts.job
@@ -155,7 +155,7 @@ def test_control_cannot_cross_a_pair_or_previous_download(parts):
 
 
 def test_a_later_failed_download_still_tests_the_first_package(parts, monkeypatch):
-    face, speech = model("yunet"), model("small.en")
+    face, speech = model("yunet"), model("small")
     files = {readiness.choice_id(face): face.size, readiness.choice_id(speech): 50}
     monkeypatch.setattr(
         readiness,

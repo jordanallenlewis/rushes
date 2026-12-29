@@ -3,7 +3,7 @@
     "rev": 1
   },
   "features": {
-    "rev": 21,
+    "rev": 22,
     "watch": "58d43e4a63e9ceeb4de10005bc5b9b20625fba97cc2ad833490379079062fafb"
   },
   "readme_before_after": {
@@ -20,7 +20,7 @@
   },
   "studio": {
     "rev": 1,
-    "watch": "a7caf81aa5036fb76c8e49dd75b56acf69dc0d3c69a3bfa3e918d592b32b08ba"
+    "watch": "650c991a19fbd2eeea7d9b8753045f029d36036e5df2fb2320d7b070d53d7bac"
   },
   "studio_interview": {
     "rev": 1,
@@ -28,6 +28,6 @@
   },
   "thumbnails": {
     "rev": 1,
-    "watch": "3503eff7f2234fd36b2ca298fd09fc0c7a54ba643f5b6f0ea8aa58ae1e23ee09"
+    "watch": "c9a50d60e82a809b5bccd34094c0355ae9f8cf3e37f01c4dfe6f38a5366aea72"
   }
 }

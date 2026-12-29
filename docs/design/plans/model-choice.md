@@ -203,7 +203,7 @@ Start with these published results. Keep the method with each entry, including w
 | Source and job | Reference computer and work | Estimate in seconds per minute of footage | Peak main memory |
 | --- | --- | ---: | --- |
 | [faster-whisper Small](https://github.com/SYSTRAN/faster-whisper#benchmark), int8 | i7-12700K, 8 threads, 102 s for 13 min | 7.8 | 1,477 MB |
-| [English word timing](../../stages/transcribe.md#L260) | 16 cores, idle to busy | 5–12 | 1 GB plus 30 MB per minute |
+| [English word timing](../../stages/transcribe.md#verbatim-words-and-aligned-times-word-level-cuts) | 16 cores, idle to busy | 5–12 | 1 GB plus 30 MB per minute |
 | [MediaPipe Multiclass](../../explanation/matting-benchmark.md) | 24 logical CPUs, 1080p30, 10 s including start | 355 | 0.5 GB |
 | [BiRefNet General Lite](../../explanation/matting-benchmark.md) | Same CPU test | 13,320 | 6.5 GB |
 | [BiRefNet Portrait](../../explanation/matting-benchmark.md) | RTX 5080, same clip, directly or over the network | 834 or 864 | Worker peak unknown |

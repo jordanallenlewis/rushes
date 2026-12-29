@@ -570,7 +570,10 @@ def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
     from .util import log  # noqa: PLC0415
 
     over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
-    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over), apply_take_profile=False)
+    from . import model_decision  # noqa: PLC0415
+
+    prof = model_decision.apply(profiles.load("base", overrides=over))
+    ctx = Ctx(take=folder, outdir=scratch, profile=prof, apply_take_profile=False)
     used["note"] = "no audio files"
     state: dict = {}
 
@@ -1608,6 +1611,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     plan_warnings += remote.mismatches
     if prof is not None:
         try:
+            from . import model_decision  # noqa: PLC0415
+
+            prof = model_decision.apply(prof, paired=True)
             stages = stage_plan(prof, caps, remote=remote)
             plan_warnings += [w for v in stages.values() for w in v["warnings"]]
         except ProfileError as e:
@@ -1648,7 +1654,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     data["graphics"] = _graphics_status(data["hyperframes"])
     from .toolreport import machine  # noqa: PLC0415
 
-    best = machine(prof.get if prof is not None else lambda key, default=None: default)
+    best = (
+        machine(prof.get, prof.section, prof.model_decisions) if prof is not None else machine(lambda key, default=None: default)
+    )
     from .skills_install import check_installed  # noqa: PLC0415
 
     data["skills"] = check_installed()

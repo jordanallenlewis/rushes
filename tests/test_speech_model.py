@@ -97,7 +97,7 @@ def test_the_state_follows_the_recogniser_that_will_run(tmp_path, monkeypatch):
     assert S.state(EN)["state"] == "ready" and readiness.speech_cached("small.en")
     assert not readiness.speech_cached()
     auto = _prof(**{"transcribe.language": "auto"})
-    assert S.state(auto)["size"] == readiness.speech_part()["size"] == 486_000_000
+    assert S.state(auto)["size"] == readiness.speech_part()["size"] == S.SIZES["small"]
     _put(tmp_path / "models", "small")
     assert readiness.speech_cached() and S.state(auto)["state"] == "ready"
 
@@ -360,6 +360,8 @@ def test_a_full_disk_says_how_much_room_it_needs(monkeypatch, server):
 def refused(here, monkeypatch, tmp_path):
     """The recogniser is asked to load a model it cannot get."""
     _put(tmp_path / "models", "small.en")
+    _put(tmp_path / "models", "small")  # new projects detect the spoken language
+    monkeypatch.setattr(models, "fetch", lambda *a, **k: pytest.fail("no network"))
     tried = []
 
     class WhisperModel:

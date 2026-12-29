@@ -129,6 +129,15 @@ def _resolve(  # noqa: ANN202
     )
 
 
+def _local_accel(accel: str, selected: dict) -> str:
+    """Run automatic choices on the tested backend while respecting explicit hardware settings."""
+    backend = selected.get("backend")
+    if selected.get("computer") == "local" and backend in MODEL_BACKENDS:
+        if backend == "cpu" or model_backend(accel) not in ENGINE_BACKENDS:
+            return backend
+    return accel
+
+
 def plan_family(port: Port, profile, caps: dict | None = None, offered: Callable[[Engine], bool] | None = None):  # noqa: ANN001, ANN201
     """(engine id, probed backends, manifest) a run would use for this port: what `rushes doctor` reports.
 
@@ -136,9 +145,10 @@ def plan_family(port: Port, profile, caps: dict | None = None, offered: Callable
     (from `hardware.detect`) backends the machine does not offer are dropped too. ``offered``: as in `_resolve` (an
     engine a healthy remote worker advertises counts even with no local backend).
     """
+    selected = importlib.import_module(".model_pin", __package__).decision(profile, port.family, None)
     allow = set(profile.get("plugins.allow") or [])
-    choice = profile.get(f"{port.family}.engine", "auto") or "auto"
-    accel = profile.get("hardware.accel", "auto") or "auto"
+    choice = selected.get("engine") or profile.get(f"{port.family}.engine", "auto") or "auto"
+    accel = _local_accel(profile.get("hardware.accel", "auto") or "auto", selected)
     eng, backends = _resolve(port, choice, allow, accel, None, caps, offered)
     return eng.manifest.id, backends, eng.manifest
 
@@ -178,13 +188,20 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
             else "install the extra or plugin that provides one, or skip the stage",
             stage=ctx.stage,
         )
-    choice = choice or ctx.p(f"{family}.engine", "auto") or "auto"
-    accel = ctx.p("hardware.accel", "auto") or "auto"
+    selected = importlib.import_module(".model_pin", __package__).decision(ctx.profile, family, ctx.stage)
+    if selected.get("reason"):
+        error = EngineError("unavailable", selected["reason"], fix="Choose another model in Settings under Local models.")
+        error.fallback = False
+        raise error
+    choice = choice or selected.get("engine") or ctx.p(f"{family}.engine", "auto") or "auto"
+    accel = _local_accel(ctx.p("hardware.accel", "auto") or "auto", selected)
     # Transport code is loaded only when selection runs.  Keeping the import out of the static stage-code graph means
     # an HTTP/lease change does not invalidate cached stage pixels.
     remote_api = importlib.import_module("rushes.engines.remote")
 
     remote = remote or ctx.p("hardware.remote", "auto") or "auto"
+    if selected.get("computer") == "local":
+        remote = "off"
     families = ctx.p("hardware.remote_families") or None
     eng, backends = _resolve(
         port,
@@ -192,7 +209,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         allow,
         accel,
         ctx.stage,
-        offered=lambda e: remote_api.offers(e, accel, remote=remote, families=families),
+        offered=lambda e: remote_api.offers(e, accel, remote=remote, families=families, decision=selected),
     )
     worker_only = not backends
     notices: list[dict] = []
@@ -210,6 +227,8 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         probe=probe,
         warn=lambda s: ctx.events.notice("warning", s, stage=ctx.stage) and None,
         ledger=None if probe else ledger(ctx),
+        decision=selected if selected.get("engine") == eng.manifest.id else None,
+        stop_missing=ctx.p("hardware.missing", "fallback") == "stop",
     )
     if not backends:  # chosen for the worker only, and the worker is not usable now: the local choice after all
         eng, backends = _resolve(port, choice, allow, accel, ctx.stage)

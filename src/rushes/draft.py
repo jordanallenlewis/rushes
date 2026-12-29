@@ -23,6 +23,7 @@ import os
 import shutil
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -92,7 +93,7 @@ def draft_profile(prof: Profile, height: int = DEFAULT_HEIGHT) -> Profile:
     source["render.width"] = source["render.height"] = "draft tier"
     # the moves stage plans against the master's frame (headroom), so the draft shows the master's moves
     values["moves.headroom_size"], source["moves.headroom_size"] = full, "draft tier"
-    return Profile(prof.name, prof.path, values, source, list(prof.chain), dict(prof.platforms))
+    return replace(prof, values=values, source=source, chain=list(prof.chain), platforms=dict(prof.platforms))
 
 
 class SharedCtx(Ctx):

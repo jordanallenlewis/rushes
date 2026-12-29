@@ -20,6 +20,12 @@ keeps its full tag. A confidence score below 0.8 or a conflicting detection leav
 Only confirmed English gets the voice check, name correction and automatic speech cuts described below.
 See [how to check a language](../how-to/languages.md) for Studio controls and the recordings tried.
 
+The [speech model you choose in Settings](../models.md#which-model-edits-the-video) applies to both detection
+and transcription. A choice of multilingual Small stays multilingual even for English. The `english_only` rule
+below applies when the profile or default chooses the size. Changing the model or its files invalidates a previous
+hearing of the same sound. Check `model`, `revision` and `digest` in `work/transcribe.json` for the faster-whisper
+package that ran.
+
 ## Camera signs
 
 Rushes skips the picture pass unless speech contains repeated candidates and RapidOCR is installed.

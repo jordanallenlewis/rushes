@@ -41,7 +41,7 @@ from typing import Callable
 
 import numpy as np
 
-from .. import damage, ffprogress
+from .. import damage, ffprogress, model_decision
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError, storage_error
@@ -296,7 +296,9 @@ def _select_face(ctx: Ctx):  # noqa: ANN202
     try:
         return ctx.engines.select("face"), None
     except RushesError as e:
-        if e.kind not in ("engine_unavailable", "unavailable", "missing_tool"):
+        if e.kind not in ("engine_unavailable", "unavailable", "missing_tool") or model_decision.material(
+            ctx.profile, "face"
+        ).get("reason"):
             raise
         choice = ctx.p("face.engine", "auto") or "auto"
         if choice != "auto":
@@ -540,7 +542,12 @@ def _role_key(ctx: Ctx, rush: Path, offset: float, bound, screen: bool = False, 
     return role_key(
         source_hash=f"{rush.name}:{rush_hash(rush, hashes_memo(ctx.outdir))}",
         offset=offset,
-        settings={"fps": float(ctx.p("analyze.fps")), "width": int(ctx.p("analyze.width")), "screen": screen}
+        settings={
+            "fps": float(ctx.p("analyze.fps")),
+            "width": int(ctx.p("analyze.width")),
+            "screen": screen,
+            "model": model_decision.material(ctx.profile, "face"),
+        }
         | ({"joins": list(joins)} if joins else {}),
         engine_fp=bound.fingerprint() if bound is not None else None,
         engine_params=bound.params(ctx, record=False) if bound is not None else {},

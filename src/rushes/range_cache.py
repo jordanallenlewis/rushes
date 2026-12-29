@@ -391,6 +391,8 @@ def run_range(bound: BoundEngine, req: Any, ctx: Ctx, *, cache_only: bool = Fals
     def key_for(backend: str) -> str:
         params = bound.params(ctx, backend)  # resolved for this backend
         material: dict[str, Any] = {"params": params, "req": extras, "pad": pad}
+        if m.family in (ctx.profile.model_decisions or {}):
+            material["model"] = importlib.import_module(".model_decision", __package__).material(ctx.profile, m.family)
         if port_key is not None:  # what the port's prepare step adds to the request (a matte seed mask)
             ectx = EngineCtx(
                 backend=backend,

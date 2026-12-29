@@ -1241,7 +1241,7 @@ components:
   update_source:
     type: hf
     id: black-forest-labs/FLUX.2-klein-4B
-  install: rushes tools install best (on a supported GPU)
+  install: rushes tools install best
   used_by:
   - thumbnails
   fallback: the thumbnails stage's frame-and-plate recipe; next local image provider

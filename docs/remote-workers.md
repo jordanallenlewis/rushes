@@ -37,6 +37,11 @@ asking again. Other computers can finish their installations.
 `POST /v1/model-control` to pause, resume or cancel a download. These requests use the paired connection and send no footage,
 download address or account details. An unpaired worker can offer only models already installed there.
 
+For [Hugging Face downloads](models.md#find-more-on-hugging-face), `POST /v1/hub-model` sends the job, model,
+public repository name and pinned revision. The receiving computer looks up the files, checks they fit and
+asks its owner to review the licence and approve this download in **Local models**. Permission to install
+missing Rushes parts never skips this review. Any required Hugging Face sign-in stays on that computer.
+
 ## Set up the worker (GPU machine)
 
 1. Install the **same Rushes version** as the client, plus the GPU runtime. NVIDIA on Windows or Linux:

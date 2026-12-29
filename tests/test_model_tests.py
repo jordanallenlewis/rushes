@@ -20,7 +20,7 @@ def choice():
     m = next(m for m in model_choices.catalogue() if m.model == "base.en")
     d = device(installed={m.model: m.revision}, versions={m.engine: "1"})
     old = next(m for m in model_choices.catalogue() if m.model == "tiny.en")
-    model_choices.save("speech", old, "local")
+    model_choices.save("speech", old, "local", languages=["en"])
     return m, d
 
 

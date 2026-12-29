@@ -2,7 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
-import type { Advice, ModelAction, ModelWork } from './localModels';
+import type { Advice, HubAction, HubPage, HubStatus, ModelAction, ModelWork } from './localModels';
 import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
@@ -176,6 +176,7 @@ export class Client {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: 'same-origin',
+        ...(path === 'api/local-models/hub' ? { redirect: 'error' } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch {
@@ -446,6 +447,12 @@ export class Client {
   }
   localModels(profile: string, action?: ModelAction): Promise<Advice> {
     return action ? this.post<Advice>('api/local-models', { profile, ...action }) : this.get<Advice>('api/local-models', { profile });
+  }
+  searchModels(profile: string, job: string, query: string, cursor?: string): Promise<HubPage> {
+    return this.post('api/local-models/hub', { profile, action: 'search', job, query, cursor });
+  }
+  hubModel(profile: string, action: HubAction): Promise<HubStatus> {
+    return this.post('api/local-models/hub', { profile, ...action });
   }
   readiness(id: string, ids?: string[]): Promise<Readiness> {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;

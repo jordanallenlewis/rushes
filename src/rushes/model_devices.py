@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from . import __version__, compute, devices, hardware, model_choices, models, readiness, settings, speech_model, workers
-from .engines import lanes, remote, room
+from .engines import lanes, model_pin, remote, room
 from .mediapipe_runtime import mediapipe_available
 
 MIB = 1 << 20
@@ -178,6 +178,7 @@ def offer(health: Any) -> dict:
     info.update(
         cpu=_text(raw.get("cpu")),
         version=_text(health.get("version")),
+        hub_models=health.get("hub_models") is True,
         engines={},
         versions={},
         installed={},
@@ -189,7 +190,8 @@ def offer(health: Any) -> dict:
     try:
         for eid, engine in engines.items():
             entry = health["engines"].get(eid)
-            if not entry or not remote.engine_matches(engine.manifest, entry):
+            # An older worker can advertise an engine without being able to confirm which weights ran.
+            if not entry or not remote.engine_matches(engine.manifest, entry) or not isinstance(entry.get("model_digests"), dict):
                 continue
             use = [
                 b for b in engine.manifest.backends if b != "cpu" and b in entry["backends"] and b in raw["engines"].get(eid, ())
@@ -208,7 +210,7 @@ def offer(health: Any) -> dict:
                 )
         for m in items:
             if m.engine in info["engines"]:
-                if raw["installed"].get(m.model) == m.revision:
+                if raw["installed"].get(m.model) == m.revision and model_pin.matches(health["engines"][m.engine], m.choice()):
                     info["installed"][m.model] = m.revision
                     info["remaining"][m.model] = 0
                 elif 0 < (left := _number(raw["remaining"].get(m.model))) <= m.size:
@@ -274,6 +276,7 @@ def readings(profile: Any) -> list[dict]:
                 online=ok,
                 at=data.get("at", 0),
                 paired=paired,
+                hub_models=bool(paired and ok and data.get("hub_models")),
                 busy=busy,
                 queue=remote.BUSY_MARK_DEFAULT_S if busy else 0,
                 upload=rate,

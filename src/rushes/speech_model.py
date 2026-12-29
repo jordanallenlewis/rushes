@@ -14,6 +14,7 @@ Invariants:
 - A file that is not the expected one is never used. Test: tests/test_speech_model.py::test_a_wrong_file_is_never_used
 - A failure is told without an address, a code or a program's own text. Test: tests/test_speech_model.py::test_a_refused_connection_is_told_in_plain_words
 - A missing model never makes a storyboard without words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- Studio checks the model selected for the edit. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from . import models, origin
 from .contract import RushesError
 from .engines.ports import EngineError
 from .pipeline import StageFailed
-from .speech_files import PACKAGES, SIZES
+from .speech_files import MODEL_REVISIONS, PACKAGES, SIZES
 from .util import log, passing_network_error
 
 REASON = "speech_model"  # ``error.reason`` of the JSON envelope, by which a page knows this failure
@@ -105,6 +106,21 @@ def _serving() -> bool:
     from .engines import remote  # noqa: PLC0415
 
     return remote.SERVING.get() or bool(os.environ.get(remote.SERVING_ENV))
+
+
+def identity(model: str) -> dict[str, str]:
+    """What the recogniser opens, including helpers. Never put a folder path in a record or key."""
+    from .model_choices import revision  # noqa: PLC0415
+
+    if model in PACKAGES:
+        return {"model": model, "revision": MODEL_REVISIONS[model], "digest": revision(entry(model))}
+    files = []
+    if folder := _folder(model):
+        for name in LOADER_FILES:
+            p = folder / name
+            if p.is_file():
+                files.append({"name": name, "size": p.stat().st_size, "sha256": models.digest(p)})
+    return {"model": "local folder", "digest": revision({"files": files}) if files else "missing"}
 
 
 def auto_fetch(model: str) -> bool:
@@ -232,6 +248,12 @@ def transcripts(take: Path, files: list[Path], sound: set[Path] | None = None) -
     return {p: sidecar_of(p) or own for p in recorded}
 
 
+def _effective(prof: Any) -> Any:
+    from . import model_decision, profiles  # noqa: PLC0415
+
+    return model_decision.apply(prof) if isinstance(prof, profiles.Profile) else prof
+
+
 def _model(prof: Any) -> str:
     from .engines.asr_model import profile_model  # noqa: PLC0415
 
@@ -243,14 +265,19 @@ def state(prof: Any, take: Path | None = None) -> dict:
     download of ``size`` bytes (None: not known); ``none``: no recogniser is installed. No connection, no model is loaded."""
     from .stages import transcribe as T  # noqa: PLC0415
 
-    model = _model(prof)
-    out = {"state": "ready", "size": None, "name": "English speech model" if model.endswith(".en") else "Speech model"}
+    prof = _effective(prof)
+    out = {"state": "ready", "size": None, "name": "Speech model"}
     if take is not None:
         from .storyboard.read import material  # noqa: PLC0415
 
         found = material(take) if take.is_dir() else []
         if found and all(transcripts(take, found).values()):
             return out
+    if reason := (getattr(prof, "model_decisions", None) or {}).get("speech", {}).get("reason"):
+        return {**out, "state": "failed", "message": reason, "reason": "other"}
+    model = _model(prof)
+    if model.endswith(".en"):
+        out["name"] = "English speech model"
     ctx: Any = SimpleNamespace(p=prof.get, take=take)
     if T.asr_engine(ctx, sidecar=False) == "whisper.cpp":
         from .engines.asr_model import check_language
@@ -389,10 +416,11 @@ class Fetch:
     def view(self, prof: Any, take: Path | None = None) -> dict:
         """``state``, or ``{state: downloading, done, total, left}`` (``total`` None until it is known, ``left`` in seconds or
         None), or ``{state: failed, message, reason}``; ``size`` and ``name`` are always there."""
+        prof = _effective(prof)
         job = self._job
         finishing = job is not None and not job.over
         now = state(prof, take)
-        if job is None or job.model != _model(prof):
+        if job is None or now["state"] == "failed" or job.model != _model(prof):
             return now
         # A final file becomes visible just before the installer checks the complete package and
         # releases its lock. Keep the progress bar until it has finished that check.
@@ -413,13 +441,18 @@ class Fetch:
 
     def start(self, prof: Any, *, automatic: bool = False) -> dict:
         """Begin, or go on where an earlier try ended. Pressed twice, it is the same download."""
-        now, model = state(prof), _model(prof)
+        prof = _effective(prof)
+        now = state(prof)
+        if now["state"] == "failed":
+            return now
+        model = _model(prof)
         with self._lock:
             going = self._job if self._job and (self._job.paused or not self._job.over) else None
             if going and going.model != model:
                 return {**now, "state": "failed", "message": ANOTHER, "reason": "other"} if now["state"] == "missing" else now
             if now["state"] == "missing" and going is None:
-                if model not in PACKAGES or origin.guarded() or (automatic and not auto_fetch(model)):
+                selected = (getattr(prof, "model_decisions", None) or {}).get("speech", {}).get("computer")
+                if model not in PACKAGES or origin.guarded() or (automatic and (selected or not auto_fetch(model))):
                     return {**now, "state": "failed", "message": CHOOSE, "reason": "other"}
                 job = self._job = _Job(model)
                 job.thread = threading.Thread(target=self._run, args=(job,), name="speech-model", daemon=True)
@@ -431,6 +464,7 @@ class Fetch:
         return job is not None and not job.over and not job.paused
 
     def pause(self, prof: Any, on: bool) -> None:
+        prof = _effective(prof)
         with self._lock:
             job = self._job
             if job is None or job.model != _model(prof) or (job.over and not job.paused) or job.paused == on:

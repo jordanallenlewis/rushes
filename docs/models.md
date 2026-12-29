@@ -10,8 +10,7 @@ for the separate installation of FLUX.
 
 Open **Settings → Local models** in the studio or expand **Local models** during setup. Rushes suggests a model and
 a computer for each job. It checks your profile, spoken languages, available tools, memory and disk space on this
-computer and others you [pair in Hardware](how-to/two-computers.md). These reviewed downloads need no account.
-Hugging Face search and sign-in are not available in the studio yet.
+computer and others you [pair in Hardware](how-to/two-computers.md). The suggested downloads need no account.
 
 1. Check **Spoken languages**. Choose more than one for mixed speech. A language set in the profile takes priority.
 2. Choose **Change** to pick a different model or computer. Where there are alternatives, **Compare** shows speed,
@@ -24,8 +23,7 @@ Hugging Face search and sign-in are not available in the studio yet.
 For one job, **Install only** leaves your preference alone. **Use this model** installs any missing files and saves
 your choice on this computer only after the model passes an offline test. If the test fails, times out or you cancel,
 your previous choice stays in place. Choose **Always use the recommended one** to reset the preference.
-**Saved preferences do not yet control edits.** Edits still follow the profile and existing automatic choices.
-Preparing a model leaves disabled jobs off.
+Preparing a model leaves disabled jobs off and keeps the same permissions for sharing footage.
 
 **Measure speed** runs the model on a built-in recording on the chosen computer. No recording of yours is sent.
 After a warm-up, Rushes takes the middle of three times and shows seconds per minute of footage or per thumbnail.
@@ -34,6 +32,63 @@ Startup time is shown separately. The test stops after a minute or at the memory
 Under **Installed on this computer**, choose **Remove** to see which jobs use the files and how much space you can
 free before confirming. Rushes removes only copies it manages, including their verified conversions. Shared files
 stay in place. A saved choice stays visible if its files are missing.
+
+### Which model edits the video
+
+Rushes reads your choices when the edit starts. Changes in Settings apply to the next edit. A model named by the
+project, command line or profile takes priority. Otherwise Rushes uses your saved model and computer for that job.
+On automatic, Rushes can use a recommended model that passed the sample on that computer. Without one it follows
+the usual defaults for the job.
+
+For example, if you choose multilingual Small for speech, it stays multilingual even on an English recording.
+For automatic language detection or more than one spoken language, choose a multilingual model. If a saved speech
+model is missing or incompatible, open **Change** to install it again or choose another. With automatic speech
+recognition, a [supplied transcript](stages/transcribe.md) still comes first. For faster-whisper, check
+`model`, `revision` and `digest` in `work/transcribe.json` to see which files the edit used.
+
+### Find more on Hugging Face
+
+1. Open **Change → Find more on Hugging Face** beside a job. Search by model name, `@author` or `author/model`.
+   For example, try `yunet` under **Find faces**. Searches are anonymous. Hugging Face gets the search terms and
+   job type. Rushes checks your computers locally.
+2. Check the original author, who exported the model, the licence and the download size. Expand **Pinned revision**
+   to see the exact version, files and checksums. Each computer shows whether the model fits its memory and disk.
+   If no computer can run it, search for the full `author/model` to see why.
+3. Here, choose **Review download**, check the licence and choose **Install and try**. For a paired computer,
+   choose **Review on** that computer, then **Send for review**. Its owner opens **Local models → Review**, checks
+   the licence and chooses **Allow this download** there. Even with automatic permission for missing Rushes parts,
+   each Hugging Face download needs approval on the computer that will run it.
+4. **Show details** opens progress. You can pause, resume or cancel. **Retry** checks the same revision and files.
+   Rushes verifies sizes and SHA-256 checksums, then runs a short offline test on the chosen computer.
+   After it passes, select that model and computer under **Change** and choose **Use this model** to save it.
+
+Search currently accepts ONNX files and helpers that match the reviewed versions for face detection, separating a
+person, thumbnail cut-outs, English word timing, depth and sound recognition. A new source can supply the same
+files. **Should fit, not tested** means you can try that source by hand. **Tested by Rushes** identifies the
+reviewed source and revision. Rushes refuses unknown weights, unclear or conflicting licences, pickle files and
+models that require code from the repository. For speech, use the reviewed Whisper packages under **Change**.
+
+### When a model needs a Hugging Face account
+
+Searching and downloading open models are anonymous. For a model that needs permission, sign in on the computer
+that will download it. Under **Paste a token**, follow [Create a token on Hugging Face](https://huggingface.co/settings/tokens/new?tokenType=fineGrained),
+give it read access to the selected model and paste it into **Access token**. You can also choose **Use the
+Hugging Face sign-in on this computer**. Rushes asks before reading that sign-in.
+
+If the author asks you to accept terms, use **Review terms on Hugging Face**. The author may need to approve
+your request. Rushes checks again while you wait and continues the same download once you have access.
+Choose **Check again** to check immediately, or cancel and choose an open model.
+
+By default a new sign-in lasts for one download. You can save it in Windows Credential Manager, macOS Keychain
+or Linux Secret Service when available. **Sign out** cancels pending use and clears the Rushes sign-in on
+this computer, even offline. Other applications keep their own sign-ins. A paired computer never receives
+your access token from this studio.
+
+Browser sign-in stays hidden until Rushes Studio has a public OAuth registration. Builds with a public
+client ID in `hf_access.CLIENT_ID` can open Hugging Face in the system browser and request only
+`gated-repos` access. On the same computer the browser returns to a temporary loopback address.
+For another browser, approve sign-in for the named computer and enter the short code on Hugging Face.
+Only that computer checks for approval. If the code expires, start again or use a token there.
 
 ## Command line
 

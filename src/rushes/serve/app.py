@@ -2666,7 +2666,19 @@ def build_app(cfg: Config) -> Starlette:
     from .local_models import LocalModels  # noqa: PLC0415
 
     local_parts = readiness.Preparation(activate_if_idle=going.activate_if_idle)
+    from . import hub_models  # noqa: PLC0415
+
     local_models = LocalModels(local_parts, speech)
+    exports = hub_models.HubModels()
+
+    @handle("serve local models")
+    async def hub_models_ep(request: Request) -> Response:
+        if not local_models.available(_loopback(request)):
+            raise _Answer(403, "usage", "Choose local models on this computer.", "Open Settings on that computer.")
+        body = await _small_body(request)
+        name = checked_name(body.pop("profile")) if "profile" in body else profile_of(None)
+        result = await anyio.to_thread.run_sync(hub_models.answer, exports, shared.get("on"), name, profile_dirs(), body)
+        return _ok("serve local models", result)
 
     @handle("serve local models")
     async def local_models_ep(request: Request) -> Response:
@@ -3275,6 +3287,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
+        Route("/api/local-models/hub", hub_models_ep, methods=["POST"]),
         Route("/api/local-models", local_models_ep, methods=["GET", "POST"]),
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
@@ -3447,6 +3460,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def stop_services() -> None:
             closing.set()
+            exports.stop()
             local_models.work.stop()
             tidier.stop()
             keeper.stop()

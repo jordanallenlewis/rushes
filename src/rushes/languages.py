@@ -61,7 +61,7 @@ def saved(profile: Profile, take: Path, outdir: Path) -> Profile:
             data = json.loads(read_text_shared(path))
             for part in keys:
                 data = data.get(part) if isinstance(data, dict) else None
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if data == "auto":
             break

@@ -26,9 +26,9 @@ def test_precedence(tmp_path):
         assert "revision" not in pin and str(tmp_path) not in str(pin)
         return pin["origin"], pin["model"]
 
-    assert choice() == ("profile", "small.en")
-    assert choice(hardware="apple") == ("hardware", "medium.en")
-    assert choice(hardware="apple", overrides=["transcribe.model=base"]) == ("--set", "base.en")
+    assert choice() == ("profile", "small")
+    assert choice(hardware="apple") == ("hardware", "medium")
+    assert choice(hardware="apple", overrides=["transcribe.model=base"]) == ("--set", "base")
     assert choice(overrides=["transcribe.model=tiny", "transcribe.english_only=false"]) == ("--set", "tiny")
     explicit_engine = profiles.load("base", overrides=["transcribe.engine=faster-whisper"])
     assert resolve(explicit_engine, "speech", SAVED) == {"origin": "manual", **SAVED}
@@ -36,7 +36,7 @@ def test_precedence(tmp_path):
 
 def test_languages():
     p = profiles.load("base", overrides=["transcribe.model=medium"])
-    assert languages(p) == ("en",)
+    assert languages(p) == ("auto",)
     assert languages(p, ["en-US", "en", "fr"]) == ("en", "fr")
     assert resolve(p, "speech", usual=["en", "fr"])["model"] == "medium"
     auto = profiles.load("base", overrides=["transcribe.language=auto", "transcribe.model=medium"])

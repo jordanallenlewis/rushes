@@ -9,6 +9,7 @@ transcribe stage's recogniser, so the log needs no network. ``<folder>/_rushes/l
 
 Invariants:
 - A clip's entry is reused while its file (size, modification time) and the settings that shape it stay the same. Test: tests/test_footage_log.py::test_a_second_log_reuses_unchanged_clips
+- Reuse recognised words only for the exact recogniser and weights. Test: tests/test_speech_choice.py::test_reuse_checks_the_whole_package
 - Find returns the clip and time range of a spoken phrase, exact words first, then the nearest wording. Test: tests/test_footage_log.py::test_find_returns_the_clip_and_time_of_a_phrase
 - Shot search joins neighbouring frames that match into one range, inside the clip, and returns nothing when no frame matches. Test: tests/test_footage_log.py::test_shot_search_returns_the_range_that_shows_it
 - Shot search checks the complete local checkpoint. Test: tests/test_picture_models.py::test_a_bad_helper_blocks_loading
@@ -95,6 +96,7 @@ def transcript(clip: Path, work: Path, prof, has_audio: bool) -> tuple[list[dict
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     info = {"engine": rec.get("engine"), "unheard": rec.get("unheard") or []}
+    info.update({k: rec[k] for k in ("model", "revision", "digest") if k in rec})
     if rec.get("engine") == "none":
         info["reason"] = f"no speech recogniser is set up (rushes[asr] or whisper.cpp) and no {clip.stem}.srt beside it"
     return words, sents, info
@@ -277,10 +279,17 @@ def picture(clip: Path, pr: dict) -> dict:
 # --- the log ---------------------------------------------------------------------------------------------------------
 
 
-def _settings(prof) -> dict:  # noqa: ANN001
+def _settings(prof, work: Path, side: Path | None) -> dict:  # noqa: ANN001
     """The profile values that shape an entry: a change makes every clip's entry be measured again."""
-    keys = [k for k in prof.values if k.startswith(("transcribe.", "asr.", "retakes.", "lint.proper"))]
-    return {k: prof.values[k] for k in sorted(keys)} | {"schema": SCHEMA}
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .stages import transcribe  # noqa: PLC0415
+
+    settings = prof.subset(["retakes", "lint.proper", "transcribe.sentence_gap", "transcribe.language"])
+    if not side:
+        ctx = Ctx(take=work, outdir=work, profile=prof, stage="transcribe")
+        values = ctx.profile.subset(["transcribe", "asr", *transcribe.TRIM_KEYS, *transcribe.NAME_KEYS])
+        settings.update(transcribe._key_values(ctx, values))
+    return settings | {"schema": SCHEMA}
 
 
 def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
@@ -293,7 +302,7 @@ def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
         "sidecar": [side.name, side.stat().st_mtime_ns] if side else None,
-        "settings": json.loads(json.dumps(_settings(prof), default=str)),
+        "settings": json.loads(json.dumps(_settings(prof, work, side), default=str)),
     }
     cached = work / "entry.json"
     if cached.is_file():
@@ -325,6 +334,9 @@ def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
 
 def build(folder: Path, prof) -> dict:  # noqa: ANN001
     """Log every clip of ``folder`` into ``<folder>/_rushes/log/`` (log.md and log.json) and return the document."""
+    from . import model_decision  # noqa: PLC0415
+
+    prof = model_decision.apply(prof, paired=True)
     clips = clips_in(folder)
     root = folder / LOG_DIR
     remove_links_out(root.parent)

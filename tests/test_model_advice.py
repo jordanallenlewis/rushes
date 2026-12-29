@@ -33,7 +33,7 @@ def device(wid="local", **kwargs):
 
 
 def row(*devices, job="speech", overrides=None, prefs=None):
-    result = advise(profiles.load("base", overrides=overrides), list(devices), prefs or {})
+    result = advise(profiles.load("base", overrides=overrides), list(devices), {"languages": ["en"]} if prefs is None else prefs)
     return next(r for r in result["rows"] if r["job"] == job)
 
 
@@ -42,6 +42,8 @@ def timed(seconds, load=0, backend="cpu", model="small.en"):
 
 
 def test_unknown_speed_and_mixed_languages():
+    automatic = row(device(), prefs={})["suggested"]
+    assert automatic["model"] == "small" and automatic["quality"] is None and automatic["speed"] is None
     english = row(device())["suggested"]
     assert english["model"] == "small.en" and english["quality"] == 78.6 and english["speed"] is None
     prefs = dict(languages=["en", "es"], choices={"speech": english})
@@ -55,7 +57,7 @@ def test_unknown_speed_and_mixed_languages():
 
 def test_default_can_be_changed_and_profile_wins():
     saved = next(m for m in model_choices.catalogue() if m.model == "base.en").choice("local")
-    prefs = {"choices": {"speech": saved}}
+    prefs = {"choices": {"speech": saved}, "languages": ["en"]}
     r = row(device(), prefs=prefs)
     assert r["current"]["model"] == "base.en" and r["suggested"]["model"] == "small.en"
     r = row(device(), prefs=prefs, overrides=["transcribe.model=medium"])

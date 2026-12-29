@@ -637,6 +637,44 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/local-models/hub:
+    post:
+      tags: [serve]
+      summary: Search for a compatible Hugging Face export or manage a reviewed download.
+      description: >-
+        Only the local studio accepts this request. Search sends a job, query and optional cursor.
+        Install requires the repo, revision, model, job, computer and approval from the displayed result.
+        Status returns progress and the sign-in methods available for a gated download.
+        Only the downloading computer accepts credentials. Tokens never appear in responses.
+        Allow requires the displayed approval for the incoming request. Controls name the active id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [search, install, status, allow, pause, resume, retry, cancel, token, saved, local, signout, check, browser, device]
+                profile: {type: string}
+                id: {type: string}
+                job: {type: string}
+                query: {type: string}
+                cursor: {type: string}
+                repo: {type: string}
+                model: {type: string}
+                computer: {type: string}
+                revision: {type: string}
+                approval: {type: string}
+                save: {type: boolean}
+                token: {type: string, writeOnly: true, format: password}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/local-models:
     get:
       tags: [serve]

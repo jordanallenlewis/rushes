@@ -1,6 +1,7 @@
 """Thumbnail direction: distinct real frames, one matte each, validated creative briefs, and one compositor.
 
 Invariants:
+- A selected thumbnail model wins over the automatic portrait preset, independently of the video. Test: tests/test_picture_choice.py::test_thumbnail_cutout_runs_the_selected_model
 - Only whole kept sentences support spoken headlines. Test: tests/test_thumbs_guard.py::test_a_cut_cannot_remove_a_denial
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
@@ -25,6 +26,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from copy import copy as shallow_copy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +35,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, made_facts, privacy, redact, sdr
+from .. import decisions, gatehelp, made_facts, model_decision, privacy, redact, sdr
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
@@ -106,8 +108,26 @@ MATTE_FP = "thumbs_matte.fp"
 MIN_TEXT_HEIGHT_320 = 12.0
 
 
-def _cutout_matte(ctx: Ctx) -> BoundEngine:
-    return ctx.engines.select("matte", remote=None)
+def _thumbnail_context(ctx: Ctx) -> Ctx:
+    """Use the thumbnail choice without changing the video stage running beside it."""
+    choice = model_decision.material(ctx.profile, "thumbnail")
+    if choice.get("reason"):
+        raise StageFailed(choice["reason"], fix="Choose a thumbnail model in Settings → Local models.")
+    video = model_decision.material(ctx.profile, "matte")
+    if not video and not choice:
+        return ctx
+    values = ctx.profile.values.copy()
+    if video:
+        values = {k: v for k, v in values.items() if not k.startswith("matte.")}
+        values.update(ctx.profile.matte_defaults)
+    if choice:
+        values["matte.engine"] = choice["engine"]
+        key = "mediapipe_model" if choice["engine"] == "matte/mediapipe" else "model"
+        values[f"matte.params.{key}"] = choice["variant"]
+    out = shallow_copy(ctx)
+    out.stage = "thumbnails"
+    out.profile = replace(ctx.profile, values=values)
+    return out
 
 
 def _worker_models(matte: BoundEngine) -> set[str]:
@@ -121,22 +141,26 @@ def _worker_models(matte: BoundEngine) -> set[str]:
     return {str(x) for x in info.get("models") or []}
 
 
-def _quality_matte_model(matte: BoundEngine, backend: str) -> str | None:
+def _quality_matte_model(ctx: Ctx, matte: BoundEngine, backend: str) -> str | None:
     if matte.manifest.id != "matte/birefnet":
         return None
+    chosen = ctx.p("matte.params.model", "auto")
+    if chosen and chosen != "auto":
+        return chosen
     if backend.startswith("remote:") and "birefnet-hr-matting" in _worker_models(matte):
         return "hr-matting"
     return "portrait"
 
 
 def _thumbnail_matte_params(ctx: Ctx, matte: BoundEngine) -> dict[str, dict]:
+    ctx = _thumbnail_context(ctx)
     out = {}
     for bound in (matte, matte.local):
         if bound is None:
             continue
         for backend in bound.backends:
             params = bound.params(ctx, backend)
-            model = _quality_matte_model(bound, backend)
+            model = _quality_matte_model(ctx, bound, backend)
             out[backend] = {**params, **({"model": model} if model else {})}
     return out
 
@@ -152,13 +176,14 @@ def _cutout_missing(ctx: Ctx, matte: BoundEngine, model: str | None = None) -> s
 
 
 def _cutout_engine(ctx: Ctx) -> tuple[BoundEngine | None, str | None]:
+    ctx = _thumbnail_context(ctx)
     try:
-        matte = _cutout_matte(ctx)
+        matte = ctx.engines.select("matte")
     except RushesError as error:
         return None, f"no matte engine: {error.message}"
     if matte.backend.startswith("remote:"):
         return matte, None
-    model = _cutout_missing(ctx, matte, _quality_matte_model(matte, matte.backend))
+    model = _cutout_missing(ctx, matte, _quality_matte_model(ctx, matte, matte.backend))
     if model and not degraded(ctx, [model], "thumbnails: no subject cut-out"):
         return None, f"model {model} is not downloaded"
     return matte, None
@@ -186,9 +211,10 @@ def _matte_fp_file(ctx: Ctx) -> Path:
         body = f"matte unused: {why}\n"
     else:
         try:
-            bound = _cutout_matte(ctx)
+            bound = _thumbnail_context(ctx).engines.select("matte", probe=True)
             params = _thumbnail_matte_params(ctx, bound)
-            body = json.dumps({"fingerprint": bound.fingerprint(), "params": params}, sort_keys=True) + "\n"
+            material = model_decision.material(ctx.profile, "thumbnail")
+            body = json.dumps({"fingerprint": bound.fingerprint(), "params": params, "model": material}, sort_keys=True) + "\n"
         except RushesError as error:
             body = f"matte unavailable: {error.message}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -209,6 +235,12 @@ def _still_files(ctx: Ctx) -> list[Path]:
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
+    if model_decision.material(ctx.profile, "matte"):
+        # The run's video override is independent. Only include the profile's original matte settings here.
+        values = {k: v for k, v in values.items() if k != "matte.engine" and not k.startswith("matte.params.")}
+        values.update(
+            {k: v for k, v in ctx.profile.matte_defaults.items() if k == "matte.engine" or k.startswith("matte.params.")}
+        )
     if ctx.p("thumbnails.count", 0) and not _safe_title(ctx, _title(ctx)):
         values = {**values, "title": "none: no words"}  # such covers once carried a stand-in; no others are made again
     if not ctx.p("thumbnails.count", 0) or ctx.p("thumbnails.style") in ("band", "poster"):
@@ -1083,7 +1115,8 @@ def _band_thumbnails(
         """The faces on a frame, in its pixels."""
         if item["path"] in found_faces:
             return found_faces[item["path"]]
-        detected = detect_faces(image)
+        engine = model_decision.material(ctx.profile, "face").get("engine")
+        detected = detect_faces(image, engine=engine) if engine else detect_faces(image)
         if "shot" in (item.get("row") or {}):
             detected = [box for box in detected or [] if len(box) < 5 or box[4] >= 0.7]
         faces = [
@@ -1476,7 +1509,9 @@ def _scene(ctx: Ctx, prompt: str, size: tuple[int, int], seed: int, work: Path) 
     made = generate_image(prompt, size, ctx=ctx, seed=seed, cache_dir=work / "scenes", local_only=True, prompted=True)
     if made.path is None or made.provider == "none":
         return made, "; ".join(made.notices) or "no local image model drew the scene"
-    faces = detect_faces(Image.open(made.path))
+    engine = model_decision.material(ctx.profile, "face").get("engine")
+    with Image.open(made.path) as image:
+        faces = detect_faces(image, engine=engine) if engine else detect_faces(image)
     if faces is None:
         return made, NO_FACE_CHECK
     if faces:
@@ -2189,6 +2224,8 @@ def thumbnails(ctx: Ctx) -> None:
                 skin_strength=0.0,
                 accent=ctx.p("brand_values.accent_color", "#5965f2"),
                 engine_params=matte_params,
+                model_material=model_decision.material(ctx.profile, "thumbnail"),
+                face_material=model_decision.material(ctx.profile, "face"),
                 defringe_px=float(settings.get("defringe_px", 40.0)),
                 threads=threads,
                 head_crop=True,
@@ -2199,6 +2236,8 @@ def thumbnails(ctx: Ctx) -> None:
             for candidate, result in zip(subjects, results, strict=True):
                 candidate["cutout"] = result
                 info = result[1]
+                if info.get("engine") == matte.manifest.id and info.get("backend"):
+                    matte.note_engine(_thumbnail_context(ctx), info["backend"], ran={"model": info.get("model")})
                 candidate["cutout_reason"] = info.get("reason")
                 if info["cache"] == "miss":
                     lane = cutout_lane(str(info.get("backend") or ""))

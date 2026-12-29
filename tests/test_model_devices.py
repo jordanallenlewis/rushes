@@ -7,7 +7,7 @@ import pytest
 
 from rushes import __version__, hardware, model_choices, runplan
 from rushes import model_devices as md
-from rushes.engines import remote, room
+from rushes.engines import model_pin, remote, room
 from rushes.worker import worker_engines
 
 
@@ -82,9 +82,11 @@ def test_only_a_live_allowed_compatible_worker_can_offer_a_model(monkeypatch):
     choice = next(m for m in model_choices.catalogue() if m.model == "small.en")
     eid = choice.engine
     version = worker_engines([eid])[eid].manifest.version
-    meta = {"version": version, "backends": ["cpu", "cuda"]}
+    pin = [choice.revision, model_pin.digest(eid, choice.model)]
+    meta = {"version": version, "backends": ["cpu", "cuda"], "model_digests": {choice.model: pin}}
     health = dict(
         version=__version__,
+        hub_models=True,
         engines={eid: meta},
         busy=True,
         local_models=dict(
@@ -116,6 +118,12 @@ def test_only_a_live_allowed_compatible_worker_can_offer_a_model(monkeypatch):
     assert result["paired"] and result["online"] and result["busy"] and result["queue"] > 0
     assert result["name"] == "Desktop" and result["upload"] == 8e6
     assert result["engines"] == {eid: ["cuda"]} and result["installed"] == {choice.model: choice.revision}
+    assert result["hub_models"]
+    meta["model_digests"][choice.model] = [choice.revision, "old"]
+    assert not read()["installed"]
+    del meta["model_digests"]
+    assert not read()["engines"]
+    meta["model_digests"] = {choice.model: pin}
     assert "private" not in json.dumps(result)
     assert md.readings({"hardware.remote_families": ["matte"]})[1]["engines"] == {}
     config = remote.RemoteConfig("", pin="test", worker_id="paired", off=frozenset({"cuda"}))

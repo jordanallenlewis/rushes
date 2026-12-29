@@ -127,7 +127,14 @@ class Trials:
             m = next((m for m in model_choices.catalogue() if m.family and (m.job, m.model, m.revision) == wanted), None)
             if not m or self.worker._closed:
                 raise ValueError(_UNAVAILABLE)
-            if self.current or self.worker.active or self.worker.running or self.worker.preparation.downloading():
+            hub = getattr(self.worker, "model_hub", None)
+            if (
+                self.current
+                or self.worker.active
+                or self.worker.running
+                or self.worker.preparation.downloading()
+                or (hub and hub.busy())
+            ):
                 raise ValueError(_BUSY)
             task = _Trial(pair_id, body.copy())
             self.current = task

@@ -3,6 +3,8 @@
   import { app } from '../lib/app.svelte';
   import { amount, keyOf, pick, picked, selection, totals, type Advice, type ModelRow, type ModelAction, type Picks } from '../lib/localModels';
   import ThinBar from './ThinBar.svelte';
+  import ModelHub from './ModelHub.svelte';
+  import Icon from './Icon.svelte';
   import ModelComparison from './ModelComparison.svelte';
 
   let { profile = 'talking-head', highlight = '' }: { profile?: string; highlight?: string } = $props();
@@ -12,7 +14,9 @@
   let open = $state('');
   let busy = $state(false);
   const active = $derived(advice?.work?.some(t => t.active) ?? false);
-  const locked = $derived(busy || active);
+  let hub = $state<ModelHub>();
+  let hubBusy = $state(false);
+  const locked = $derived(busy || active || hubBusy);
   let problem = $state('');
   let compare = $state(false);
   let removing = $state('');
@@ -73,6 +77,16 @@
   {#if problem}<p role="alert">{problem}</p>{/if}
   {#if !advice && busy}<p role="status">Checking what fits on each computer…</p>{/if}
   {#if advice}
+    <ModelHub bind:this={hub} {profile} rows={advice.rows} {locked} onbusy={v => hubBusy = v}
+      onpass={async status => {
+        await refresh();
+        const row = advice?.rows.find(r => r.job === status.job);
+        const option = row?.options.find(o => o.installed && o.model === status.model && o.computer === status.computer);
+        if (row && option) {
+          choose(row.job, keyOf(option));
+          open = row.job;
+        }
+      }} />
     <p class="intro">Choose which jobs to prepare. You can change the model or where it runs.</p>
     <details>
       <summary>Spoken languages · {advice.languages.map(language).join(', ')}</summary>
@@ -92,12 +106,10 @@
       <section class="job" aria-labelledby="{uid}-{row.job}" data-job={row.job} data-highlight={focused(row) || undefined} tabindex="-1">
         <div class="heading">
           <h4 id="{uid}-{row.job}">{row.title}</h4>
-          {#if row.options.length || row.saved.model}
-            <div class="actions">
-              <button class="btn sm ghost" disabled={locked} aria-pressed={skip} aria-label="{skip ? 'Include' : 'Skip'} {row.title}" onclick={() => skipped = skip ? skipped.filter(j => j !== row.job) : [...skipped, row.job]}>{skip ? 'Include' : 'Skip'}</button>
-              <button class="btn sm" aria-expanded={open === row.job} aria-label="Change {row.title}" onclick={() => { open = open === row.job ? '' : row.job; compare = false; }}>Change</button>
-            </div>
-          {/if}
+          <div class="actions">
+            <button class="btn sm ghost" disabled={locked} aria-pressed={skip} aria-label="{skip ? 'Include' : 'Skip'} {row.title}" onclick={() => skipped = skip ? skipped.filter(j => j !== row.job) : [...skipped, row.job]}>{skip ? 'Include' : 'Skip'}</button>
+            <button class="btn sm" aria-expanded={open === row.job} aria-label="Change {row.title}" onclick={() => { open = open === row.job ? '' : row.job; compare = false; }}>Change</button>
+          </div>
         </div>
         {#if skip}
           <p>Skipped for this installation.</p>
@@ -168,6 +180,7 @@
             {/if}
             <div class="actions">
               {#if o && row.options.length > 1}<button class="btn sm" aria-expanded={compare} onclick={() => compare = !compare}>Compare</button>{/if}
+              <button class="btn sm" aria-haspopup="dialog" disabled={locked} onclick={() => hub?.browse(row.job)}><Icon name="search" size={14} />Find more on Hugging Face</button>
               <button class="btn sm ghost" disabled={locked} onclick={() => row.saved.model ? refresh({ reset: row.job }) : choose(row.job, row.suggested ? keyOf(row.suggested) : '')}>Always use the recommended one</button>
             </div>
             {#if compare && o}<ModelComparison job={row.job} options={[o, ...row.options.filter(v => keyOf(v) !== keyOf(o)).slice(0, 2)]} />{/if}

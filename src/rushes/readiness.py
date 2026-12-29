@@ -11,6 +11,7 @@ Invariants:
 - A pause chosen here waits for Resume or Cancel and releases the download lock. Test: tests/test_readiness.py::test_studio_pause
 - Nothing is downloaded for another computer before the owner of this one allowed it here. Test: tests/test_readiness.py::test_allowed_once_is_enough_to_try_again
 - Explicit choices are checked on the destination and wait for its own work. Test: tests/test_choice_preparation.py::test_approval_waits_for_the_destination
+- A paired worker needs the speech files before an edit can run there. Test: tests/test_readiness.py::test_workers_do_not_download_speech_on_first_use
 """
 
 from __future__ import annotations
@@ -262,7 +263,7 @@ def model_part(model: dict) -> dict:
     )
 
 
-def speech_part(model: str = "small") -> dict:
+def speech_part(model: str = "small", *, automatic: bool = False) -> dict:
     from .speech_model import SIZES  # noqa: PLC0415
 
     return dict(
@@ -273,8 +274,10 @@ def speech_part(model: str = "small") -> dict:
         size=SIZES.get(model),
         download=False,
         weights=True,
-        finish=False,
-        fix="The first transcription downloads the speech model on that computer.",
+        finish=not automatic,
+        fix="The first transcription downloads the speech model on this computer."
+        if automatic
+        else "Install the selected speech model in Settings under Local models.",
     )
 
 
@@ -310,8 +313,15 @@ def speech_cached(model: str = "small") -> bool:
 
 
 def inventory(local: bool) -> dict:
+    from . import model_decision, profiles, speech_model  # noqa: PLC0415
     from .align import MODEL_ID  # noqa: PLC0415
 
+    # A worker answers general hardware questions without disclosing its owner's preferences.
+    selected = model_decision.apply(profiles.load("base", overrides=["matte.enabled=true"])) if local else None
+    choices = (selected.model_decisions or {}) if selected else {}
+    speech = choices.get("speech", {}).get("model", "small")
+    if selected and speech == "small" and selected.get("transcribe.language") == "en" and selected.get("transcribe.english_only"):
+        speech = "small.en"
     backends, gpus, memory = probe()
     vendors = set(gpus)
     driver_missing = gpus.get("nvidia", {}).get("driver_missing", False)
@@ -367,9 +377,16 @@ def inventory(local: bool) -> dict:
                     app = pid == filters.ID and method != "python"
                     parts[pid] = filters_part(vendors, local, driver_missing=driver_missing) if app else package(pid)
                     missing.append(pid)
-            if eid == "asr/faster-whisper" and "faster-whisper" not in missing and not speech_cached():
-                parts["faster-whisper"] = speech_part()
+            if (
+                eid == "asr/faster-whisper"
+                and "faster-whisper" not in missing
+                and not (speech_cached() if speech == "small" else speech_cached(speech))
+            ):
+                automatic = local and not choices.get("speech", {}).get("computer") and speech_model.auto_fetch(speech)
+                parts["faster-whisper"] = speech_part(speech, automatic=automatic)
                 missing.append("faster-whisper")
+            if eid == "matte/birefnet" and choices.get("matte", {}).get("engine") == eid:
+                weights = [choices["matte"]["model"]]
             for mid in weights:
                 m = registry[mid]
                 if m["status"] != "fetched":
@@ -437,7 +454,7 @@ def summary(tasks: list[dict], parts: list[dict]) -> dict:
     for t in tasks:
         missing = [by_id[i] for i in t["missing"] if i in by_id]
         # A part that comes by itself with the first use holds nothing up; one that never runs there is no missing part.
-        if t["state"] == "ready" or (missing and all(p.get("weights") for p in missing)):
+        if t["state"] == "ready" or (missing and all(p.get("weights") and not p["finish"] for p in missing)):
             can.append(t["name"])
         elif t["state"] == "missing" and all(p["download"] or p["finish"] or p.get("weights") for p in missing):
             lacks.append(t["name"])
@@ -712,7 +729,14 @@ class Preparation:
             if queue and self.job.get("choices"):
                 return
             trials = getattr(self.worker, "trials", None)
-            if self.worker.active or self.worker.running or self.worker.busy_check() or (trials and trials.busy()):
+            hub = getattr(self.worker, "model_hub", None)
+            if (
+                self.worker.active
+                or self.worker.running
+                or self.worker.busy_check()
+                or (trials and trials.busy())
+                or (hub and hub.busy())
+            ):
                 raise Busy(SAY["busy"])
 
     def _left(self) -> int:

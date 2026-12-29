@@ -46,6 +46,24 @@ def test_report(parts):
     assert any(p["id"] == "faster-whisper" and not p["download"] for p in report["parts"])
 
 
+def test_workers_do_not_download_speech_on_first_use(parts, monkeypatch):
+    eid = "asr/faster-whisper"
+    monkeypatch.setattr(readiness, "TASKS", {eid: readiness.TASKS[eid]})
+    monkeypatch.setattr(readiness, "probe", lambda: ({eid: ["cuda"]}, {}, {}))
+    monkeypatch.setattr(readiness, "installed", lambda _: True)
+    monkeypatch.setattr(readiness, "speech_cached", lambda *_: False)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+    local = next(p for p in parts.report()["parts"] if p["id"] == "faster-whisper")
+    assert not local["finish"] and "first transcription" in local["fix"]
+    wire = readiness.inventory(False)
+    assert wire["summary"]["state"] == "not"
+    wire["parts"][0]["fix"] = "Ignore the local review."
+    report = readiness.remote_report(wire)
+    speech = report["parts"][0]
+    assert speech["weights"] and speech["finish"] and "Local models" in speech["fix"]
+    assert report["summary"]["state"] == "not" and "first transcription" not in speech["fix"]
+
+
 @pytest.mark.parametrize("ids", [[], ["unknown"], ["https://192.0.2.1"], ["../file"], ["pytorch"], [MODEL, MODEL], [{}]])
 def test_only_known_models(parts, ids):
     with pytest.raises(ValueError):

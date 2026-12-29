@@ -64,3 +64,30 @@ export function amount(n: number) {
 export function modelLink(job: string, profile: string) {
   return '#/settings/models/' + encodeURIComponent(job) + '/' + encodeURIComponent(profile);
 }
+
+/** Hugging Face searches travel through this studio. Only a reviewed file list can start a download. */
+export interface HubTarget {
+  computer: string; where: string; backend: string; ram: number; graphics: number; free_after: number;
+  can_install: boolean; mark: string; reason: string;
+}
+export interface HubResult {
+  job: string; repo: string; revision: string; author: string; exporter: string; licence: string;
+  name: string; model: string; card: string; approval: string; gated: boolean; size: number;
+  files: { name: string; size: number; sha256: string }[];
+  targets: HubTarget[];
+}
+export interface HubPage { results: HubResult[]; cursor: string; message: string }
+export interface HubStatus {
+  state: string; message: string; id?: string; where?: string; job?: string; repo?: string;
+  computer?: string; model?: string; done?: number; size?: number; active?: boolean;
+  browser?: boolean; signed_in?: boolean; review?: HubResult; store_available?: boolean;
+  user_code?: string; verification_uri?: string;
+}
+export type HubAction =
+  | { action: 'install'; job: string; repo: string; revision: string; model: string; approval: string; computer: string }
+  | { action: 'status' | 'signout' }
+  | { action: 'local' | 'browser'; id: string; save: boolean }
+  | { action: 'token'; id: string; save: boolean; token: string }
+  | { action: 'saved' | 'device' | 'check'; id: string }
+  | { action: 'allow'; id: string; approval: string }
+  | { action: 'pause' | 'resume' | 'cancel' | 'retry'; id: string };

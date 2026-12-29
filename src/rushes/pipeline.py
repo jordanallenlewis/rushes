@@ -482,6 +482,7 @@ class Ctx:
                 self.profile = with_take_values(self.profile, values, "edits.json")
                 self.own = own_values(self, {"profile": values})
         self.profile = importlib.import_module(".languages", __package__).saved(self.profile, self.take, self.outdir)
+        self.profile = importlib.import_module(".model_decision", __package__).apply(self.profile, paired=True)
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -983,6 +984,19 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    jobs = {
+        "analyze": ("face", "landmarks"),
+        "matte": ("matte",),
+        "bokeh": ("depth",),
+        "thumbnails": ("thumbnail", "landmarks", "face"),
+        "skin": ("landmarks",),
+        "qa": ("speech", "face"),
+    }
+    if st.name in jobs and ctx.profile.model_decisions:
+        decision = importlib.import_module(".model_decision", __package__)
+        for job in jobs[st.name]:
+            if identity := decision.material(ctx.profile, job):
+                values[f"weights.{job}"] = identity
     if "llm.provider" in values:
         from .skill_guides import stage_keys  # noqa: PLC0415
 
@@ -1893,7 +1907,9 @@ def _plan_model(ctx: Ctx, bound: Any, backend: str) -> tuple[str, tuple[str, ...
     if bound.manifest.id == "asr/faster-whisper":
         from .engines.asr_model import profile_model  # noqa: PLC0415
 
-        return profile_model(ctx.p), (), params
+        revisions = importlib.import_module(".speech_files", __package__).MODEL_REVISIONS
+        name = profile_model(ctx.p)
+        return (name, (name,), params) if name in revisions else ("local speech model", (), params)
     return (ids[0] if len(ids) == 1 else ", ".join(ids) if ids else "none"), ids, params
 
 
@@ -1901,12 +1917,21 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
     from .engines.ports import device_label  # noqa: PLC0415
 
     model, ids, params = _plan_model(ctx, bound, backend)
+    decision = next(
+        (
+            d
+            for d in (ctx.profile.model_decisions or {}).values()
+            if d.get("engine") == bound.manifest.id and d.get("model") == model
+        ),
+        {},
+    )
     return (
         {
             "engine": bound.manifest.id,
             "backend": backend,
             "lane": device_label(bound.engine, backend),
             "model": model,
+            **({"revision": decision["revision"]} if decision else {}),
             "params": params,
             "available": True,
         },
@@ -1926,6 +1951,14 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
         if candidate["backend"].startswith("remote:"):
             continue
         for model in ids:
+            if candidate["engine"] == "asr/faster-whisper":
+                # A sidecar can still supply all the words. Fetch only at first actual recognition.
+                speech_model = importlib.import_module(".speech_model", __package__)
+                if not speech_model.cached(model) and (
+                    not speech_model.auto_fetch(model) or (ctx.profile.model_decisions or {}).get("speech", {}).get("computer")
+                ):
+                    candidate.update(available=False, reason=f"Speech model {model} is missing.", fix=speech_model.CHOOSE)
+                continue
             if model in checked:
                 continue
             checked.add(model)
@@ -2014,13 +2047,29 @@ def _without_the_model(sctx: Ctx, name: str, family: str, bound: Any) -> tuple[A
                 info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
             except RushesError:
                 info = {}
+            choice = next(
+                (
+                    d
+                    for d in (sctx.profile.model_decisions or {}).values()
+                    if d.get("engine") == bound.manifest.id and d.get("model") in ids
+                ),
+                None,
+            )
+            if choice:
+                if not importlib.import_module(".engines.model_pin", __package__).matches(info, choice):
+                    lacking.append((member, [choice["model"]]))
+                continue
+            if bound.manifest.id == "asr/faster-whisper":
+                continue
             advertised = info.get("models")
             if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
                 lacking.append((member, missing))
         for member, missing in lacking:
-            fix = "; ".join(f"rushes models fetch {model}" for model in missing)
+            fix = "run on the worker: " + "; ".join(f"rushes models fetch {model}" for model in missing)
+            if bound.manifest.id == "asr/faster-whisper":
+                fix = remote_api.model_missing(member, missing)["fix"]
             reason = f"remote worker lacks model {', '.join(missing)}"
-            shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
+            shown = dict(candidate, available=False, reason=reason, fix=fix)
             shown |= {"lane": f"remote:{remote_api.machine_label(member)}", "computer": remote_api.computer_id(member)}
             rejected.append(shown)
             member.blocked_engines[bound.manifest.id] = reason
@@ -2280,7 +2329,7 @@ def _run(
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
-        ready = toolreport.machine(ctx.p, ctx.profile.section)
+        ready = toolreport.machine(ctx.p, ctx.profile.section, ctx.profile.model_decisions)
         ctx._shared["tool_ready"] = ready
         for message in toolreport.preflight(ctx.p, ready, names):
             log(f"tools: {message}")

@@ -68,6 +68,9 @@ def _speech(profile: profiles.Profile, usual: list[str] | None) -> dict[str, str
         source = origin(profile, "transcribe.model")
         if model not in MODEL_REVISIONS:
             return {"origin": source, "reason": "Check the custom speech model in this profile or choose a reviewed one."}
+        if model.endswith(".en"):
+            # Preserve an exact pin. Advice can show a language mismatch and an edit may have a transcript.
+            return {"origin": source, "engine": _ASR, "model": model}
         codes = languages(profile, usual)
         name = model_for(model, codes[0] if len(codes) == 1 else "auto", profile.get("transcribe.english_only", True))
         return {"origin": source, "engine": _ASR, "model": "large-v3-turbo" if name == "turbo" else name}

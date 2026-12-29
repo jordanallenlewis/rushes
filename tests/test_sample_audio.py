@@ -146,3 +146,19 @@ def test_a_short_track_does_not_get_a_ten_second_score(tmp_path, recording):
     sf.write(recording / "take.mp4", np.zeros(8000), 8000, format="WAV")
     with pytest.raises(ValueError, match="incomplete"):
         sample_audio.clip(tmp_path)
+
+
+def test_detection_uses_mono_samples_without_decoding_words(tmp_path):
+    from rushes.engines.ports import EngineCtx
+
+    wav = tmp_path / "probe.wav"
+    sf.write(wav, np.ones((16000, 2)) * 0.25, 16000)
+
+    def detect(*, audio):
+        assert audio.shape == (16000,) and audio.dtype == np.float32
+        return "es", np.float32(0.94), []
+
+    ctx = EngineCtx("cpu", tmp_path, {}, lambda _: None, threads=1)
+    req = asr.AsrReq(wav, "small", "auto", detect_only=True)
+    result = asr.decode(SimpleNamespace(detect_language=detect), req, ctx, "cpu", "int8")
+    assert result.words == [] and result.language == "es" and result.confidence == pytest.approx(0.94)

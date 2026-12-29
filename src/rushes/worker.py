@@ -27,6 +27,7 @@ jobs, closes its connections and starts no new GPU process. Work of a paired dev
 does that work itself, at once.
 
 Invariants:
+- A pinned request runs only after checking its files again. Test: tests/test_model_worker.py::test_worker_rechecks_files_and_request
 - A device's own edit comes first, and a refused device does not wait. Test: tests/test_mesh_work.py::test_the_own_edit_comes_first_and_nobody_waits
 - Work that came from another device is never sent on. Test: tests/test_mesh_work.py::test_work_from_another_device_is_never_sent_on
 - Kept uploads never fill the owner's disk; which go and when: `rushes.copies`. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
@@ -65,9 +66,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, copies, discovery, firewall, lan, mesh, procs
+from . import __version__, copies, discovery, firewall, lan, mesh, origin, paired_hub, procs
 from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
+from .engines import model_pin
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
     ENGINE_UPDATE,
@@ -95,7 +97,7 @@ STOP_JOIN_S = 5.0  # ... then this long for the terminated child to end, and aga
 ABORT_MAX_S = CANCEL_GRACE_S + 2 * STOP_JOIN_S
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
-MODEL_PATHS = {"/v1/prepare", "/v1/prepare-models", "/v1/model-test", "/v1/model-control"}
+MODEL_PATHS = {"/v1/prepare", "/v1/prepare-models", "/v1/model-test", "/v1/model-control", paired_hub.PATH}
 MAX_CHUNK = 256 << 20
 PIECE_AFTER_S = 5.0  # footage comes in pieces, then the job that needs it: with one of them on its way, nothing is in between
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
@@ -806,11 +808,13 @@ class Worker:
         self.active: dict[str, JobControl] = {}
         from .paired_trial import Trials  # noqa: PLC0415
         from .readiness import Preparation  # noqa: PLC0415
+        from .serve.hub_models import HubModels
 
         self.preparation = Preparation(self)
         self.preparation.audit = _log
         self.active_lock = self.preparation.lock
         self.trials = Trials(self)
+        self.model_hub = HubModels(worker=self)
         self.pending_cancel: dict[str, float] = {}
         self._job_started = threading.Event()
         self._machine: str | None = None
@@ -847,6 +851,7 @@ class Worker:
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
         self.trials.stop(pair_id)
+        self.model_hub.stop(pair_id)
         self.preparation.cancel(pair_id, keep=pair_id is None)
         with self.active_lock:
             jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
@@ -934,34 +939,28 @@ class Worker:
                 "checking": ["engines", "devices"],
             }
         machine = probed["machine"]
-        # Model fetches happen outside the worker process. Refresh their cheap verified-stamp status on every health
-        # request, even while the slower runtime/backend probes above stay cached for 60 seconds.
+        # A model can be installed or removed while the runtime probes are cached. Reuse content
+        # checks only for unchanged files. Keep the cached probe untouched during concurrent calls.
         from .engines.ports import manifest_models  # noqa: PLC0415
-        from .models import model_path  # noqa: PLC0415
+        from .speech_files import MODEL_REVISIONS
 
-        for eid, eng in self.engines().items() if probed["engines"] else ():
-            declared = manifest_models(eng.manifest)
-            if not declared or eid not in probed["engines"]:
-                continue
-            present = []
-            for model in declared:
-                try:
-                    model_path(model)
-                    present.append(model)
-                except Exception:  # noqa: BLE001 - health reports absence; it never fails over the model store
-                    pass
-            probed["engines"][eid]["models"] = present
+        engines = dict(probed["engines"])
+        for eid, eng in self.engines().items() if engines else ():
+            declared = tuple(MODEL_REVISIONS) if eid == model_pin.ASR else manifest_models(eng.manifest)
+            if declared and eid in engines:
+                pins = model_pin.installed(eid, declared)
+                engines[eid] = dict(engines[eid], models=list(pins), model_digests=pins)
         return {
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
             "version": __version__,
-            "busy": self.busy_check() or self.trials.busy(),
+            "busy": self.busy_check() or self.trials.busy() or self.model_hub.busy(),
             "machine": machine,
             "computer": workers.local_name(machine),
             "components": probed.get("components", []),
             "checking": probed["checking"],
             "graphics_filters": probed.get("graphics_filters", ""),
-            "engines": probed["engines"],
+            "engines": engines,
             "device_memory_gb": probed["device_memory_gb"],
             "cpu_jobs": self.cpu_jobs,
         }
@@ -1115,6 +1114,8 @@ class Worker:
         with self.active_lock:
             if self._closed:  # the watcher ends with the last job: nobody would end the lease of a new one
                 raise EngineError("unavailable", "the worker is stopping")
+            if self.model_hub.busy():
+                raise EngineError("unavailable", "Installing a local model. Try again shortly.")
             if self.trials.busy():
                 raise EngineError("unavailable", "Testing a local model. Try again shortly.")
             if self.preparation.job.get("state") == "downloading":
@@ -1319,9 +1320,11 @@ class Worker:
         """Run one GPU job in a reusable isolated child while watching cancellation and VRAM."""
         key = self._warm_key(eid, backend, params)
 
+        need = need_mib_of(eid, params, backend) or model_pin.allowance_mib(eid, req, backend)
+
         def admit(warm: bool = False) -> str | None:
             return self.room.admit(
-                need_mib_of(eid, params, backend),
+                need,
                 backend,
                 others=(lambda: False) if warm else self._others_hold_memory,
                 must_fit=must_fit and not warm,
@@ -1594,10 +1597,12 @@ class Worker:
             )
             session_key = (eid, backend, json.dumps(params, sort_keys=True, default=str))
             need_mib = 0.0 if backend == "cpu" else float(getattr(eng.manifest, "mem_gb", 0.0) or 0.0) * 1024
-            must_fit = isolated and msg.get("must_fit") is True
+            must_fit = isolated and (msg.get("must_fit") is True or "model_pin" in msg)
             with self._warm_lock:
                 queued = any(child.busy for child in self._warm_children)  # else `admit` reads the memory as it is now
-            if must_fit and queued and (why := self.room.hopeless(need_mib_of(eid, params, backend), backend)):
+            if "model_pin" in msg:
+                need_mib = need_mib_of(eid, params, backend) or model_pin.allowance_mib(eid, req, backend)
+            if must_fit and queued and (why := self.room.hopeless(need_mib_of(eid, params, backend) or need_mib, backend)):
                 raise EngineError("oom", f"{eid}: {why}")  # said now, not after its turn in the queue
             vram: dict = {}
             hold = self.sessions.hold(
@@ -1615,6 +1620,9 @@ class Worker:
                         reason = self.busy_check()  # again after this request has reached its bounded execution slot
                         if reason:
                             raise _busy(reason)
+                        pin = model_pin.verify(eng, req, params, backend, msg["model_pin"]) if "model_pin" in msg else None
+                        if pin and not isolated and (free := _free(self.sessions.probe(backend))) is not None and free < need_mib:
+                            raise EngineError("oom", "There is too little free graphics memory for the selected model.")
                         self.stats["runs"] += 1
                         t0 = time.monotonic()
                         try:
@@ -1673,7 +1681,7 @@ class Worker:
             if getattr(eng, "keep_results", False):
                 self._keep_results(out)
             _rmtree(inputs)
-            return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
+            return {"ok": True, "job": control.jid, "res": wire, "vram": vram, "model_pin": pin}
         except BaseException as e:
             with contextlib.suppress(OSError):
                 _rmtree(job)
@@ -1717,6 +1725,7 @@ class Worker:
         """End every isolated child so none can outlive the worker."""
         self.tidier.stop()
         self.trials.stop()
+        self.model_hub.stop()
         self.preparation.cancel(keep=True)
         with self._warm_lock:
             if self._closed:
@@ -1896,6 +1905,16 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         def _prepare(self, body: dict | None = None, path: str = "") -> None:
             if not self.pair_id or not worker.lan_only or not lan.private(self.client_address[0]):
                 return self._err(403, EngineError("unavailable", "Pair on this network first."))
+            if path == paired_hub.PATH:
+                if tls is None or worker._closed or origin.guarded() or worker.pairing.check(self.bearer) != self.pair_id:
+                    return self._err(403, EngineError("unavailable", "Review this download on the paired computer."))
+                try:
+                    data = paired_hub.request(body or {})
+                    result = worker.model_hub.paired(self.pair_id, data)
+                    progress = paired_hub.reply(data, result)
+                except Exception:  # noqa: BLE001 - never forward a loader, account or service error
+                    return self._err(400, EngineError("bad_input", "Check this model on the paired computer."))
+                return self._json(200, progress)
             try:
                 if body is None:
                     return self._json(200, worker.preparation.poll(self.pair_id))
@@ -2007,6 +2026,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                     from . import model_devices  # noqa: PLC0415
 
                     health["local_models"] = model_devices.worker_reading(health["engines"])
+                    health["hub_models"] = worker.lan_only and worker.pairing is not None and not origin.guarded()
                 return self._json(200, health)
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/files/(.+)", path)
             if not m:
@@ -2396,6 +2416,7 @@ class Sharing:
                 working = set(self.worker.owners.values())
                 if trial := self.worker.trials.owner():
                     working.add(trial)
+            working |= self.worker.model_hub.owners()
             job = self.worker.preparation.snapshot()
             if job.get("state") in ("waiting", "downloading", "paused"):
                 working.add(job["pair"])

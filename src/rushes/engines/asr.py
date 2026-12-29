@@ -22,6 +22,8 @@ Invariants:
 - Feed faster-whisper a one-dimensional float32 waveform. Test: tests/test_transcribe_audio.py::test_faster_whisper_is_given_float32_mono_samples
 - Weights that cannot be fetched are named in plain words, and no other device is tried. Test: tests/test_speech_model.py::test_the_recogniser_names_the_missing_model
 - Skip alignment for a one-frame remainder without losing earlier words. Test: tests/test_transcribe_audio.py::test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing
+- Report the exact model used for the words, including its helpers. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
+- A removed manual copy stays missing even if its name is the default. Test: tests/test_speech_choice.py::test_removed_small_stays_missing
 """
 
 from __future__ import annotations
@@ -60,6 +62,8 @@ class AsrReq:
     # on every thread of the caller's share: the storyboard, which somebody waits for. It never changes what is heard.
     detect_only: bool = field(default=False, metadata={"wire_optional": True})
     all_threads: bool = field(default=False, metadata={"wire_optional": True})
+    # A previously selected copy may have been removed. Workers always stay offline, regardless of this hint.
+    installed_only: bool = field(default=False, metadata={"wire_optional": True})
 
 
 # Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
@@ -230,14 +234,16 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         set_random_seed(42)
     threads = {"cpu_threads": ctx.threads} if req.all_threads and device == "cpu" else {}
     loaded = _KEPT.get() if device == "cpu" else None
-    which = (req.model, *threads.values())
+    which = (req.model, pin, *threads.values())
     model = loaded.get(which) if loaded is not None else None
     if model is None:
         from .. import speech_model  # noqa: PLC0415
 
         try:
             with _quiet_hub():
-                folder = speech_model.verified_path(req.model, fetch=speech_model.auto_fetch(req.model))
+                folder = speech_model.verified_path(
+                    req.model, fetch=not req.installed_only and speech_model.auto_fetch(req.model)
+                )
                 model = _aligned_model_class(WhisperModel)(
                     str(folder),
                     device=device,
@@ -288,11 +294,13 @@ def decode(model: Any, req: AsrReq, ctx: EngineCtx, device: str, ctype: str) -> 
     if not clips:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
         opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
     if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
+        from ..speech_model import identity  # noqa: PLC0415
+
         flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
             "initial_prompt": bool(opts["initial_prompt"]),
             "hotwords": bool(opts["hotwords"]),
         }
-        ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
+        ctx.diagnostics({"ran": {"component": "faster-whisper", **identity(req.model), "device": device,
                                  "compute_type": ctype, "flags": flags}})  # fmt: skip
     if clips:
         from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415

@@ -272,6 +272,7 @@ class Work:
                     model_choices.save(t.model.job, t.model, t.device["id"])
                     message = "The test passed. Your choice is saved."
                 else:
+                    model_tests.remember(t.model, t.device, t.backend)
                     message = "The model is installed and passed its test."
                 t.active, t.state, t.message = False, "passed", message
                 return

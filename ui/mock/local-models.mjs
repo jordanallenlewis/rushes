@@ -83,6 +83,68 @@ export function localModels({ route, send, env, fail, body, caps, hardware, offl
     const copies = timing ? [{ ...align, space: align.size, jobs: ['Time each word'] }] : [];
     return { rows, languages, devices, tools, copies, work };
   }
+  // The mock only simulates an install. It never sends a request to Hugging Face.
+  let hubWork = { state: 'idle', message: '' };
+  route('POST', '/api/local-models/hub', async (req, res) => {
+    const b = await body(req);
+    const respond = data => send(res, 200, env('serve local models', data));
+    const options = advice(b.profile).rows.find(row => row.job === b.job)?.options ?? [];
+    const exports = options.filter(o => ['yunet', 'birefnet-general-lite', 'birefnet-portrait', 'wav2vec2-base-960h-onnx'].includes(o.model))
+      .map(o => {
+        const name = o.name, repo = 'example/' + o.model, revision = o.revision.slice(0, 40);
+        const targets = advice(b.profile).devices.map(d => {
+          const can_install = o.computer === d.id && d.online;
+          return {
+            computer: d.id, where: d.name, backend: d.id === 'local' ? 'cpu' : 'cuda', ram: o.ram,
+            graphics: o.graphics, free_after: d.disk - o.disk, can_install,
+            mark: can_install ? 'Should fit, not tested' : 'Will not run here',
+            reason: can_install ? '' : d.id === 'local' ? 'Needs 9 GB of memory. Only 7 GB is free.' : 'This computer cannot review this download.',
+          };
+        });
+        return {
+          name, repo, revision, targets, job: b.job, model: o.model, approval: o.revision, licence: o.licence,
+          author: o.model === 'yunet' ? 'OpenCV' : o.model.startsWith('birefnet') ? 'ZhengPeng7' : 'facebook',
+          exporter: 'example', gated: false, size: o.size, card: 'https://huggingface.co/' + repo + '/blob/' + revision + '/README.md',
+          files: [{ name: o.model + '.onnx', size: o.size, sha256: o.revision }],
+        };
+      });
+    if (b.action === 'search') {
+      const results = exports.filter(o => o.repo.includes(b.query.toLowerCase().replace(/^@/, '')));
+      const message = b.job === 'speech' ? 'Speech uses reviewed Whisper packages. Choose one from the list above.'
+        : results.length ? '' : 'No compatible models found. Try author/model for details or choose a suggested model.';
+      return respond({ results, message, cursor: '' });
+    }
+    if (b.action === 'install') {
+      const match = exports.find(o => o.repo === b.repo && o.model === b.model && b.approval === o.approval && o.revision === b.revision);
+      const target = match?.targets.find(t => t.computer === b.computer && t.can_install);
+      if (!target || hubWork.active) return fail(res, 400, 'serve', 'usage', 'Check the model and computer again.', '');
+      const waiting = b.computer !== 'local';
+      const task = hubWork = {
+        id: b.approval, job: b.job, repo: b.repo, computer: b.computer, model: b.model, where: target.where,
+        state: waiting ? 'waiting' : 'downloading', active: true, done: waiting ? 0 : Math.floor(match.size / 3), size: match.size,
+        message: waiting ? 'Review the download in Local models on the other computer.' : 'Downloading and checking the files.',
+      };
+      function next() {
+        if (!task.active) return;
+        if (task.state === 'paused') return setTimeout(next, 500);
+        if (task.state === 'testing') {
+          added.add(task.computer + task.model);
+          Object.assign(task, { active: false, state: 'passed', message: 'The model is installed and passed its test.' });
+          return;
+        }
+        if (task.state === 'waiting') Object.assign(task, { state: 'downloading', done: Math.floor(task.size / 3), message: 'Downloading and checking the files.' });
+        else Object.assign(task, { state: 'testing', done: task.size, message: 'Trying the built-in sample.' });
+        setTimeout(next, 2500);
+      }
+      setTimeout(next, 3500);
+    } else if (b.action !== 'status') {
+      if (b.id !== hubWork.id || !hubWork.active) return fail(res, 400, 'serve', 'usage', 'Check the download.', '');
+      if (b.action === 'cancel') Object.assign(hubWork, { active: false, state: 'cancelled', message: 'The installation stopped. Your previous choice is unchanged.' });
+      if (b.action === 'pause') Object.assign(hubWork, { state: 'paused', message: 'The download is paused.' });
+      if (b.action === 'resume') Object.assign(hubWork, { state: 'downloading', message: 'Downloading and checking the files.' });
+    }
+    respond(hubWork);
+  });
   for (const method of ['GET', 'POST']) route(method, '/api/local-models', async (req, res, _, url) => {
     if (!caps.local_models) return fail(res, 404, 'serve', 'usage', 'Local models are unavailable.', 'Update Rushes.');
     let profile = url.searchParams.get('profile') || 'talking-head';

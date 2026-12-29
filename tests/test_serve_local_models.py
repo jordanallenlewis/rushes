@@ -31,22 +31,22 @@ def test_one_suggested_set_for_the_studio(client, tmp_path):
     assert capabilities["local_models"]
     result = client.get(URL, headers=AUTH)
     assert result.json()["data"] == {**model_advice.advise(profiles.load("talking-head"), [device()]), "copies": [], "work": []}
-    assert speech(result)["suggested"]["model"] == "small.en"
+    assert speech(result)["suggested"]["model"] == "small"
     assert not model_choices.path().exists()
     place = tmp_path / "profiles"
     place.mkdir()
     (place / "interview.toml").write_text('[transcribe]\nmodel = "medium"\n')
-    chosen = next(m for m in model_choices.catalogue() if m.model == "tiny.en")
+    chosen = next(m for m in model_choices.catalogue() if m.model == "tiny")
     model_choices.save("speech", chosen, "local")
-    assert speech(client.get(URL, headers=AUTH))["current"]["model"] == "tiny.en"
+    assert speech(client.get(URL, headers=AUTH))["current"]["model"] == "tiny"
     result = client.get(URL, params={"profile": "interview"}, headers=AUTH)
     assert str(tmp_path) not in result.text
-    assert speech(result)["current"]["model"] == "medium.en"
+    assert speech(result)["current"]["model"] == "medium"
     assert speech(result)["saved"] == chosen.choice("local")
     assert speech(result)["origin"] == "profile"
     result = client.post(URL, json={"profile": "interview", "reset": "speech"}, headers=AUTH)
-    assert not speech(result)["saved"] and speech(result)["current"]["model"] == "medium.en"
-    assert speech(client.get(URL, headers=AUTH))["current"]["model"] == "small.en"
+    assert not speech(result)["saved"] and speech(result)["current"]["model"] == "medium"
+    assert speech(client.get(URL, headers=AUTH))["current"]["model"] == "small"
     assert not settings.exists()
 
 
@@ -54,7 +54,7 @@ def test_usual_languages_do_not_complete_setup(client):
     response = client.post(URL, json={"languages": ["en", "es"]}, headers=AUTH)
     assert speech(response)["current"]["model"] == "small"
     assert client.get(URL, headers=AUTH).json()["data"]["languages"] == ["en", "es"]
-    assert speech(client.post(URL, json={"languages": []}, headers=AUTH))["current"]["model"] == "small.en"
+    assert speech(client.post(URL, json={"languages": []}, headers=AUTH))["current"]["model"] == "small"
     assert not settings.exists()
 
 
@@ -89,7 +89,7 @@ def test_only_the_owner_can_read_or_change_choices(client, tmp_path, monkeypatch
         {"languages": [{}]},
         {"languages": ["es"], "reset": "speech"},
         {"reset": "speech", "model": "tiny"},
-        {"model": "tiny.en", "computer": "local"},
+        {"model": "tiny", "computer": "local"},
     ],
 )
 def test_invalid_choices_cannot_change_preferences(client, sent, monkeypatch):
@@ -112,7 +112,7 @@ def test_activation_polling_and_reset_clear_the_old_message(client, monkeypatch)
 
     from rushes import model_tests
 
-    model = next(m for m in model_choices.catalogue() if m.model == "base.en")
+    model = next(m for m in model_choices.catalogue() if m.model == "base")
     here = device(installed={model.model: model.revision})
     monkeypatch.setattr(model_devices, "readings", lambda profile: [here])
     monkeypatch.setattr(model_tests, "check", lambda *a, **kw: {})

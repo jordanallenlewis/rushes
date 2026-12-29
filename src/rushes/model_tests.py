@@ -76,6 +76,30 @@ def valid(result: dict) -> bool:
     )
 
 
+def has_results() -> bool:
+    return _path().is_file()
+
+
+def remember(m: Model, d: dict, backend: str) -> None:
+    """A passed sample is eligible for automatic use, but is never a speed measurement."""
+    with lan.locked(_path()):
+        data = _read()
+        data.setdefault(fingerprint(m, d, backend), True)
+        lan._write_private(_path(), json.dumps(data).encode())
+
+
+def passed(devices: list[dict]) -> set[tuple]:
+    stored = _read()
+    return {
+        (m.job, m.model, d["id"], b)
+        for m in model_choices.catalogue()
+        for d in devices
+        if d["online"] and d["installed"].get(m.model) == m.revision
+        for b in d["engines"].get(m.engine, [])
+        if (entry := stored.get(fingerprint(m, d, b))) is True or valid(entry)
+    }
+
+
 def record(m: Model, d: dict, backend: str, result: dict) -> None:
     if not valid(result):
         raise ValueError("The speed test did not finish.")

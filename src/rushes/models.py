@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import os
 import urllib.error
 import urllib.parse
@@ -98,7 +99,8 @@ def _identity(part: Path) -> Path:
 
 
 def _pin(m: dict, f: dict) -> str:
-    return "|".join(str(x) for x in (m["id"], m.get("pinned_version", ""), f["name"], f["size"], f["sha256"]))
+    pin = "|".join(str(x) for x in (m["id"], m.get("pinned_version", ""), f["name"], f["size"], f["sha256"]))
+    return pin + "|" + f["git"] if f.get("git") else pin
 
 
 def _held(part: Path, identity: str) -> int:
@@ -134,7 +136,18 @@ def _intact(p: Path, f: dict, *, deep: bool) -> bool:
             return False
     except (OSError, UnicodeError):
         return False
-    return (_sha256(p) if deep else digest(p)) == f["sha256"]
+    return (_sha256(p) if deep else digest(p)) == f["sha256"] and _git_matches(p, f)
+
+
+def _git_matches(path: Path, f: dict) -> bool:
+    """An ordinary Git helper must satisfy its Hub blob ID as well as the pinned SHA-256."""
+    if not f.get("git"):
+        return True
+    blob = hashlib.sha1(f"blob {f['size']}\0".encode(), usedforsecurity=False)
+    with path.open("rb") as content:
+        while chunk := content.read(CHUNK):
+            blob.update(chunk)
+    return blob.hexdigest() == f["git"]
 
 
 def _sha256(p: Path) -> str:
@@ -260,6 +273,7 @@ def _download(
     resume: bool = False,
     response: Callable[[Any], None] | None = None,
     identity: str = "",
+    authorize: Callable[[urllib.request.Request], None] | None = None,
 ) -> None:
     """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
     _check_url(f["url"])
@@ -274,6 +288,8 @@ def _download(
         # A full disk can interrupt either the last progress check or the stamp after the rename.
         for path in (dest, part):
             if path.is_file() and path.stat().st_size == f["size"] and _sha256(path) == f["sha256"]:
+                if not _git_matches(path, f):
+                    raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
                 if path == dest:
                     part.unlink(missing_ok=True)
                 elif dest.exists() and not _stamp(dest).is_file():
@@ -296,6 +312,8 @@ def _download(
     if held:
         headers["range"] = f"bytes={held}-"
     req = urllib.request.Request(f["url"], headers=headers)
+    if authorize:
+        authorize(req)
     try:
         with (
             urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r,
@@ -333,6 +351,8 @@ def _download(
                     f"{mid}: {f['name']} is {'more than ' if n > f['size'] else ''}{n} bytes, the registry pins {f['size']}; nothing stored",
                     fix=f"retry `rushes models fetch {mid}`; if it persists upstream changed the file, run `rushes deps check`",
                 )
+            if not _git_matches(tmp, f):
+                raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
             if h.hexdigest() != f["sha256"]:
                 raise RushesError(
                     "stage_failed",
@@ -360,7 +380,8 @@ def _download(
 
 
 def _room(left: int) -> None:
-    from .copies import disk_room  # noqa: PLC0415
+    # Free-space policy affects installation, not a stage's output fingerprint.
+    disk_room = importlib.import_module(".copies", __package__).disk_room
 
     root = models_dir()
     free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
@@ -380,6 +401,7 @@ def fetch(
     progress: Progress | None = None,
     response: Callable[[Any], None] | None = None,
     retry: Callable | None = None,
+    authorize: Callable[[urllib.request.Request], None] | None = None,
 ) -> Path:
     """Download and verify a model (the only network use); returns :func:`model_path`. Safe to repeat."""
     m = _entry(id, registry)
@@ -398,7 +420,9 @@ def fetch(
             verified = []
             for p, f in zip(_files(m), m["files"], strict=True):
                 if not _intact(p, f, deep=True):
-                    download = partial(_download, f, p, id, progress, resume=True, response=response, identity=_pin(m, f))
+                    download = partial(
+                        _download, f, p, id, progress, resume=True, response=response, identity=_pin(m, f), authorize=authorize
+                    )
 
                     def once(run: Callable = download) -> None:
                         _room(remaining(id, registry=[m]))

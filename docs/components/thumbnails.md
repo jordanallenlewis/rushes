@@ -8,7 +8,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Licence:** Apache-2.0 (weights); diffusers Apache-2.0
 - **Pinned:** `diffusers 0.43.0 (Flux2KleinPipeline); weights e7b7dc27f91deacad38e78976d1f2b499d76a294`  **Update source:** `hf:black-forest-labs/FLUX.2-klein-4B`
 - **Repo:** https://github.com/huggingface/diffusers  **Home:** https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
-- **Install:** `rushes tools install best (on a supported GPU)`
+- **Install:** `rushes tools install best`
 - **Used by:** thumbnails  **Formats:** all  **Hardware:** cuda, rocm
 - **Fallback:** the thumbnails stage's frame-and-plate recipe; next local image provider
 

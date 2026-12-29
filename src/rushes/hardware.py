@@ -1352,6 +1352,9 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
     from .engines.ports import device_label, required_models  # noqa: PLC0415
     from .engines.select import plan_family  # noqa: PLC0415
 
+    decision_api = importlib.import_module(".model_decision", __package__)
+    if hasattr(profile, "model_decisions"):
+        profile = decision_api.apply(profile)
     cap_mem = max_memory_gb(profile.get("hardware.max_memory_gb", 0))
     from .compute import available_cores  # noqa: PLC0415
 
@@ -1369,13 +1372,15 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
         }
 
         def order(eng, backends):  # noqa: ANN001, ANN202
-            return rm.plan_backends(eng, backends, accel, worker.client, **opts)
+            return rm.plan_backends(eng, backends, accel, worker.client, decision=decision, **opts)
 
     plan: dict[str, dict] = {}
     for fam, prt in PORTS.items():
         if not prt.core or not prt.engines():
             continue
         try:
+            job = "speech" if fam == "asr" else fam
+            decision = (getattr(profile, "model_decisions", None) or {}).get(job, {})
             offered = (lambda e, o=order: any(b.startswith("remote:") for b in o(e, ()))) if order else None
             eid, backends, man = plan_family(prt, profile, caps, offered)
             eng = prt.engines()[eid]
@@ -1418,6 +1423,10 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
                 if model_ids
                 else "none"
             )
+            if decision.get("revision"):
+                plan[fam]["revision"] = decision["revision"]
+            if decision.get("reason"):
+                plan[fam]["warnings"].append(decision["reason"])
             if remote_warning:
                 plan[fam]["warnings"].append(remote_warning)
             if model_ids and not backends[0].startswith("remote:"):

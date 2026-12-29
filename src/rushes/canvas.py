@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -119,9 +120,7 @@ def with_source_cap(ctx: Ctx) -> Profile:
     w, h = capped_size(width, height, *src)
     if (w, h) == (width, height):
         return prof
-    from .profiles import Profile  # noqa: PLC0415
-
     log(f"render: {w}x{h} for the {src[0]}x{src[1]} source (render.upscale = true keeps {width}x{height})")
     values = {**prof.values, "render.width": w, "render.height": h}
     source = {**prof.source, "render.width": SOURCE, "render.height": SOURCE}
-    return Profile(prof.name, prof.path, values, source, list(prof.chain), dict(prof.platforms))
+    return replace(prof, values=values, source=source, chain=list(prof.chain), platforms=dict(prof.platforms))
