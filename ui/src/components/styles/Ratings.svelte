@@ -43,10 +43,10 @@
     <dl class="sums">{#if good.length}<div><dt>Does well</dt><dd>{good.join(', ')}</dd></div>{/if}{#if worse.length}<div><dt>Could be better</dt><dd>{worse.join(', ')}</dd></div>{/if}</dl>
   {/if}
   {#if !own && writing && !open && !mine}<p class="quiet" data-testid="rate-when">{videos ? `You finished ${videos === 1 ? 'a video' : `${videos} videos`} with it. Others would like to know how it went.` : knows ? 'You have used it. Others would like to know how it went.' : 'You can rate it once you have tried or used it.'}</p>{/if}
-  {#if own}<p class="quiet">This is your style. Others rate it; you can answer them in the comments.</p>{/if}
+  {#if own}<p class="quiet">This is your taste. Others rate it; you can answer them in the comments.</p>{/if}
   {#if open}
     <div bind:this={form}>
-      {#if !hub.handle}<SignIn why="Sign in to rate a style. Your rating is public, with your handle." /><button class="btn ghost" onclick={() => (open = false)}>Not now</button>
+      {#if !hub.handle}<SignIn why="Sign in to rate a taste. Your rating is public, with your handle." /><button class="btn ghost" onclick={() => (open = false)}>Not now</button>
       {:else}
         <form onsubmit={send} aria-label="Your rating">
           <fieldset class="stars"><legend>How good is it?</legend>

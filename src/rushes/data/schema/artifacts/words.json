@@ -20,6 +20,14 @@
           "w": {
             "type": "string"
           },
+          "sep": {
+            "type": "string",
+            "description": "Original separator before this token. An empty string keeps joined letters together."
+          },
+          "cue": {
+            "type": "boolean",
+            "description": "Only the whole subtitle cue has a time. Individual word onsets are unknown."
+          },
           "t0": {
             "type": "number"
           },

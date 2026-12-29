@@ -348,8 +348,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
             did = "took the words off the screen"
         elif kind == "picture":
             old = note.pop("seen", None)
-            if old and "your profile" in old.get("why", ""):
-                return None, "the profile puts that clip there"
+            if old and any(words in old.get("why", "") for words in ("your taste", "your profile")):
+                return None, "the taste puts that clip there"
             if old and old["kind"] == "missing" and fault["picture"] != "missing":
                 return None, "the maker is asked for that shot; without it the recording is shown anyway"
             held = len(story.refused)

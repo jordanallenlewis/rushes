@@ -18,22 +18,22 @@ Name every extra you use: the new list replaces the old one ([extras](install.md
 After that everything is read on your own computer. Then make the words:
 
 ```bash
-rushes run my-take --profile talking-head --to transcribe
+rushes run my-take --taste talking-head --to transcribe
 ```
 
-Without speech recognition and without a transcript in the folder, the run goes on with no words. It then cuts by
-silence only, and there are no captions.
+Without speech recognition or a supplied transcript there are no captions. If the language is unclear,
+Rushes keeps the recording, including quiet stretches.
 
 ## Choose the model and the language
 
 ```toml
 [transcribe]
-language = "de"             # default "en"; "auto" lets the model decide
+language = "de"             # use German for every file, or "auto" to detect each one
 model = "large-v3-turbo"    # default "small"
 ```
 
-A larger model hears more and takes longer. Put the lines in [your own profile](first-run-profile.md#make-a-profile), or
-use `--set transcribe.language=de` for one run.
+A larger model hears more and takes longer. Put the lines in [your own taste](first-run-profile.md#make-a-profile), or
+use `--set transcribe.language=de` for one run. New projects [detect the language](languages.md) by default.
 
 Taking out "um" and repeated words inside a sentence works for English only so far. It needs the exact place of each
 word, and only English has a model for that. In other languages these words stay in, and the run says so once.

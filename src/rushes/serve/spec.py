@@ -104,6 +104,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/hub/styles/{handle}/{name}/withdraw", "profile withdraw"),
     ("GET", "/api/hub/updates", "profile update"),
     ("GET", "/api/hub/account", None),
+    ("GET", "/api/hub/library", None),
+    ("POST", "/api/hub/library", None),
     ("POST", "/api/hub/signin", "profile sign-in"),
     ("POST", "/api/hub/signin/answer", None),
     ("POST", "/api/hub/signout", "profile sign-out"),

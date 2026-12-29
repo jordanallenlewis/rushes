@@ -39,10 +39,10 @@ installed. `take.mp4.json` says that the voice is made up, for the upload detail
 ## 3. Run it
 
 ```bash
-rushes run first-video --profile talking-head
+rushes run first-video --taste talking-head
 ```
 
-Each step prints a line when it starts and when it is done. `--profile` names the style: `talking-head` is for one
+Each step prints a line when it starts and when it is done. `--taste` names the taste: `talking-head` is for one
 person who talks to the camera. The results are in a folder inside the take:
 
 ```bash
@@ -105,7 +105,7 @@ Every sentence has a number and its place in the recording. Rushes left out four
 Now make a page that shows this:
 
 ```bash
-rushes review first-video --profile talking-head
+rushes review first-video --taste talking-head
 ```
 
 Open `first-video/_rushes/talking-head/out/review/review.md`. It has a strip of pictures and the sound at each cut, every
@@ -118,7 +118,7 @@ On Windows, make the file in a text editor instead of with `echo`:
 
 ```bash
 echo '{"cut": [8]}' > first-video/edits.json
-rushes run first-video --profile talking-head
+rushes run first-video --taste talking-head
 ```
 
 This run is shorter. The words and the analysis of the picture did not change, so Rushes takes them from the first run and
@@ -132,13 +132,13 @@ important line, where Rushes leaves more time (`key_pause`). `rushes draft` make
 small, quick version to look at, and leaves the finished video as it is:
 
 ```bash
-rushes draft first-video --profile talking-head --set cut.max_pause=0.5 --set cut.key_pause=0.5
+rushes draft first-video --taste talking-head --set cut.max_pause=0.5 --set cut.key_pause=0.5
 ```
 
 Open `first-video/_rushes/talking-head/work/draft/draft.mp4`.
 
 ## Where next
 
-- [Your own style](your-own-style.md): the second tutorial. Keep such rules in a file, so every video gets them.
+- [Your own taste](your-own-style.md): the second tutorial. Keep such rules in a file, so every video gets them.
 - [The studio](../how-to/gui.md): the same work in your browser.
 - [How-to guides](../how-to/README.md): one page per task, for your own recordings.

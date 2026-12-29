@@ -31,15 +31,26 @@ describe('the account', () => {
     expect(screen.getByTestId('signin-code')).toHaveTextContent('BCDF-GHJK');
     get.mockResolvedValue(state({ signin: { state: 'confirm', code: '', link: '', handle: 'sam', message: '' } }));
     await vi.advanceTimersByTimeAsync(2100);
-    expect(screen.getByRole('alert')).toHaveTextContent('Signed in as sam. Is this you?');
+    expect(screen.getByRole('alert')).toHaveTextContent('sam. Is this you?');
     const done = state({ handle: 'sam', signin: { state: 'done', code: '', link: '', message: '' } }); get.mockResolvedValue(done);
     const answer = vi.spyOn(app.client, 'hubSignInAnswer').mockResolvedValue(done);
     await fireEvent.click(screen.getByRole('button', { name: 'Yes, this is me' }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(answer).toHaveBeenCalledWith(true, 'sam');
+    expect(answer).toHaveBeenCalledWith(true, 'sam', undefined);
     expect(screen.getByText('sam')).toBeInTheDocument();
-    expect(screen.getByText('This sign-in is only for shared styles on hub.example. Rushes cannot see your e-mail address or change your account.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connected apps' })).toHaveAttribute('href', 'https://hub.example/account#apps');
     expect(screen.queryByTestId('signin-code')).toBeNull();
+  });
+  it('an older sign-in keeps sharing but offers no website list or one-hour promise', async () => {
+    vi.spyOn(app.client, 'hub').mockResolvedValue(state({ handle: 'paper-boat', legacy: true, session_only: true }));
+    vi.spyOn(app.client, 'hubAccount').mockResolvedValue({ handle: 'paper-boat', may_write: true, since: '' });
+    render(Account);
+    expect(await screen.findByText(/sign out and sign in again/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('This session only.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('one hour');
+    expect(screen.queryByRole('link', { name: 'Saved tastes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign out here' })).toBeEnabled();
   });
   it('says that the site ended the sign-in, and shows no name any more', async () => {
     vi.spyOn(app.client, 'hub').mockResolvedValueOnce(state({ handle: 'sam' })).mockResolvedValue(state());
@@ -64,5 +75,74 @@ describe('the account', () => {
   it('has a sentence for every way a sign-in ends, without the words of the protocol', () => {
     for (const why of ['expired_token', 'access_denied', 'no_handle', 'signed_out', 'closed', 'unreachable', 'bad_answer', 'not_saved', 'no_answer', 'changed', 'other', undefined])
       expect(saySignIn(why, 'the hub said no', 'hub.example'), String(why)).toMatch(/^[A-Z][^_]*\.$/);
+  });
+});
+
+describe('browser returns and website saves', () => {
+  it('one click opens one browser and a stale start cannot revive a cancelled sign-in', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    hub.state = state({ signin: { state: 'failed', attempt: 'old', code: '', link: '', message: '' } });
+    const signIn = vi.spyOn(app.client, 'hubSignIn').mockImplementation(async () => {
+      await pending;
+      return { state: 'waiting', method: 'browser', code: '', link: '', message: '' };
+    });
+    const answer = vi.spyOn(app.client, 'hubSignInAnswer').mockResolvedValue(state());
+    const first = hub.signIn();
+    await hub.signIn();
+    await hub.cancelSignIn();
+    expect(answer).toHaveBeenCalledWith(false, '', undefined);
+    release();
+    await first;
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(hub.signing).toBe(false);
+    expect(hub.state.signin).toBeNull();
+  });
+
+  it('a locked credential store needs a separate choice before the system can prompt', async () => {
+    hub.state = state({ store_locked: true });
+    const start = vi.spyOn(app.client, 'hubSignIn').mockRejectedValue(no('store_locked'));
+    await hub.signIn();
+    expect(start).not.toHaveBeenCalled();
+    await hub.signIn('browser', false, true);
+    expect(start).toHaveBeenCalledWith('browser', false, true);
+    await hub.signIn('browser', true, true);
+    expect(start).toHaveBeenLastCalledWith('browser', true, false);
+    hub.locked = false;
+  });
+
+  it('permission changes update the website list only after approval and discard it on revocation', async () => {
+    hub.state = state({ signed_in: true, label: '@paper-boat', permissions: ['hub'] });
+    const check = vi.spyOn(app.client, 'hub').mockResolvedValue(state({ ...hub.state, permissions: ['hub', 'saved'] }));
+    vi.spyOn(app.client, 'hubAccount').mockResolvedValue({ handle: 'paper-boat', may_write: true, since: '' });
+    const read = vi.spyOn(app.client, 'hubLibrary').mockResolvedValue({ styles: [], published: [], offline: false, as_of: '2026-12-17T04:00:00Z' });
+    await hub.look();
+    expect(read).toHaveBeenCalledWith('saved', false);
+    await vi.waitFor(() => expect(hub.library?.as_of).toBe('2026-12-17T04:00:00Z'));
+    check.mockResolvedValue(state({ ...hub.state, permissions: ['hub'] }));
+    await hub.look();
+    expect(hub.library).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fetch without permission or display a late private result to another account', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    hub.state = state({ signed_in: true, label: 'Account 123456', connection: 'first', permissions: ['hub'] });
+    const read = vi.spyOn(app.client, 'hubLibrary').mockImplementation(async () => {
+      await pending;
+      return { styles: [], published: [], offline: false, as_of: '2026-12-17T04:00:00Z' };
+    });
+    await hub.readLibrary('saved');
+    expect(read).not.toHaveBeenCalled();
+    hub.state = { ...hub.state, permissions: ['hub', 'saved'] };
+    const first = hub.readLibrary('saved');
+    expect(read).toHaveBeenCalledWith('saved', false);
+    vi.spyOn(app.client, 'hub').mockResolvedValue(state({ signed_in: true, label: 'Account 123456', connection: 'second', permissions: ['hub', 'saved'] }));
+    await hub.load();
+    release();
+    await first;
+    expect(hub.library).toBeNull();
+    expect(hub.connection).toBe('second');
   });
 });

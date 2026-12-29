@@ -1,6 +1,7 @@
 """retakes: flag dropped takes, false starts, pure filler and editor talk. Deterministic first; an LLM only adds flags.
 
 Invariants:
+- Only confirmed English can trigger automatic take selection. Test: tests/test_keep_speech.py::test_keep_speech
 - Model labels belong to the batch it read and are discarded on a terminal capacity failure. Test: tests/test_skills_kept.py::test_retakes_stop_keeps_only_rules
 - Source previews use clip time while saved choices use recording time.
   Test: tests/test_script_takes.py::test_choice_event_and_conversation_use_the_same_attempt
@@ -16,7 +17,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import script_takes, trims
+from .. import languages, script_takes, trims
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, NoRoom, Provider, ask_json, halves
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -88,7 +89,7 @@ def script_file(ctx: Ctx) -> Path | None:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     """The transcript; with a script also the script, the voice (its level), the joined clips and the chosen takes."""
-    out = [ctx.w("sentences.json")]
+    out = [ctx.w("sentences.json"), ctx.w("transcribe.json")]
     if ctx.p("retakes.enabled", True) and (name := str(ctx.p("retakes.script") or "")):
         out += [
             ctx.take / name,
@@ -120,7 +121,7 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
         mode=str(ctx.p("retakes.script_pick", "last")),
         takes=ctx.edits().get("takes"),
         env=trims.envelope_file(ctx.w("voice.wav"), 0.01) if ctx.w("voice.wav").exists() else None,
-        lang=str(ctx.p("transcribe.language", "en")),
+        lang=languages.base(languages.confirmed(ctx)),
     )
     script_takes.apply(flags, doc)
     for row in script_takes.table(doc):
@@ -156,19 +157,20 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
 
 @stage(
     "retakes",
+    version=2,
     edits=("takes",),
     reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
     inputs=_inputs,
     outputs=["work/flags.json"],
-    needs=["work/sentences.json", "work/words.json", "work/ingest.json", "work/voice.wav"],
+    needs=["work/sentences.json", "work/transcribe.json", "work/words.json", "work/ingest.json", "work/voice.wav"],
 )
 def retakes(ctx: Ctx) -> None:
     """Flag retakes (last take wins), false starts, pure-filler sentences and talk aimed at the editor; with a script,
     every take of a line but the chosen one."""
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
-    if not ctx.p("retakes.enabled", True):
+    if not ctx.p("retakes.enabled", True) or languages.base(languages.confirmed(ctx)) != "en":
         write_artifact(ctx.w("flags.json"), "flags", {})
-        log("retakes: disabled by profile")
+        log("retakes: skipped")
         return
     flags = flag_sentences(
         sents,

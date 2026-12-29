@@ -40,7 +40,7 @@
   $effect(() => {
     const p = profile; void fresh;
     let dead = false;
-    client.profileExplain(p).then((r) => { if (!dead) settings = r; }).catch((e: unknown) => { if (!dead) problem = why(e, 'Could not read the profile.'); });
+    client.profileExplain(p).then((r) => { if (!dead) settings = r; }).catch((e: unknown) => { if (!dead) problem = why(e, 'Could not read the taste.'); });
     client.profileHistory(p).then((h) => { if (!dead) history = h; }).catch(() => { if (!dead) history = null; });
     return () => { dead = true; };
   });
@@ -74,7 +74,7 @@
     if (!t) return;
     let dead = false;
     matching = true;
-    client.styleMatch(t, p).then((m) => { if (!dead) match = m; }).catch((e: unknown) => { if (!dead) matchProblem = why(e, 'Could not compare the project with the style.'); })
+    client.styleMatch(t, p).then((m) => { if (!dead) match = m; }).catch((e: unknown) => { if (!dead) matchProblem = why(e, 'Could not compare the project with the taste.'); })
       .finally(() => { if (!dead) matching = false; });
     return () => { dead = true; };
   });
@@ -147,7 +147,7 @@
       mapped = null;
       noteSaid = `Saved in ${profile}. ${told.join(' · ')}. The version before is in its history.`;
       wrote('', saved);
-    } catch (e) { noteProblem = why(e, 'The profile could not be saved.'); } finally { saving = false; }
+    } catch (e) { noteProblem = why(e, 'The taste could not be saved.'); } finally { saving = false; }
   }
   function toggle(set: Set<string>, key: string): Set<string> { const n = new Set(set); if (n.has(key)) n.delete(key); else n.add(key); return n; }
 
@@ -173,7 +173,7 @@
       await client.profileLearnAnswer(profile, { ask_again: [r.what] });
       const now = await client.profileExplain(profile); // what stands there instead: a later save must not bring the answer back
       wrote(`${r.about}: you are asked again.`, Object.fromEntries(now.filter((x) => x.key in r.values).map((x) => [x.key, x.value])));
-    } catch (e) { problem = why(e, 'Could not change the profile.'); }
+    } catch (e) { problem = why(e, 'Could not change the taste.'); }
   }
   // ---- how much it asks when a video of this profile is started
   const LEVELS = [['', 'As I chose last'], ['hands-off', 'Hands-off'], ['guided', 'Guided'], ['hands-on', 'Hands-on']];
@@ -183,8 +183,8 @@
     try {
       await client.profileNotes(profile, { write: true, rows: [{ key: 'review.level', value, phrase: 'chosen in the studio' }] });
       autonomy.startsWith(profile, value);
-      wrote(value ? `Videos of this profile start ${value}. What you choose in a project wins.` : 'Videos of this profile start with the level you chose last.', { 'review.level': value });
-    } catch (e) { problem = why(e, 'Could not change the profile.'); }
+      wrote(value ? `Videos of this taste start ${value}. What you choose in a project wins.` : 'Videos of this taste start with the level you chose last.', { 'review.level': value });
+    } catch (e) { problem = why(e, 'Could not change the taste.'); }
   }
   const evidence = (r: LearnRow) => `Seen in ${r.evidence.takes.length} of ${r.evidence.of} takes: ${r.evidence.takes.join(', ')}`;
 </script>
@@ -197,12 +197,12 @@
         <select class="input" aria-label="Take to score" bind:value={take}>{#each takes as t (t.take)}<option value={t.take}>{t.take}</option>{/each}</select>
       {/if}
     </header>
-    {#if !takes.length}<p class="note">No project uses this profile yet. Run one with it to see how close it comes to the style.</p>
+    {#if !takes.length}<p class="note">No project uses this taste yet. Run one to compare your edit with its targets.</p>
     {:else if matchProblem}<p class="bad"><Icon name="warn" size={14} />{matchProblem}</p>
     {:else if matching || !match}<div class="skeleton row" aria-busy="true"></div>
     {:else}
       <p class="score" data-testid="style-score">{match.score === null ? 'No targets set' : `${Math.round(match.score)} / 100`}<small>{take}</small></p>
-      {#if !match.targets.length}<p class="note">Add <span class="mono">style.targets</span> (or <span class="mono">rushes profile suggest &lt;video&gt; --style</span>) to score against.</p>{/if}
+      {#if !match.targets.length}<p class="note">Add <span class="mono">style.targets</span> (or <span class="mono">rushes taste suggest &lt;video&gt; --style</span>) to score against.</p>{/if}
       <ul class="targets">
         {#each match.targets as t (t.metric)}
           {@const s = targetStatus(t)}
@@ -236,7 +236,7 @@
   </section>
 
   <section aria-labelledby="sp-notes">
-    <header class="sh"><h2 id="sp-notes">Describe your style</h2></header>
+    <header class="sh"><h2 id="sp-notes">Describe your taste</h2></header>
     <textarea class="input notes" aria-labelledby="sp-notes" rows="3" maxlength="8000" placeholder="Tight cuts, big bold captions, no music, few zooms" bind:value={notes}></textarea>
     <div class="acts">
       <button class="btn" bind:this={askButton} aria-disabled={!notes.trim() || mapping} onclick={mapNotes}>Show the settings</button>
@@ -262,7 +262,7 @@
       {#if !mapped.rows.length}<p class="note">These wishes change no setting.</p>{/if}
       {#if mapped.rows.length}
         {#if own}<div class="acts"><button class="btn primary" disabled={!chosen.length || saving} onclick={writeNotes}>{saving ? 'Saving…' : 'Write the checked settings'}</button></div>
-        {:else}<p class="note">A built-in profile is not changed. Duplicate it to write these.</p>{/if}
+        {:else}<p class="note">A built-in taste is not changed. Duplicate it to write these.</p>{/if}
       {/if}
       {#if aiNote(mapped)}<p class="note" class:warned={mapped.ai?.state === 'failed'}>{#if mapped.ai?.state === 'failed'}<Icon name="warn" size={14} />{/if}{aiNote(mapped)}</p>{/if}
       {#if mapped.unmapped.length}
@@ -290,7 +290,7 @@
 
   {#if learned && (learned.rows.length || learned.blocked_by_lock.length)}
     <section aria-labelledby="sp-learn">
-      <header class="sh"><h2 id="sp-learn">Make this part of your style?</h2></header>
+      <header class="sh"><h2 id="sp-learn">Make this part of your taste?</h2></header>
       <ul class="diff">
         {#each learned.rows as r (r.key)}
           <li data-learn={r.key}>
@@ -334,7 +334,7 @@
         <details class="menu">
           <summary class="btn sm ghost"><Icon name="clock" size={14} />History ({history.versions.length})</summary>
           <ol class="versions">{#each [...history.versions].reverse() as v (v.n)}<li><span class="mono">{profile}@{v.n}</span> <small>{v.at} · {v.reason || 'no reason given'}</small></li>{/each}</ol>
-          <p class="note">Go back to one with <span class="mono">rushes profile restore {profile}@N</span>.</p>
+          <p class="note">Go back to one with <span class="mono">rushes taste restore {profile}@N</span>.</p>
         </details>
       {/if}
     </header>
@@ -344,7 +344,7 @@
         <h3>{g.group.label}</h3>
         <dl class="kv">
           {#each g.rows as r (r.key)}
-            <div data-key={r.key}><dt>{r.label}</dt><dd title={r.key}><span>{plainValue(r.value)}</span>{#if r.locked}<span class="lock" title="Locked: style notes and suggestions leave it alone"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>
+            <div data-key={r.key}><dt>{r.label}</dt><dd title={r.key}><span>{plainValue(r.value)}</span>{#if r.locked}<span class="lock" title="Locked: taste notes and suggestions leave it alone"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>
           {/each}
         </dl>
       {/each}

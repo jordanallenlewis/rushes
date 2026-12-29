@@ -112,7 +112,7 @@ describe('profile texts', () => {
   it('names: the slug the builder uses, and a built-in profile\'s name is refused', () => {
     expect(profileSlug(' My  Channel_two ')).toBe('my-channel-two');
     expect(nameProblem('My Channel', BASES)).toBe('');
-    expect(nameProblem('', BASES)).toMatch(/Give the profile a name/);
+    expect(nameProblem('', BASES)).toMatch(/Give the taste a name/);
     expect(nameProblem('Talking Head', BASES)).toMatch(/built-in/);
     expect(nameProblem('a/b', BASES)).toMatch(/letters, numbers/);
     expect(nameProblem('x'.repeat(81), BASES)).toMatch(/80/);

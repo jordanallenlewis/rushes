@@ -253,6 +253,9 @@ def state(prof: Any, take: Path | None = None) -> dict:
             return out
     ctx: Any = SimpleNamespace(p=prof.get, take=take)
     if T.asr_engine(ctx, sidecar=False) == "whisper.cpp":
+        from .engines.asr_model import check_language
+
+        check_language(str(T._whisper_cpp_model(ctx)), str(prof.get("transcribe.language", "en")))
         return out
     if not T.faster_whisper_here():  # a paired computer has its own model; the storyboard asks this one whenever it can
         return out if T._a_worker() else {**out, "state": "none"}

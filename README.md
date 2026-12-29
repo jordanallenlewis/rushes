@@ -16,8 +16,7 @@ No account, no AI plan needed.</p>
   <a href="https://rushes.cloud"><img src="docs/assets/demo/hero.webp" width="800"
     alt="A pointer clicks “uh” three times in an interview transcript. Each blue highlight disappears with the word and the waveform shrinks. The speaker fills the screen. Captions light up in gold as Venus and Jupiter appear."></a><br>
   <sub><a href="#example">Compare the two versions</a><br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
-  NASA does not endorse Rushes.</sub>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
 </p>
 
 <p align="center">
@@ -39,9 +38,9 @@ No account, no AI plan needed.</p>
   <a href="https://rushes.cloud">Website</a>
 </p>
 
-Give Rushes raw footage: an interview, a talk to camera, a screen recording, a vlog, a podcast. It cuts the silences,
-retakes and filler words, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
-video with Shorts and thumbnails.
+Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podcast. It detects the language
+of each recording, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
+video with Shorts and thumbnails. For English speech it can also cut silences, retakes and filler words.
 
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
@@ -62,11 +61,11 @@ rushes models fetch --core      # about 400 MB, once; the first run also fetches
 rushes serve --open             # the studio, in your browser
 ```
 
-Rather use the command line? `rushes run ./my-footage --profile talking-head` does the whole edit.
+Rather use the command line? `rushes run ./my-footage --taste talking-head` does the whole edit.
 
 No footage at hand? **Open the example** in the studio downloads a 33-second [NASA interview](examples/example-interview/MANIFEST.md)
 about Venus and Jupiter. If the download fails, Rushes opens the built-in recording from the
-[first video tutorial](docs/tutorials/first-video.md). NASA does not endorse Rushes.
+[first video tutorial](docs/tutorials/first-video.md).
 
 ## Install
 
@@ -85,14 +84,14 @@ If Rushes saved you an edit, a star helps others find it.
 | Part | What Rushes does |
 |---|---|
 | **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
-| **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
+| **Cut** | Keep or cut any sentence. Automatic speech cuts work in English |
 | **Sound** | A cleaner voice, even loudness, music and effects |
-| **Captions** | One clean line with the spoken word highlighted, plus caption files |
+| **Captions** | Check the language at first preview. Get [captions in English and 13 other languages](docs/how-to/languages.md), plus SRT and VTT files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
-| **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
+| **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes |
 | **Your editor** | Export from the studio or command line to [DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Local models** | [Compare and install models](docs/models.md#local-models) that fit your computers. Test their speed on a built-in recording. |
@@ -107,8 +106,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
   <img src="docs/assets/demo/before-after.webp" width="800"
     alt="Two versions of an interview play side by side. On the left, blue labels mark each “uh” in the waveform. On the right, the waveform is shorter. Captions light up word by word over the speaker, Venus and Jupiter."><br>
   <sub>The original sentence on the left lasts 5.93 seconds. Cutting “uh” three times and trimming the pauses leaves 4.51 seconds on the right.<br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
-  NASA does not endorse Rushes.</sub>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
 </p>
 
 Both animations illustrate the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).
@@ -126,7 +124,7 @@ without a model. Try “Open with part 3 and leave out part 2.”
 
 **Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
 rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for
-every cut, lets you undo any one of them without starting again, keeps your style for the next video, and checks the
+every cut, lets you undo any one of them without starting again, keeps your taste for the next video, and checks the
 result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 **Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
@@ -135,7 +133,7 @@ result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 ## Contributing
 
-A profile for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
+A taste for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
 with a [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 and the [contributing guide](CONTRIBUTING.md). Ask for help or show
 an edit on [Discord](https://rushes.cloud/discord); questions and ideas others should find later go to

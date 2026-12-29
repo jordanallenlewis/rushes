@@ -134,13 +134,13 @@ const HANDLE = new RegExp(`^(?=.{3,30}$)${USABLE}${SLUG}$`), NAME = new RegExp(`
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
 /** What is wrong with the address of a style (`handle/name`) or a person (`@handle`), null when nothing is. `maybe`: the style it most likely means. */
 export function brokenLink(at: string): { text: string; maybe?: string } | null {
-  if (at.startsWith('@') && !at.includes('/')) return HANDLE.test(at.slice(1)) ? null : { text: `“${short(at.slice(1))}” cannot be the name of somebody who shares styles. Such a name has 3 to 30 small letters, digits and dashes.` };
+  if (at.startsWith('@') && !at.includes('/')) return HANDLE.test(at.slice(1)) ? null : { text: `“${short(at.slice(1))}” cannot be the name of somebody who shares tastes. Such a name has 3 to 30 small letters, digits and dashes.` };
   const [who, name, ...rest] = at.split('/');
-  if (name === undefined) return { text: `It ends after “${short(who)}”. The link of a style has two parts, who made it and what it is called, like paper-boat/quick-cuts. It may have been cut off when it was copied.` };
+  if (name === undefined) return { text: `It ends after “${short(who)}”. The link of a taste has two parts, who made it and what it is called, like paper-boat/quick-cuts. It may have been cut off when it was copied.` };
   if (!rest.length && HANDLE.test(who) && NAME.test(name)) return null;
   const low = `${who}/${name}`.trim().toLowerCase().replace(/^@/, '').replace(/[?#@].*$/, '').replace(/[.,;:!?)\]}'"”’>]+$/, ''); const [w, n] = low.split('/');
   const maybe = HANDLE.test(w) && NAME.test(n ?? '') ? low : undefined;
-  return { text: rest.length ? `“${short(at)}” has too many parts. The link of a style has two, who made it and what it is called.` : `“${short(at)}” cannot be the name of a style. It has small letters, digits and dashes, like paper-boat/quick-cuts.`, maybe };
+  return { text: rest.length ? `“${short(at)}” has too many parts. The link of a taste has two, who made it and what it is called.` : `“${short(at)}” cannot be the name of a taste. It has small letters, digits and dashes, like paper-boat/quick-cuts.`, maybe };
 }
 
 /** "quick-cuts" as people write it. */
@@ -159,27 +159,27 @@ export function trouble(e: unknown): Trouble {
   if (e instanceof ApiError && e.status === 0) return { kind: 'other', title: 'Rushes is not running', text: 'Start it again, then reload this page.' };
   const again = `Try again ${inTime(dataOf(e))}.`;
   const wait = num((dataOf(e) as { retry_after?: unknown } | null)?.retry_after) ?? 0;
-  if ((code === 'busy' || code === 'daily_limit') && wait >= 3600) return { kind: 'busy', title: 'The site takes in no more today', text: 'Nothing was stored there. Finding and getting styles still works. Try again tomorrow.' };
+  if ((code === 'busy' || code === 'daily_limit') && wait >= 3600) return { kind: 'busy', title: 'The site takes in no more today', text: 'Nothing was stored there. Finding and getting tastes still works. Try again tomorrow.' };
   switch (code) {
-    case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
-    case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
-    case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have and styles you saved are still here. Try again when you are online.' };
+    case 'closed': return { kind: 'closed', title: 'Shared tastes are not open yet', text: 'The site where people share tastes is still being built. Until then you can send a taste as a file: export it from one Rushes and import it in another.' };
+    case 'off': return { kind: 'off', title: 'Shared tastes are switched off', text: 'Rushes does not ask the internet for tastes while this is off. Tastes you have keep working.' };
+    case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Tastes you have and tastes you saved are still here. Try again when you are online.' };
     case 'signed_out': return { kind: 'signed_out', title: 'You are signed out', text: 'Sign in, then do it again. Nothing you wrote is lost.' };
-    case 'not_listed': return { kind: 'busy', title: 'This style is not ready yet', text: 'After a style is published it takes a few minutes until people can get it. Try again soon.' };
-    case 'not_found': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
+    case 'not_listed': return { kind: 'busy', title: 'This taste is not ready yet', text: 'After a taste is published it takes a few minutes until people can get it. Try again soon.' };
+    case 'not_found': case 'gone': return { kind: 'gone', title: 'This taste is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
     // only whether it is one version or all of it: what the people who run the site wrote about it stays with them
-    case 'blocked': case 'removed': return { kind: 'blocked', title: 'This style was taken down', text: /stopped this version/.test(said) ? 'The people who run the site stopped this version of it.' : 'The people who run the site took it down.' };
-    case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This style cannot be checked right now', text: 'Rushes only takes styles whose list it can verify. Try again later, and update Rushes if it stays like this.' };
+    case 'blocked': case 'removed': return { kind: 'blocked', title: 'This taste was taken down', text: /stopped this version/.test(said) ? 'The people who run the site stopped this version of it.' : 'The people who run the site took it down.' };
+    case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This taste cannot be checked right now', text: 'Rushes only takes tastes whose list it can verify. Try again later, and update Rushes if it stays like this.' };
     case 'rate_limited': case 'daily_limit': return { kind: 'busy', title: 'Too many at once', text: `The site takes only so much from one person. ${again}` };
     case 'hub_full': return { kind: 'busy', title: 'The site is full', text: `Nothing was stored there. ${again}` };
-    case 'publishing_rests': return { kind: 'rests', title: 'New styles have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
-    case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get styles. Publish or write again ${inTime(dataOf(e))}.` };
+    case 'publishing_rests': return { kind: 'rests', title: 'New tastes have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
+    case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get tastes. Publish or write again ${inTime(dataOf(e))}.` };
     // about the person, not about what they sent: the reason and the way on are on their account page
-    case 'muted': return { kind: 'you', title: 'You cannot add anything there right now', text: 'The reason is on your account page. Finding and getting styles still works.' };
-    case 'no_handle': return { kind: 'you', title: 'Choose your handle first', text: 'It is the name others see. You choose it on your account page.' };
+    case 'muted': return { kind: 'you', title: 'You cannot add anything there right now', text: 'The reason is on your account page. Finding and getting tastes still works.' };
+    case 'handle_required': case 'no_handle': return { kind: 'you', title: 'Choose your handle first', text: 'It is the name others see. You choose it on your account page.' };
     case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
     case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
-    case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
+    case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Tastes you have keep working. ${again}` };
     case 'changed': return { kind: 'other', title: 'It changed while you were looking', text: 'It is no longer what you were shown, so nothing was done. Look at it again.' };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
@@ -187,7 +187,7 @@ export function trouble(e: unknown): Trouble {
 /** Why a sign-in ended without one, and the way on. */
 export function saySignIn(why: string | undefined, message = '', site = 'the site'): string {
   switch (why) {
-    case 'expired_token': return 'The code ran out before it was confirmed.';
+    case 'expired_token': return 'Sign-in expired. Your project is safe.';
     case 'access_denied': return `The sign-in was refused on ${site}. Nothing changed here.`;
     case 'no_answer': return 'Nobody said whether the account is theirs, so nothing was saved.';
     case 'changed': return 'That sign-in is over. Start again.';
@@ -215,9 +215,9 @@ export function sayCopy(of: string | null | undefined, because = ''): string {
   return `${why} This is the copy of ${when(of)}`;
 }
 /** Rushes checks each style against a signed list; an old one may lack what was blocked since. */
-export const sayOldList = (of: string) => `The list of blocked styles is from ${when(of)}, and no newer one came. A style that was blocked since then may still be shown here.`;
+export const sayOldList = (of: string) => `The list of blocked tastes is from ${when(of)}, and no newer one came. A taste that was blocked since then may still be shown here.`;
 export function sentence(s: string): string {
-  const t = s.replaceAll('the hub', 'the site').replace(/\bprofile(s?)\b/g, 'style$1').trim();
+  const t = s.replaceAll('the hub', 'the site').replace(/(?<![./-])\b(?:profile|style)(s?)\b(?![/-]|\.\w)/g, 'taste$1').trim();
   return t && (/^\S+\.\S/.test(t) ? t : t[0].toUpperCase() + t.slice(1)) + (/[.!?]$/.test(t) ? '' : '.');
 }
 /** What the site found wrong with a text, one line each. */

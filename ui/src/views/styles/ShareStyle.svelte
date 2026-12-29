@@ -61,16 +61,16 @@
   const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests', 'you'].includes(wrong.kind));
 </script>
 
-<Toolbar crumbs={[{ label: 'Your styles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
+<Toolbar crumbs={[{ label: 'Taste Library', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
 <main class="page">
   <div class="wrap">
     {#if done}
-      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to your styles</a></div></EmptyState>
+      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to your tastes</a></div></EmptyState>
     {:else}
       <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Yours stays yours and does not change.</p></header>
-      {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared styles are switched off', text: 'Switch them on to share a style.' }} onagain={() => void again()} />
+      {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared tastes are switched off', text: 'Switch them on to share a taste.' }} onagain={() => void again()} />
       {:else if whole && wrong}<HubTrouble trouble={wrong} onagain={() => void again()} />
-      {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your style is shared under your handle, the name others see." />
+      {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your taste is shared under your handle, the name others see." />
       {:else if ready}
         <form onsubmit={publish} novalidate>
           <section>
@@ -86,21 +86,21 @@
               <h2 id="sh-public">What becomes public</h2>
               <dl>
                 <div><dt>By</dt><dd>{hub.handle}</dd></div><div><dt>Name</dt><dd>{plan.style.split('/')[1]}</dd></div>
-                {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your style. Change it there.</small></dd></div>{/if}
+                {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your taste. Change it there.</small></dd></div>{/if}
                 {#if said.good_for}<div><dt>Good for</dt><dd>{said.good_for}</dd></div>{/if}{#if said.not_for}<div><dt>Not for</dt><dd>{said.not_for}</dd></div>{/if}{#if said.changes}<div><dt>What is new</dt><dd>{said.changes}</dd></div>{/if}
               </dl>
               {#each words.groups as g (g.name)}<h3>{g.name}</h3><dl>{#each g.rows as r (r.key)}<div><dt>{r.what}</dt><dd>{#if r.swatch}<i class="swatch" style:background={r.swatch}></i>{/if}{r.value}</dd></div>{/each}</dl>{/each}
               {#if words.fine.length}<h3>Finer points</h3><dl>{#each words.fine as r (r.key)}<div><dt>{r.what}</dt><dd>{r.value}</dd></div>{/each}</dl>{/if}
               <p class="quiet">With it go the usual settings it builds on, so that it looks the same everywhere.{#if plan.lock_says_you_set.length}{' '}That list also names {plan.lock_says_you_set.length === 1 ? 'a setting' : 'settings'} you changed, but not the value: {plan.lock_says_you_set.map((k) => sayLabel(k, k)).join(', ')}.{/if}</p>
-              <details><summary>Show the exact files</summary><h3>The style</h3><pre class="mono" data-testid="publish-file">{plan.file}</pre>{#if plan.lock}<h3>All settings</h3><pre class="mono" data-testid="publish-lock">{plan.lock}</pre>{/if}</details>
+              <details><summary>Show the exact files</summary><h3>The taste</h3><pre class="mono" data-testid="publish-file">{plan.file}</pre>{#if plan.lock}<h3>All settings</h3><pre class="mono" data-testid="publish-lock">{plan.lock}</pre>{/if}</details>
             </section>
             <section>
               <h2>What stays with you</h2>
-              {#if plan.left_out.length}<p class="quiet">Rushes leaves these settings of yours out, and why:</p><dl>{#each plan.left_out as l (l.key)}<div><dd>{l.why.charAt(0).toUpperCase() + l.why.slice(1)}</dd><dt class="mono">{l.key}</dt></div>{/each}</dl>{:else}<p class="quiet">Nothing had to be left out. Your videos, files and names of folders are never part of a style.</p>{/if}
+              {#if plan.left_out.length}<p class="quiet">Rushes leaves these settings of yours out, and why:</p><dl>{#each plan.left_out as l (l.key)}<div><dd>{l.why.charAt(0).toUpperCase() + l.why.slice(1)}</dd><dt class="mono">{l.key}</dt></div>{/each}</dl>{:else}<p class="quiet">Nothing had to be left out. Your videos, files and names of folders are never part of a taste.</p>{/if}
             </section>
             <section class="last">
               <h2>Publish it</h2>
-              {#if plan.status === 'withdrawn'}<p><b>You had withdrawn this style.</b> Publishing makes it public again.</p>{/if}
+              {#if plan.status === 'withdrawn'}<p><b>You had withdrawn this taste.</b> Publishing makes it public again.</p>{/if}
               <p>Anyone may use and change it for good ({plan.licence}). You can withdraw it, but copies people have stay.</p>
               <label><span>Type <b class="mono">{plan.style}</b> to confirm</span><input class="input" bind:value={typed} autocomplete="off" autocapitalize="off" spellcheck="false" data-testid="publish-confirm" /></label>
               {#if refused.length}<div class="bad" role="alert" data-testid="publish-refused"><p><b>Not published.</b></p>{#each refused as r (r)}<p>{r}</p>{/each}{#if you}<ToAccount />{/if}</div>{/if}

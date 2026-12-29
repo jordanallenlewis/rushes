@@ -130,7 +130,7 @@
         <Appearance />
 
       {:else if section === 'ai'}
-        <p class="lede">Set the default for all profiles. A choice saved in a profile takes precedence.</p>
+        <p class="lede">Set the default for all tastes. A choice saved in a taste takes precedence.</p>
         <AiChoice />
 
       {:else if section === 'models'}

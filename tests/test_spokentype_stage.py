@@ -964,3 +964,11 @@ def test_planning_measures_the_drawn_letters_during_a_zoom(monkeypatch):
     deep, low = st.shade_for(sc, [row], maps, cfg, size, st.INK, under)
     assert measured.count((360, "engine")) >= 50
     assert deep.wash["type:0", 50] > deep.wash["type:0", 0] and low >= 4.5
+
+
+def test_keep_other_languages_in_captions(ctx_factory):
+    ctx = ctx_factory(**{"graphics.type": {"where": "all"}, "transcribe.language": "auto"})
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "confirmed": "ja"})
+    st.spokentype(ctx)
+    doc = read_artifact(ctx.w("type.json"), "type")
+    assert doc["where"] == "off" and not doc["groups"] and not doc["scenes"]

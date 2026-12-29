@@ -103,9 +103,9 @@ def known(take: Path, prof: Any, entries: dict[str, Any]) -> list[dict]:
             out.append({"phrases": said, "address": address, "why": why, "site": site})
 
     for s in prof.get("cards.sources") or []:
-        add([s.get("phrase") or s.get("trigger")], s.get("url"), "your style has this address")
+        add([s.get("phrase") or s.get("trigger")], s.get("url"), "your taste has this address")
     for phrase, link in (prof.get("graphics.links") or {}).items():
-        add([phrase], (link or {}).get("url"), "your style has this address")
+        add([phrase], (link or {}).get("url"), "your taste has this address")
     try:
         cards = json.loads(read_text_shared(Path(take) / "edits.json")).get("cards") or []
     except (OSError, ValueError, AttributeError):

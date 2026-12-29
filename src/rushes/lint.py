@@ -138,7 +138,7 @@ def caption_timing(
         dur = t1 - t0
         if dur < min_s - tol and "short" not in flags:
             errs.append(f"{t0:.2f}s: cue lasts {dur:.2f}s (min {min_s}s)")
-        elif dur < min_s - tol and _stranded(str(c["text"])):
+        elif dur < min_s - tol and "clusters" not in c and _stranded(str(c["text"])):
             errs.append(f"{t0:.2f}s: a lone word {str(c['text']).strip()!r} shows for {dur:.2f}s: a stranded fragment")
         if dur <= 0:
             errs.append(f"{t0:.2f}s: cue has no duration")
@@ -148,7 +148,7 @@ def caption_timing(
             errs.append(f"{t0:.2f}s: cue lasts {dur:.2f}s (max {max_s}s)")
         if prev_end is not None and t0 - prev_end < gap_s - tol:
             errs.append(f"{t0:.2f}s: gap of {t0 - prev_end:.3f}s after the previous cue (min {gap_s:.3f}s)")
-        cps = len(str(c["text"]).replace("\n", " ")) / max(dur, 1e-3)
+        cps = c.get("clusters", len(str(c["text"]).replace("\n", " "))) / max(dur, 1e-3)
         if cps > max_cps * 1.002 + 1e-6 and "fast" not in flags:  # stored ms-rounded times vs frame-exact flags
             errs.append(f"{t0:.2f}s: {cps:.1f} chars/s (max {max_cps})")
         if max_late is not None and c.get("word_t0") is not None:

@@ -34,7 +34,7 @@ wall (`rushes montage`) lists its pictures in the file beside it, and `within` s
 shows. The description's credit, the credit on screen and qa's
 `picture_sources` read it.
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames`, `cut.split_edits`, `cut.straight_joins` and the caption band's keys (`rushes.caption_band.KEYS`).
+Profile keys: `broll.*` (see the taste settings), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames`, `cut.split_edits`, `cut.straight_joins` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -70,7 +70,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    between two kept words), and is padded to the floor only when no boundary is in reach. A span that still cannot
    reach its floor (a chapter, a section break or the video ends) is dropped with its reason, never cut short; so is
    a span whose floor runs into the next insert's phrase ("would flash by"), and the later one keeps its place.
-   **Montages.** When the profile lets pictures run back to back (`broll.min_gap_s = 0`), such a span is a montage
+   **Montages.** When the taste lets pictures run back to back (`broll.min_gap_s = 0`), such a span is a montage
    shot instead: it cuts straight to the next insert's picture (it ends where that one starts, a butt join, so the
    speaker never flashes between), the floor does not apply (`montage: true`, `min_on_screen_s: 0`) and it is never
    dropped for being short. The floor keeps a picture up before the speaker returns; quick picture-to-picture cuts
@@ -93,7 +93,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    kind, with a read time of 2.5 s plus 20 s per unit of detail over 0.06, at most 8 s (`read_time`;
    `broll.json` `inserts.<name>.detail`, `read_measured_s`). The read time counts only fully visible frames: the span
    is lengthened by its fades (and the two frames' margin `opaque_frames` keeps), and a measured read time wins over
-   a smaller `max_s` (the reason says "max_s raised to its read time"). A `min_read_s` the profile sets on the insert
+   a smaller `max_s` (the reason says "max_s raised to its read time"). A `min_read_s` the taste sets on the insert
    (0 or more, capped at `max_s`) is the editor's call and wins over the measured read time, for a fast montage of busy
    screens (`broll.json` `inserts.<name>.read_declared`; the span's `length` names both); unset or -1 keeps the
    measured floor. Narration order is never changed to make room: a data visual that cannot stay up its read time before
@@ -228,7 +228,7 @@ phone shows its UI about a fifth of its size: unreadable. An insert can say wher
 - `focus = [x, y, w, h]` on the insert (clip pixels): one box for the whole clip; or
 - a sidecar next to the clip, `<clip stem>.focus.json` (or `<clip file>.focus.json`): a list of `{t, x, y, w, h}`
   (`t` in clip seconds, each box holding until the next; `w = 0` or `h = 0` asks for the whole picture again). The
-  profile's box wins over a sidecar.
+  taste's box wins over a sidecar.
 
 For each span, the boxes its window shows (following `playback`, `overrun` and `speed`, so a held or looped clip keeps
 the right box) become eased camera moves on the moves stage's renderer (`rushes.render.camera`, the same sub-pixel

@@ -1,6 +1,6 @@
 """From the light read to a storyboard: rules first, then the story, then the improving (``review``).
 
-1. ``rules_plan``: retakes and stumbles out, ideas of 4 to 9 s, the profile's own clips and cards. Playable at once.
+1. ``rules_plan``: retakes and stumbles out, ideas of 4 to 9 s, the taste's own clips and cards. Playable at once.
 2. ``Story``: a model reads the words (and, with ``llm.frames``, one still per shot). First the promise, the opening and
    the title (``promise``), then the point, what to leave out and what to show. It picks parts by number and writes short texts. Code checks every part of the
    answer on its own; what fails changes nothing and is listed.
@@ -10,6 +10,7 @@ The model goes through ``rushes.llm`` with the job ``storyboard``: any provider,
 of consent and disclosure stays in force.
 
 Invariants:
+- Keep all the parts of a recording without tested cut rules. Test: tests/test_keep_speech.py::test_mixed_board
 - Without a model the rules sketch stands, and says what it is. Test: tests/test_storyboard_propose.py::test_no_model_keeps_the_rules_sketch
 - An answer that names an unknown part changes nothing and is reported. Test: tests/test_storyboard_propose.py::test_an_unknown_part_changes_nothing_and_is_reported
 - A text may not hold a number or a name nobody said, showed or briefed. Test: tests/test_storyboard_propose.py::test_a_text_with_an_invented_fact_is_refused
@@ -115,6 +116,8 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", *, who
     """What rules alone can decide: order, cuts, the length, the profile's inserts and cards. It claims no more than that.
     ``whole``: with speech, everything usable, whatever length is wanted (what a model chooses from)."""
     plan = Plan(order=[u["n"] for u in units])
+    if any(u.get("preserve") for u in units):
+        return plan
     plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
     if units and not board.speaks(units):
         _pick_looks(units, plan, prof)
@@ -194,7 +197,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
-                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said', "insert": name,
+                 "start": {"word": word, "t": t}, "why": f'your taste shows it when "{word}" is said', "insert": name,
                  "layout": cfg.get("layout") or broll.INSERT_DEFAULTS["layout"]}
             )  # fmt: skip
     return out
@@ -429,7 +432,7 @@ class Story:
         style = " ".join(f"{described}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
         if self.maker_words:
             style = " ".join(str(described).split())
-        rows = [f"House style (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
+        rows = [f"Taste (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
         target = self.target()
         rows.append(f"Wanted length: about {target:.0f} s" if target else "")
@@ -1317,6 +1320,7 @@ class Maker:
 
         read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
         took = {**self.reader.seconds, **self.seconds}
+        doc["made"]["languages"] = {r["name"]: r["speech"] for r in self.reader.rows if r.get("speech")}
         doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
@@ -1377,7 +1381,7 @@ class Maker:
         self._for_disclosure(look)
         look["counter"] = self._counter(look)
         doc = self.document(look, units, plan)
-        if model:
+        if model and not any(u.get("preserve") for u in units):
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills

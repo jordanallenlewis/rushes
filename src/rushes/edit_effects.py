@@ -249,7 +249,7 @@ def table(profile: Profile) -> list[dict]:
         if section == "redact":
             add("redact", "Hide one more area, or change one", readers(stages, {section}, set(), set()))
     for group in sorted({r.partition(".")[0] for st in stages.values() for r in st.reads}):
-        add(f"profile.{group}.*", f"Change a style setting under `{group}`", readers(stages, set(), set(), {group}))
+        add(f"profile.{group}.*", f"Change a taste setting under `{group}`", readers(stages, set(), set(), {group}))
     for edit, (say, asked) in STORYBOARD.items():
         add(edit, say, {n for n, st in stages.items() if n in asked or set(asked) & set(st.pins)})
     return rows
@@ -267,7 +267,7 @@ def markdown() -> str:
         "# What each edit makes again",
         "",
         "Generated from the stage declarations by `rushes edits table --markdown > docs/reference/edits.md`; do not edit it by",
-        f"hand. The steps are those of the `{TABLE_PROFILE}` profile. A step that is switched off does nothing.",
+        f"hand. The steps are those of the `{TABLE_PROFILE}` taste. A step that is switched off does nothing.",
         "",
         "**Reads it** are the steps whose own input is the edit. **Comes after** are the steps that use what those make. All",
         "other steps keep their result. A step that comes after may keep its own as well, when this video has nothing of the",
@@ -285,7 +285,7 @@ def markdown() -> str:
         lines.append(f"| {r['say']} | {place} | {short(r['direct'])} | {short(r['after'])} | {short(r['pieces'])} |")
     lines += [
         "",
-        "A style setting is read by the steps that declare its key, so one setting often makes fewer steps again than the",
+        "A taste setting is read by the steps that declare its key, so one setting often makes fewer steps again than the",
         "row of its group says. The studio and `rushes edits` name the steps of the change at hand.",
         "",
         "An edit of the storyboard, and its undo, reach the steps when the storyboard is approved as it is then; until then a",

@@ -283,7 +283,7 @@ def where(ctx: Ctx) -> str:
         cwd = Path.cwd()
         return str(p.relative_to(cwd) if p.is_relative_to(cwd) else p)
 
-    args = [short(ctx.take), "--profile", ctx.profile.name]
+    args = [short(ctx.take), "--taste", ctx.profile.name]
     if ctx.outdir.resolve() != (ctx.take / "_rushes" / ctx.profile.name).resolve():
         args.extend(["--out", short(ctx.outdir)])
     return typed(args, windows=sys.platform == "win32")

@@ -281,7 +281,7 @@ def test_a_shared_style_needs_the_persons_leave(fake_hub, monkeypatch, tmp_path)
 
     monkeypatch.delenv(hub.GET_LEAVE, raising=False)
     no = get(name="mine")
-    assert not no["ok"] and "--shared-styles" in no["error"]["fix"] and not hub_styles.mine()
+    assert not no["ok"] and "--shared-tastes" in no["error"]["fix"] and not hub_styles.mine()
     monkeypatch.setenv(hub.GET_LEAVE, "1")
     got = get(name="mine")
     assert got["ok"] and got["data"]["profile"] == "mine" and hub_styles.mine() == {"mine": "example/quick-cuts@1"}

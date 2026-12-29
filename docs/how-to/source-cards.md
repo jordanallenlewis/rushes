@@ -23,8 +23,8 @@ The second option there puts the `playwright` command on your path.
 
 ## Show a screenshot
 
-This is the simplest way, and it works on every system and without a network. Put the picture next to your profile and
-add the source to the profile:
+This is the simplest way, and it works on every system and without a network. Put the picture next to your taste and
+add the source to the taste:
 
 ```toml
 [cards]
@@ -41,7 +41,7 @@ sources = [
 Then run it:
 
 ```bash
-rushes run my-take --profile ./profiles/my-show.toml
+rushes run my-take --taste ./profiles/my-show.toml
 ```
 
 On a screenshot Rushes cannot read where the words are, so the marker runs along the lower part of the picture.
