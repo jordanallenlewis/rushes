@@ -11,7 +11,6 @@ No person is depicted or imitated.
 
 Model files: https://github.com/thewh1teagle/kokoro-onnx/releases (kokoro-v1.0.onnx, voices-v1.0.bin).
 """
-
 from __future__ import annotations
 
 import argparse
@@ -60,53 +59,16 @@ def main() -> None:
         parts += [s.astype(np.float32), np.zeros(int(SR * pause), np.float32)]
     voice = np.concatenate(parts)
     rng = np.random.default_rng(7)
-    voice = voice * 0.5 + rng.normal(0, 0.0015, len(voice)).astype(np.float32)  # quiet room tone, like a real mic
+    voice = voice * 0.5 + rng.normal(0, 0.0015, len(voice)).astype(np.float32)   # quiet room tone, like a real mic
     wav = out / "voice.tmp.wav"
     sf.write(wav, voice, SR)
     dur = len(voice) / SR
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"gradients=s={a.size}:c0=0x1d2b3a:c1=0x3a2a4a:d={dur:.2f}:speed=0.01:r=30",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=0xf2c14e:s=80x80:d={dur:.2f}:r=30",
-            "-i",
-            str(wav),
-            "-filter_complex",
-            "[0:v][1:v]overlay=x='(W-w)/2+200*sin(t/3)':y='(H-h)/2+60*cos(t/2)',"
-            "drawtext=text='%{pts\\:hms}':x=20:y=20:fontsize=24:fontcolor=white@0.8,format=yuv420p[v]",
-            "-map",
-            "[v]",
-            "-map",
-            "2:a",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "slow",
-            "-crf",
-            "30",
-            "-g",
-            "60",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "96k",
-            "-ar",
-            "48000",
-            "-t",
-            f"{dur:.2f}",
-            str(out / "take.mp4"),
-        ],
-        check=True,
-    )
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"gradients=s={a.size}:c0=0x1d2b3a:c1=0x3a2a4a:d={dur:.2f}:speed=0.01:r=30",
+                    "-f", "lavfi", "-i", f"color=c=0xf2c14e:s=80x80:d={dur:.2f}:r=30", "-i", str(wav), "-filter_complex",
+                    "[0:v][1:v]overlay=x='(W-w)/2+200*sin(t/3)':y='(H-h)/2+60*cos(t/2)',"
+                    "drawtext=text='%{pts\\:hms}':x=20:y=20:fontsize=24:fontcolor=white@0.8,format=yuv420p[v]",
+                    "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-g", "60",
+                    "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-t", f"{dur:.2f}", str(out / "take.mp4")], check=True)
     wav.unlink()
     data = (out / "take.mp4").read_bytes()
     record = {"schema": "rushes.generated-asset/1", "generated": True, "capability": "voice", "provider": "scripts/make_sample_take.py",

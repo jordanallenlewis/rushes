@@ -269,7 +269,7 @@ def test_display_url_of_a_non_http_url_shows_a_placeholder(url, shown):
     ("url", "secrets"),
     [
         ("user:secret@host:8000", ("secret",)),
-        ("192.168.1.5:8000/?token=xyz", ("xyz",)),
+        ("gpu.example:8000/?token=xyz", ("xyz",)),
         ("u:pw@10.255.255.1:8792", ("pw",)),
         ("ftp://bob:pw@h/x?token=xyz", ("pw", "xyz")),
         ("sk-ABCDEF0123456789abcd", ("sk-ABCDEF0123456789abcd",)),

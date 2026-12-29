@@ -45,13 +45,7 @@ def current_version(root: Path = ROOT, sha: str | None = None) -> str:
     """The static version in pyproject.toml (as of commit ``sha`` when given, else the working tree)."""
     if sha:
         text = subprocess.run(
-            ["git", "show", f"{sha}:pyproject.toml"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            ["git", "show", f"{sha}:pyproject.toml"], cwd=root, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace"
         ).stdout
     else:
         text = (root / "pyproject.toml").read_text(encoding="utf-8")
@@ -127,12 +121,7 @@ def git_commits(sha: str, since_tag: str | None, limit: int = 200) -> list[tuple
     rng = f"{since_tag}..{sha}" if since_tag else sha
     out = subprocess.run(
         ["git", "log", "--no-merges", f"--max-count={limit}", "--format=%H%x09%s", rng],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
     ).stdout
     return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]  # type: ignore[misc]
 
@@ -140,11 +129,7 @@ def git_commits(sha: str, since_tag: str | None, limit: int = 200) -> list[tuple
 def last_release_tag(sha: str) -> str | None:
     r = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", sha],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return r.stdout.strip() or None if r.returncode == 0 else None
 
