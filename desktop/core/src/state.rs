@@ -82,7 +82,7 @@ pub struct State {
     pub welcomed: bool,
     /// Look for updates without being asked.
     pub auto_update: bool,
-    /// Continue without FFmpeg was chosen.
+    /// The user cancelled FFmpeg or chose "Continue without it" in an earlier version.
     pub without_ffmpeg: bool,
     /// The folder whose subfolders are projects.
     pub root: Option<PathBuf>,
@@ -223,6 +223,7 @@ pub(crate) mod tests {
         let path = folder("state").join("deeper").join("state.json");
         let mut state = State {
             root: Some("/takes".into()),
+            without_ffmpeg: true,
             ..State::default()
         };
         state.studio_shown("0.4.0", "0.4.0");
@@ -288,6 +289,7 @@ pub(crate) mod tests {
         .unwrap();
         let state = State::load(&path);
         assert!(state.welcomed && state.auto_update);
+        assert!(!state.without_ffmpeg);
         assert_eq!(state.install_id, 7);
     }
 

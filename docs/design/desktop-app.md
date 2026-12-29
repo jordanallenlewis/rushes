@@ -78,13 +78,15 @@ in the start page with a message, and its note stays.
 A new version with two notes and no studio is offered to be replaced by the last one that worked. For the engine there
 is a smaller way: the one from before is kept, and used when the new one cannot be installed or started.
 
-**The first start reads ahead.** After an install or an update nothing is in the system's memory yet, and a virus scanner
-looks at every new file. So on the first start of a version the engine loads its large libraries before it says that it
-is ready, while the start page still shows (at most 45 seconds), and looks at the hardware in the background after that
-(`src/rushes/serve/warm.py`). The studio opens the setup without waiting for either.
+**The studio draws first.** The first time a new engine hears that the studio has drawn, it starts reading the large
+libraries and checking the hardware in the background (`src/rushes/serve/warm.py`). On Windows a hidden child process
+does this work. A virus scanner checking those libraries can then hold up the child while the engine answers requests.
 
-**FFmpeg is not included.** The usual builds are GPL and the project ships only permissive parts. The app finds it, or
-offers winget or Homebrew, or shows the command.
+**Optional downloads start in the studio.** The desktop window accepts a small set of actions from the current
+studio with its page key. The app chooses every file and destination. It only changes its current managed engine.
+FFmpeg comes separately under the GPL, with SHA-256 and executable checks. Extra tools and NVIDIA support use
+the app's hash-pinned requirements in separate folders. Before switching engines, Rushes checks NVIDIA support
+in a separate process, waits for work to finish and closes the engine to new jobs. The processor engine stays usable.
 
 **Closing the window can keep the engine running.** An edit takes long, and a computer can help others while nobody looks
 at it. The first close asks, and an icon in the notification area is the way back. What each event does is one table in

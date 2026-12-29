@@ -21,7 +21,7 @@ export const TOPICS = [
 export type Topic = (typeof TOPICS)[number]['id'] | 'app';
 
 export interface NoticeAction { label: string; run: () => void }
-export interface NoticeProgress { done: number; total: number; text: string }
+export interface NoticeProgress { done: number; total: number; text: string; paused?: boolean }
 
 export interface NoticeInput {
   /** Notices with the same key are one notice: a later one takes the place of the earlier one. */

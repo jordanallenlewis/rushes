@@ -69,8 +69,6 @@ impl Bundle {
 pub struct Step {
     pub says: &'static str,
     pub invocation: Invocation,
-    /// The install goes on when this step fails.
-    pub optional: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -145,15 +143,13 @@ impl Engines {
     }
 
     /// Download FFmpeg, for a computer without it. It needs no administrator and no terminal.
-    pub fn ffmpeg_step(&self, bundle: &Bundle, resources: &Path, uv: &Path) -> Step {
+    pub fn ffmpeg_step(&self, bundle: &Bundle, resources: &Path) -> Step {
         Step {
-            says: "Getting FFmpeg, the free program that reads and writes the video files",
-            optional: false,
-            invocation: self
-                .uv(uv)
-                .args(["run", "--no-project", "--python"])
-                .arg(&bundle.python)
+            says: "Downloading FFmpeg to read and write video.",
+            invocation: Invocation::new(self.python(&bundle.version))
+                .arg("-P")
                 .arg(resources.join("get_ffmpeg.py"))
+                .arg("--confirm")
                 .arg("--to")
                 .arg(self.ffmpeg_folder()),
         }
@@ -178,10 +174,9 @@ impl Engines {
         fs::create_dir_all(self.all())?;
         let uv = || self.uv(uv);
         let python = self.python(&bundle.version);
-        let mut steps = vec![
+        Ok(vec![
             Step {
                 says: "Getting Python",
-                optional: false,
                 invocation: uv()
                     .args(["venv", "--no-project", "--python"])
                     .arg(&bundle.python)
@@ -189,7 +184,6 @@ impl Engines {
             },
             Step {
                 says: "Getting what the engine needs",
-                optional: false,
                 invocation: uv()
                     .args(["pip", "install", "--python"])
                     .arg(&python)
@@ -198,35 +192,60 @@ impl Engines {
             },
             Step {
                 says: "Installing the engine",
-                optional: false,
                 invocation: uv()
                     .args(["pip", "install", "--python"])
                     .arg(&python)
                     .arg("--no-deps")
                     .arg(resources.join(&bundle.wheel)),
             },
-        ];
-        if let Some(optional) = &bundle.optional {
-            steps.push(Step {
-                says: "Getting extra tools",
-                optional: true,
-                invocation: uv()
-                    .args(["pip", "install", "--python"])
-                    .arg(&python)
-                    .args(["--no-deps", "--only-binary", ":all:"])
-                    .args(["--require-hashes", "-r"])
-                    .arg(resources.join(optional)),
-            });
-        }
-        Ok(steps)
+        ])
+    }
+
+    /// Extra tools are executables. Install beside the live environment, then put their
+    /// scripts on the next engine's PATH only after uv has checked the complete download.
+    pub fn extras(&self, version: &str) -> PathBuf {
+        self.folder(version).join("extras")
+    }
+
+    pub fn scripts(&self, version: &str) -> PathBuf {
+        self.extras(version)
+            .join(if cfg!(windows) { "Scripts" } else { "bin" })
+    }
+
+    pub fn extras_step(&self, bundle: &Bundle, resources: &Path, uv: &Path) -> Option<Step> {
+        let optional = bundle.optional.as_ref()?;
+        Some(Step {
+            says: "Downloading extra tools for cutting silences.",
+            invocation: self
+                .uv(uv)
+                .args(["pip", "install", "--python"])
+                .arg(self.python(&bundle.version))
+                .arg("--prefix")
+                .arg(self.extras(&bundle.version).with_extension("partial"))
+                .args([
+                    "--no-deps",
+                    "--only-binary",
+                    ":all:",
+                    "--require-hashes",
+                    "-r",
+                ])
+                .arg(resources.join(optional)),
+        })
+    }
+
+    /// Carry the choice, never another version's Python packages. "refresh" starts on
+    /// the processor even if an earlier download ended halfway through.
+    pub fn mark_installed(&self, bundle: &Bundle, before: Option<&str>) -> io::Result<()> {
+        let choice = match before.map(|v| self.graphics(v)).as_deref() {
+            Some("cuda" | "refresh") => "refresh",
+            Some("skipped" | "disabled") => "skipped",
+            _ => "cpu",
+        };
+        self.mark_graphics(bundle, choice)
     }
 
     /// Old markers contain just the wheel hash. Replace the marker atomically so a failed
     /// graphics write cannot invalidate the already installed processor engine.
-    pub fn mark_installed(&self, bundle: &Bundle) -> io::Result<()> {
-        self.mark_graphics(bundle, "cpu")
-    }
-
     pub fn mark_graphics(&self, bundle: &Bundle, set: &str) -> io::Result<()> {
         let marker = self.folder(&bundle.version).join(MARKER);
         let temp = marker.with_extension("tmp");
@@ -288,6 +307,14 @@ impl Engines {
         let _ = fs::remove_dir_all(self.graphics_folder(&bundle.version));
     }
 
+    pub fn graphics_check(&self, version: &str) -> Invocation {
+        Invocation::new(self.python(version)).args([
+            "-P",
+            "-c",
+            "from rushes.devices import check_desktop_cuda; check_desktop_cuda()",
+        ])
+    }
+
     pub fn install_graphics(
         &self,
         bundle: &Bundle,
@@ -300,7 +327,11 @@ impl Engines {
             return;
         };
         let folder = self.graphics_folder(&bundle.version);
-        self.discard_graphics(bundle);
+        // A previous checked target must never be replaced while in use.
+        if matches!(self.graphics(&bundle.version).as_str(), "cuda" | "disabled") {
+            return;
+        }
+        let _ = fs::remove_dir_all(&folder);
         let install = self
             .uv(uv)
             .args(["pip", "install", "--python"])
@@ -315,11 +346,7 @@ impl Engines {
                 "-r",
             ])
             .arg(resources.join(&download.requirements));
-        let check = Invocation::new(self.python(&bundle.version)).args([
-            "-P",
-            "-c",
-            "from rushes.devices import check_desktop_cuda; check_desktop_cuda()",
-        ]);
+        let check = self.graphics_check(&bundle.version);
         if fs::create_dir(&folder).is_err()
             || !run(install)
             || !run(check)
@@ -389,7 +416,7 @@ mod tests {
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(&python, "").unwrap();
         assert!(!engines.is_installed("0.4.0", None));
-        engines.mark_installed(&bundle()).unwrap();
+        engines.mark_installed(&bundle(), None).unwrap();
         assert!(engines.is_installed("0.4.0", Some(&bundle())));
         engines.forget("0.4.0");
         assert!(!engines.is_installed("0.4.0", None));
@@ -436,18 +463,17 @@ mod tests {
     }
 
     #[test]
-    fn ffmpeg_comes_with_the_apps_own_python_into_the_apps_own_folder() {
+    fn ffmpeg_uses_the_installed_python_and_the_apps_own_folder() {
         let engines = Engines::new(folder("ffmpeg"));
-        let step = engines.ffmpeg_step(&bundle(), Path::new("res"), Path::new("uv"));
+        let step = engines.ffmpeg_step(&bundle(), Path::new("res"));
         let args = &step.invocation.args;
-        assert!(args.iter().any(|a| a == "3.13"));
+        assert_eq!(step.invocation.program, engines.python("0.4.0"));
         assert!(args.contains(&Path::new("res").join("get_ffmpeg.py").into_os_string()));
         assert_eq!(args.last().unwrap(), engines.ffmpeg_folder().as_os_str());
-        assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
     }
 
     #[test]
-    fn only_the_extra_tools_may_fail() {
+    fn extra_tools_never_block_boot_or_install_over_the_running_engine() {
         let engines = Engines::new(folder("optional"));
         let with = Bundle {
             optional: Some("optional.txt".into()),
@@ -456,15 +482,44 @@ mod tests {
         let steps = engines
             .install_steps(&with, Path::new("res"), Path::new("uv"))
             .unwrap();
-        let may_fail: Vec<bool> = steps.iter().map(|s| s.optional).collect();
-        assert_eq!(may_fail, [false, false, false, true]);
-        let args = &steps[3].invocation.args;
+        assert_eq!(steps.len(), 3);
+        let step = engines
+            .extras_step(&with, Path::new("res"), Path::new("uv"))
+            .unwrap();
+        let args = &step.invocation.args;
+        assert!(args.iter().any(|a| a == "--prefix"));
+        assert!(args.iter().any(|a| a
+            == engines
+                .extras(&with.version)
+                .with_extension("partial")
+                .as_os_str()));
+        assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
         assert!(args.iter().any(|a| a == "--require-hashes"));
         assert!(args
             .last()
             .unwrap()
             .to_string_lossy()
             .ends_with("optional.txt"));
+    }
+
+    #[test]
+    fn an_update_keeps_the_choice_but_the_new_engine_starts_on_the_processor() {
+        let engines = Engines::new(folder("upgrade-cuda"));
+        let bundle = bundle();
+        pretend_installed(&engines, &bundle.version, "aa");
+        for (then, now) in [
+            ("cuda", "refresh"),
+            ("refresh", "refresh"),
+            ("disabled", "skipped"),
+            ("skipped", "skipped"),
+            ("cpu", "cpu"),
+        ] {
+            pretend_installed(&engines, "before", &format!("bb\n{then}"));
+            engines.mark_installed(&bundle, Some("before")).unwrap();
+            assert_eq!(engines.graphics(&bundle.version), now);
+            assert_eq!(engines.graphics("before"), then);
+            assert!(engines.is_installed(&bundle.version, Some(&bundle)));
+        }
     }
 
     #[test]
@@ -556,7 +611,7 @@ mod tests {
         let python = engines.python("1");
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(&python, "").unwrap();
-        engines.mark_installed(&bundle).unwrap();
+        engines.mark_installed(&bundle, None).unwrap();
         let mut steps = vec![];
         let run = |i: Invocation| {
             steps.push(i);
@@ -574,6 +629,9 @@ mod tests {
             true
         });
         assert_eq!(engines.graphics("1"), "cuda");
+        engines.install_graphics(&bundle, "linux", Path::new("res"), Path::new("uv"), |_| {
+            panic!("must not delete a checked target")
+        });
         let gpu = engines.graphics_env("1", Invocation::new(&python));
         assert!(gpu
             .env

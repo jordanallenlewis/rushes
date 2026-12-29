@@ -140,7 +140,11 @@ const NOT_KNOWN: DeviceRow['state'] = { text: 'Not known yet', tone: 'muted' };
 function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
   if (w.state === 'off') return { text: 'Not shared', tone: 'muted' };
   if (w.state === 'missing') return { text: 'Offline', tone: 'danger' };
-  if (w.state === 'update') return { text: w.update ? `Update ${w.update}` : 'Another version', tone: 'danger' };
+  if (w.state === 'update') {
+    const text = w.update === 'this computer' ? 'This computer needs an update'
+      : w.update === 'the other device' ? 'The paired device needs an update' : 'Another version';
+    return { text, tone: 'danger' };
+  }
   if (!on) return { text: 'Off', tone: 'muted' };
   return w.state === 'busy' ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' };
 }

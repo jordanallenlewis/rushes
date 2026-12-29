@@ -44,7 +44,10 @@ test.describe('hardware', () => {
       await page.reload();
       await page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }).click();
       await expect(page.getByRole('progressbar', { name: 'Download progress' })).toBeVisible();
-      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      await expect(page.getByText(/Download paused/)).toBeVisible();
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' })).toBeVisible();
       await set({ missing: [], added: [{ id: 'pytorch', name: 'Graphics filters', size: 2.1e9 }] });
       await page.reload();
@@ -451,7 +454,7 @@ test.describe('hardware', () => {
     await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();
     await expect(here).toContainText('Free 160 MB more on this computer');
     await expect(here).toContainText('What has arrived is kept');
-    await here.getByRole('button', { name: 'Stop' }).click();
+    await here.getByRole('button', { name: 'Cancel' }).click();
     await expect(here.getByRole('button', { name: /Download what's missing/ })).toBeVisible();
     await mock({});
   });

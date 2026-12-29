@@ -442,8 +442,8 @@ export class Client {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;
     return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
   }
-  /** Stop this computer's download, or take the graphics filters away. */
-  changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
+  /** Pause, resume or stop this computer's download, or take the graphics filters away. */
+  changeParts(body: { pause: boolean } | { stop: true } | { remove: string }): Promise<Readiness> {
     return this.post<Readiness>('api/workers/local/readiness', body);
   }
   decide(body: { automatic: boolean } | { key: string; allow: boolean } | { stop: string }): Promise<Sharing> {
@@ -572,6 +572,7 @@ export class Client {
   discard(take: string, mine: string[] = []): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`, mine.length ? { mine } : undefined); }
   speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
   fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
+  pauseSpeech(profile: string, pause: boolean): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, pause }); }
   stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
   /** The styles with what their cards are drawn from. */
   stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }

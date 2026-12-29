@@ -3,7 +3,7 @@ import { CONTRAST_PAIRS, CONTRASTS, HERE, HERE_ON_LIGHT, MODES, THEMES, TYPE, YO
 
 // Pin the published studio and desktop colours, including the neutral scale computed by tokens.ts.
 const PUBLISHED = {
-  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', here: '#ffc300', you: '#6cc5ff', youText: '#6cc5ff', danger: '#f2716a' },
+  dark: { bg: '#0b0b0c', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ededef', here: '#ffc300', you: '#6cc5ff', youText: '#6cc5ff', danger: '#f2716a' },
   light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', here: '#a07a00', you: '#0066a8', youText: '#0066a8', danger: '#b63132' },
 } as const;
 

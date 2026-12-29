@@ -10,6 +10,7 @@ pub mod footage;
 pub mod http;
 pub mod links;
 pub mod managed;
+pub mod parts;
 pub mod restarts;
 pub mod runs;
 pub mod state;

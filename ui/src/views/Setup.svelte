@@ -4,6 +4,7 @@
   // the only one (#/setup/reports): nothing is sent before it was seen. Escape closes the sheet and the empty list still offers it; "Skip setup"
   // ends the first run for good.
   import { onMount, tick } from 'svelte';
+  import { managed } from '../lib/managed.svelte';
   import { app } from '../lib/app.svelte';
   import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
   import { choiceBody, currentChoice, estimateText, hasGpu, setupSteps, type SetupStep } from '../lib/setup';
@@ -15,6 +16,8 @@
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorAnswer } from '../lib/doctor';
+  import ManagedInstalls from '../components/ManagedInstalls.svelte';
+  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
   import Icon from '../components/Icon.svelte';
   import { hub } from '../lib/hub.svelte';
   import SignIn from '../components/styles/SignIn.svelte';
@@ -46,7 +49,7 @@
   let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
   let doctor = $state<ReturnType<typeof DoctorCheck> | null>(null); let blocking = $state<DoctorAnswer['error']>(null); let toolsLine = $state('');
   const at = $derived(steps.findIndex((s) => s.id === step));
-  const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
+  const cpuOnly = $derived(!managed.parts?.mb && hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
   const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
   const estimate = $derived(check ? estimateText(check) : null);
   const canUpload = $derived(!!app.caps.new_take && !!app.caps.upload);
@@ -59,38 +62,13 @@
     failed = false;
     try { hw = await app.client.hardware(); choice = currentChoice(hw); } catch (e) { failed = true; app.error(e, 'Could not look at this computer’s hardware'); }
   }
-  let plan = $state<Awaited<ReturnType<typeof app.client.setupTools>> | null>(null);
-  let installing = $state(false);
-  let result = $state(''); let reason = $state('');
-  let closed = false;
-  async function loadTools() {
-    try { plan = await app.client.setupTools(); }
-    catch { result = 'The list of tools could not be loaded. You can go on without it.'; }
-  }
-  async function install() {
-    if (installing) return;
-    installing = true;
-    result = reason = '';
-    try {
-      let job = await app.client.installBest();
-      while (!closed && ['running', 'paused', 'checking'].includes(job.state)) {
-        job = await app.client.runInfo(job.run_id);
-        if (['running', 'paused', 'checking'].includes(job.state)) await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-      if (closed) return;
-      result = job.state === 'done' ? 'Installation complete.' : 'The installation did not finish. Check the internet connection and the free space on the disk, then try again.';
-      if (job.state !== 'done') reason = job.envelope?.error?.message || job.stderr_tail?.trim().split('\n').at(-1) || '';
-      await loadTools();
-    } catch (e) { app.error(e, 'Could not check the installation'); }
-    finally { installing = false; }
-  }
   onMount(() => {
-    if (!only) { void loadTools(); void load(); }
+    if (!only) void load();
     // the list behind the sheet is out of reach while it is open
     const behind = document.querySelector('.app');
     behind?.setAttribute('inert', '');
     title?.focus();
-    return () => { closed = true; behind?.removeAttribute('inert'); };
+    return () => { behind?.removeAttribute('inert'); };
   });
   async function show(next: SetupStep, check = false) { step = next; testing = check; await tick(); title?.focus(); }
   async function saveHardware(): Promise<boolean> {
@@ -164,9 +142,10 @@
   <section class="pane">
     <div class="body">
       {#if step === 'hardware'}
-        <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will run its models on the CPU' : 'Choose the hardware Rushes may use'}</h2>
-        <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
-        {#if blocking}
+        <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will use the processor' : 'Choose the hardware Rushes may use'}</h2>
+        <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No supported graphics card was found. The processor can run the models, though it takes longer.' : 'You can change these choices later in Hardware.'}</p>
+        <ManagedInstalls />
+        {#if blocking && !managed.parts?.ffmpeg}
           <div class="blocking" role="alert">
             <h3><Icon name="warn" size={14} />{toolsLine}</h3>
             <p>{blocking.message}</p>
@@ -189,18 +168,8 @@
           </details>
         {/if}
         <details class="fold">
-          <summary>Tools on this computer<small>{installing ? 'Installing…' : !plan && !result ? 'Looking for optional tools…' : toolsLine}</small></summary>
-          {#if plan?.items.length}
-            <h3>Optional downloads</h3>
-            <ul>
-              {#each plan.items as item (item.id)}
-                <li>{item.name} · {item.size} · {item.licence}</li>
-              {/each}
-            </ul>
-            <button class="btn" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install first-choice tools'}</button>
-          {/if}
-          {#each plan?.guides ?? [] as guide}<p class="dim">{guide}</p>{/each}
-          <div role="status"><p>{result}</p>{#if reason}<small class="reason">{reason}</small>{/if}</div>
+          <summary>Tools on this computer<small>{tools.status || toolsLine}</small></summary>
+          <OptionalTools />
           {#if app.caps.doctor}<DoctorCheck bind:this={doctor} again="Check this computer again" auto={!!hw || failed} bind:blocking bind:line={toolsLine} />{/if}
         </details>
       {:else if step === 'ai' && !testing}
@@ -271,7 +240,6 @@
 {/if}
 
 <style>
-  .reason { color: var(--c-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .pairing { position: relative; z-index: 72; }
   .scrim { z-index: 70; }
   .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(720px, calc(100vw - 2 * var(--s-6))); height: min(520px, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
@@ -311,10 +279,7 @@
   .fold[open] summary::after { content: '▴'; }
   .fold summary small { order: 1; margin-left: auto; color: var(--c-muted); font-weight: var(--fw-md); }
   .fold[open] { padding-bottom: var(--s-5); }
-  .fold h3 { font-size: var(--fs-md); }
-  .fold ul { margin: var(--s-2) 0 var(--s-4); padding-left: var(--s-6); }
   .fold .note { margin-top: 0; }
-  .fold [role='status']:not(:has(p:empty)) { margin-block: var(--s-4); }
   .account { margin-top: var(--s-5); border-bottom: 1px solid var(--c-line); }
   .account[open] :global(.signin) { padding-top: var(--s-3); }
   .blocking { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-4); padding: var(--s-5); border-radius: var(--r-md); background: var(--c-danger-tint); }

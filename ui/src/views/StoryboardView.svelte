@@ -8,6 +8,7 @@
   import BoardStrip from '../components/BoardStrip.svelte';
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import ThinBar from '../components/ThinBar.svelte';
   import Icon from '../components/Icon.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
@@ -235,7 +236,11 @@
     return () => see.disconnect();
   });
   /** How far the speech model is, while the storyboard waits for it. */
-  const fetching = $derived(b.making?.step === 'speech-model' && b.making.waits?.total ? b.making.waits : null);
+  const fetching = $derived(b.making?.step === 'speech-model' ? b.making.waits : null);
+  async function pauseSpeech() {
+    try { await app.client.pauseSpeech(profile, !fetching?.paused); }
+    catch (e) { app.error(e, 'Could not change the speech download'); }
+  }
   $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : needsModel ? 'Needs the speech model' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
@@ -314,8 +319,9 @@
     <div class="read">
       <h1>{doing}</h1>
       {#if b.making?.step === 'speech-model'}
-        <p class="muted num">{fetching ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it. Your footage stays where it is.</p>
-        <progress max={fetching?.total ?? 1} value={fetching ? (fetching.done ?? 0) : undefined} aria-label="The speech model on its way"></progress>
+        <ThinBar label="The speech model on its way" done={fetching?.done} total={fetching?.total} paused={fetching?.paused} />
+        <p class="muted num">{fetching?.paused ? 'Download paused. ' : fetching?.total ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it. Your footage stays where it is.</p>
+        {#if fetching}<button class="btn" onclick={pauseSpeech}>{fetching.paused ? 'Resume' : 'Pause'}</button>{/if}
       {:else}<p class="muted">The first parts show up here as soon as there are any.</p>{/if}
       <ul>
         {#each b.making?.files ?? [] as f (f.name)}
@@ -450,10 +456,6 @@
   .asked > span { flex: none; }
   .asked p { min-width: 0; margin: 0; overflow: hidden; color: var(--c-text); font-size: var(--fs-md); line-height: var(--lh-md); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .asked.whole p { display: block; white-space: pre-wrap; }
-  .read progress { appearance: none; width: 100%; height: 2px; border: 0; background: var(--c-line); }
-  .read progress::-webkit-progress-bar { background: var(--c-line); }
-  .read progress::-webkit-progress-value { background: var(--c-text); }
-  .read progress::-moz-progress-bar { background: var(--c-text); }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }

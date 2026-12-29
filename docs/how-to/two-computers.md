@@ -31,8 +31,9 @@ differ between builds. Rushes skips that computer for that step until the code m
 
 ## Name your computers
 
-**Hardware** shows this computer first, then the other computers and their devices. A computer that is offline or
-needs an update keeps its last known devices. Select a device for details. Use the arrow keys to move between rows.
+**Hardware** shows this computer first, then the other computers and their devices. Windows supplies the processor
+model for both the local and paired rows when it is available. A computer that is offline or needs an update keeps
+its last known devices. Select a device for details. Use the arrow keys to move between rows.
 
 Choose **Rename** beside any computer, including one set through `RUSHES_REMOTE_URL`. Enter up to 60 printable
 characters. Press Enter to save or Escape to cancel. Save an empty field to use the reported name again. If none
@@ -228,6 +229,10 @@ The check uses the default model choices. A project that asks for a different mo
 Clear any models you don't need. **Download what's missing** shows the combined size and asks the selected
 computer to get those files. You can close the dialog and follow progress in **Hardware**.
 
+On this computer, **Pause** keeps the files that have arrived. **Resume** continues the download.
+**Cancel** discards unfinished files. Completed models stay available. You can keep editing on the processor.
+The graphics filters become available once Rushes has checked them and the current work has finished.
+
 - **The disk is full:** the download pauses and says how much space to free. What has arrived is kept, and it goes on by
   itself. Edits can run meanwhile. If there is no room from the start, nothing begins and Rushes says so.
 - **The connection breaks:** choose **Try again**. It keeps your choices even if you closed the pairing dialog and
@@ -247,9 +252,10 @@ After **Not now** or **Stop** the same device can ask again after ten minutes.
 The two computers exchange only ids, sizes and states. What is downloaded comes from Rushes' own list, chosen by id and checked
 by its hash. A paired computer cannot name an address or a command, and none of its text about a download is shown here.
 
-Only missing, permissively licensed models with checked downloads are offered. For optional software, follow
-the instructions in **Details** on the computer that needs it. The desktop app offers **Install NVIDIA support**
-on eligible computers and asks you to review NVIDIA's licence. Speech recognition gets its own weights on first use.
+Only missing, permissively licensed models with checked downloads are offered to a paired device.
+The owner of each computer chooses its software in **Hardware**. The desktop app offers NVIDIA support,
+graphics filters, extra tools and FFmpeg where available. **Details** explains any missing part, including
+an unsupported graphics card or driver. Speech recognition gets its own weights on first use.
 Package sizes vary by system. See [Hardware](../hardware.md) for installation options.
 
 In a terminal, use the id from `rushes worker list`, or `local` for this computer.
@@ -266,8 +272,9 @@ downloads all, `s` asks about each, Enter none. `--yes` takes all without a ques
 decides there. With `--json`, prompts go to standard error and the final report goes to standard output. Ctrl+C stops waiting;
 run the same command again to go on.
 
-If the Rushes releases differ, the check names the computer to update. A beta counts as older than its release.
-If this computer needs the update and runs the desktop app, choose **Check for updates**. If only the code for
+If the Rushes releases differ, **Device mesh** shows both versions and names the computer that needs an update.
+A beta counts as older than its release. When this computer is behind, **Check for updates** opens **Settings**
+and checks for the latest release where this installation allows it. If only the code for
 a step differs, the version numbers cannot tell you which copy is older. Install the same build on both computers.
 Only that step needs the update. You can still use the other steps and download missing parts.
 

@@ -445,3 +445,17 @@ def test_english_only_cpp_weights_cannot_be_offered_for_detection(tmp_path, monk
     assert S.state(EN)["state"] == "ready"
     with pytest.raises(StageFailed, match="only understands English"):
         S.state(_prof(**{"transcribe.language": "auto"}))
+
+
+def test_pause_and_resume(server):
+    server.pace = lambda sent: time.sleep(0.025)
+    fetch = S.Fetch()
+    fetch.start(EN)
+    _until(lambda: fetch.view(EN).get("done", 0) > 100000)
+    fetch.pause(EN, True)
+    _until(lambda: fetch._job.over)
+    assert fetch.view(EN)["paused"] and not fetch.downloading()
+    assert fetch.start(EN)["paused"]
+    fetch.pause(EN, False)
+    assert _ended(fetch)["state"] == "ready"
+    assert server.ask[1].startswith("bytes=")

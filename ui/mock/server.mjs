@@ -646,14 +646,19 @@ const SPEECH = 486_000_000, SPEECH_MS = 4000;
 function speechView() {
   const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '', transcript: speech.own ?? '' };
   if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'Your footage is safe, but Rushes could not download the speech model, so check your internet connection.', reason: 'network' } : base;
-  const share = (Date.now() - speech.since) / SPEECH_MS;
+  const share = ((speech.held || Date.now()) - speech.since) / SPEECH_MS;
   if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
   if (share >= 1) { speech.state = 'ready'; return speechView(); }
-  return { ...base, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
+  return { ...base, paused: !!speech.held, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
 }
 route('GET', '/api/speech', (req, res) => (CAPS.start ? send(res, 200, env('serve speech', speechView())) : fail(res, 404, 'serve', 'usage', 'not found', '')));
 route('POST', '/api/speech', async (req, res) => {
-  const b = (await body(req)) ?? {}; if (b.stop && speech.state === 'downloading') speech.state = 'missing';
+  const b = (await body(req)) ?? {};
+  if (b.stop && speech.state === 'downloading') { speech.state = 'missing'; speech.held = 0; }
+  else if ('pause' in b && speech.state === 'downloading') {
+    if (b.pause) speech.held = Date.now();
+    else if (speech.held) { speech.since += Date.now() - speech.held; speech.held = 0; }
+  }
   else if (!b.stop && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
   send(res, 200, env('serve speech', speechView()));
 });
@@ -1081,6 +1086,7 @@ function lackingReport() {
   const parts = lackingParts();
   const report = { ...(added.length ? { added } : {}), tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
   if (!fetching) return report;
+  if (fetching.manual) return { ...report, job: { ...fetching, state: 'paused', message: 'Download paused.' } };
   fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
   if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
   if (lacking.full) { fetching.done = fetching.total * 0.4; return { ...report, job: { ...fetching, state: 'paused', need: 160e6, message: 'Paused: the disk is full. Free 160 MB more on this computer, and it goes on by itself.' } }; }
@@ -1097,6 +1103,7 @@ const readiness = (id) => {
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (p.worker === 'local' && fetching && 'pause' in b) { fetching.manual = b.pause; return lackingReport(); }
   if (p.worker === 'local' && lacking && b.stop) { fetching = null; return lackingReport(); }
   if (p.worker === 'local' && lacking && b.remove) { added = added.filter((a) => a.id !== b.remove); return lackingReport(); }
   if (p.worker === 'local' && lacking) {

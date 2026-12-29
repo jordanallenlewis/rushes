@@ -307,18 +307,6 @@ def graphics(name: Any) -> str:
     return _chip(name, _GPUS, "graphics", "[]")
 
 
-def _processor_name(caps: dict) -> Any:
-    if sys.platform == "win32":  # the name in ``caps`` is only the family and the stepping there
-        import winreg  # noqa: PLC0415
-
-        with (
-            contextlib.suppress(OSError),
-            winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key,
-        ):
-            return winreg.QueryValueEx(key, "ProcessorNameString")[0]
-    return caps.get("cpu_name")
-
-
 def _graphics_names(caps: dict) -> list[Any]:
     """The graphics chips by name. Where a vendor's tools give none ("AMD GPU"), the Vulkan driver's name counts."""
     drivers: dict[Any, list] = {}
@@ -445,7 +433,7 @@ def build(
         "id": ident or NO_ID,
         "version": __version__ if re.fullmatch(_prop("version")["pattern"][1:-1], __version__) else "other",
         "system": _system(),
-        "processor": processor(_processor_name(caps)),
+        "processor": processor(caps.get("cpu_name")),
         "graphics": [graphics(n) for n in _graphics_names(caps)][: _prop("graphics")["maxItems"]],
         "memory_gb": min(_prop("memory_gb")["enum"], key=lambda gb: abs(gb - ram)),
         "paired": sorted(_paired(r) for d in _list(plan.get("devices")) if (r := _dict(d)).get("id") != HERE)[
