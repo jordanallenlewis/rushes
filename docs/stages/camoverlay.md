@@ -5,7 +5,7 @@
 ## What it does
 
 Places the camera over the primary rush (the screen recording) in a bottom corner, for screen formats. On in the
-`screen-tutorial` profile, off elsewhere. When it is on, `picture.layout = "pip"` becomes `single`: this stage places
+`screen-tutorial` taste, off elsewhere. When it is on, `picture.layout = "pip"` becomes `single`: this stage places
 the camera instead.
 
 - **Camera**: the take's camera rush (`ingest.cam`). A take without one is skipped with the reason `needs a camera
@@ -27,7 +27,7 @@ the camera instead.
   and `right` are aliases for the corresponding bottom corner.
 - **Size**: the rounded and cut-out overlays are `size` of the frame width across; the circle is 0.7 x that, about the
   same area as the rounded frame.
-- **Styles**: `rounded` (default; an analytic anti-aliased rounded rectangle with a faint 1.5 px inset ring at 1080p
+- **Taste Library**: `rounded` (default; an analytic anti-aliased rounded rectangle with a faint 1.5 px inset ring at 1080p
   and a two-layer soft shadow), `circle`, and `cutout` (the person without the room, from the matte stage's alpha,
   standing on the bottom edge; its shadow is cast from the filled silhouette but fades out inside a real gap between
   arm and body, so the room seen there never turns into a dark patch). Under consistent geometry, one missing visible matte makes the whole take use the
@@ -114,11 +114,11 @@ its matte; measured on every drawn frame and recorded per overlay as `edge_steps
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial
-rushes run <take> --profile screen-tutorial --set camoverlay.style=circle --only camoverlay render
-rushes run <take> --profile screen-tutorial --set camoverlay.corner=bottom-left --only camoverlay render
-rushes run <take> --profile screen-tutorial --set matte.enabled=true --set camoverlay.style=cutout
-rushes run <take> --profile screen-tutorial --set camoverlay.consistent=false --set camoverlay.min_dwell=8 --set camoverlay.hide_busy=0.4
+rushes run <take> --taste screen-tutorial
+rushes run <take> --taste screen-tutorial --set camoverlay.style=circle --only camoverlay render
+rushes run <take> --taste screen-tutorial --set camoverlay.corner=bottom-left --only camoverlay render
+rushes run <take> --taste screen-tutorial --set matte.enabled=true --set camoverlay.style=cutout
+rushes run <take> --taste screen-tutorial --set camoverlay.consistent=false --set camoverlay.min_dwell=8 --set camoverlay.hide_busy=0.4
 ```
 
 ## Why this way

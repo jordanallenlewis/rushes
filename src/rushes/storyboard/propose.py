@@ -1,6 +1,6 @@
 """From the light read to a storyboard: rules first, then the story, then the improving (``review``).
 
-1. ``rules_plan``: retakes and stumbles out, ideas of 4 to 9 s, the profile's own clips and cards. Playable at once.
+1. ``rules_plan``: retakes and stumbles out, ideas of 4 to 9 s, the taste's own clips and cards. Playable at once.
 2. ``Story``: a model reads the words (and, with ``llm.frames``, one still per shot). First the promise, the opening and
    the title (``promise``), then the point, what to leave out and what to show. It picks parts by number and writes short texts. Code checks every part of the
    answer on its own; what fails changes nothing and is listed.
@@ -197,7 +197,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
-                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said', "insert": name,
+                 "start": {"word": word, "t": t}, "why": f'your taste shows it when "{word}" is said', "insert": name,
                  "layout": cfg.get("layout") or broll.INSERT_DEFAULTS["layout"]}
             )  # fmt: skip
     return out
@@ -432,7 +432,7 @@ class Story:
         style = " ".join(f"{described}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
         if self.maker_words:
             style = " ".join(str(described).split())
-        rows = [f"House style (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
+        rows = [f"Taste (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
         target = self.target()
         rows.append(f"Wanted length: about {target:.0f} s" if target else "")

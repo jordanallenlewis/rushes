@@ -6,8 +6,8 @@
 
 {#if hub.untold}
   <div class="note" role="status" data-testid="untold">
-    <p><b>You are signed out on this computer.</b> {hub.site} could not be told yet. Rushes tells it the next time you use shared styles. To end the sign-in there now, open your account and remove Rushes.</p>
-    <div class="acts">{#if hub.accountPage}<a class="btn" href={hub.accountPage} target="_blank" rel="noopener noreferrer">Open account<Icon name="external" size={14} /></a>{/if}<button class="btn ghost" onclick={() => (hub.untold = false)}>Close</button></div>
+    <p><b>You are signed out on this computer.</b> {hub.site} could not be told yet. Rushes tells it the next time you use shared tastes. To end the sign-in there now, open your account and remove Rushes.</p>
+    <div class="acts">{#if hub.accountPage}<a class="btn" href={hub.appsPage} target="_blank" rel="noopener noreferrer">Open account<Icon name="external" size={14} /></a>{/if}<button class="btn ghost" onclick={() => (hub.untold = false)}>Close</button></div>
   </div>
 {/if}
 

@@ -1,25 +1,30 @@
-# Measure how close an edit is to your house style
+<a id="measure-how-close-an-edit-is-to-your-house-style"></a>
 
-You have a style you want every video to have, such as tight cuts, a punch-in every so often, a little B-roll, and
-short caption cues. This guide shows how to write that style down as numbers in your profile and score each run
-against them with `rushes style-match`. The ideas behind it are in
-[explanation/house-style.md](../explanation/house-style.md).
+# Measure how close an edit is to your taste
 
-## 1. Start your own profile
+You might like tight cuts, a punch-in every so often, a little B-roll and short caption cues. Set a target
+for each of these choices in your taste and score each run with `rushes style-match`. See also
+[How Rushes learns your taste](../explanation/house-style.md).
 
-Targets go in your own profile, never in a built-in one:
+<a id="1-start-your-own-profile"></a>
+
+## 1. Start your own taste
+
+Targets go in your own taste, never in a built-in one:
 
 ```sh
-rushes profile new my-style --extends talking-head
+rushes taste new my-style --extends talking-head
 ```
 
-## 2. Describe your style in words
+<a id="2-describe-your-style-in-words"></a>
 
-A sentence or two is enough to start. `rushes profile notes` maps each phrase onto profile values and shows the
+## 2. Describe your taste in words
+
+A sentence or two is enough to start. `rushes taste notes` maps each phrase onto profile values and shows the
 mapping; it writes nothing until you say so:
 
 ```sh
-rushes profile notes my-style --text "tight cuts, big bold captions, no music"
+rushes taste notes my-style --text "tight cuts, big bold captions, no music"
 ```
 
 ```text
@@ -32,7 +37,7 @@ nothing written: add --write (and --accept key1,key2 to take only some rows)
 
 `--write` saves the settings and keeps your comments. It also saves the text in `style.notes` unless you are in an
 agent session, where your existing notes stay untouched. Use `--accept cut.max_pause,sound.music` to save only those settings. Run
-`rushes profile notes my-style` with no `--text` to map the stored notes again, for example after an upgrade.
+`rushes taste notes my-style` with no `--text` to map the stored notes again, for example after an upgrade.
 `--file notes.md` reads longer notes.
 
 A built-in phrasebook (`src/rushes/data/style_phrases.toml`) maps the common phrases with no model. Phrases it does not
@@ -45,11 +50,11 @@ the row is listed as `blocked_by_lock`.
 ### Learn from your corrections
 
 When you make the same fix take after take (drag the captions up, reject the music, reject every punch-in,
-shorten the lower thirds), `rushes profile learn` reads those corrections from the takes that used the profile and
-proposes the profile change, with its evidence:
+shorten the lower thirds), `rushes taste learn` reads those corrections from the takes that used the taste and
+proposes the taste change, with its evidence:
 
 ```sh
-rushes profile learn my-style --takes take-01 take-02 take-03 take-04
+rushes taste learn my-style --takes take-01 take-02 take-03 take-04
 ```
 
 ```text
@@ -66,11 +71,11 @@ current folder and the folders in it. `--write --accept captions.position` write
 
 Answers in the storyboard's conversation count too: the same answer about the camera or the sound in your last three videos
 becomes a row ([Stop being asked the same thing](agent-panel.md#stop-being-asked-the-same-thing)). `--as NAME` writes the
-rows into a new profile built on this one, and `--ask-again sound` takes such an answer out again.
+rows into a new taste built on this one, and `--ask-again sound` takes such an answer out again.
 
-In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your style?"
-offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
-this": duplicate it to keep the change). The Style tab in Profiles shows them too.
+In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your taste?"
+offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in taste offers only "Not
+this": duplicate it to keep the change). The How it fits tab in the Taste Library shows them too.
 
 ### Keep choices from a finished video
 
@@ -79,7 +84,7 @@ One video is enough when you say so yourself. When a finished video is signed of
 decided while editing that video, and you answer each line on its own: always, only this video, or ask me again.
 
 ```bash
-rushes keep take-01 --profile my-style
+rushes keep take-01 --taste my-style
 ```
 
 In the studio the question opens on the video's Outputs page, with one scene before and after your changes when a
@@ -94,10 +99,10 @@ picture can show them.
 - **Last one wins.** A setting you changed three times is listed once, with the value the video was finished with.
 - **Nothing without an answer.** Closing the question saves nothing. It does not come back for this video, but you can
   open it again on the Outputs page or with `rushes keep`.
-- **Your profile, or a new one.** "Always" goes into the profile in use, or into a new one under a name you give. A
-  built-in profile is never changed: you save a copy. A [locked key](../profiles.md#locked-keys) is not offered.
-- **One step back.** The old version is in the profile's history: "Undo" in the studio, or
-  `rushes profile restore my-style@<n>`.
+- **Your taste, or a new one.** "Always" goes into the taste in use, or into a new one under a name you give. A
+  built-in taste is never changed: you save a copy. A [locked key](../profiles.md#locked-keys) is not offered.
+- **One step back.** The old version is in the taste's history: "Undo" in the studio, or
+  `rushes taste restore my-style@<n>`.
 
 The answers are kept in `<run>/keep.json` (`rushes.keep/1`): the keys, the answer to each and the value it was for.
 
@@ -105,9 +110,9 @@ A program uses the same command with `--json`: without an answer it only lists, 
 files.
 
 ```bash
-rushes keep take-01 --profile my-style --json
-rushes keep take-01 --profile my-style --json --rev <rev> --always captions.position,cut.max_pause --video sound.music
-rushes keep take-01 --profile talking-head --json --always captions.position --as my-clips
+rushes keep take-01 --taste my-style --json
+rushes keep take-01 --taste my-style --json --rev <rev> --always captions.position,cut.max_pause --video sound.music
+rushes keep take-01 --taste talking-head --json --always captions.position --as my-clips
 ```
 
 ## 3. Write the targets
@@ -144,13 +149,13 @@ music_share = { value = 0.9, tolerance = 0.1 }
 | `trim_share` | word-level trims cut (fillers, repeats, false starts) per minute |
 | `caption_chars_per_line` | mean characters in one caption line |
 
-`rushes profile validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
+`rushes taste validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
 re-runs nothing.
 
-Already have finished videos in your style? Measure them:
+Already have finished videos in your taste? Measure them:
 
 ```sh
-rushes profile suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
+rushes taste suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
 ```
 
 It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`.
@@ -158,7 +163,7 @@ At each shot change it also compares the frames either side (feature matching in
 at a different size are a punch-in or a punch-out, which gives `zooms_per_min` (a slow push-in within one shot has no
 shot change, so it is not counted). With several videos, each target is the median and half the spread is the
 tolerance. It prints a `[style.targets]` block to
-paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
+paste into your taste and writes nothing. Use only videos you made or have the rights to: it reads the local files
 you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
 
 This is rhythm only. For letters, colours, places and sound as well, see [use the look of a video](copy-a-look.md).
@@ -171,11 +176,11 @@ holds every metric, so you can copy the values in as targets.
 After `rushes run` (or `rushes draft`) on a take:
 
 ```sh
-rushes style-match my-take --profile my-style
+rushes style-match my-take --taste my-style
 ```
 
 ```text
-style match: 92.9/100
+How it fits: 92.9/100
   broll_share: 0.1 (target 0.2 +/- 0.05) too low; adjust broll.max_per_min, broll.inserts
   caption_words_per_cue: 5 (target 4 +/- 1) ok
   cuts_per_min: 8 (target 9 +/- 1.5) ok
@@ -189,25 +194,25 @@ is the weighted mean. A target that is off names the profile keys that move it. 
 graphics file, no caption cues) is shown as not measured and left out of the score.
 
 `--json` gives the same result for scripts and agents: `score`, `targets` (metric, value, tolerance, weight, measured,
-error, score, direction, keys), `measured` (every metric), `unmeasured`, `pack`, `has_look` (the profile was made from the look of a video) and, with
+error, score, direction, keys), `measured` (every metric), `unmeasured`, `pack`, `has_look` (the taste was made from the look of a video) and, with
 `--look`, `look`. The command rebuilds the run's
 review pack (`work/draft/review.json`) first, because that is what it measures.
 
 ## 5. Adjust and re-run
 
-Change the keys a target names, re-run, and score again. `rushes profile diff my-style talking-head` shows what your
-profile changes. The same score on the same run is always the same number, so a change in score comes from a change in
+Change the keys a target names, re-run, and score again. `rushes taste diff my-style talking-head` shows what your
+taste changes. The same score on the same run is always the same number, so a change in score comes from a change in
 the edit.
 
 ## 6. Keep it reproducible
 
-- **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
-  (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
+- **Locks.** List the keys you own in the taste's top-level `locks` (an "always" note adds one). No proposal
+  (taste notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
   `blocked_by_lock`. An agent's `set` on a locked key is refused with `blocked_by_lock` (your own `--set` still
-  applies). The [look of a video](copy-a-look.md) goes into a new profile, and there it does replace a locked setting of the
-  profile it builds on; `--answer size=leave`, for example, keeps one.
+  applies). The [look of a video](copy-a-look.md) goes into a new taste, and there it does replace a locked setting of the
+  taste it builds on; `--answer size=leave`, for example, keeps one.
 - **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
-  (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
+  (`rushes feedback apply --propose`); every other key stays as the taste sets it. Empty means every key a take may
   set.
 - **Seed.** `llm.seed` (default 0) goes with every request to a provider that takes a seed (openai-compatible,
   openai). Each model choice in the run's `decided` events and in `plan.json` / `copy.json` records `chosen_by:

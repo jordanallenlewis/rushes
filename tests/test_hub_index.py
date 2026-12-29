@@ -150,7 +150,7 @@ def test_blocked_versions_are_known_by_name_and_by_hash(fake_hub):
     fake_hub.blocked, fake_hub.sequence = {sha: "harmful", "a" * 64: "left"}, 5
     got = hub.index()
     assert got.blocked_ids == {"example/quick-cuts@1": "harmful"} and got.blocked["a" * 64] == "left"
-    for word, said in (("blocked", "they stopped this version"), ("removed", "they took the whole style down")):
+    for word, said in (("blocked", "they stopped this version"), ("removed", "they took the whole taste down")):
         fake_hub.blocked, fake_hub.sequence = {sha: word}, fake_hub.sequence + 1
         assert hub.index().blocked[sha] == said
     fake_hub.blocked, fake_hub.sequence = {sha: "harmful"}, fake_hub.sequence + 1

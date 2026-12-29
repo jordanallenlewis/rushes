@@ -1,7 +1,7 @@
 """Write a look as a new profile, and beside it what was read, so that an edit can be held against it later.
 
 ``<name>.toml`` is a normal profile. ``<name>.look.json`` holds the reading's numbers and the differences wanted, never the
-video's name, a picture or a sound. It stays on this computer: a shared style is the profile alone. Both carry one number made
+video's name, a picture or a sound. It stays on this computer: a shared taste holds the settings alone. Both carry one number made
 for this look, so a new profile of an old name does not inherit it.
 
 Invariants:
@@ -58,7 +58,7 @@ def save(  # noqa: PLR0913
     except ProfileBuilderError as e:
         raise RushesError("usage", str(e), fix="give a name such as my-look") from e
     if (profiles.BUILTIN / f"{slug}.toml").exists():
-        raise RushesError("locked", f"{slug} is a built-in profile", fix="choose another name")
+        raise RushesError("locked", f"{slug} is a built-in taste", fix="choose another name")
     doc = propose.propose(reading)
     folder = (directory or user_profiles_dir()).expanduser()
     key = secrets.token_hex(4)
@@ -66,7 +66,7 @@ def save(  # noqa: PLR0913
     try:
         path = publish_text(text, slug, directory=folder, search=paths)
     except ProfileExistsError as e:
-        raise RushesError("locked", f"you have a profile {slug} already", fix="choose another name") from e
+        raise RushesError("locked", f"you have a taste {slug} already", fix="choose another name") from e
     except ProfileBuilderError as e:
         raise RushesError("usage", str(e), fix="choose another folder") from e
     now = profiles.load(str(path), [*(paths or []), str(folder)]).get
@@ -172,5 +172,5 @@ def _changed(doc: dict, now: Callable[[str], Any]) -> list[dict]:
         other = [(k, v) for k, was in one["keys"].items() if not _same(v := propose.value_of(now, k), was)]
         if other and row not in named:
             k, v = other[0]
-            out.append({"part": row, "what": one["title"], "why": f"You changed it in the profile: {k} is now {json.dumps(v)}."})
+            out.append({"part": row, "what": one["title"], "why": f"You changed it in the taste: {k} is now {json.dumps(v)}."})
     return out

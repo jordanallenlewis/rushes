@@ -1001,4 +1001,4 @@ def _promise_text(doc: dict, width: int) -> list[str]:
     return lines
 
 
-RULES_NOTE = "This sketch uses the recordings and your profile. No model chose the cuts."
+RULES_NOTE = "This sketch uses the recordings and your taste. No model chose the cuts."

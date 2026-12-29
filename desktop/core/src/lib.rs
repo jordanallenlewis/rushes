@@ -13,5 +13,6 @@ pub mod managed;
 pub mod parts;
 pub mod restarts;
 pub mod runs;
+pub mod signin;
 pub mod state;
 pub mod updates;

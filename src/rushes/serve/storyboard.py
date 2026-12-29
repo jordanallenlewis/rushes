@@ -856,7 +856,7 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
         if "part" in body and ("text" in body or "data" in body):
             p = _profile(prof, dirs)
             if p is None:
-                raise RushesError("profile_invalid", "The style of this project cannot be read.", fix="Choose another style.")
+                raise RushesError("profile_invalid", "The taste of this project cannot be read.", fix="Choose another taste.")
             if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
                 raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
             t = steer.Table(take, run, p, read_only=True)

@@ -855,7 +855,7 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
     had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
     had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
-    values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
+    values |= {k: own.get(k, "as the taste has it") for k in {*had, *own} if had.get(k) != own.get(k)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
     video = [REGISTRY[n] for n in STAGE_NAMES[: STAGE_NAMES.index("render") + 1] if n in REGISTRY and n != st.name]
@@ -1447,7 +1447,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
     if st.name not in ctx.events.unneeded():
-        log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
+        log(f"{st.name}: from the take store (another taste of this take made it with the same key)")
     _stage_done(ctx, st, "hit", note="take store")
     return True
 

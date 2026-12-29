@@ -55,8 +55,14 @@ A kind of video a creator makes repeatedly (talking head, screen tutorial, two-c
 short). A creator usually has several.
 _Avoid_: video type, genre, template
 
+**Taste**:
+Editing choices you can use again, from the length of a pause to the colour of a caption.
+
+**Taste Library**:
+The place to make, find and keep **Tastes**.
+
 **Profile**:
-The one file that describes everything that makes a **Format** look and feel right. One **Profile** per **Format**.
+The TOML file that stores a **Taste**. Use this word when talking about the file itself.
 _Avoid_: config, preset, recipe, template
 
 **Built-in profile**:

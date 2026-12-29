@@ -425,7 +425,9 @@ def _base() -> tuple[Any, set[str]]:
 
 
 # What a page may show and base cannot hold: a plugin or a file of the reader's own.
-READERS_OWN = re.compile(r"plugins\.allow|not found|does not exist|no such|not installed|not on this computer|no profile named")
+READERS_OWN = re.compile(
+    r"plugins\.allow|not found|does not exist|no such|not installed|not on this computer|no (?:profile|taste) named"
+)
 
 
 @functools.lru_cache(maxsize=1)
@@ -589,7 +591,7 @@ def _own_profile(name: str, page: Page) -> bool:
     """A profile the page itself makes or describes as the reader's."""
     if name.startswith(("my-", "hub:")) or name.endswith(".toml"):
         return True
-    return bool(re.search(rf"profile new {re.escape(name)}\b|\b{re.escape(name)}\.(rushes-profile\.)?toml", page.text))
+    return bool(re.search(rf"(?:profile|taste) new {re.escape(name)}\b|\b{re.escape(name)}\.(rushes-profile\.)?toml", page.text))
 
 
 @functools.lru_cache(maxsize=1)
@@ -656,7 +658,7 @@ def check_copies(page: Page, root: Path) -> Iterator[Finding]:
                     previews += 1
                 elif (
                     args[1:2] == ["publish"]
-                    or args[1:3] in (["profile", "publish"], ["project", "delete"], ["cache", "gc"])
+                    or args[1:3] in (["profile", "publish"], ["taste", "publish"], ["project", "delete"], ["cache", "gc"])
                     or (args[1:3] == ["project", "trash"] and "--empty" in args)
                     or (args[1:2] == ["worker"] and ("--clear" in args or "--remove" in args))
                 ):
@@ -848,7 +850,7 @@ def _default_of(heading: str) -> str | None:
     """The built-in style whose values a column states; None for a column of something else."""
     m = _DEFAULT_COLUMN.fullmatch(heading.strip("*_` ").lower())
     of = ((m["of"] or "base") if m else "").strip("` ")
-    if re.fullmatch(r"(?:the )?base(?: (?:profile|style))?|s|ms|sec|seconds|milliseconds|db|px|%", of):
+    if re.fullmatch(r"(?:the )?base(?: (?:profile|style|taste))?|s|ms|sec|seconds|milliseconds|db|px|%", of):
         return "base"
     return of if of in _styles() else None
 
@@ -1423,7 +1425,7 @@ def generated(root: Path) -> Iterator[tuple[str, str, Callable[[], str]]]:
     from rushes import contract, contracts, edit_effects, schema
 
     yield "docs/reference/cli.md", "rushes contract --markdown", lambda: contract.contract_markdown(as_installed())
-    yield "docs/profile-reference.md", "rushes profile schema --markdown", schema.reference_markdown
+    yield "docs/profile-reference.md", "rushes taste schema --markdown", schema.reference_markdown
     yield "docs/reference/edits.md", "rushes edits table --markdown", edit_effects.markdown
     yield "docs/reference/contract-coverage.md", "python -m rushes.contracts", contracts.coverage_markdown
 

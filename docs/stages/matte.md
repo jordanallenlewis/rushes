@@ -1,6 +1,6 @@
 # matte
 
-**Layer:** picture (after moves, before skin). Off in every built-in profile: turn it on together with what uses it.
+**Layer:** picture (after moves, before skin). Off in every built-in taste: turn it on together with what uses it.
 
 ## What it does
 

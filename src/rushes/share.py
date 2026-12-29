@@ -149,23 +149,23 @@ def name_problem(name: str, dest: Path | None = None) -> str | None:
     """Why ``name`` cannot be the name an imported style is installed under, or None. ``dest`` is the folder it goes to:
     its own name there is fine (the caller asks before it replaces a file), one that only looks the same is not."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
-        return "is not a plain profile name (letters, digits, dash, dot and underscore, at most 64)"
+        return "is not a plain taste name (letters, digits, dash, dot and underscore, at most 64)"
     low = name.lower()
     if low.split(".")[0] in _DEVICES:
         return "is the name of a device on Windows"
     if name.endswith(".") or low.endswith(".toml"):
         return "has an ending that a file name loses or hides"
     if "--" in name:
-        return "holds '--', which marks a style kept by version (hub:)"
+        return "holds '--', which marks a taste kept by version (hub:)"
     if low.startswith("brand"):
         return "is a name for brand files"
     alike = {_skeleton(b): b for b in _builtin_names()}
     if (b := alike.get(_skeleton(name))) is not None:
-        return f"is, or looks like, the built-in profile {b}; yours would be used in its place"
+        return f"is, or looks like, the built-in taste {b}; yours would be used in its place"
     if dest is not None and dest.is_dir():
         for f in sorted(dest.glob("*.toml")):
             if f.stem != name and _skeleton(f.stem) == _skeleton(name):
-                return f"looks like your profile {f.stem}"
+                return f"looks like your taste {f.stem}"
     return None
 
 
@@ -348,7 +348,7 @@ def _at_most(count: int) -> Callable[[Any], Verdict]:
 
 
 def _off_or(least: float) -> Callable[[Any], Verdict]:
-    return lambda v: None if v == 0 or v >= least else ("limit", f"must be 0 or at least {least:g} in a shared style")
+    return lambda v: None if v == 0 or v >= least else ("limit", f"must be 0 or at least {least:g} in a shared taste")
 
 
 def _even(v: Any) -> Verdict:
@@ -367,7 +367,7 @@ def _font(v: Any) -> Verdict:  # it reaches CSS, the caption file and fontconfig
 def _builtin_parent(v: Any) -> Verdict:
     if isinstance(v, str) and v.startswith("builtin:") and v[8:] in _builtin_names():
         return None
-    return "extends", "a shared style builds on a built-in profile only, such as builtin:talking-head"
+    return "extends", "a shared taste builds on a built-in taste only, such as builtin:talking-head"
 
 
 def _description(v: Any) -> Verdict:
@@ -402,11 +402,11 @@ def _eq(v: Any) -> Verdict:
 
 
 # ---- the top of a profile and the brand
-_shared("", "says what the style is and what it builds on", description=_description, extends=_builtin_parent)
-_shared("", "the platforms the style is made for", platforms=_platforms)
-_local("", "the file name is the name of a profile", "name")
+_shared("", "says what the taste is and what it builds on", description=_description, extends=_builtin_parent)
+_shared("", "the platforms the taste is made for", platforms=_platforms)
+_local("", "the file name is the name of a taste", "name")
 _local("", "names a file of yours; its colours and font family are in the shared file", "brand")
-_never("", "your own notes about your profile", "changelog provenance")
+_never("", "your own notes about your taste", "changelog provenance")
 _never("", "locks would silently win over the other person's own changes; they travel as advice (share.fixed)", "locks")
 _never("", "written by Rushes for each file", "share")
 _shared("brand_values", "the colours of the look", "text_color outline_color accent_color card_color")
@@ -475,7 +475,7 @@ _shared("skin", "how the face is retouched", redness=(0, 1), work_height=(0, 216
 _local("skin", "the device of one computer", "device")
 _shared("bokeh", "how the background is blurred", "enabled grain", strength=(0, 1.5), keep_sharp=(0, 1), face_sharpen=(0, 1))
 _never("cards", "opens web pages", "enabled sources")
-_local("cards", "how cards made from web pages look; a style does not switch those on", "accent tilt_deg min_s max_s")
+_local("cards", "how cards made from web pages look; a taste does not switch those on", "accent tilt_deg min_s max_s")
 _shared("screen", "how a screen recording is framed", "reframe crop_chrome", max_zoom=(1, 4), max_upscale=(1, 2))
 _local("screen", "says what one recording shows", "source")
 
@@ -613,7 +613,7 @@ _shared(
     emphasis_min_gap=(0, 600),
 )
 _local("captions", "phrases of one video", "accent_words")
-_local("captions", "a style cannot loosen a check", "over_faces")
+_local("captions", "a taste cannot loosen a check", "over_faces")
 
 # ---- the sound
 _shared(
@@ -719,8 +719,8 @@ _shared(
     target_lufs=(-24, -10),
     true_peak=(-9, -1),
 )
-_shared("style.targets.*", "the numbers the style aims at", value=(0, 1e5), tolerance=(0, 1e5), weight=(0, 100))
-_local("style", "your own words about your style", "notes")
+_shared("style.targets.*", "the numbers the taste aims at", value=(0, 1e5), tolerance=(0, 1e5), weight=(0, 100))
+_local("style", "your own words about your taste", "notes")
 _local("style", "what you let a model change for one video", "choose")
 
 # ---- one take, one computer
@@ -732,16 +732,16 @@ _local(
     "the language and the recogniser of one creator and computer",
     "engine model english_only whisper_cpp_model language sign_names vocabulary batched sentence_gap verbatim align",
 )
-_local("stages", "a style cannot skip a step", "skip")
+_local("stages", "a taste cannot skip a step", "skip")
 _local(
     "package",
-    "would be added to every video of everyone who uses the style",
+    "would be added to every video of everyone who uses the taste",
     "title description tags hashtags category language title_max",
 )
 _never("package", "asks a language model", "llm")
 _local(
     "qa",
-    "a style cannot loosen a check",
+    "a taste cannot loosen a check",
     "loudness_tolerance max_true_peak max_black max_freeze max_freeze_speech_s av_sync_ms max_pause min_tail_s "
     "card_reading_margin_s end_card_must_read end_card_over_speech max_subject_step tail_max_jump min_lead_s "
     "caption_min_contrast caption_legible_contrast contact_sheet warn_only expect_features min_crest max_limiter_share "
@@ -776,7 +776,7 @@ _never(
 _never("models", "downloads files", "auto_fetch_core")
 _never(
     "scan",
-    "protects the person: a style never switches off the privacy check",
+    "protects the person: a taste never switches off the privacy check",
     "enabled secrets pii words ocr ocr_step ocr_scene redact redact_pad on_hit",
 )
 _never(
@@ -879,7 +879,7 @@ def _value_problem(rule: Rule, node: dict, v: Any) -> Verdict:
     if rule.lo is not None and rule.hi is not None:
         bad = [n for n in _numbers_in(v) if not rule.lo <= n <= rule.hi]
         if bad:
-            return "limit", f"must be between {rule.lo:g} and {rule.hi:g} in a shared style"
+            return "limit", f"must be between {rule.lo:g} and {rule.hi:g} in a shared taste"
     if not jsonschema.Draft202012Validator(node).is_valid(v):
         choices = [str(c).lower() if isinstance(c, bool) else str(c) for c in node.get("enum", [])]
         kinds = node.get("type", "value")
@@ -972,7 +972,7 @@ COUPLED = (
         ("cut.max_pause", "cut.key_pause"),
         0.1,
         2.0,
-        "the pauses check would fail every video of a calm style: the cut leaves pauses the check does not allow",
+        "the pauses check would fail every video of a calm taste: the cut leaves pauses the check does not allow",
     ),
 )
 
@@ -1003,7 +1003,7 @@ class Shared:
         head = {k: self.values[k] for k in ("description", "extends", "platforms") if k in self.values}
         head |= {f"share.{k}": self.share[k] for k in _SHARE if k in self.share}
         rest = {k: v for k, v in sorted(self.values.items()) if k not in head}
-        note = f"A Rushes style. Needs Rushes {NEEDS} or newer: rushes profile import <this file>"
+        note = f"A Rushes taste. Needs Rushes {NEEDS} or newer: rushes taste import <this file>"
         return dumps(head | rest, [note, *notes])
 
     def installed(self, lock: Lock | None = None) -> str:
@@ -1047,25 +1047,25 @@ _SHARE: dict[str, tuple[bool, Callable[[Any], bool], str]] = {  # key -> (requir
     "schema": (True, _is(int, lambda v: v == SCHEMA), f"the version of the settings, {SCHEMA}"),
     "made_with": (True, _is(str, re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}[a-z0-9.-]{0,24}\Z").match), "a Rushes version"),
     "licence": (True, _is(str, lambda v: v == LICENCE), LICENCE),
-    "parent": (False, _is(str, _ref_ok), "handle/name@version of the style it came from"),
+    "parent": (False, _is(str, _ref_ok), "handle/name@version of the taste it came from"),
     "values_sha256": (True, _is(str, re.compile(r"[0-9a-f]{64}\Z").match), "the SHA-256 of the lock file"),
     "works_best_with": (
         False,
         _is(list, lambda v: all(isinstance(x, str) and x in _families() for x in v) and len(set(v)) == len(v)),
         "names of engine families",
     ),
-    "fixed": (False, _is(list, _setting_names), "names of settings a style may share, each once"),
+    "fixed": (False, _is(list, _setting_names), "names of settings a taste may share, each once"),
 }
 
 
 def _newer(what: str, have: Any, known: int) -> None:
     if isinstance(have, int) and not isinstance(have, bool) and have > known:
-        raise _refuse("newer", f"made for a newer Rushes ({what} {have})", fix="Update Rushes to use this style")
+        raise _refuse("newer", f"made for a newer Rushes ({what} {have})", fix="Update Rushes to use this taste")
 
 
 def _share_problems(table: Any) -> list[Problem]:
     if not isinstance(table, dict):
-        return [Problem("share", "share", "the [share] table is missing, so this is not a shared style")]
+        return [Problem("share", "share", "the [share] table is missing, so this is not a shared taste")]
     _newer("format", table.get("format"), FORMAT)
     _newer("settings", table.get("schema"), SCHEMA)
     out = [Problem("share", f"share.{clean(k)[:80]}", "is not part of the format") for k in table if k not in _SHARE]
@@ -1139,7 +1139,7 @@ def read(raw: bytes) -> Shared:
     table = doc.pop("share", None)
     problems = _share_problems(table)
     if "extends" not in doc:
-        problems.append(Problem("extends", "extends", "is missing: say which built-in profile the style builds on"))
+        problems.append(Problem("extends", "extends", "is missing: name the built-in taste to start from"))
     sifted = _sift(doc)
     problems += [Problem(x.cls, x.key, _why_not(x)) for x in sifted.left] + sifted.problems
     if problems:
@@ -1150,7 +1150,7 @@ def read(raw: bytes) -> Shared:
 
 
 def _why_not(x: LeftOut) -> str:
-    return x.why if x.cls == "unknown" else f"does not belong in a shared style ({x.why})"
+    return x.why if x.cls == "unknown" else f"does not belong in a shared taste ({x.why})"
 
 
 def _check_whole(values: dict[str, Any]) -> None:
@@ -1298,7 +1298,7 @@ def _made(table: Any) -> dict[str, Any]:
         if problems := [Problem(x.cls, x.key, _why_not(x)) for x in sifted.left] + sifted.problems:
             raise ShareError(problems)
     except ShareError as e:
-        raise P.ProfileError(f"[share.{MADE}] was changed: {e.message} (import the style again)") from None
+        raise P.ProfileError(f"[share.{MADE}] was changed: {e.message} (import the taste again)") from None
     return dict(table)
 
 
@@ -1410,7 +1410,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
     builtin = P.BUILTIN.resolve()
     own = [Path(f) for f in prof.chain if builtin not in Path(f).resolve().parents]
     if not own:
-        raise RushesError("usage", f"{prof.name} is a built-in profile", fix="export your own profile (rushes profile new)")
+        raise RushesError("usage", f"{prof.name} is a built-in taste", fix="export your own taste (rushes taste new)")
     base = next(Path(f) for f in prof.chain if builtin in Path(f).resolve().parents)
     flat: dict[str, Any] = {}
     made: dict[str, Any] = {}  # what the lock of a style below filled in: it goes into the new lock, not into the file
@@ -1435,7 +1435,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         if (bad := text_problem(str(_at(sifted.tree, key) or ""), names)) and not any(p.key == key for p in sifted.problems)
     ]
     if problems:
-        raise ShareError(problems, fix="change those values in your profile, then export again")
+        raise ShareError(problems, fix="change those values in your taste, then export again")
     values = P.flatten(sifted.tree)
     shared = Shared(values, {})
     lock = lock_text(effective(load_text(shared.text() + _made_text(made))), _told(P.flatten(sifted.own), base.stem))
@@ -1488,7 +1488,7 @@ def split_hub(name: str) -> tuple[str, str, int]:
     ref = name.removeprefix(P.HUB)
     if not _ref_ok(ref):
         at = "" if "@" in ref else " (a version is needed, so that a run never changes by itself)"
-        raise P.ProfileError(f"'{clean(name)[:80]}' is not a shared style: write hub:handle/name@version{at}")
+        raise P.ProfileError(f"'{clean(name)[:80]}' is not a shared taste: write hub:handle/name@version{at}")
     handle, slug, version = _REF.match(ref).groups()  # type: ignore[union-attr]
     return handle, slug, int(version)
 
@@ -1503,7 +1503,7 @@ def checked(raw: bytes, name: str, lock: bytes) -> tuple[Shared, Lock]:
     handle, slug, version = split_hub(name)
     shared, made = read(raw), read_lock(lock)
     if (shared.share["id"], shared.share["version"]) != (f"{handle}/{slug}", version):
-        raise _refuse("share", f"is another style than {handle}/{slug}@{version}", "share.id")
+        raise _refuse("share", f"is another taste than {handle}/{slug}@{version}", "share.id")
     match_lock(shared, made)
     resolved(shared, made)
     return shared, made
@@ -1540,7 +1540,7 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
 def match_lock(shared: Shared, lock: Lock) -> None:
     """Refuse a lock that is not this very version's, or that says other values than the file a person can read."""
     if lock.sha256 != shared.share["values_sha256"]:
-        raise _refuse("lock", "the lock file belongs to another version of this style", "share.values_sha256")
+        raise _refuse("lock", "the lock file belongs to another version of this taste", "share.values_sha256")
     for key, v in shared.values.items():
         if key in ("extends", "description") or v == "platform":  # the lock has the platform's number
             continue
@@ -1548,7 +1548,7 @@ def match_lock(shared: Shared, lock: Lock) -> None:
         if key in P.MERGED_KEYS and isinstance(made, dict):
             made = {k: made.get(k, {}) for k in v}
         if made != v:
-            raise _refuse("lock", "the lock file says another value than the style", key)
+            raise _refuse("lock", "the lock file says another value than the taste", key)
 
 
 @functools.lru_cache(maxsize=32)
@@ -1577,7 +1577,7 @@ def unpacked(file: Path) -> dict[str, Any]:
         raise P.ProfileError(f"{file} cannot be read ({e.strerror})") from e
     except ShareError as e:
         raise P.ProfileError(
-            f"{file} is not a valid shared style: {e.message} (a profile of your own has a name that ends in .toml alone)"
+            f"{file} is not a valid shared taste: {e.message} (a taste of your own has a name that ends in .toml alone)"
         ) from e
     return {**P.unflatten(shared.values), "share": shared.share}
 
@@ -1590,11 +1590,11 @@ def stored(file: Path) -> dict[str, Any]:
         raw = _file_bytes(file)
         want = file.with_suffix(".sha256").read_text(encoding="utf-8").strip()
         if len(raw) <= MAX_BYTES and sha256(raw) != want:
-            raise P.ProfileError(f"{ref} was changed on this computer: remove {file} and get the style again")
+            raise P.ProfileError(f"{ref} was changed on this computer: remove {file} and get the taste again")
         shared = _read_once(raw, P.BUILTIN)
         made = _filled_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
     except OSError as e:
-        raise P.ProfileError(f"{ref} cannot be read ({e.strerror}): get the style again") from e
+        raise P.ProfileError(f"{ref} cannot be read ({e.strerror}): get the taste again") from e
     except ShareError as e:
-        raise P.ProfileError(f"{ref} is not a valid shared style: {e.message}") from e
+        raise P.ProfileError(f"{ref} is not a valid shared taste: {e.message}") from e
     return copy.deepcopy({**P.unflatten(shared.values), "share": {**shared.share, MADE: made}})

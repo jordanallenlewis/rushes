@@ -76,7 +76,7 @@
   {:else if !view}
     <p class="note" aria-busy="true">Reading the sentences…</p>
   {:else}
-    {#if view.off}<p class="note warn">This style leaves Shorts out, so none is made.</p>{/if}
+    {#if view.off}<p class="note warn">This taste leaves Shorts out, so none is made.</p>{/if}
     <section aria-label="Chosen Shorts">
       <header>
         <h3>{chosen.length ? 'Your Shorts' : 'Rushes picks the Shorts'}</h3>

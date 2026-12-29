@@ -8,14 +8,14 @@
 <section class="first enter" aria-labelledby="fs-title" data-testid="first-style">
   <div class="art" aria-hidden="true"><StyleDrawing facts={{ 'cut.max_pause': 0.6, 'captions.size': 0.1 }} kind="camera" /></div>
   <div class="say">
-    <h2 id="fs-title">Share the first style</h2>
-    <p>A style is how a video is cut: its pace, captions, camera moves and sound. Nobody has shared one here yet.</p>
+    <h2 id="fs-title">Share the first taste</h2>
+    <p>A taste is how a video is cut: its pace, captions, camera moves and sound. Nobody has shared one here yet.</p>
     <ol>
-      <li>Make a style of your own, or open one you have.</li>
-      <li>Choose “Share this style”. You see everything that becomes public before it does.</li>
+      <li>Make a taste of your own, or open one you have.</li>
+      <li>Choose “Share taste”. You see everything that becomes public before it does.</li>
       <li>Others can then find it here and try it on their own videos.</li>
     </ol>
-    <div class="acts"><a class="btn primary" href="#/profiles">Open your styles</a><a class="btn ghost" href={FILES_URL} target="_blank" rel="noopener noreferrer">What is in a style<Icon name="external" size={14} /></a></div>
+    <div class="acts"><a class="btn primary" href="#/profiles">Open your tastes</a><a class="btn ghost" href={FILES_URL} target="_blank" rel="noopener noreferrer">What is in a taste<Icon name="external" size={14} /></a></div>
   </div>
 </section>
 

@@ -40,7 +40,7 @@ def _flag(about: str, default: bool = False) -> dict:
 
 
 TAKE = _text("The project folder, inside the session folder.", LONG, pattern="^[^-]")
-PROFILE = _text("The style, by name.", default="talking-head", pattern="^[^-]")
+PROFILE = _text("The taste, by name.", default="talking-head", pattern="^[^-]")
 BACKGROUND = _flag(
     "Start it and return at once with a job to follow with rushes_progress. Use it for anything longer than a minute."
 )
@@ -86,7 +86,7 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
             bare(a["name"], "name")
     if tool == "rushes_style_new" and (BUILTIN / f"{a['name']}.toml").is_file():
         raise RushesError(
-            "usage", f"{a['name']} is the name of a built-in style", fix="give yours another name, and name this one in `extends`"
+            "usage", f"{a['name']} is the name of a built-in taste", fix="give yours another name, and name this one in `extends`"
         )
     if tool == "rushes_style_get":
         if "name" in a:
@@ -106,7 +106,7 @@ def _from_video(a: dict) -> list[str]:
     if "name" in a:
         line += [f"--as={a['name']}", f"--extends={a.get('extends', 'talking-head')}"]
     elif a.get("answers"):
-        raise RushesError("usage", "answers need a name for the style they go into", fix="add name")
+        raise RushesError("usage", "answers need a name for the taste they go into", fix="add name")
     return line + [f"--answer={k}={v}" for k, v in (a.get("answers") or {}).items()]
 
 
@@ -116,7 +116,7 @@ def check_shared(name: str) -> None:
 
 
 def _not_shared(name: str) -> RushesError:
-    return RushesError("usage", f"{name[:100]!r} is not the name of a shared style", fix="use person/name, as search shows it")
+    return RushesError("usage", f"{name[:100]!r} is not the name of a shared taste", fix="use person/name, as search shows it")
 
 
 @dataclass(frozen=True)
@@ -186,7 +186,7 @@ def _styles(a: dict) -> list[str]:
 _ALL = [
     StudioTool(
         "rushes_projects",
-        "Every project in the session folder: how many recordings, which styles, whether there is a storyboard and a video.",
+        "Every project in the session folder: how many recordings, which tastes, whether there is a storyboard and a video.",
         "project",
         {},
         lambda a: ["overview", "."],
@@ -216,7 +216,7 @@ _ALL = [
         "rushes_storyboard",
         "The storyboard as it stands, before anything slow runs: every part with its words, length, reason and pictures (where "
         "each lands and how much of a clip fits), what was left out, the pictures there are, the open questions with their options, "
-        "and notices, such as a style that changed since. approval.seen is the version to approve.",
+        "and notices, such as a taste that changed since. approval.seen is the version to approve.",
         "storyboard",
         {},
         lambda a: ["view", a["take"]],
@@ -382,10 +382,10 @@ _ALL = [
     ),
     StudioTool(
         "rushes_style_match",
-        "How close the video is to what its style asks for (cuts per minute, zooms, captions ...): each target with its value, a "
-        "score, and the settings that move it. look: also hold the finished video against the video its style was read from.",
+        "How close the video is to what its taste asks for (cuts per minute, zooms, captions ...): each target with its value, a "
+        "score, and the settings that move it. look: also hold the finished video against the video its taste was read from.",
         "style-match",
-        {"look": _flag("Compare the look too, part by part (some seconds). Only for a style made by rushes_style_from_video.")},
+        {"look": _flag("Compare the look too, part by part (some seconds). Only for a taste made by rushes_style_from_video.")},
         lambda a: [a["take"], *_options(a, "look")],
     ),
     StudioTool(
@@ -405,12 +405,12 @@ _ALL = [
     ),
     StudioTool(
         "rushes_styles",
-        "The styles (profiles). list: those on this computer. explain: what each setting of one is, its value and where it comes "
-        "from (keys: only these). history: its earlier versions. search and look: styles other people share; rushes_style_get gets one.",
+        "The Taste Library. list: those on this computer. explain: what each setting of one is, its value and where it comes "
+        "from (keys: only these). history: its earlier versions. search and look: tastes other people share; rushes_style_get gets one.",
         "profile",
         {
             "action": _pick("What to do.", "list", "explain", "history", "search", "look"),
-            "name": _text("explain, history: the style. look: person/name. search: words to look for.", pattern="^[^-]"),
+            "name": _text("explain, history: the taste. look: person/name. search: words to look for.", pattern="^[^-]"),
             "keys": {
                 "type": "array", "minItems": 1, "maxItems": 40, "items": _text("A setting or a section.", pattern="^[a-z]"),
                 "description": "explain: only these settings or sections.",
@@ -427,9 +427,9 @@ _ALL = [
     ),
     StudioTool(
         "rushes_style_new",
-        "Make a style of the person's own, built on another. Then describe it with rushes_style_change.",
+        "Make a taste of the person's own, built on another. Then describe it with rushes_style_change.",
         "profile",
-        {"name": _text("Its name: letters, digits, - and _.", 64), "extends": _text("The style it builds on.", default="talking-head")},
+        {"name": _text("Its name: letters, digits, - and _.", 64), "extends": _text("The taste it builds on.", default="talking-head")},
         lambda a: ["new", a["name"], f"--extends={a.get('extends', 'talking-head')}"],
         ("name",),
         of_take=False,
@@ -437,13 +437,13 @@ _ALL = [
     StudioTool(
         "rushes_style_from_video",
         "Read the look of one finished video (letters, colours, where words stand, how they come in, pace, sound) on this computer, "
-        "and with name make a style of it. Rows with ask true could not be read well: ask the person, never guess. Only settings "
+        "and with name make a taste of it. Rows with ask true could not be read well: ask the person, never guess. Only settings "
         "are kept, no picture, music, font or name of the video.",
         "profile",
         {
             "video": _text("The video, inside the session folder.", LONG, pattern="^[^-]"),
-            "name": _text("Make a new style of this name. Without it nothing is written.", 64),
-            "extends": _text("The style it builds on.", default="talking-head"),
+            "name": _text("Make a new taste of this name. Without it nothing is written.", 64),
+            "extends": _text("The taste it builds on.", default="talking-head"),
             "answers": {
                 "type": "object", "maxProperties": 20, "additionalProperties": {"type": "string", "maxLength": 40},
                 "description": 'What the person said, row to choice: {"letters": "serif", "ink": "#ffcc00", "music": "leave"}.',
@@ -455,13 +455,13 @@ _ALL = [
     ),
     StudioTool(
         "rushes_style_change",
-        "Change a style of the person's own. text: describe it in plain words, such as `tight cuts, big captions, no music`; the "
+        "Change a taste of the person's own. text: describe it in plain words, such as `tight cuts, big captions, no music`; the "
         "answer shows the settings this means, and save writes them. settings: exact values. restore: an earlier version. The "
-        "version before stays in its history. A built-in style is never changed.",
+        "version before stays in its history. A built-in taste is never changed.",
         "profile",
         {
-            "name": _text("The style.", 64),
-            "text": _text("The style in plain words.", LONG),
+            "name": _text("The taste.", 64),
+            "text": _text("The taste in plain words.", LONG),
             "settings": {
                 "type": "object", "minProperties": 1, "maxProperties": 40, "description": "Setting to value, for example "
                 '{"cut.max_pause": 0.5}. rushes_styles explain lists them.',
@@ -477,9 +477,9 @@ _ALL = [
     ),
     StudioTool(
         "rushes_style_get",
-        "Get a style somebody shares (find it with rushes_styles search), as a style of the person's own that builds on it. The "
+        "Get a taste somebody shares (find it with rushes_styles search), as a taste of the person's own that builds on it. The "
         "file is checked against the signed list, and carries settings only. Refused unless the person allowed it (rushes mcp "
-        "--shared-styles).",
+        "--shared-tastes).",
         "profile",
         {
             "style": _text("person/name, or person/name@version.", 140, pattern="^[^-]"),
@@ -612,11 +612,11 @@ COVERS: dict[str, str] = {
     "POST /api/profiles/{profile}/notes": "rushes_style_change",
     "POST /api/profiles/{profile}/restore": "rushes_style_change",
     "POST /api/profiles/{profile}/back": "rushes_style_change",
-    "POST /api/profiles/{profile}/update": "only the person moves a style they got to somebody's newer version",
-    "POST /api/profiles/{profile}/remove": "only the person deletes a style",
+    "POST /api/profiles/{profile}/update": "only the person moves a taste they got to somebody's newer version",
+    "POST /api/profiles/{profile}/remove": "only the person deletes a taste",
     "POST /api/profiles/{profile}/publish": _ACCOUNT,
-    "GET /api/profiles/{profile}/learn": "only the person says which of their habits become their style",
-    "POST /api/profiles/{profile}/learn": "only the person says which of their habits become their style",
+    "GET /api/profiles/{profile}/learn": "only the person says which of their habits become their taste",
+    "POST /api/profiles/{profile}/learn": "only the person says which of their habits become their taste",
     "GET /api/profile/questions": "the page's questions; rushes_style_change takes the same answers as words or settings",
     "POST /api/profile/draft": "rushes_style_change",
     "POST /api/profile/save": "rushes_style_new",
@@ -633,16 +633,16 @@ COVERS: dict[str, str] = {
 
 
 _HUB = {
-    "GET /api/hub": "whether shared styles are switched on; rushes_styles says so when they are not",
-    "POST /api/hub": "only the person switches shared styles on or off",
+    "GET /api/hub": "whether shared tastes are switched on; rushes_styles says so when they are not",
+    "POST /api/hub": "only the person switches shared tastes on or off",
     "POST /api/hub/styles/{handle}/{name}/compare": "rushes_styles",
-    "POST /api/hub/styles/{handle}/{name}/fork": "only the person copies a style for good; rushes_style_get builds on it",
+    "POST /api/hub/styles/{handle}/{name}/fork": "only the person copies a taste for good; rushes_style_get builds on it",
     "POST /api/hub/styles/{handle}/{name}/try": "get it with rushes_style_get, then make a draft with it: the same picture in the project itself",
-    "POST /api/hub/styles/{handle}/{name}/look": "a draft of the project's start for the person to watch; get the style and make a draft with it",
-    "GET /api/hub/looks/{id}": "a draft of the project's start for the person to watch; get the style and make a draft with it",
-    "POST /api/hub/looks/{id}/stop": "a draft of the project's start for the person to watch; get the style and make a draft with it",
+    "POST /api/hub/styles/{handle}/{name}/look": "a draft of the project's start for the person to watch; get the taste and make a draft with it",
+    "GET /api/hub/looks/{id}": "a draft of the project's start for the person to watch; get the taste and make a draft with it",
+    "POST /api/hub/looks/{id}/stop": "a draft of the project's start for the person to watch; get the taste and make a draft with it",
     "GET /api/hub/looks/{id}/video.mp4": _PAGE,
-    "GET /api/hub/updates": "only the person moves a style they got to somebody's newer version",
+    "GET /api/hub/updates": "only the person moves a taste they got to somebody's newer version",
     "GET /api/hub/styles/{handle}/{name}/poster.jpg": _PAGE,
     "GET /api/hub/styles/{handle}/{name}/clip.mp4": _PAGE,
     "GET /api/hub/styles/{handle}/{name}/comments": "what strangers wrote never goes to an agent",
@@ -652,7 +652,7 @@ COVERS |= _HUB | dict.fromkeys(
     (
         *(f"POST /api/hub/styles/{{handle}}/{{name}}/{a}" for a in ("comments", "rating", "rating/remove", "report", "withdraw", "describe")),
         "GET /api/hub/saved", "POST /api/hub/saved", "POST /api/hub/comments/{id}/remove", "GET /api/hub/account", "POST /api/hub/signin", "POST /api/hub/signin/answer",
-        "POST /api/hub/signout",
+        "POST /api/hub/signout", "GET /api/hub/library", "POST /api/hub/library",
     ),
     _ACCOUNT,
 )  # fmt: skip
@@ -665,8 +665,8 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/profile/draft": {"answers": "rushes_style_change:text", "set": "rushes_style_change:settings"},
     "POST /api/profile/save": {
         "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",
-        "overwrite": "an agent changes a style of the person, with its history, and never replaces one",
-        "copy_of": "an agent has rushes_style_new: from for a style made from another one",
+        "overwrite": "an agent changes a taste of the person, with its history, and never replaces one",
+        "copy_of": "an agent has rushes_style_new: from for a taste made from another one",
     },
     "POST /api/look/save": {
         "id": "the tool reads the video and saves in one call", "name": "rushes_style_from_video:name",
@@ -684,7 +684,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/hub/styles/{handle}/{name}/get": {
         "version": "rushes_style_get:style", "name": "rushes_style_get:name", "seen": "rushes_style_get:style",
-        "yes": "the person said yes for the session: rushes mcp --shared-styles",
+        "yes": "the person said yes for the session: rushes mcp --shared-tastes",
     },
     "POST /api/takes/{take}/name": {"name": "rushes_project:name"},
     "POST /api/takes/{take}/delete": {

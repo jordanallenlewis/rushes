@@ -179,7 +179,7 @@ def test_skip_wins_over_the_style_and_the_pick(take):
     start.save(take, {"subtitles": "on"})
     start.apply(take, style)
     seen = history.show(take, context(take, style).outdir, style.name, [str(take)])["captions"]
-    assert (seen["mode"], seen["lock"]) == ("off", "This style makes no subtitles.")
+    assert (seen["mode"], seen["lock"]) == ("off", "This taste makes no subtitles.")
     assert not own(take)
 
 
@@ -190,7 +190,7 @@ def test_square_readback_and_lock_reason(take):
     before = set(take.iterdir())
     view = history.show(take, ctx.outdir, style.name, [str(take)])
     assert not view["captions"]["upright"]
-    assert view["captions"]["lock"] == "Choose another style to change subtitles."
+    assert view["captions"]["lock"] == "Choose another taste to change subtitles."
     assert set(take.iterdir()) == before
 
 
@@ -201,7 +201,7 @@ def test_review_rechecks_the_whole_choice_and_keeps_other_feedback(lock, choice)
     saved = {"profile": {**choice, **other}}
     result = feedback.apply({}, saved, {}, locks={lock})
     assert result["profile_changes"] == other
-    assert result["warnings"] == ["Choose another style to change subtitles."]
+    assert result["warnings"] == ["Choose another taste to change subtitles."]
     assert [item["reason"] for item in result["for_agent"]["unmapped"]] == result["warnings"]
     assert feedback.apply({}, saved, {}, locks={"captions.size"})["profile_changes"] == saved["profile"]
 

@@ -16,7 +16,7 @@ a `decided` event. It needs no graphics engine and makes no network call.
 
 The strip is absent while a base-layer B-roll insert, a designed card, or another full-frame overlay is active. On a
 screen layout it prefers `strip_screen_corner` in the lower third, keeps clear of the caption band, and tries the other lower
-corner, then the top ones, when a camera overlay occupies that space, keeping clear of browser/application chrome. Profiles targeting
+corner, then the top ones, when a camera overlay occupies that space, keeping clear of browser/application chrome. Tastes targeting
 Shorts do not create it, and the derived `shorts` stage does not carry a long-form strip into a vertical clip.
 
 ## Profile keys

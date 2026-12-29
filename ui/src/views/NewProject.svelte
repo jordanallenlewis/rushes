@@ -217,7 +217,7 @@
             {/if}
           {/if}
           <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
-          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
+          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered)}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
           <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>

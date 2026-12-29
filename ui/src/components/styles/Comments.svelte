@@ -38,7 +38,7 @@
   {:else}
     <form onsubmit={(e) => send(e, reply?.id)}>
       <label class="sr-only" for={reply ? `re-${reply.id}` : 'st-say'}>{reply ? `Your answer to ${reply.handle ?? 'this comment'}` : 'Your comment'}</label>
-      {#if reply}<textarea class="input" id="re-{reply.id}" rows="2" maxlength="1000" bind:value={answer}></textarea>{:else}<textarea class="input" id="st-say" rows="3" maxlength="1000" placeholder={author === hub.handle ? 'Tell people something about your style' : `Ask ${author} something, or say how you use it`} bind:value={text}></textarea>{/if}
+      {#if reply}<textarea class="input" id="re-{reply.id}" rows="2" maxlength="1000" bind:value={answer}></textarea>{:else}<textarea class="input" id="st-say" rows="3" maxlength="1000" placeholder={author === hub.handle ? 'Tell people something about your taste' : `Ask ${author} something, or say how you use it`} bind:value={text}></textarea>{/if}
       {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
       <div class="acts"><button class="btn lg" disabled={busy || !(reply ? answer : text).trim()}>{busy ? 'Sending…' : reply ? 'Reply' : 'Comment'}</button><button type="button" class="btn ghost" onclick={() => { to = null; writing = false; }}>Cancel</button><span class="quiet">Public, as {hub.handle}</span></div>
     </form>

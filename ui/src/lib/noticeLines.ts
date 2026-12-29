@@ -79,8 +79,8 @@ const RULES: Rule[] = [
   { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
   { on: /^(?!Storyboard: |expected feature ).+ is not complete: only its first part could be read\.$/, say: 'The recording is not complete, so I used the part that is there. If the camera still has all of it, copy it again.' },
   // the picture
-  { on: /^This style crops about (\d+%) of the picture from the (top and bottom|left and right) /, say: (m) =>
-    `This style cuts off about ${m[1]} of your picture at the ${m[2]}. Choose a blurred border to keep the whole picture${m.input?.includes('--profile short-vertical') ? ', or make the video upright' : ''}.` },
+  { on: /^This (?:style|taste) crops about (\d+%) of the picture from the (top and bottom|left and right) /, say: (m) =>
+    `This taste cuts off about ${m[1]} of your picture at the ${m[2]}. Choose a blurred border to keep the whole picture${/--(?:profile|taste) short-vertical/.test(m.input ?? '') ? ', or make the video upright' : ''}.` },
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
   { on: /^no camera moves/, say: 'I kept the framing still.' },
@@ -159,13 +159,13 @@ const RULES: Rule[] = [
 
   // the storyboard and the checks
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
-  { on: /^(\d+) pictures? of your style (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
+  { on: /^(\d+) pictures? of your (?:style|taste) (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
     const names = m[3].replace(/"(?:[^"\\]|\\.)*"/g, ''); // offers.say quotes names that could read like another entry
     const markers = [...names.matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]);
     // Older runs did not quote names. If there are too many markers only the last one is certain.
     const parts = [...new Set(markers.length > Math.min(6, Number(m[1])) ? markers.slice(-1) : markers)].sort((a, b) => Number(a) - Number(b));
     if (/ and \d+ more$/.test(m[3])) parts.push('the rest');
-    return `${many(m[1], 'picture')} of your style ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
+    return `${many(m[1], 'picture')} of your taste ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
   } },
   { on: /^Storyboard: (\d+) of (\d+) parts as approved\.(.*)$/s, check: 'storyboard_match', say: (m) => {
     const text = m[3].replace(/"[^"]*"/g, '""'); // a card's title may read like a line of its own
@@ -223,13 +223,13 @@ function tool(job: string): string {
   return `I couldn’t use the best tool for ${what}. ${look}`;
 }
 
-/** A feature the profile expects and the video lacks, by its name in the profile. */
+/** A feature the profile expects and the video lacks, by its name in the taste. */
 function missing(name: string): string {
   const [section, ...rest] = name.split('.');
   const kind = rest.length && Object.hasOwn(KINDS, section) ? `${KINDS[section]} “${rest.join('.')}”` : undefined;
   const what = kind ?? (Object.hasOwn(FEATURES, name) ? FEATURES[name] : undefined);
-  if (!what) return `Your profile asks for “${name}”, but I don’t know this feature. Check its name in the profile.`;
-  return `Your profile asks for ${what}, but this video ${/^(?:the|a|your) /.test(what) ? 'doesn’t have it' : 'has none'}.`;
+  if (!what) return `Your taste asks for “${name}”, but I don’t know this feature. Check its name in the taste.`;
+  return `Your taste asks for ${what}, but this video ${/^(?:the|a|your) /.test(what) ? 'doesn’t have it' : 'has none'}.`;
 }
 
 function read(text: string): { line: string | null; check?: string; about?: string } {

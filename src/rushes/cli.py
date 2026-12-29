@@ -1,23 +1,23 @@
 """rushes: the open-source AI video editor.
 
-  rushes run <take-dir> --profile talking-head      run the pipeline (cached; re-runs only what changed)
-  rushes draft <take-dir> --profile talking-head    fast 480p/720p review proxy in work/draft/ (never out/)
-  rushes status <take-dir> --profile talking-head   stage table
+  rushes run <take-dir> --taste talking-head        run the pipeline (cached; re-runs only what changed)
+  rushes draft <take-dir> --taste talking-head      fast 480p/720p review proxy in work/draft/ (never out/)
+  rushes status <take-dir> --taste talking-head     stage table
   rushes stages                                     the stages, their layer and the profile keys each reads
-  rushes profile list|show|explain|diff|validate|new|suggest|schema
+  rushes taste list|show|explain|diff|validate|new|suggest|schema
   rushes doctor                                     hardware, accelerators and installed tools
   rushes doctor sync <take-or-video> [--rush cam]   measure picture-to-voice lip sync
   rushes deps check|bump|docs                       component registry and update tracker
   rushes models list|fetch|path [id] [--core]       hash-verified model weights (fetch is the only download)
   rushes examples list|fetch <slug>                 list offline; fetch public media by size and sha256
-  rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
+  rushes review <take-dir> --taste ...              review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
-  rushes keep <take-dir> --profile ...              keep choices from a finished video in your profile (asks per choice)
-  rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
-  rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
-  rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
+  rushes keep <take-dir> --taste ...                keep choices from a finished video in your taste (asks per choice)
+  rushes review-pack <take-dir> --taste ...         every decision of the edit with a stable id (work/draft/review.json)
+  rushes style-match <take-dir> --taste ...         score the edit against the taste's style.targets
+  rushes feedback apply <take-dir> --taste ...      map <take>/feedback.json (decisions by id) onto edits.json
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
-  rushes publish <take-dir> --profile ...           upload (private by default, read back)
+  rushes publish <take-dir> --taste ...             upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
   rushes cache info|gc <take> [--dry-run]           a take's working files; gc clears what no project needs any more
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
@@ -29,7 +29,7 @@
   rushes bench llm --runs DIR ...                   share of structured LLM calls valid on the first try, per tier
 
   rushes contract                                   the JSON contract: commands, flags, error kinds, exit codes
-  rushes qa <take-dir> --profile ...                the QA verdict of a run (out/qa.json)
+  rushes qa <take-dir> --taste ...                  the QA verdict of a run (out/qa.json)
   rushes mcp [--list]                               the Rushes tools over MCP on stdio (rushes[agent])
   rushes agent --prompt ... [--adapter claude-code] run your own logged-in agent CLI with the Rushes tools
   rushes serve [--root DIR] [--open]                local API + web UI on 127.0.0.1 (token; extra rushes[serve])
@@ -122,9 +122,9 @@ def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
         prof.name = name
     note = {
         "profile": name,
-        "message": f"profile '{name}' is not installed here: this run can be viewed but not re-run",
+        "message": f"taste '{name}' is not installed here: this run can be viewed but not re-run",
         "fix": f"to re-run it, copy {name}.toml into ~/.config/rushes/profiles (or the projects' profiles folder), "
-        "or pass --profile-path with the folder that holds it",
+        "or pass --taste-path with the folder that holds it",
     }
     return prof, note
 
@@ -211,7 +211,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         warns.append(crop)
         ctx._shared["crop_notice"] = crop
     for w in warns:
-        log(f"profile warning: {w}")
+        log(f"taste warning: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":
@@ -384,12 +384,12 @@ def cmd_draft(args: argparse.Namespace) -> int:
     from .util import log  # noqa: PLC0415
 
     for w in style_warnings(prof):
-        log(f"profile warning: {w}")
+        log(f"taste warning: {w}")
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     if crop := crop_warning(ctx):
-        log(f"profile warning: {crop}")
+        log(f"taste warning: {crop}")
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
     except KeyboardInterrupt:
@@ -452,7 +452,7 @@ def cmd_style(args: argparse.Namespace) -> int:
         log(f"style import: {w}")
     for b in data["backups"]:
         log(f"style import: kept the replaced file as {b}")
-    _out(args, data, f"PROFILE: {data['profile']} (brand: {data['brand']}); see it with: rushes profile explain {name}")
+    _out(args, data, f"TASTE: {data['profile']} (brand: {data['brand']}); see it with: rushes taste explain {name}")
     return 0
 
 
@@ -723,7 +723,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
         from .profile_builder import ProfileBuilderError, suggest_from_reference  # noqa: PLC0415
 
         if not args.name:
-            raise ProfileBuilderError("Reference video is required: rushes profile suggest <video>")
+            raise ProfileBuilderError("Reference video is required: rushes taste suggest <video>")
         if args.look:
             return _profile_look(args)
         if args.style:
@@ -739,7 +739,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             _out(args, d, style_reference.text_report(d))
             return 0
         if args.more or args.other:
-            raise RushesError("usage", "profile suggest reads one video", fix="add --style to measure several")
+            raise RushesError("usage", "taste suggest reads one video", fix="add --style to measure several")
         proposals = suggest_from_reference(args.name)
         _out(args, proposals, json.dumps(proposals, indent=2))
         return 0
@@ -753,7 +753,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             _out(args, {"path": str(p)}, str(p))
             return 0
         if not args.name:
-            raise RushesError("usage", "profile name required", fix="rushes profile new <name>, or rushes profile new --ask")
+            raise RushesError("usage", "taste name required", fix="rushes taste new <name>, or rushes taste new --ask")
         dest = Path(args.dir or "profiles")
         if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent session finds profiles only in the person's own folder
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
@@ -763,16 +763,14 @@ def cmd_profile(args: argparse.Namespace) -> int:
         _out(args, {"path": str(p)}, str(p))
         return 0
     if not args.name:
-        raise RushesError("usage", "profile name required", fix=f"rushes profile {a} <name>")
+        raise RushesError("usage", "taste name required", fix=f"rushes taste {a} <name>")
     if a == "import":
         return _profile_import(args)
     if a in ("history", "restore"):
         return _profile_history(args, a)
     if a == "diff":
         if not args.other:
-            raise RushesError(
-                "usage", "profile diff needs two profiles", fix="rushes profile diff <a> <b> (or <name>@<n> <name>)"
-            )
+            raise RushesError("usage", "taste diff needs two tastes", fix="rushes taste diff <a> <b> (or <name>@<n> <name>)")
         pa, pb = _load_ref(args.name, args.profile_path), _load_ref(args.other, args.profile_path)
         rows = P.diff(pa, pb)
         _out(
@@ -791,14 +789,14 @@ def cmd_profile(args: argparse.Namespace) -> int:
     if a == "validate":
         errs = P.validate(prof)
         if why := P.name_problem(prof.name):
-            errs.insert(0, f"{prof.name!r} is not a profile name: {why}")
+            errs.insert(0, f"{prof.name!r} is not a taste name: {why}")
         if errs and args.json:
             return emit(
                 envelope(
                     "profile validate",
                     False,
                     {"errors": errs},
-                    RushesError("profile_invalid", f"{len(errs)} profile error(s)", fix="; ".join(errs[:3])),
+                    RushesError("profile_invalid", f"{len(errs)} taste error(s)", fix="; ".join(errs[:3])),
                 )
             )
         from .hub_styles import warnings as style_warnings  # noqa: PLC0415
@@ -837,7 +835,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             "\n".join(f"{k:<32} {json.dumps(v)[:60]:<62} {s}" for k, v, s in rows),
         )
         return 0
-    raise RushesError("usage", f"unknown profile action {a}")
+    raise RushesError("usage", f"unknown taste action {a}")
 
 
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
@@ -855,8 +853,8 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if not text.strip() and args.rows is None:  # rows are the whole choice: they need no words
         raise RushesError(
             "usage",
-            f"no style notes for {prof.name}",
-            fix=f'rushes profile notes {prof.name} --text "tight cuts, big captions, no music" (or --file notes.md, or set style.notes)',
+            f"no taste notes for {prof.name}",
+            fix=f'rushes taste notes {prof.name} --text "tight cuts, big captions, no music" (or --file notes.md, or set style.notes)',
         )
     if args.accept and not args.write:
         raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
@@ -866,7 +864,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         try:
             chosen = json.loads(args.rows)
         except ValueError:
-            raise RushesError("usage", "--rows is not JSON", fix="copy it from what rushes profile notes printed") from None
+            raise RushesError("usage", "--rows is not JSON", fix="copy it from what rushes taste notes printed") from None
         rows = style_notes.approved(prof, chosen)
         d = {"rows": rows, "warnings": []}
     else:
@@ -883,7 +881,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
             else []
         )
         path = profile_proposal.write(
-            prof, rows, provenance='style note "{phrase}"', extra=extra, reason="rushes profile notes --write"
+            prof, rows, provenance='style note "{phrase}"', extra=extra, reason="rushes taste notes --write"
         )
         d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
         now = P.load(str(path), args.profile_path)  # what is saved, read back: never a repeat of what was asked for
@@ -925,14 +923,14 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     name, n = H.split_ref(args.name)
     if n is None:
         raise RushesError(
-            "usage", "restore needs a version", fix=f"rushes profile restore {name}@<n> (see rushes profile history {name})"
+            "usage", "restore needs a version", fix=f"rushes taste restore {name}@<n> (see rushes taste history {name})"
         )
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
-        raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+        raise RushesError("usage", f"{name} is a built-in taste", fix="restore a version of your own taste")
     # Check the saved bytes at the destination before replacing the current profile.
     then = {path: H.version_file(path, n).read_bytes()}
-    keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
+    keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes taste restore {name}@{n}")
     if origin.guarded():
         now = P.load(str(path), args.profile_path, validate_it=False)
         with P.as_if(then):
@@ -980,7 +978,7 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
             raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
     keep_what_is_asked({out: made.shared.text()}, args.profile_path)  # the file may be a profile, or take the name of one
     if not P.shared_file(out):
-        H.snapshot(out, f"before rushes profile export {prof.name}")
+        H.snapshot(out, f"before rushes taste export {prof.name}")
     for f, text in ((lock, made.lock), (out, made.shared.text())):
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system
@@ -1006,15 +1004,15 @@ def _lock_lines(check, today: bool) -> list[str]:  # noqa: ANN001 - rushes.share
     if n := len(check.changed):
         said = "today's values are used" if today else "kept as it was made (--keep today uses today's values)"
         what = "1 setting" if n == 1 else f"{n} settings"
-        lines = [f"Rushes changed {what} this style builds on since it was made; {said}:"]
+        lines = [f"Rushes changed {what} this taste builds on since it was made; {said}:"]
         lines += [f"  {k}: {json.dumps(made)} -> {json.dumps(now)}" for k, made, now in check.changed]
     if check.gone:
         lines += ["this Rushes no longer has these settings, so that part of the look cannot be kept:"]
         lines += [f"  {k}" for k in check.gone]
     if check.added:
-        lines += ["these settings are newer than the style and have today's values:", *(f"  {k}" for k in check.added)]
+        lines += ["these settings are newer than the taste and have today's values:", *(f"  {k}" for k in check.added)]
     if check.local:
-        lines += ["the author also set these, which a style never carries, so yours can look or sound different:"]
+        lines += ["the author also set these, which a taste never carries, so yours can look or sound different:"]
         lines += [f"  {k}" for k in check.local]
     return lines
 
@@ -1030,7 +1028,7 @@ def _profile_import(args: argparse.Namespace) -> int:
     src = Path(args.name).expanduser()
     dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
     if not src.is_file():
-        raise RushesError("usage", f"profile file not found: {src}", fix="rushes profile import <file.rushes-profile.toml>")
+        raise RushesError("usage", f"profile file not found: {src}", fix="rushes taste import <file.rushes-profile.toml>")
 
     def raw(f: Path) -> bytes:
         with f.open("rb") as h:
@@ -1075,7 +1073,7 @@ def _profile_import(args: argparse.Namespace) -> int:
         else ["no lock file beside it: settings the file does not name follow this Rushes and change with it"]
     )
     usual = P.load(str(style.values["extends"]))
-    said += [f"this check follows the style: {k} = {json.dumps(v)}" for k, v in checked["checks"].items() if v != usual.get(k)]
+    said += [f"this check follows the taste: {k} = {json.dumps(v)}" for k, v in checked["checks"].items() if v != usual.get(k)]
     dest = dest_dir / f"{name}.toml"
     rows: list = []
     if dest.exists():
@@ -1099,7 +1097,7 @@ def _profile_import(args: argparse.Namespace) -> int:
                 return 0
     keep_what_is_asked({dest: text}, args.profile_path)
     if dest.exists():
-        H.snapshot(dest, f"before rushes profile import {src.name}")
+        H.snapshot(dest, f"before rushes taste import {src.name}")
     dest_dir.mkdir(parents=True, exist_ok=True)
     from .cache import atomic_write  # noqa: PLC0415
 
@@ -1116,7 +1114,7 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     from . import profiles as P  # noqa: PLC0415
 
     if args.as_name and not args.write:
-        raise RushesError("usage", "--as names the profile --write writes", fix="add --write")
+        raise RushesError("usage", "--as names the taste --write writes", fix="add --write")
     asked_again: list[str] = []
     if args.ask_again:
         profile_proposal.not_an_agent()
@@ -1153,7 +1151,7 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         ]
         to = keep_style.new_profile(prof, args.as_name) if args.as_name and rows else prof
         try:
-            path = profile_proposal.write(to, told, provenance="{source}", reason="rushes profile learn --write")
+            path = profile_proposal.write(to, told, provenance="{source}", reason="rushes taste learn --write")
         except BaseException:
             if to is not prof:
                 Path(to.path).unlink(missing_ok=True)
@@ -1353,7 +1351,7 @@ def _telemetry_show(args: argparse.Namespace) -> int:
         take = Path(args.take).resolve()
         outdir = _outdir(take, Path(args.profile).stem if args.profile.endswith(".toml") else args.profile, args.out)
         if not (outdir / "state.json").is_file():
-            raise RushesError("usage", f"no run in {outdir}", fix="pass a take folder that was run, and its --profile")
+            raise RushesError("usage", f"no run in {outdir}", fix="pass a take folder that was run, and its --taste")
     kind, bodies = telemetry.example(outdir)
     if args.json:
         _out(args, {"kind": kind, "reports": [b.decode("ascii") for b in bodies]}, "")
@@ -1603,7 +1601,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     try:
         prof = load(args.profile or "talking-head", None, None, [f"hardware.accel={accel}"] if args.accel else None)
     except ProfileError as e:
-        plan_warnings = [f"per-stage plan unavailable: profile {args.profile or 'talking-head'} is invalid: {e}"]
+        plan_warnings = [f"per-stage plan unavailable: taste {args.profile or 'talking-head'} is invalid: {e}"]
     remote = doctor_probe(remote=(prof.get("hardware.remote", "auto") if prof else "auto") or "auto", wake=args.wake_remote)
     if remote.state not in ("none", "ok"):
         plan_warnings.append(f"remote worker not used ({remote.state}: {remote.reason}); model stages run on this machine")
@@ -1613,7 +1611,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             stages = stage_plan(prof, caps, remote=remote)
             plan_warnings += [w for v in stages.values() for w in v["warnings"]]
         except ProfileError as e:
-            plan_warnings += [f"per-stage plan unavailable: profile {args.profile or 'talking-head'} is invalid: {e}"]
+            plan_warnings += [f"per-stage plan unavailable: taste {args.profile or 'talking-head'} is invalid: {e}"]
     core_missing = _missing_core_models()
     core_warn = [f"core models missing ({', '.join(core_missing)}): {CORE_CMD}"] if core_missing else []
     opencv = opencv_distributions()
@@ -2151,8 +2149,8 @@ def _run_again(args: argparse.Namespace) -> str:
     """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
     from .publish.in_step import typed  # noqa: PLC0415
 
-    words = ["rushes", "run", args.take, "--profile", args.profile]
-    words += [w for d in args.profile_path for w in ("--profile-path", d)]
+    words = ["rushes", "run", args.take, "--taste", args.profile]
+    words += [w for d in args.profile_path for w in ("--taste-path", d)]
     words += ["--hardware", args.hardware] if args.hardware else []
     words += [w for v in args.set for w in ("--set", v)]
     words += ["--out", args.out] if args.out else []
@@ -2197,7 +2195,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         raise RushesError(
             "usage",
             "publish needs out/meta.json (written by the package stage); run `rushes run` to the end first",
-            fix=f"rushes run {args.take} --profile {prof.name}",
+            fix=f"rushes run {args.take} --taste {prof.name}",
         )
     meta = jload(meta_p)
     if args.short is not None:
@@ -2232,7 +2230,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
     else:
         # the text may have been edited by hand since: no video goes out without the credit its footage asks for
         text = str((meta.get("snippet") or {}).get("description") or "")
-        fix = f"put them back, or: rushes run {args.take} --profile {prof.name} --from package"
+        fix = f"put them back, or: rushes run {args.take} --taste {prof.name} --from package"
         owed.check(text, owed.of_video(outdir, prof.get), fix)
     for key in ("video", "thumbnail", "captions"):  # nothing but this project's own results goes out
         if meta.get(key):  # by its name in out/, wherever the project lay when the file was written
@@ -2351,7 +2349,7 @@ def cmd_project(args: argparse.Namespace) -> int:
     if args.action == "rename":
         if len(profiles) != 1:
             raise RushesError(
-                "usage", "rename takes one -p <profile>", fix='rushes project rename <take> -p talking-head --name "..."'
+                "usage", "rename takes one -p <taste>", fix='rushes project rename <take> -p talking-head --name "..."'
             )
         if (args.name is None) == (not args.clear):
             raise RushesError(
@@ -2362,9 +2360,9 @@ def cmd_project(args: argparse.Namespace) -> int:
         return 0
     if args.action == "private":
         if len(profiles) > 1:
-            raise RushesError("usage", "private takes at most one -p <profile>", fix="rushes project private <take>")
+            raise RushesError("usage", "private takes at most one -p <taste>", fix="rushes project private <take>")
         d = projects.set_private(folder, profiles[0] if profiles else None, not args.clear)
-        now = "private: no footage is searched for it, in any style" if d["private"] else "not private any more"
+        now = "private: no footage is searched for it, in any taste" if d["private"] else "not private any more"
         _out(args, d, f"{d['take']} is {now}")
         return 0
     if args.action == "restore":
@@ -2562,7 +2560,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         if not path.exists():
             raise RushesError(
                 "usage",
-                "no storyboard yet for this take and profile",
+                "no storyboard yet for this take and taste",
                 fix=f"rushes storyboard make {args.take} -p {args.profile}",
             )
         doc = read_artifact(path, "storyboard")
@@ -2636,7 +2634,7 @@ def cmd_export(args: argparse.Namespace) -> int:
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     if not ctx.w("edl.json").exists():
         raise RushesError(
-            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --profile {prof.name}"
+            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --taste {prof.name}"
         )
     dst = Path(args.zip).resolve() if args.zip else ctx.o(f"timeline-{args.format}.zip")
     info = nle.export_zip(ctx, args.format, dst)
@@ -2659,7 +2657,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
     qa_p = _outdir(take, prof.name, args.out) / "out" / "qa.json"
     if not qa_p.exists():
         raise RushesError(
-            "usage", f"no QA result yet: {qa_p} is missing", fix=f"rushes run {args.take} --profile {prof.name}", file=str(qa_p)
+            "usage", f"no QA result yet: {qa_p} is missing", fix=f"rushes run {args.take} --taste {prof.name}", file=str(qa_p)
         )
     try:
         qa = jload(qa_p)
@@ -2671,7 +2669,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
             f"out/qa.json is unreadable ({e})",
             stage="qa",
             file=str(qa_p),
-            fix=f"re-run the qa stage: rushes run {args.take} --profile {prof.name} --only qa",
+            fix=f"re-run the qa stage: rushes run {args.take} --taste {prof.name} --only qa",
         ) from None
     st_p = qa_p.parent.parent / "state.json"
     try:
@@ -2894,7 +2892,7 @@ def _ask_keep(ctx: Any, prof: Any, q: dict) -> None:
             choices[r["key"]] = words[got]
         if "always" in choices.values():
             if q["own"]:
-                name = input(f"Save into {prof.name} (Enter), or type a name for a new profile: ").strip() or None
+                name = input(f"Save into {prof.name} (Enter), or type a name for a new taste: ").strip() or None
             else:
                 name = input(f"{prof.name} is built in and stays as it is. Name of your copy [{q['copy_name']}]: ").strip()
                 name = name or q["copy_name"]
@@ -2918,9 +2916,9 @@ def _keep_scene(ctx: Any, prof: Any) -> dict | None:
 
 def _kept_text(d: dict) -> str:
     if not d["written"]:
-        return "Nothing saved to a profile."
+        return "Nothing saved to a taste."
     text = f"Saved to {d['profile']}: {', '.join(d['written'])}"
-    return text + (f"\nTo go back: rushes profile restore {d['profile']}@{d['undo']}" if d["undo"] else "")
+    return text + (f"\nTo go back: rushes taste restore {d['profile']}@{d['undo']}" if d["undo"] else "")
 
 
 def cmd_keep(args: argparse.Namespace) -> int:
@@ -2981,7 +2979,7 @@ def _profile_look(args: argparse.Namespace) -> int:
     from .look import propose, read, save  # noqa: PLC0415
 
     if args.other or args.more or args.style:
-        raise RushesError("usage", "a look is read from one video", fix="rushes profile suggest <video> --look")
+        raise RushesError("usage", "a look is read from one video", fix="rushes taste suggest <video> --look")
     answers: dict[str, str] = {}
     for a in args.answer:
         key, eq, value = a.partition("=")
@@ -2989,7 +2987,7 @@ def _profile_look(args: argparse.Namespace) -> int:
             raise RushesError("usage", f"--answer {a!r} has no value", fix="--answer letters=serif")
         answers[key.strip()] = value.strip()
     if answers and not args.as_name:
-        raise RushesError("usage", "--answer needs a profile to write", fix="add --as my-look")
+        raise RushesError("usage", "--answer needs a taste to write", fix="add --as my-look")
     if "/" in args.name and "://" in args.name:
         raise RushesError("usage", "a look is read from a file on this computer", fix="nothing is downloaded: give a video file")
     reading = read.read(args.name)
@@ -3009,15 +3007,15 @@ def _profile_look(args: argparse.Namespace) -> int:
         folder = Path(args.dir).expanduser() if args.dir else None
         d["saved"] = save.save(reading, args.as_name, args.extends or "talking-head", answers, folder, args.profile_path)
         # a folder of their own is not where profiles are looked for: the command has to name it
-        where = f" --profile-path {shlex.quote(str(Path(d['saved']['path']).parent))}" if folder else ""
-        lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --profile {d['saved']['name']}{where}"]
+        where = f" --taste-path {shlex.quote(str(Path(d['saved']['path']).parent))}" if folder else ""
+        lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --taste {d['saved']['name']}{where}"]
         if d["saved"]["open"]:
             lines.append("left as they were, because nobody answered: " + ", ".join(d["saved"]["open"]))
         if d["saved"]["brand"]:
             said = ", ".join(d["saved"]["brand"])
             lines.append(f"not as in the video, because the brand file of {args.extends} decides: {said}")
     else:
-        lines += ["", "nothing was written: add --as NAME to make a profile of it"]
+        lines += ["", "nothing was written: add --as NAME to make a taste of it"]
     _out(args, d, "\n".join(lines))
     return 0
 
@@ -3031,20 +3029,18 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     if look is None and held.is_file():
         raise RushesError(
             "usage",
-            f"what was read from the video for {prof.name} is damaged, or belongs to another profile ({held.name})",
-            fix="read the video again: rushes profile suggest <video> --look --as my-look",
+            f"what was read from the video for {prof.name} is damaged, or belongs to another taste ({held.name})",
+            fix="read the video again: rushes taste suggest <video> --look --as my-look",
         )
     if look is None:
         raise RushesError(
             "usage",
             f"{prof.name} was not made from the look of a video",
-            fix="rushes profile suggest <video> --look --as my-look",
+            fix="rushes taste suggest <video> --look --as my-look",
         )
     master = _outdir(take, prof.name, out) / "out" / "master.mp4"
     if not master.is_file():
-        raise RushesError(
-            "usage", "there is no finished video to compare yet", fix=f"rushes run {take.name} --profile {prof.name}"
-        )
+        raise RushesError("usage", "there is no finished video to compare yet", fix=f"rushes run {take.name} --taste {prof.name}")
     return match.compare(look["reading"], read.read(master), look["kept"])
 
 
@@ -3178,14 +3174,14 @@ def cmd_feedback(args: argparse.Namespace) -> int:
             f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
         )
     for a in d["always"]:
-        action = f"locked in {a['file']}" if "file" in a else "would lock in the profile"
+        action = f"locked in {a['file']}" if "file" in a else "would lock in the taste"
         lines.append(f"  always: {a['key']} = {json.dumps(a['value'])} {action}")
     if d["repeats"]["repeated"]:
-        lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this profile)")
+        lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this taste)")
     lines += [f'  proposal: {p["why"]} ("{p["note"]["text"]}")' for p in d["repeats"]["proposals"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
-    lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
+    lines += [f"  proposed taste setting {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
     if "v2" in d:
         v = d["v2"]
         lines.append(f"V2: {v['file']} ({v['width']}x{v['height']}, {d['seconds']['total']} s; review proxy, never out/)")
@@ -3260,7 +3256,7 @@ def cmd_version(args: argparse.Namespace) -> int:
     if len(nums) != 1:
         raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
     d = history.revert(run, take, nums[0], prof)
-    d["next"] = f"rushes project show {take} --profile {prof.name}"
+    d["next"] = f"rushes project show {take} --taste {prof.name}"
     _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
     return 0
 
@@ -3342,7 +3338,7 @@ def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
     lines += ["", *(f"Short {c['from']}-{c['to']}: " + (f"{c['message']} Fix: {c['fix']}" if "message" in c
               else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
     lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
-    lines.append(_shorts_stand(got) if ctx.shorts_enabled else "Shorts are off in this style, so none will be made.")
+    lines.append(_shorts_stand(got) if ctx.shorts_enabled else "Shorts are off in this taste, so none will be made.")
     _out(args, got, got.get("message") or "\n".join(lines).strip("\n"))
     return 0
 
@@ -3351,7 +3347,7 @@ def _shorts_stand(got: dict) -> str:
     """The last line of `rushes edits shorts`: what is made, and what a run would make."""
     chosen, lost = got["chosen"], [c for c in got["chosen"] if "message" in c]
     if got["off"]:
-        return "This style leaves Shorts out (stages.skip), so none is made."
+        return "This taste leaves Shorts out (stages.skip), so none is made."
     if not chosen:
         return ("The next run lets Rushes pick them. " if got["changed"] else "") + "Choose with FROM-TO."
     if len(lost) == len(chosen):
@@ -3406,8 +3402,24 @@ def build_parser() -> argparse.ArgumentParser:
     def common(p: argparse.ArgumentParser, profile: bool = True) -> None:
         p.add_argument("--json", action="store_true", help="machine-readable output")
         if profile:
-            p.add_argument("--profile", "-p", default="talking-head", help="profile name or path (default talking-head)")
-            p.add_argument("--profile-path", action="append", default=[], help="extra profile directory (repeatable)")
+            p.add_argument(
+                "--taste",
+                "--profile",
+                "-p",
+                dest="profile",
+                metavar="TASTE",
+                default="talking-head",
+                help="taste name or path (default talking-head)",
+            )
+            p.add_argument(
+                "--taste-path",
+                "--profile-path",
+                dest="profile_path",
+                metavar="DIR",
+                action="append",
+                default=[],
+                help="another folder of tastes (repeatable)",
+            )
             p.add_argument("--hardware", help="hardware preset to overlay (cpu, nvidia, amd, intel, apple)")
             p.add_argument(
                 "--set", action="append", default=[], metavar="KEY=VALUE", help="override one profile key, e.g. cut.max_pause=0.6"
@@ -3495,10 +3507,10 @@ def build_parser() -> argparse.ArgumentParser:
     style_commands = p.add_subparsers(dest="action", required=True)
     q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
     q.add_argument("folder")
-    q.add_argument("--name", help="profile name (default: the folder's name)")
-    q.add_argument("--extends", default="talking-head", help="profile the new one builds on (default talking-head)")
+    q.add_argument("--name", help="taste name (default: the folder's name)")
+    q.add_argument("--extends", default="talking-head", help="taste the new one builds on (default talking-head)")
     q.add_argument("--out", help="where to write (default ~/.config/rushes/profiles)")
-    q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
+    q.add_argument("--force", action="store_true", help="replace a taste of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
     q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
@@ -3507,7 +3519,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style_audio)
     q = style_commands.add_parser(
-        "sting", help="render a short branded intro or outro from the profile's brand file, to use as render.intro/outro"
+        "sting", help="render a short branded intro or outro from the taste's brand file, to use as render.intro/outro"
     )
     common(q)
     q.add_argument("--kind", choices=["intro", "outro"], default="intro", help="which bumper it is for (default intro)")
@@ -3558,15 +3570,21 @@ def build_parser() -> argparse.ArgumentParser:
     from . import hub, hub_cli  # noqa: PLC0415
 
     there = hub.offered()
-    about = "your profiles, and shared styles: list, show, explain, create, find, get, publish"
-    p = sub.add_parser("profile", help=about if there else "your profiles: list, show, explain, create, export, import")
+    p = sub.add_parser(
+        "taste",
+        aliases=["profile"],
+        help="your tastes and shared tastes: list, show, explain, create, find, get, publish"
+        if there
+        else "your tastes: list, show, explain, create, export, import",
+        description="Taste Library. All actions also work with rushes profile.",
+    )
     actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
     p.add_argument("action", choices=hub_cli.Actions([*actions, "history", "restore", "export", "import"]))
     p.add_argument("name", nargs="?")
     p.add_argument(
         "other",
         nargs="?",
-        help="second profile for diff" + ("; your name for the style (get, fork); the take (try)" if there else ""),
+        help="second taste for diff" + ("; your name for the taste (get, fork); the take (try)" if there else ""),
     )
     p.add_argument("more", nargs="*", help="suggest --style: more reference videos" + ("; search: more words" if there else ""))
     p.add_argument(
@@ -3578,7 +3596,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--look",
         action="store_true",
         help="suggest: read the look of one finished video (letters, colours, place, entrance, pace, sound) on this computer; "
-        "with --as NAME make a profile of it",
+        "with --as NAME make a taste of it",
     )
     p.add_argument(
         "--answer",
@@ -3587,11 +3605,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ROW=CHOICE",
         help="suggest --look: answer a question or change what was read, e.g. letters=serif, ink=#ffcc00, music=leave",
     )
-    p.add_argument("--profile-path", action="append", default=[])
+    p.add_argument("--taste-path", "--profile-path", dest="profile_path", metavar="DIR", action="append", default=[])
     p.add_argument("--hardware")
     p.add_argument("--set", action="append", default=[])
     p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
-    p.add_argument("--extends", help="new, suggest --look: base profile (default talking-head)")
+    p.add_argument("--extends", help="new, suggest --look: base taste (default talking-head)")
     p.add_argument(
         "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
     )
@@ -3602,7 +3620,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="export, import: replace an existing file (import keeps it in history)"
         + (". get, update, fork, remove, withdraw, rate, report, sign-out: do not ask" if there else ""),
     )
-    p.add_argument("--lock", help="import: the style's lock file (default: <name>@<version>.lock.json beside the file)")
+    p.add_argument("--lock", help="import: the taste's lock file (default: <name>@<version>.lock.json beside the file)")
     p.add_argument(
         "--keep",
         choices=["made", "today"],
@@ -3614,8 +3632,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", action="store_true", help="new: ask first-run questions (default destination: user profiles folder)")
     p.add_argument("--answers", help="new: read the first-run answers from a JSON object instead of prompting")
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
-    p.add_argument("--text", help="notes: your house style in plain words (default: the profile's style.notes)")
-    p.add_argument("--file", help="notes: read the style notes from this file (- reads stdin)")
+    p.add_argument("--text", help="notes: your taste in plain words (default: the taste's style.notes)")
+    p.add_argument("--file", help="notes: read the taste notes from this file (- reads stdin)")
     p.add_argument("--write", action="store_true", help="notes, learn: write the proposed values into your profile file")
     p.add_argument("--accept", help="notes, learn --write: only these keys (comma-separated)")
     p.add_argument(
@@ -3626,8 +3644,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--as",
         dest="as_name",
         metavar="NAME",
-        help="learn --write: into a new profile of this name, built on this one; suggest --look: the new profile"
-        + hub_cli.as_help(),
+        help="name the taste created by learn --write or suggest --look" + hub_cli.as_help(),
     )
     p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
@@ -3635,7 +3652,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
     hub_cli.add_arguments(p)
     p.add_argument("--json", action="store_true")
-    p.set_defaults(fn=cmd_profile)
+    p.set_defaults(fn=cmd_profile, cmd="profile")  # keep the command name in JSON
 
     p = sub.add_parser("setup", help="first run: choose the hardware and the AI service, then a short check (change it any time)")
     p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
@@ -3651,7 +3668,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="status (default); show prints exactly what would be sent; reset makes a new random id",
     )
     p.add_argument("take", nargs="?", help="show: make the report of this take's last run")
-    p.add_argument("--profile", "-p", default="talking-head", help="show: the profile of that run (default talking-head)")
+    p.add_argument(
+        "--taste",
+        "--profile",
+        "-p",
+        dest="profile",
+        metavar="TASTE",
+        default="talking-head",
+        help="show: the taste of that run (default talking-head)",
+    )
     p.add_argument("--out", help="show: the output folder of that run (default <take>/_rushes/<profile>)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_telemetry)
@@ -3703,7 +3728,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--accel",
         choices=["auto", "cpu", "cuda", "rocm", "vulkan", "vaapi", "qsv", "amf", "metal", "videotoolbox", "directml", "openvino"],
     )
-    p.add_argument("--profile", help="profile whose stage plan to show (default talking-head)")
+    p.add_argument(
+        "--taste", "--profile", dest="profile", metavar="TASTE", help="taste whose stage plan to show (default talking-head)"
+    )
     p.add_argument(
         "--wake-remote",
         action="store_true",
@@ -3838,10 +3865,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
-    p.add_argument("--always", action="append", metavar="KEYS", help="write these keys into the profile (comma-separated)")
+    p.add_argument("--always", action="append", metavar="KEYS", help="write these keys into the taste (comma-separated)")
     p.add_argument("--video", action="append", metavar="KEYS", help="these keys were for this video only")
     p.add_argument("--again", action="append", metavar="KEYS", help="ask about these keys again after the next video")
-    p.add_argument("--as", dest="as_name", metavar="NAME", help="write into a new profile of this name, built on this one")
+    p.add_argument("--as", dest="as_name", metavar="NAME", help="write into a new taste of this name, built on this one")
     p.add_argument("--rev", help="the rev the choices were listed with; other choices by now are refused")
     p.add_argument("--close", action="store_true", help="close the question for this video; nothing is saved")
     p.add_argument("--picture", action="store_true", help="when listing: also write one scene before and after as pictures")
@@ -3859,7 +3886,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "style-match",
-        help="score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
+        help="score a run against the taste's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
         "target measured on the review pack, the keys that move it, 0-100 overall",
     )
     p.add_argument("take")
@@ -3869,7 +3896,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--look",
         action="store_true",
-        help="also hold the finished video against the look its profile was made from, part by part",
+        help="also hold the finished video against the look its taste was made from, part by part",
     )
     p.set_defaults(fn=cmd_style_match)
 
@@ -3879,7 +3906,7 @@ def build_parser() -> argparse.ArgumentParser:
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
         "checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction "
         "about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, "
-        "only the review pack it reads (--propose hands what it does not understand to the profile's language model; "
+        "only the review pack it reads (--propose hands what it does not understand to the taste's language model; "
         "without one it says it was not applied)",
     )
     p.add_argument("action", choices=["apply", "save", "show", "parse"])
@@ -3912,7 +3939,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text", help="say: the message in plain words, e.g. 'remove this' or 'the music is too loud'")
     p.add_argument("--at", type=float, help="say: the playhead, output seconds (what 'this' is when nothing is selected)")
     p.add_argument("--id", help="say: the selected decision id (what 'this' is)")
-    p.add_argument("--propose", action="store_true", help="say: hand what the rules do not read to the profile's language model")
+    p.add_argument("--propose", action="store_true", help="say: hand what the rules do not read to the taste's language model")
     p.set_defaults(fn=cmd_thread)
 
     p = sub.add_parser(
@@ -3980,7 +4007,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="add: a recording, or a table of numbers (.csv, .tsv), to copy into the take (repeatable)",
     )
-    p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
+    p.add_argument(
+        "--taste",
+        "--profile",
+        "-p",
+        dest="profile",
+        metavar="TASTE",
+        action="append",
+        default=[],
+        help="the project's taste (repeatable for delete)",
+    )
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
     p.add_argument("--clear", action="store_true", help="rename: drop the manual name; private: take the mark off")
     p.add_argument("--all", action="store_true", help="delete: every project of the take")
@@ -4002,7 +4038,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--max-gb",
         type=float,
-        help="size cap in GB (default: the profile's cache.range_max_gb; with a take 0, and what is in use always stays)",
+        help="size cap in GB (default: the taste's cache.range_max_gb; with a take 0, and what is in use always stays)",
     )
     p.set_defaults(fn=cmd_cache)
 
@@ -4148,9 +4184,11 @@ def build_parser() -> argparse.ArgumentParser:
         "text first, which needs rushes[ocr]",
     )
     p.add_argument(
+        "--shared-tastes",
         "--shared-styles",
+        dest="shared_styles",
         action="store_true",
-        help="let the agent program get styles other people share, as profiles of yours (rushes_style_get); without it only you can",
+        help="let the agent program install shared tastes (rushes_style_get)",
     )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
@@ -4180,7 +4218,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--new-token", action="store_true", help="replace this root's saved server token")
     p.add_argument("--open", action="store_true", help="open the default browser on the tokenised URL")
     p.add_argument("--ui", help="folder of the built web UI (default: the packaged one, else a placeholder page)")
-    p.add_argument("--profile-path", action="append", default=[], help="extra profile directory (repeatable)")
+    p.add_argument(
+        "--taste-path",
+        "--profile-path",
+        dest="profile_path",
+        metavar="DIR",
+        action="append",
+        default=[],
+        help="another folder of tastes (repeatable)",
+    )
     p.add_argument(
         "--runner",
         metavar="COMMAND",
@@ -4261,7 +4307,7 @@ def main(argv: list[str] | None = None) -> int:
         err = _as_error(e, args)
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
-    prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
+    prefix = {"profile_invalid": "taste error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
     ffmpeg_missing = err.kind == "missing_tool" and err.fix == firstaid.ffmpeg_step()
     disk = err.envelope_kind == "stage_failed" or "read-only disk" in err.message  # what to do now
@@ -4333,4 +4379,5 @@ def call(argv: list[str]) -> tuple[dict, int]:
 
 def _argv_command(raw: list[str]) -> str:
     words = [a for a in raw if not a.startswith("-")]
-    return words[0] if words else "rushes"
+    command = words[0] if words else "rushes"
+    return "profile" if command == "taste" else command

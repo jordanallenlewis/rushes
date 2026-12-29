@@ -56,7 +56,7 @@ def test_switched_off_nothing_is_asked(fake_hub, monkeypatch):
         lambda: hub.style("example/quick-cuts"),
         lambda: hub.poster("example/quick-cuts"),
     ):
-        assert _refused("off", f).fix == "rushes profile hub on"
+        assert _refused("off", f).fix == "rushes taste hub on"
     assert fake_hub.asked == []
     settings.write({"hardware.remote": "off"})  # another setting keeps the switch
     assert not hub.enabled()
@@ -127,7 +127,7 @@ def test_a_site_without_a_hub_is_not_open_yet(fake_hub):
     page = (404, b"<!doctype html><title>Not found</title>", {"Content-Type": "text/html"})
     fake_hub.answers |= {LIST: page, ONE: page, "/hub/v1/index.json": page}
     for f in (hub.search, hub.index, lambda: hub.style("example/quick-cuts")):
-        assert _refused("closed", f).message == "shared styles are not open yet"
+        assert _refused("closed", f).message == "shared tastes are not open yet"
 
 
 def _raw(data: bytes):
@@ -197,7 +197,7 @@ def test_a_slow_hub_is_given_up(fake_hub, monkeypatch):
 
 def test_a_hub_that_is_down_is_a_plain_error(fake_hub):
     fake_hub.close()
-    assert "styles you have keep working" in _refused("unreachable", hub.search).fix
+    assert "tastes you have keep working" in _refused("unreachable", hub.search).fix
 
 
 # ---- pictures
@@ -330,7 +330,7 @@ def test_before_the_site_is_open_nothing_is_asked(fake_hub, monkeypatch):
     monkeypatch.delenv("RUSHES_HUB_URL")
     for f in (hub.search, hub.index, hub.sign_in, hub.refresh, hub.handle, lambda: hub.style("example/quick-cuts"),
               lambda: hub.poster("example/quick-cuts"), lambda: hub.person("example")):  # fmt: skip
-        assert _refused("closed", f).message == "shared styles are not open yet"
+        assert _refused("closed", f).message == "shared tastes are not open yet"
     hub.keep_copy()
     assert fake_hub.asked == []
     monkeypatch.setattr(hub, "OPEN", True)
@@ -430,7 +430,7 @@ def test_there_is_an_end_to_what_is_remembered(fake_hub, monkeypatch):
     assert [hub_kept.tried(f"example/a{n}") for n in range(3)] == [0, 1, 1]
     for n in range(2):
         hub_kept.save(card | {"id": f"example/a{n}"})
-    with pytest.raises(RushesError, match="saved 2 styles"):
+    with pytest.raises(RushesError, match="saved 2 tastes"):
         hub_kept.save(card)
     hub_kept.save(card | {"id": "example/a0"})  # one that is there already takes no more room
     assert [c["id"] for c in hub_kept.saved()] == ["example/a0", "example/a1"]

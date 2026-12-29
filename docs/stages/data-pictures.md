@@ -5,7 +5,7 @@
 ## What it does
 
 You have numbers in a file and say something about them. Rushes draws that one thing over the whole frame, in the colours of your
-style, on the word that says it. It needs no other program, no AI service and no script.
+taste, on the word that says it. It needs no other program, no AI service and no script.
 
 This is the one way to add a chart or a map of your own, in the studio, on the command line and for an agent. With
 `[scenes] enabled = true` Rushes also draws charts by itself, from numbers you *say* ([scenes](scenes.md)). Both have
@@ -143,7 +143,7 @@ undone and the picture can be made again.
 
 ## How it looks
 
-It has the look of the drawn scenes of your style (`[scenes] style`):
+It has the look of the drawn scenes of your taste (`[scenes] style`):
 
 | `style` | Paper and letters | Pointed out | Below zero, or before |
 |---|---|---|---|

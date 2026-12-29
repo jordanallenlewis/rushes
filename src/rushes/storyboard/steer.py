@@ -81,7 +81,7 @@ SCHEMA: dict[str, Any] = {
                 "description": "leave_out, bring_back, whole (undo a shortening), proposed_picture (back to Rushes' own) and "
                 "no_picture (what was filmed) need `part`. move: `part` and `after`, `before` or `to` first|last. start_at, "
                 "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
-                "`to` push-in|still|auto. large_words (only in a style that shows spoken words large; `large_words` of a part "
+                "`to` push-in|still|auto. large_words (only in a taste that shows spoken words large; `large_words` of a part "
                 "lists them): `part`, `word` they contain, and what changes: `text` to retype them, `size` 0.4 to 2, `x` and `y` "
                 "of their middle 0 to 1, `later` in seconds, or `to` off (captions instead)|auto (as proposed). "
                 "picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
@@ -132,7 +132,7 @@ SCHEMA: dict[str, Any] = {
                 "description": "x, y, width, height of the part of the page to show, in the pixels its lines are given in.",
             },
             "look": {"enum": ["dark", "light"]},
-            "speaker": {"type": "boolean", "description": "Whether the speaker stays over the picture (default: the style's)."},
+            "speaker": {"type": "boolean", "description": "Whether the speaker stays over the picture (default: the taste's)."},
             "offer": {"type": "string", "minLength": 1, "maxLength": 40},
             "from": {
                 "type": "number",
@@ -211,7 +211,7 @@ class Table:
         self.state = edit_log.add_up(**self.history)
         got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only, take=self.take)
         if got is None:
-            where = f"{self.take} --profile {self.prof.name}"
+            where = f"{self.take} --taste {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
         self.doc, self.rev, self.newest = got
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
@@ -414,7 +414,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     notices = []
     if changed := style_changes(t.doc, ctx):
         notices.append(
-            f"The style changed since this storyboard was made: {', '.join(changed[:8])}"
+            f"The taste changed since this storyboard was made: {', '.join(changed[:8])}"
             + (f" and {len(changed) - 8} more" if len(changed) > 8 else "")
             + ". The video follows the storyboard. Take what it offers, or make it again."
         )
@@ -422,10 +422,10 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append("There is a newer storyboard; your changes are on this one. Change it with use_newest.")
     offered = t.offers()
     if of_style := [o["file"] for o in offered if o["of"] == "style"]:
-        what = "A picture of the style is" if len(of_style) == 1 else f"{len(of_style)} pictures of the style are"
+        what = "A picture of the taste is" if len(of_style) == 1 else f"{len(of_style)} pictures of the taste are"
         notices.append(f"{what} not in this storyboard: {', '.join(of_style[:12])}.")
     if unused := [p["file"] for p in pictures if p["of"] == "the style" and p["file"] not in used]:
-        notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
+        notices.append(f"No part shows these clips of the taste: {', '.join(unused[:12])}.")
     notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
     notices += [
@@ -759,7 +759,7 @@ def _large(t: Table, c: dict, row: dict) -> list[dict]:
     from .large_type import EDIT, edits_of  # noqa: PLC0415
 
     if not is_on(t.prof):
-        raise _no("This style shows no words large.", "a person turns them on in the style (graphics.type.where)")
+        raise _no("This taste shows no words large.", "a person turns them on in the taste (graphics.type.where)")
     _need(c, "word")
     first, _ = t.phrase(row, c["word"])
     if t.blocks is None:  # as they stood before this call: an earlier change of it may have moved them

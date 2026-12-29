@@ -65,3 +65,15 @@ it('remembers the kinds that are switched off', () => {
   s.setOff('devices', false);
   expect(new Notices().off).toEqual([]);
 });
+
+it('forgetting an account clears even a dismissed notice after the list is cleared', () => {
+  const id = s.post({ key: 'account-signin', text: 'Signed in as paper-boat' });
+  s.dismiss(id);
+  expect(s.last).toContain('paper-boat');
+  s.clear();
+  s.forget('account-signin');
+  vi.advanceTimersByTime(500);
+  expect(s.last).toBeNull();
+  expect(s.list).toEqual([]);
+  expect(JSON.stringify(localStorage)).not.toContain('paper-boat');
+});

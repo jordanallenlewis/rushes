@@ -40,7 +40,7 @@ for (const [name, size] of [['wide', { width: 1600, height: 900 }], ['phone', { 
     await expect.poll(() => sent.picture.at(-1)?.answers).toEqual({ hits: 'b', ink: '#112233' });
     expect(await box(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
     await box(page).getByLabel('Name').fill('My look');
-    await box(page).getByRole('button', { name: 'Save as profile' }).click();
+    await box(page).getByRole('button', { name: 'Save as taste' }).click();
     await expect(box(page)).toHaveCount(0);
     expect(sent.save).toEqual([{ id: 'k1', name: 'My look', extends: 'talking-head', answers: { hits: 'b', ink: '#112233' } }]);
   });

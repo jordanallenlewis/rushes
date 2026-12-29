@@ -273,4 +273,4 @@ def say(rows: list[dict]) -> str:
 
     n = len(rows)
     names = ", ".join(f"{name(r['file'])} (part {r['part']})" for r in rows[:6]) + (f" and {n - 6} more" if n > 6 else "")
-    return f"{n} picture{'s' if n > 1 else ''} of your style {'are' if n > 1 else 'is'} not in the approved storyboard: {names}"
+    return f"{n} picture{'s' if n > 1 else ''} of your taste {'are' if n > 1 else 'is'} not in the approved storyboard: {names}"

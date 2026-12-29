@@ -130,10 +130,12 @@ Projects go to a folder `Rushes` in your videos folder until you open another on
 **Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
 footage go into that project. A notification tells you when a run ends or needs your answer while the window is closed or minimized.
 
-**Signing in** opens your own browser. When you have confirmed the code there, the window of Rushes comes back by itself.
+**No account needed.** To see your website saves, choose **Sign in** in the sidebar and confirm once in your
+browser. Back in Rushes, open **Taste Library > Saved**. [Account choices and help](how-to/account.md) cover
+signing in on another device, managing permissions and signing out offline.
 
 **Links.** `rushes://` opens the app, for example `rushes://take/holiday` or, for the page of a [shared
-style](reference/shared-styles.md#a-link-to-a-style), `rushes://style/paper-boat/quick-cuts`. A link only shows a page: it
+taste](reference/shared-styles.md#a-link-to-a-style), `rushes://style/paper-boat/quick-cuts`. A link only shows a page: it
 cannot start a run or change anything.
 
 ## Keep it running in the background

@@ -22,16 +22,16 @@ corner of the screen, filler words trimmed and chapters in the description.
    ```
 
    The files need not start together; ingest aligns them by their audio.
-2. Run the profile:
+2. Run the taste:
 
    ```bash
-   rushes run ./my-tutorial --profile screen-tutorial
+   rushes run ./my-tutorial --taste screen-tutorial
    ```
 
 3. Look at the result and the decisions behind it:
 
    ```bash
-   rushes review ./my-tutorial --profile screen-tutorial
+   rushes review ./my-tutorial --taste screen-tutorial
    ```
 
 ## What you get
@@ -45,7 +45,7 @@ my-tutorial/_rushes/screen-tutorial/
   work/                   transcript, edit list, what each stage decided
 ```
 
-The profile pauses are capped at 0.9 s so viewers can read the screen, fillers and false starts are trimmed at word
+The taste pauses are capped at 0.9 s so viewers can read the screen, fillers and false starts are trimmed at word
 level, and the screen is padded rather than cropped so UI is never cut off. Your camera sits in a bottom corner
 (`camoverlay`, see [camera-overlay.md](../how-to/camera-overlay.md)) and fills the frame for about a third of the
 video (`[layout]`).
@@ -56,7 +56,7 @@ The scan stage checks the kept transcript for keys, tokens, passwords and person
 frames and blurs a hit on screen instead of failing the run:
 
 ```bash
-rushes run ./my-tutorial --profile screen-tutorial --set scan.ocr=true
+rushes run ./my-tutorial --taste screen-tutorial --set scan.ocr=true
 ```
 
 You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../stages/scan.md)).

@@ -165,7 +165,7 @@ def drawn(take: Path, doc: dict, said: dict, entries: dict[str, Any], entry: str
     if clash:
         raise _no("These pictures overlap or leave too little time to read one of them.", "choose words farther apart")
     if found is None:
-        reason = why.get(entry) or "the step that draws scenes is switched off in this style"
+        reason = why.get(entry) or "the step that draws scenes is switched off in this taste"
         raise _no(f"This picture cannot be drawn: {reason}.", "change what it shows or the words it is shown on")
     return found
 

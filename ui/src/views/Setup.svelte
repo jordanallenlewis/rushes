@@ -220,8 +220,8 @@
           <ExampleDownload bind:this={example} bind:busy {leave} />
         {/if}
         {#if app.caps.hub && hub.state?.enabled && !hub.elsewhere}
-          {#if hub.handle}<p class="note" role="status">Signed in as {hub.handle}.</p>
-          {:else}<details class="fold account"><summary>Rushes account<small>Optional</small></summary><SignIn plain aside why="Rushes does everything without an account. One is only for sharing your own styles, rating and commenting. You can sign in later in Settings." /></details>{/if}
+          {#if hub.signedIn}<p class="note" role="status">Signed in as {hub.label}.</p>
+          {:else}<details class="fold account"><summary>Rushes account<small>Optional</small></summary><SignIn plain aside why="No account needed. Sign in for website saves and sharing, now or later in Settings." /></details>{/if}
         {/if}
         <p class="note">You can change your choices any time in <a href="#/settings" onclick={(e) => { e.preventDefault(); void leave(() => app.go({ view: 'settings', take: null })); }}>Settings</a>.</p>
       {/if}
