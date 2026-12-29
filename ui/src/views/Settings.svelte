@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from '../components/ProductLogo.svelte';
   // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
   // change applies at once. The devices themselves are on the Hardware screen.
   import { tick } from 'svelte';
@@ -149,7 +150,7 @@
           </div>
           {#if app.caps.ai_services}
             <div class="set-row">
-              <div class="set-what"><span>Text suggestions come from</span><small>{service ? `${service.name}${service.id !== 'none' ? ` · ${service.detail}` : ''}` : 'Looking at the services…'}</small></div>
+              <div class="set-what"><span>Text suggestions come from</span><small>{#if service}<ProductLogo id={service.product} size={16} inline />{service.name}{service.id !== 'none' ? ` · ${service.detail}` : ''}{:else}Looking at the services…{/if}</small></div>
               <a class="btn" href="#/settings/ai">AI services</a>
             </div>
           {/if}

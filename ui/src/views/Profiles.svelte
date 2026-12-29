@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from '../components/ProductLogo.svelte';
   // Profiles: the style of a video as a few sliders. The list on the left, a draft render of one sample piece in the
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
   // profile is never changed: it is duplicated. Nothing is saved until "Save taste as…".
@@ -330,7 +331,7 @@
       {@const svc = serviceGroups(ai).current}
       <section class="aisec" aria-labelledby="pf-ai">
         <h3 class="label" id="pf-ai">AI service</h3>
-        <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
+        <p class="now" data-testid="profile-ai"><ProductLogo id={svc.product} size={16} inline />{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
         <p class="note">{ai.here ? 'Chosen in this taste.' : ai.own ? 'It comes from the taste this one builds on.' : 'It follows the choice in the settings, which is for every taste that does not name its own service.'}{ai.can_choose || !builtIn.length ? '' : ' To choose for one taste only, duplicate this one and save the copy.'}</p>
         <button class="btn" onclick={openAi}>{ai.can_choose ? 'AI services for this taste' : 'AI services for all tastes'}</button>
       </section>

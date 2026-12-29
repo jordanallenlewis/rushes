@@ -1,5 +1,14 @@
 # Choose and test a plugin
 
+**Set up everything suggested** includes compatible plugins for new projects. The first page and
+**Extras** show the selection and download size. Untick any plugin to leave it out. Rushes checks the
+system, processor, graphics requirements, free space and licence. All three current plugins can use
+the processor alone. Offline, you can keep installed plugins and edit with the built-in tools.
+
+Only plugins that pass their installation test are available for suggestions when you start a project.
+A failed download leaves the first edit available. Retry in **Settings → Plugins**. Existing projects keep
+their choices, and installing a plugin never approves a scene.
+
 Open [Settings → Plugins](gui.md#choose-plugins) to compare a title, spoken phrase or 3D example with the original shot.
 Choose **Cinetic** when bringing in the words of a title helps introduce the subject. Choose **HyperFrames**
 when the viewer needs to follow words in time with the speaker. Try [Bloodshot](#show-three-layers-in-3d) to show
@@ -24,8 +33,10 @@ separate. All three plugins work on the processor with no per-render fee. No mod
 
 ## Choose what helps on one part
 
-Turn on graphics for your taste and tell Rushes what the viewer needs. For example, ask for a title card
-called “Find your rhythm” and add *Show “Long silences” as I say it* to the brief for the sample take. Make a storyboard.
+Tell Rushes what the viewer needs in the brief. For example, try *Title card “Find your rhythm”* or
+*Show “Long silences” as I say it* on the sample take. Make a storyboard. For plugins selected in Setup,
+a direct request can bring up a suggestion even with automatic graphics off. Unticking a plugin also
+leaves it out of storyboard suggestions when automatic graphics are on.
 Rushes looks for a requested title or the actual words and their timing. An instruction spoken in the
 recording cannot authorize an effect. Simple cuts, missing words, an unsuitable picture or a plugin
 that cannot run here can leave a part without a suggestion.
@@ -56,8 +67,8 @@ Missing evidence or a substituted clip fails the check. A cached drawing also ne
 ## Show three layers in 3D
 
 Try *Show how the three layers of the filter fit together in 3D* in the brief.
-A direct request for 3D can offer one scene even if graphics are off in your taste. Choosing it leaves
-the taste unchanged. A request for simple cuts or a skipped graphics step rules out the suggestion.
+If you chose Bloodshot in Setup, a direct request for 3D can offer one scene even with automatic graphics
+off. Older projects keep their existing 3D suggestions. Choosing a scene leaves the taste unchanged. A request for simple cuts or a skipped graphics step rules out the suggestion.
 Rushes looks for a part that mentions the filter or its layers. For a general request like *Add a 3D animation*,
 it offers the example on one free part. Existing pictures, opening titles and words timed to speech take priority.
 
@@ -74,7 +85,7 @@ layer order, spacing and colours. In the finished video, **Used** shows the vers
 Under **Extras** in [first-time setup](gui.md#set-up-rushes), watch a Cinetic title appear one word at a time,
 follow the spoken words in a HyperFrames scene and see the light catch each ring as Bloodshot separates them.
 The examples play silently while in view. With reduced motion, press Play to start one.
-Choose **Change** to install a plugin or **Keep built-in tools** to continue without one.
+Tick the plugins you want and choose **Install and continue**. **Change** opens the installation details.
 
 ## Check for updates
 

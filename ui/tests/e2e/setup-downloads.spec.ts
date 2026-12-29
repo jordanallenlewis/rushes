@@ -62,6 +62,7 @@ test('keyboard setup keeps Extras and privacy usable during retry, pause and res
   await expect(sheet.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
   await expect(progress).toHaveAttribute('value', before!);
   expect(approved).toHaveLength(2);
+  for (const checkbox of await sheet.getByRole('checkbox').all()) await checkbox.press('Space');
   await press('Keep built-in tools');
   await expect(sheet.getByRole('heading', { name: 'What can go online?' })).toBeVisible();
   await press('Back');
@@ -115,7 +116,7 @@ test.describe('missing speech tools', () => {
       const { sheet, requests, job } = await missingSpeech(page);
       if (step === 5) await sheet.getByRole('button', { name: /Speech & writing/ }).click();
       const install = sheet.getByRole('button', { name: 'Install missing tools' });
-      await expect(sheet.getByText('566 MB to download')).toBeVisible();
+      await expect(sheet.getByText(step === 1 ? '867 MB to download' : '566 MB to download')).toBeVisible();
       await expect(sheet.getByText(/uv sync/)).toHaveCount(0);
       expect(requests).toEqual([]);
       await install.click();
@@ -126,7 +127,7 @@ test.describe('missing speech tools', () => {
       await sheet.getByRole('button', { name: step === 1 ? /Speech & writing/ : /Language/ }).click();
       await expect(bar).toBeVisible();
       job.state = 'done';
-      await expect(sheet.getByText('486 MB to download')).toBeVisible();
+      await expect(sheet.getByText(step === 1 ? '486 MB to download' : '787 MB to download')).toBeVisible();
       await expect(bar).toBeHidden();
       await expect(install).toHaveCount(0);
       expect(requests).toEqual([{ runtimes: ['faster-whisper'] }]);

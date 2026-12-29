@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from '../components/ProductLogo.svelte';
   // Everything the run made, in one place (#29). A list on the left (the videos, what goes with the upload, every
   // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
@@ -460,7 +461,7 @@
                     <p class="editors">Finish in another editor</p>
                     {#each EDITORS as editor (editor.format)}
                       <button role="menuitem" aria-disabled={live || packing ? 'true' : undefined} onclick={() => finish(editor)}>
-                        <span class="what">{editor.label}</span><span class="detail">{live ? 'Wait for the edit' : packing ? 'Export in progress' : 'ZIP'}</span>
+                        <span class="what"><ProductLogo id={editor.format} />{editor.label}</span><span class="detail">{live ? 'Wait for the edit' : packing ? 'Export in progress' : 'ZIP'}</span>
                       </button>
                     {/each}
                   </div>
@@ -629,7 +630,7 @@
   .editors { border-top: 1px solid var(--c-line); margin: var(--s-2) 0 0; padding: var(--s-3) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   .emenu [aria-disabled='true'] { color: var(--c-faint); cursor: default; }
   .emenu [aria-disabled='true']:hover { background: transparent; }
-  .what { flex: none; }
+  .what { display: flex; align-items: center; gap: var(--s-3); flex: none; white-space: nowrap; }
   .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }

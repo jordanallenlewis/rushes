@@ -3,6 +3,7 @@
 Invariants:
 - A private copy is ready only while its files, helpers, manifest and passing sample agree. Test: tests/test_plugin_inventory.py::test_receipt
 - A personal copy is never a managed install. Test: tests/test_plugin_inventory.py::test_personal
+- Setup suggests only reviewed CPU builds that fit together. Test: tests/test_plugin_inventory.py::test_setup_space
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from . import copies, hardware, tools, update_catalogue, util, versions
 from .contract import RushesError
+from .engines.ports import is_permissive
 from .plugin_catalogue import catalogue, plugin
 
 
@@ -224,6 +226,12 @@ def _read(eid: str, root: Path) -> dict:
     return {}
 
 
+def _room(path: Path) -> tuple[int, int]:
+    existing = next(p for p in (path, *path.parents) if p.exists())
+    free, keep = copies.disk_room(existing)
+    return existing.stat().st_dev, free - keep
+
+
 def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
     if tools._platform() not in spec["systems"]:
         return f"{spec['name']} has no tested build for this system and processor."
@@ -241,16 +249,105 @@ def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
         for path, amount in ((root, need), (work or root, spec["temp_bytes"])):
             if not amount:
                 continue
-            existing = next(p for p in (path, *path.parents) if p.exists())
-            device = existing.stat().st_dev
-            free, keep = copies.disk_room(existing)
-            disks[device] = (free - keep, disks.get(device, (0, 0))[1] + amount)
+            device, room = _room(path)
+            disks[device] = (room, disks.get(device, (0, 0))[1] + amount)
     except (OSError, StopIteration):
         return "Rushes could not check free disk space."
     for available, required in disks.values():
         if required > available:
             return f"Free another {copies.size(required - available)} of disk space to use this plugin."
     return ""
+
+
+def _runtime_problem(eid: str) -> str:
+    """Check prerequisites of the reviewed Linux builds without loading libraries or launching programs."""
+    if sys.platform != "linux":
+        return ""
+    try:
+        libc = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (ValueError, OSError):
+        libc = ""
+    # The Skia wheel and private Node binary target glibc 2.28. The native film needs 2.27.
+    minor = 27 if eid == "graphics/bloodshot" else 28
+    version = re.match(r"glibc (\d+)\.(\d+)", libc)
+    if not version or tuple(map(int, version.groups())) < (2, minor):
+        return f"This plugin needs GNU C Library 2.{minor} or newer."
+    if eid == "graphics/hyperframes":
+        # Minimal Linux systems often omit the libraries required by Chrome Headless Shell.
+        paths = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if os.path.isabs(p)]
+        paths += ["/lib", "/lib64", "/usr/lib", "/usr/lib64", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"]
+        for name in ("libnspr4.so", "libnss3.so", "libnssutil3.so"):
+            if not any((Path(path) / name).is_file() for path in paths):
+                return "The HyperFrames browser needs the NSS and NSPR libraries."
+    return ""
+
+
+def _setup_problem(row: dict) -> str:
+    if not (row["ready"] or row["installable"]):
+        return row["reason"] or "Unavailable on this computer."
+    if row["tier"] != "core" or not is_permissive(row["licence"]) or row["cost"]:
+        return "Check this plugin’s licence and cost before installing it."
+    # The three reviewed builds render and pass their installation test on the CPU.
+    # A working graphics encoder cannot establish support for a GPU-only renderer.
+    if "cpu" not in row["backends"] or row["vram_gb"]:
+        return "This renderer needs a graphics card that Setup has not tested."
+    if row.get("hidden") or row.get("disconnected"):
+        return "You turned this plugin off in Settings."
+    if not row["ready"]:
+        if row["managed"] or _root(row).exists():
+            return "Check the existing copy in Settings before replacing it."
+        if row.get("busy"):
+            return "Wait for the current job to finish."
+        return _runtime_problem(row["id"])
+    return ""
+
+
+def setup_options(rows: list[dict]) -> None:
+    """Annotate the owner's inventory. Reserve space for the whole selection in catalogue order."""
+    reserved: dict[int, int] = {}
+    for row in rows:
+        disk = available = 0
+        reason = _setup_problem(row)
+        if not reason:
+            try:
+                disk, available = _room(_root(row))
+            except (OSError, StopIteration):
+                reason = "Rushes could not check free disk space."
+        eligible = not reason
+        if eligible:
+            need = row["temp_bytes"]
+            if not row["ready"]:
+                need += row["download_bytes"] + row["installed_estimate_bytes"]
+            total = reserved.get(disk, 0) + need
+            if row["personal"] and not row["ready"]:
+                reason = "You already have a personal copy."
+            elif total > available:
+                reason = "There isn’t enough disk space for all these plugins."
+            else:
+                reserved[disk] = total
+        row.update(
+            setup_eligible=eligible,
+            setup_suggested=not reason,
+            setup_reason=reason,
+            setup_disk=disk,
+            setup_available_bytes=available,
+        )
+
+
+def setup_suggestions(selected: list[str]) -> list[str]:
+    """Freeze only tested choices when creating a project, never an installer request or a grant."""
+    from . import plugin_preferences  # noqa: PLC0415
+
+    result = []
+    for eid in selected:
+        try:
+            row = status(eid) | plugin_preferences.preference(eid)
+            if row["ready"] and not _setup_problem(row):
+                result.append(eid)
+        except (OSError, ValueError, RushesError):
+            # An interrupted install or a plugin no longer in the catalogue cannot block a first edit.
+            continue
+    return result
 
 
 def status(eid: str, *, work: Path | None = None) -> dict:

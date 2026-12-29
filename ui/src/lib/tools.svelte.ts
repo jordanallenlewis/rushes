@@ -104,6 +104,7 @@ class Tools {
       }
       if (!runtimes && !catalogue && (this.plan || !plugin)) await this.load();
       if (runtimes && !this.held) this.finishRuntimes(job.state === 'done');
+      return job.state;
     } catch (e) {
       this.held = false;
       this.failed = true;

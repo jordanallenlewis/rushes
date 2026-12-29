@@ -1,10 +1,11 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   // Which service helps with which editing job: one mode, the services you allow, the frame permission, and per job an
   // exception. Nothing is sent until it is saved here.
   import { untrack } from 'svelte';
   import type { AiServices } from '../lib/types';
   import { app } from '../lib/app.svelte';
-  import { serviceName } from '../lib/aiServices';
+  import { serviceName, serviceProduct } from '../lib/aiServices';
 
   let { routing, reload }: { routing: NonNullable<AiServices['routing']>; reload: () => Promise<void> } = $props();
   const uid = $props.id();
@@ -20,8 +21,8 @@
     { id: 'best', name: 'Best available', about: 'Each job goes to the service that measured best at it, among those you allow. Until you measure them, this computer comes first.' },
   ];
   const outside = $derived(routing.available.filter((s) => s !== 'local'));
-  const label = (id: string) => id.startsWith('cli:') ? `${serviceName(id)} is a program you sign in to.`
-    : id === 'openai-compatible' ? serviceName(id) : `${serviceName(id).replace(/ API$/, '')} is an online service.`;
+  const label = (id: string) => id.startsWith('cli:') ? `${serviceName(id)} · program`
+    : id === 'openai-compatible' ? serviceName(id) : `${serviceName(id)} · online service`;
   const offered = (job: { services: string[] }) => job.services.filter((s) => s === 'local' || (mode !== 'local' && services.includes(s)));
 
   async function save() {
@@ -50,11 +51,11 @@
     {/each}
   </div>
   {#if mode !== 'local'}
-    <div class="set-row">
+    <div class="set-row services">
       <div class="set-what"><span id="{uid}-allow">Services you allow</span><small>They receive the text of the jobs below, never sound. Your account limits and charges apply.</small></div>
       <div class="allow" role="group" aria-labelledby="{uid}-allow">
         {#each outside as service (service)}
-          <label><input type="checkbox" bind:group={services} value={service} disabled={saving} /> {label(service)}</label>
+          <label><input type="checkbox" bind:group={services} value={service} disabled={saving} /><ProductLogo id={serviceProduct(service)} size={18} />{label(service)}</label>
         {:else}<small>None yet. Sign in to a program or choose an API below first.</small>{/each}
       </div>
     </div>
@@ -86,8 +87,12 @@
   h3 { font-size: var(--fs-md); }
   .pick { cursor: pointer; justify-content: flex-start; }
   input { accent-color: var(--c-text); margin: 0; flex: none; }
-  .allow { display: grid; gap: var(--s-2); }
+  .allow { display: grid; flex-shrink: 0; gap: var(--s-2); }
   .allow label { display: flex; align-items: center; gap: var(--s-3); }
+  @media (max-width: 760px) {
+    .services { display: grid; gap: var(--s-3); }
+    .allow label { min-height: var(--h-md); }
+  }
   small { color: var(--c-muted); font-size: var(--fs-sm); }
   summary { cursor: pointer; padding: var(--s-4) 0; }
   .btn { margin-top: var(--s-4); }

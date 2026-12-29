@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   import { onMount } from 'svelte';
   import { bytes } from '../lib/noticeModel';
   import { tools } from '../lib/tools.svelte';
@@ -48,7 +49,7 @@
           {#each rows as item (item.id)}
             <div class="set-row item" role="group" aria-label={item.name}>
               <div class="set-what">
-                <span>{item.name}{#if item.installed} <span class="muted num" title={item.installed}>{version(item.installed)}</span>{/if}</span>
+                <span>{#if kind === 'plugin'}<ProductLogo id={item.id} size={18} inline />{/if}{item.name}{#if item.installed} <span class="muted num" title={item.installed}>{version(item.installed)}</span>{/if}</span>
                 {#if item.version && item.version !== item.installed}
                   <small class="num" title={item.version}>Tested version {version(item.version)}{item.download_bytes ? ` · ${bytes(item.download_bytes)} to download` : ''}</small>
                 {/if}

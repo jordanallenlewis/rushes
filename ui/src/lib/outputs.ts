@@ -1,6 +1,7 @@
 // Everything a run made (#29), in one place: serve lists out/ (GET /outputs) and serves its text files
 // (/media/.../file/{name}). Against an older serve without them, the gallery probes the files it knows by name
 // through the media endpoints, and says which text outputs need a newer server.
+import { products } from './logos';
 import { msg } from './locale';
 import { ApiError, type Client } from './api';
 
@@ -241,12 +242,8 @@ function rankThumbnails(a?: ThumbnailInfo, b?: ThumbnailInfo) {
   return Number(!!b?.judged_best) - Number(!!a?.judged_best) || rank(a?.score) - rank(b?.score) || total(b?.score) - total(a?.score);
 }
 
-export const EDITORS = [
-  { format: 'premiere', label: 'Premiere Pro' },
-  { format: 'resolve', label: 'DaVinci Resolve' },
-  { format: 'fcp', label: 'Final Cut Pro' },
-  { format: 'kdenlive', label: 'Kdenlive' },
-] as const;
+export const EDITORS = (['premiere', 'resolve', 'fcp', 'kdenlive'] as const)
+  .map(format => ({ format, label: products[format].name }));
 export type Editor = typeof EDITORS[number];
 type ExportState = { state: 'running'; done: number; total: number } | { state: 'done'; path: string; missing: number };
 

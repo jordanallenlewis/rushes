@@ -396,7 +396,7 @@ paths:
   /api/setup:
     get:
       tags: [serve]
-      summary: "Return done and first. Version 1 adds owner, revision, choices, defaults, jobs, skipped, proof and step for local clients."
+      summary: "Return done and first. Version 1 adds owner, revision, choices, defaults, jobs, skipped, features, proof and step for local clients."
       parameters:
         - {in: query, name: version, schema: {type: integer, enum: [1]}}
       responses:
@@ -432,7 +432,7 @@ paths:
                       picked: {type: boolean}
                 skipped: {type: array, maxItems: 8, items: {type: string}}
                 features:
-                  description: Plugins to check on a sample. This never enables a plugin on a recording.
+                  description: Plugins selected in Extras. New projects may suggest verified choices on the storyboard. Saving starts no download and grants no permission to draw.
                   type: array
                   uniqueItems: true
                   items: {enum: [graphics/cinetic, graphics/hyperframes, graphics/bloodshot]}
@@ -484,6 +484,10 @@ paths:
     get:
       tags: [serve]
       summary: "List reviewed plugins, installation options and affected projects on this device"
+      description: |
+        For the local owner, setup_eligible marks individual choices and setup_suggested marks the set that fits together.
+        Each plugin includes setup_reason, setup_disk and setup_available_bytes so Setup can show why a plugin was
+        left out and account for local model downloads on the same disk.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -499,7 +503,7 @@ paths:
               additionalProperties: false
               required: [id, action]
               properties:
-                id: {type: string, enum: [graphics/cinetic, graphics/hyperframes]}
+                id: {type: string, enum: [graphics/cinetic, graphics/hyperframes, graphics/bloodshot]}
                 action: {type: string, enum: [install, update, remove, keep, disconnect, reset, allow]}
                 profile: {type: string, description: "Required only for allow. An editable taste in your profile folder."}
       responses:

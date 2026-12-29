@@ -2,16 +2,19 @@
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
+  import { serviceGroups, serviceName, serviceProduct, type ServiceRow } from '../lib/aiServices';
   import { entry, languages, steps, type FirstSetup, type SetupPatch, type SetupStorage, type Step } from '../lib/firstSetup';
   import { choiceBody, currentChoice } from '../lib/setup';
   import { downloads } from '../lib/setupDownloads.svelte';
+  import { planPlugins } from '../lib/setupPlugins';
+  import { amount } from '../lib/localModels';
   import { setupTaste as taste } from '../lib/setupTaste.svelte';
   import { hub } from '../lib/hub.svelte';
   import { updates } from '../lib/updates.svelte';
   import { tools } from '../lib/tools.svelte';
   import { refusedFile } from '../lib/uploads.svelte';
   import { bytes } from '../lib/noticeModel';
-  import type { Hardware, HardwareChoice as Choice, PairedWorker, Plugin, TelemetryStatus } from '../lib/types';
+  import type { Hardware, HardwareChoice as Choice, PairedWorker, TelemetryStatus } from '../lib/types';
   import AiChoice from '../components/AiChoice.svelte';
   import Appearance from '../components/Appearance.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
@@ -22,6 +25,7 @@
   import NoticeSettings from '../components/NoticeSettings.svelte';
   import OptionalTools from '../components/OptionalTools.svelte';
   import PluginSettings from '../components/PluginSettings.svelte';
+  import ProductLogo from '../components/ProductLogo.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
   import UsageReports from '../components/UsageReports.svelte';
@@ -57,14 +61,14 @@
   let failed = $state(false);
   let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
   let workers = $state.raw<PairedWorker[]>([]);
-  let plugins = $state.raw<Plugin[]>([]);
-  let features = $state<string[]>([]);
+  let picks = $state.raw<string[]>();
+  let otherTools = $state(false);
   let privacy = $state.raw<TelemetryStatus>();
   let reports = $state(false);
   let automatic = $state<boolean>();
   let reverse = $state(false);
   const auto = $derived(automatic ?? updates.auto);
-  let ai = $state<string | null>(null);
+  let ai = $state.raw<ServiceRow>();
   let changedAI = $state(false);
   let alive = true;
   let checks: Promise<unknown>;
@@ -78,14 +82,23 @@
   const own = $derived(!!app.caps.new_take && !!app.caps.upload);
   const gpu = $derived(hw && choice.gpu && hw.gpu.available && !hw.gpu.missing ? hw.gpus.find(g => g.usable) : undefined);
   const postponed = $derived(journal.choices?.speech && journal.choices.speech.state !== 'saved');
+  const modelSpace = $derived(postponed ? 0 : downloads.rows.groups.find(d => d.id === 'local')?.disk ?? 0);
+  const extras = $derived(planPlugins(downloads.plugins, picks ?? journal.features, storage, modelSpace, downloads.connection));
+  const total = $derived((postponed ? downloads.ffmpeg : downloads.bytes) + extras.bytes);
+  const features = $derived(downloads.plugins.filter(p => p.setup_eligible && p.ready && journal.features?.includes(p.id)).map(p => p.id));
   const spoken = $derived(languages.find(([code]) => taste.language === code)?.[1] ?? taste.language);
-  const writer = $derived(ai || (journal.writer && journal.writer !== 'none' ? journal.writer : 'Built-in writing'));
+  const writer = $derived(ai?.name ?? (journal.writer && journal.writer !== 'none' ? serviceName(journal.writer) : 'Built-in writing'));
+  const writerLogo = $derived(ai ? ai.product : serviceProduct(journal.writer ?? ''));
   const speechAction = $derived(downloads.installing ? 'Continue' : downloads.canInstall && !downloads.offline ? 'Install and continue'
     : !downloads.rows.selected.length && downloads.rows.blocked.length ? 'Continue with the example' : downloads.count && !downloads.offline
     ? `Get ${downloads.count} ${downloads.count === 1 ? 'tool' : 'tools'}` : 'Use these tools');
   const action = $derived(step === 'video' && waitingFiles.length ? 'Open recording' : step === 'speech' ? speechAction
-    : step === 'extras' && features.length ? 'Continue' : current.action);
-  const disabled = $derived(busy || (step === 'language' || step === 'speech') && downloads.checking);
+    : step === 'extras' && extras.ids.length ? extras.pending.length ? 'Install and continue' : 'Continue' : current.action);
+  // A manual install occupies the same installer. Wait for the fresh inventory before accepting
+  // the remaining choices. A runtime requested by setup already has a queue for these plugins.
+  const choosingPlugins = $derived(step === 'language' || step === 'extras');
+  const disabled = $derived(busy || ((choosingPlugins || step === 'speech') && downloads.checking) ||
+    (choosingPlugins && (downloads.checkingPlugins || downloads.installingPlugins || (tools.busy && !downloads.installing))));
   const local = $derived(!choice.worker && !workers.some(w => w.devices.some(d => d.on)) &&
     (!journal.writer || journal.writer === 'none') && !changedAI && !downloads.rows.selected.some(r => r.option.computer !== 'local'));
   const reasons = $derived({
@@ -94,7 +107,7 @@
     projects: 'Keep the original recording and the finished video together.',
     taste: 'Compare the same interview in three tastes.',
     speech: 'Edit your video by choosing which words to keep.',
-    extras: 'Start with the built-in tools for cuts and captions. Add effects whenever you like.',
+    extras: 'Choose plugins for new projects. The storyboard shows each suggestion for your approval. Built-in tools work offline.',
     privacy: 'Review what Rushes shares and what stays on this computer.',
     video: '',
   });
@@ -124,10 +137,9 @@
         privacy = data; reports = data.sending;
       }).catch(() => undefined);
       if (app.caps.hub) void hub.load();
-      void app.client.plugins().then(data => plugins = data.plugins).catch(() => undefined);
-      await taste.load(journal.defaults ?? {});
+      await Promise.all([taste.load(journal.defaults ?? {}), downloads.checkPlugins()]);
       downloads.restore(journal);
-      features = journal.features ?? [];
+      picks = undefined;
       if (!alive) return;
       loaded = true;
       await show(entry(section, journal), !!section && !['language', 'video'].includes(section));
@@ -139,8 +151,9 @@
     untrack(() => void downloads.plan(profile, draft));
   });
   $effect(() => {
-    const id = tools.plugin?.id;
-    if (id && step === 'extras' && tools.busy && !features.includes(id)) features = [...features, id];
+    // A manual install in the expanded settings also changes which plugins are ready.
+    const revision = tools.revision;
+    if (revision && untrack(() => loaded && !downloads.installingPlugins)) void downloads.checkPlugins();
   });
   const callerTitle = document.title;
   $effect(() => { document.title = current.label + ' · Set up Rushes'; });
@@ -162,6 +175,7 @@
   async function show(next: Step, editing = false) {
     reverse = steps.findIndex(s => s.id === next) < at;
     step = next;
+    otherTools = false;
     change = editing;
     problem = '';
     await tick();
@@ -188,8 +202,8 @@
           journal = latest;
           await taste.load(journal.defaults ?? {});
           downloads.restore(journal);
-          features = journal.features ?? [];
-          await devices();
+          picks = undefined;
+          await Promise.all([devices(), downloads.checkPlugins()]);
         }
         problem = 'Setup changed in another window. Check the choices and try again.';
       } else problem = e instanceof Error ? e.message : 'Could not save your choice. Please try again.';
@@ -217,6 +231,8 @@
     const target = all ? 'video' : steps[at + 1].id;
     const approve = (!all || !postponed) && !skip && (all || step === 'speech');
     const selection = approve ? downloads.approval(!all) : [];
+    // Capture only the choices shown before saving the profile or starting any installs.
+    const accepted = extras;
     await attempt(async () => {
       const choices: SetupPatch['choices'] = {};
       const defaults: SetupPatch['defaults'] = {};
@@ -227,9 +243,12 @@
           if (!journal.choices?.[s.id] || journal.choices[s.id]?.state === 'saved') choices[s.id] = 'saved';
         }
         choices.language = 'saved';
+        if (picks !== undefined) choices.extras = 'saved';
         if (blocked) choices.projects = 'deferred';
         if (!hw || failed || hw.gpu.missing) choices.computers = 'deferred';
       } else choices[step] = skip ? 'deferred' : 'saved';
+      // Preserve previous selections if Rushes couldn't check the inventory.
+      if (choices.extras === 'saved' && !accepted.rows.length) delete choices.extras;
       if (approve && (!app.caps.local_models || !downloads.advice || (!downloads.rows.selected.length && downloads.rows.blocked.length))) choices.speech = 'deferred';
       if (choices.computers === 'saved' && hw && JSON.stringify(currentChoice(hw)) !== JSON.stringify(choice)) {
         hw = await app.client.chooseHardware(choiceBody(hw, choice));
@@ -253,13 +272,14 @@
       await persist({
         step: target, choices, defaults, source: all ? 'suggestion' : 'person',
         ...(approve && !journal.writer && !changedAI ? { builtin_writer: true } : {}),
-        ...(choices.extras === 'saved' ? { features } : {}),
+        ...(choices.extras === 'saved' ? { features: accepted.ids } : {}),
         ...(approve && choices.speech === 'saved' ? downloads.references(selection) : {}),
       });
       if (choices.projects === 'saved') taste.saveReview();
-      if (choices.extras === 'deferred') features = [];
+      if (choices.extras) picks = undefined;
       if (approve) void downloads.start(selection, taste.profile);
       else if (step === 'speech' || all) downloads.defer();
+      if (choices.extras === 'saved') void downloads.installPlugins(accepted.pending);
       await show(target);
     });
   }
@@ -270,7 +290,7 @@
     if (step === 'projects') taste.review = 'guided';
     if (step === 'taste') taste.reset();
     if (step === 'speech') { downloads.skipped = []; downloads.picks = {}; void downloads.refresh(); }
-    if (step === 'extras') features = [];
+    if (step === 'extras') picks = planPlugins(downloads.plugins, undefined, storage, modelSpace, downloads.connection).ids;
     if (step === 'privacy') { reports = false; automatic = true; }
     void show(step);
   }
@@ -351,24 +371,24 @@
           <div class="summary">
             <div class="picture"><Interview name={taste.chosen} facts={taste.facts} controls /></div>
             <div class="suggestion">
-              <h3>Rushes suggests this for your computer</h3>
+              <h3>Suggested for your computer</h3>
               <p><Icon name="film" size={20} /><span>{choice.worker ? 'Use your paired computer for the edit.' : 'Edit on this computer.'}</span></p>
               <p><Icon name="text" size={20} /><span>{taste.subtitles === 'off' ? 'Leave captions off.' : taste.subtitles === 'shorts' ? 'Add captions to Shorts.' : 'Add captions as you speak.'}</span></p>
               <p><Icon name="sound" size={20} /><span>{taste.chosen === 'talking-head' && taste.options.answers.pacing === 'natural' ? 'Keep natural pauses.' : 'Use the pace of your chosen taste.'}</span></p>
               <p><Icon name="lock" size={20} /><span>{local ? 'Your recordings stay on this computer.' : 'Your chosen services or computers may receive parts of a recording.'}</span></p>
               {#if workers.length}<small>Paired with {workers.map(w => w.name).join(', ')}.</small>{/if}
               {#if blocked && !checkingFolder}<small>Check the projects folder before adding a recording.</small>{/if}
-              {#if features.length}<small>Check {plugins.filter(p => features.includes(p.id)).map(p => p.name).join(', ')} with the example.</small>{/if}
-              {#if postponed}<small>Speech downloads are left for later.</small>
-              {:else if downloads.checking}<small role="status">Checking the download size…</small>
-              {:else}
-                <div class="estimate">
-                  <span><Icon name="download" />{downloads.bytes ? downloads.size + ' to download' : downloads.rows.blocked.length ? 'Try the example offline' : 'No download needed'}</span>
-                  <span><Icon name="clock" />{downloads.estimate}</span>
-                </div>
-                {#if downloads.offline && downloads.bytes}<small>You’re offline. Downloads can wait.</small>{/if}
-                {#if !change}<Downloads summary />{/if}
-              {/if}
+              {#if postponed}<small>Speech downloads are left for later.</small>{/if}
+              <PluginExamples summary plan={extras} onchange={ids => picks = ids} {disabled} />
+              <div class="estimate" role="status">
+                {#if downloads.checking}<span>Checking the download size…</span>
+                {:else}
+                  <span><Icon name="download" />{total ? amount(total) + ' to download' : downloads.rows.blocked.length ? 'Try the example offline' : 'No download needed'}</span>
+                  {#if total}<span><Icon name="clock" />{downloads.estimateWith(extras.bytes, !postponed)}</span>{/if}
+                {/if}
+              </div>
+              {#if downloads.offline}<small>You’re offline. Built-in tools are ready.</small>{/if}
+              {#if !change && !postponed && !downloads.checking}<Downloads summary />{/if}
             </div>
           </div>
           <div class="language">
@@ -443,22 +463,32 @@
           <div class="panel">
             <SpeechExample />
             <p class="review">{taste.language === 'auto' ? 'Rushes will listen for the language in each recording.' : 'Rushes will listen for ' + spoken + '.'}</p>
-            <p class="review">{writer === 'Built-in writing' ? 'Titles and descriptions are written on this computer.' : 'Writing service: ' + writer}</p>
+            <p class="review">
+              {#if writer === 'Built-in writing'}Titles and descriptions are written on this computer.
+              {:else}Writing service · <ProductLogo id={writerLogo} size={16} inline />{writer}{/if}
+            </p>
             {#if app.caps.local_models}<Downloads speech />
             {:else}<p class="note">Use the example transcript here. You can get speech tools on the computer running Rushes.</p>{/if}
           </div>
           {#if change}
             {#if app.caps.local_models}<LocalModels profile={taste.profile} highlight={app.repairJob} setup />{/if}
             {#if app.caps.ai_services}
-              <details><summary>Writing services and spending limits</summary><AiChoice setup bind:current={ai} onchange={data => { if (data.provider !== 'auto' || journal.writer) changedAI = true; }} /></details>
+              <details><summary>Writing services and spending limits</summary><AiChoice setup onchange={data => {
+                ai = serviceGroups(data).current;
+                if (data.provider !== 'auto' || journal.writer) changedAI = true;
+              }} /></details>
             {/if}
           {/if}
         {:else if step === 'extras'}
+          <div class:manage={change}>
+            <PluginExamples summary={change} plan={extras} onchange={ids => picks = ids} {disabled} />
+          </div>
           {#if change}
-            <PluginSettings bind:checks={features} onupdates={() => show('privacy', true)} />
-            <details><summary>Sound, pictures and more</summary><OptionalTools /></details>
-          {:else}
-            <PluginExamples {plugins} onchange={() => show('extras', true)} />
+            <PluginSettings oninventory={data => downloads.acceptPlugins(data)} onupdates={() => show('privacy', true)} />
+            <details bind:open={otherTools}>
+              <summary>Sound, pictures and more</summary>
+              {#if otherTools}<OptionalTools />{/if}
+            </details>
           {/if}
         {:else if step === 'privacy'}
           <div class="panel permissions">
@@ -571,6 +601,7 @@
   .controls .btn { font-size: var(--fs-sm); }
   .panel, .summary { background: var(--c-surface); border-radius: var(--r-lg); border: 1px solid var(--c-line); }
   .panel { padding: var(--s-8) var(--s-9); }
+  .manage { width: min(100%, 460px); margin: 0 auto var(--s-8); }
   .summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); padding: var(--s-5); gap: var(--s-9); }
   .picture { container-type: size; border-radius: var(--r-md); min-height: 288px; display: grid; grid-template-rows: minmax(0, 1fr); }
   .suggestion { align-self: center; padding: var(--s-7) var(--s-5) var(--s-7) 0; }
@@ -635,13 +666,14 @@
     .body { padding-block: 0 var(--s-4); }
     header { margin-bottom: var(--s-7); }
     .summary { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
-    .change .summary, .change .machines { display: none; }
-    .picture { height: clamp(112px, 15dvh, 206px); min-height: 0; }
+    .change .picture, .change .suggestion :is(h3, p), .change .machines { display: none; }
+    .welcome header { margin-bottom: var(--s-5); }
+    .picture { height: clamp(112px, 13dvh, 206px); min-height: 0; }
     .suggestion { padding: 0 var(--s-3) var(--s-2); }
     .suggestion h3 { font-size: var(--fs-xl); margin-bottom: var(--s-4); }
     .suggestion p { gap: var(--s-4); margin-top: var(--s-2); }
     .suggestion :global(svg) { width: 16px; }
-    .estimate { justify-content: space-between; font-size: var(--fs-micro); margin-top: var(--s-5); padding-top: var(--s-5); }
+    .estimate { justify-content: space-between; font-size: var(--fs-micro); margin-top: var(--s-4); padding-top: var(--s-4); }
     .estimate span { gap: var(--s-2); }
     .language { margin-top: var(--s-4); }
     .language small { font-size: var(--fs-micro); margin-top: var(--s-2); }

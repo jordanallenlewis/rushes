@@ -52,6 +52,30 @@ def test_installs_share_one_job(studio, monkeypatch):
     assert data["owner"] and data["plugins"][0]["projects"] == ["Interview · simple"]
 
 
+def test_setup_plan_is_local(studio, monkeypatch):
+    monkeypatch.setattr(plugin_inventory, "_runtime_problem", lambda _: "")
+    monkeypatch.setattr(plugin_inventory.copies, "disk_room", lambda _: (10 << 30, 1 << 30))
+    monkeypatch.setattr(plugin_inventory, "_personal", lambda _: False)
+    data = studio.get("/api/plugins").json()["data"]
+    assert data["owner"] and all(r["setup_suggested"] for r in data["plugins"])
+    remote = studio.get("/api/plugins", headers={"X-Forwarded-For": "remote"}).json()["data"]
+    assert not remote["owner"] and all("setup_disk" not in r and "setup_suggested" not in r for r in remote["plugins"])
+
+
+def test_setup_runtime(monkeypatch, tmp_path):
+    monkeypatch.setattr(plugin_inventory.sys, "platform", "linux")
+    monkeypatch.setattr(plugin_inventory.os, "confstr", lambda _: "glibc 2.27", raising=False)
+    assert "2.28" in plugin_inventory._runtime_problem(EID)
+    assert not plugin_inventory._runtime_problem("graphics/bloodshot")
+    monkeypatch.setattr(plugin_inventory.os, "confstr", lambda _: "glibc 2.28")
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(tmp_path))
+    monkeypatch.setattr(plugin_inventory.Path, "is_file", lambda p: p.parent == tmp_path and p.exists())
+    assert "NSS" in plugin_inventory._runtime_problem("graphics/hyperframes")
+    for name in ("libnspr4.so", "libnss3.so", "libnssutil3.so"):
+        (tmp_path / name).touch()
+    assert not plugin_inventory._runtime_problem("graphics/hyperframes")
+
+
 def test_keeps_personal_files(studio, tmp_path, monkeypatch):
     folder = tmp_path / "personal"
     folder.mkdir()

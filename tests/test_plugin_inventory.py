@@ -28,6 +28,7 @@ def local(monkeypatch, tmp_path):
     monkeypatch.setattr(inv.hardware, "free_memory_bytes", lambda: 6 << 30)
     monkeypatch.setattr(inv.copies, "disk_room", lambda p: (10 << 30, 1 << 30))
     monkeypatch.setattr(tools, "_platform", lambda: "linux-x64")
+    monkeypatch.setattr(inv, "_runtime_problem", lambda _: "")
     # A studio test can run even on hosts without FFmpeg.
     for name in ("ffmpeg", "ffprobe"):
         (tmp_path / name).write_bytes(name.encode())
@@ -45,6 +46,60 @@ def test_listing(tmp_path):
     assert not util.user_data_dir().exists()
 
 
+def test_setup_space(monkeypatch, tmp_path):
+    rows = inv.inventory()
+    inv.setup_options(rows)
+    assert all(r["setup_eligible"] and r["setup_suggested"] and not r["setup_reason"] for r in rows)
+    assert sum(r["download_bytes"] for r in rows) == 300_697_205
+    assert {r["setup_disk"] for r in rows} == {tmp_path.stat().st_dev}
+    assert {r["setup_available_bytes"] for r in rows} == {9 << 30}
+    # Each plugin fits individually, but the browser cannot fit beside Cinetic.
+    monkeypatch.setattr(inv.copies, "disk_room", lambda _: (3_000_000_000, 1_000_000_000))
+    rows = inv.inventory()
+    inv.setup_options(rows)
+    assert all(r["setup_eligible"] for r in rows)
+    assert [r["setup_suggested"] for r in rows] == [True, False, True]
+    assert "disk space" in rows[1]["setup_reason"]
+    # The verified copy needs only room for its sample, with no new download.
+    rows[1].update(ready=True, managed=True, installable=False, download_bytes=0)
+    inv.setup_options(rows)
+    assert all(r["setup_suggested"] for r in rows)
+    monkeypatch.setattr(inv.copies, "disk_room", lambda _: (1 << 30, 1 << 30))
+    rows = inv.inventory()
+    inv.setup_options(rows)
+    assert all(not r["setup_eligible"] and not r["setup_suggested"] and "disk space" in r["setup_reason"] for r in rows)
+    assert not util.user_data_dir().exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tier": "reference"},
+        {"licence": "GPL-3.0-only"},
+        {"cost": 1},
+        {"backends": ["cuda"]},
+        {"vram_gb": 6},
+        {"hidden": True},
+        {"disconnected": True},
+        {"managed": True, "state": "update"},
+        {"busy": True},
+    ],
+)
+def test_setup_excludes_ineligible(change):
+    rows = inv.inventory()
+    rows[0].update(change)
+    inv.setup_options(rows)
+    assert not rows[0]["setup_suggested"] and not rows[0]["setup_eligible"] and rows[0]["setup_reason"]
+    assert all(r["setup_suggested"] for r in rows[1:])
+
+
+def test_unsupported_setup(monkeypatch):
+    monkeypatch.setattr(tools, "_platform", lambda: "unsupported")
+    rows = inv.inventory()
+    inv.setup_options(rows)
+    assert all(not r["setup_suggested"] and not r["setup_eligible"] and "system" in r["setup_reason"] for r in rows)
+
+
 def test_personal(tmp_path):
     (tmp_path / "scripts").mkdir()
     for name in graphics_cinetic.NEEDED:
@@ -52,11 +107,14 @@ def test_personal(tmp_path):
     hf = tools.hyperframes_bin(tools.install_dir())
     hf.parent.mkdir(parents=True)
     hf.write_bytes(b"unexpected")
-    for row in inv.inventory():
+    rows = inv.inventory()
+    inv.setup_options(rows)
+    for row in rows:
         if row["id"] == "graphics/bloodshot":
             assert not row["personal"] and row["state"] == "install"
             continue
         assert row["personal"] and row["installable"] and row["state"] == "unverified"
+        assert row["setup_eligible"] and not row["setup_suggested"]
         assert not row["managed"] and not row["ready"] and not row["files_sha256"]
         assert str(tmp_path) not in json.dumps(row)
 

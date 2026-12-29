@@ -4,18 +4,28 @@ import { app } from './app.svelte';
 import { network, onNetworkChange } from './connection';
 import type { FirstSetup, JobReferences } from './firstSetup';
 import { amount, keyOf, pick, picked, type Advice, type InstallProgress, type ModelOption, type Picks, type SetupPick } from './localModels';
+import { products } from './logos';
 import { active as installing, managed, names } from './managed.svelte';
+import { pluginNames } from './plugins';
 import type { ProfileDraft } from './profileStyle';
 import { tools } from './tools.svelte';
+import type { Plugin } from './types';
 import { updates } from './updates.svelte';
 
 type Control = 'pause' | 'resume' | 'cancel';
 type Transfer = {
-  id: string; name: string; state: string; size: number; done: number; message?: string;
+  id: string; name: string; product?: string; state: string; size: number; done: number; message?: string;
   pause?: boolean; resume?: boolean; control?: (action: Control) => Promise<unknown> | void;
 };
 type Selected = { job: string; title: string; option: ModelOption; use: boolean };
 type Approval = SetupPick & { runtimes?: string[] };
+
+export function modelSource(option: ModelOption) {
+  if (option.source === 'huggingface.co' || (!option.source && option.engine === 'asr/faster-whisper')) {
+    return products.huggingface.name;
+  }
+  return option.source || 'Rushes catalogue';
+}
 
 export function planRows(advice: Advice | undefined, picks: Picks, skipped: readonly string[]) {
   const selected: Selected[] = [];
@@ -91,6 +101,10 @@ export class SetupDownloads {
   private decided = false;
   private installingTools?: Promise<boolean>;
   private retryTools?: string[];
+  plugins = $state.raw<Plugin[]>([]);
+  checkingPlugins = $state(false);
+  installingPlugins = $state(false);
+  private cancelPlugins = false;
 
   rows = $derived(planRows(this.advice, this.picks, this.skipped));
   get count() { return this.rows.selected.filter(s => !s.option.installed).length; }
@@ -103,14 +117,16 @@ export class SetupDownloads {
   }
   get bytes() { return this.rows.groups.reduce((n, d) => n + d.extra, this.ffmpeg); }
   get size() { return amount(this.bytes); }
-  get estimate() {
-    const longest = Math.max(this.ffmpeg, ...this.rows.groups.map(d => d.extra + (d.id === 'local' ? this.ffmpeg : 0)));
+  get estimate() { return this.estimateWith(0); }
+  estimateWith(pluginBytes: number, speech = true) {
+    const local = this.ffmpeg + pluginBytes;
+    const longest = Math.max(local, ...(speech ? this.rows.groups.map(d => d.extra + (d.id === 'local' ? local : 0)) : []));
     const seconds = longest / 1e7 + 35;
     return seconds < 60 ? 'Under a minute' : 'About ' + Math.max(1, Math.round(seconds / 60)) + ' min';
   }
   get offline() { return this.connection.offline; }
   get metered() { return this.connection.metered; }
-  get active() { return this.sending || (this.checking && !!this.requested.length) || this.bar.items.length > 0; }
+  get active() { return this.installingPlugins || this.sending || (this.checking && !!this.requested.length) || this.bar.items.length > 0; }
   get paused() { return this.bar.items.some(t => t.state === 'paused' || t.state === 'waiting'); }
   get failures() { return this.progress.work.filter(t => t.setup && t.state === 'failed' && this.approved.some(p =>
     p.job === t.job && p.computer === t.computer && p.revision === t.revision)); }
@@ -285,9 +301,41 @@ export class SetupDownloads {
     return this.start(pending, this.profile, true);
   }
 
+  /** The installer can outlive the sheet. A reopened sheet reads the same verified inventory. */
+  acceptPlugins(data: Awaited<ReturnType<typeof app.client.plugins>>) {
+    this.plugins = data.owner ? data.plugins : data.plugins.map(p => ({
+      ...p, setup_eligible: false, setup_reason: 'Only the owner can change plugins on this computer.',
+    }));
+  }
+
+  async checkPlugins() {
+    this.checkingPlugins = true;
+    try { this.acceptPlugins(await app.client.plugins()); }
+    catch { this.plugins = []; }
+    finally { this.checkingPlugins = false; }
+  }
+
+  /** The supervised installer has one slot. Let any approved runtimes finish first.
+   * Refresh the receipts before the example checks any plugin, even after a failed install. */
+  async installPlugins(pending: Plugin[]) {
+    if (this.installingPlugins || !pending.length) return;
+    this.installingPlugins = true;
+    this.cancelPlugins = false;
+    try {
+      if (this.installingTools) await this.installingTools;
+      for (const plugin of pending) {
+        const connection = network();
+        if (this.cancelPlugins || connection.offline || connection.metered || tools.busy) break;
+        if (await tools.installPlugin(plugin.id) === 'cancelled') break;
+      }
+      await this.checkPlugins();
+    } finally { this.installingPlugins = false; }
+  }
+
   /** Poll only from open views. The server keeps the queue and owns pause, disk checks and partial files. */
   watch() {
     this.observers++;
+    this.connection = network();
     const stop = onNetworkChange(() => { this.connection = network(); });
     if (this.observers === 1) void this.poll();
     return () => {
@@ -330,8 +378,12 @@ export class SetupDownloads {
       const first = !keys.has(key) && t.active;
       if (first) keys.add(key);
       if (!t.active && !size) continue;
+      const source = this.rows.selected.find(s => s.job === t.job && s.option.revision === t.revision)?.option;
+      const hubModel = source && modelSource(source) === products.huggingface.name;
       items.push({
-        id: t.computer + '/' + (t.revision || t.model), name: t.name + ' · ' + t.where, state: t.state,
+        id: t.computer + '/' + (t.revision || t.model), state: t.state,
+        name: (hubModel ? products.huggingface.name + ' · ' : '') + t.name + ' · ' + t.where,
+        product: hubModel ? 'huggingface' : undefined,
         message: t.message, size, done, pause: first && t.state === 'downloading', resume: first && t.manual,
         control: first ? control => app.client.localModels(this.profile, { id: t.id, control }) : undefined,
       });
@@ -345,13 +397,15 @@ export class SetupDownloads {
     }
     if (speech) {
       items.push({
-        ...speech, name: 'Speech model', size: speech.size ?? 0, pause: speech.state === 'downloading', resume: speech.state === 'paused',
+        ...speech, product: 'huggingface', name: products.huggingface.name + ' · Speech model', size: speech.size ?? 0,
+        pause: speech.state === 'downloading', resume: speech.state === 'paused',
         control: control => app.client.localModels(this.profile, { speech: speech.id, control }),
       });
     }
     if (hub) {
       items.push({
-        ...hub, name: 'Hugging Face · ' + hub.where, pause: hub.state === 'downloading', resume: hub.state === 'paused',
+        ...hub, product: 'huggingface', name: products.huggingface.name + ' · ' + hub.where,
+        pause: hub.state === 'downloading', resume: hub.state === 'paused',
         control: action => app.client.hubModel(this.profile, { id: hub.id, action }),
       });
     }
@@ -365,7 +419,8 @@ export class SetupDownloads {
     }
     if (tools.busy) {
       const held = tools.held || tools.run?.state === 'paused';
-      items.push({ id: 'tools', name: tools.runtimes ? 'Tools on this computer' : 'Optional tools', state: held ? 'paused' : 'installing',
+      const product = tools.plugin?.id;
+      items.push({ id: 'tools', product, name: tools.runtimes ? 'Tools on this computer' : pluginNames.get(product ?? '') ?? 'Optional tools', state: held ? 'paused' : 'installing',
         message: tools.held ? 'When you resume, unfinished tools will start over.' : tools.status,
         size: 0, done: 0, pause: !held, resume: held, control: a => tools.control(a) });
     }
@@ -378,6 +433,7 @@ export class SetupDownloads {
 
   async control(action: Control) {
     if (this.sending) return;
+    if (action === 'cancel') this.cancelPlugins = true;
     this.sending = true;
     ++this.pollId;
     this.problem = '';

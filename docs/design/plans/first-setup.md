@@ -148,9 +148,9 @@ They use example states on an English desktop with NVIDIA support and a [CC0 sam
 
 **Cuts and captions work without extra downloads.** → **Keep built-in tools**
 
-- Group plugins by result, with an example, size, dependencies, cost, licence and eligible computers. Until individual installs ship, show `OptionalTools`
-  under Change as one optional group. Review the whole list before approving it. The individual choices in the still require the new catalogue.
-- Cinetic animates titles, HyperFrames times phrases. Offer Bloodshot for 3D when a renderer ships. Include Git, Node and browser needs in the same action.
+- Group plugins by result, with an example, size, dependencies, cost, licence and eligible computers. Select compatible plugins on the first page
+  and in Extras. Show the total download and let people untick each one. Built-in editing remains available offline or after a failed install.
+- Cinetic animates titles, HyperFrames times phrases and Bloodshot draws 3D layers. Include Git, Node and browser needs in the same action.
   Offer auto-editor or built-in cuts, voice cleanup, volume, library sounds, earshot effects, thumbnails and screen reading (RapidOCR/Tesseract).
   Include source cards (Chromium), quality measurement (VMAF), LUMEN backdrops and stock footage. Say what uses the web and what stays here.
 - Change can connect personal tools, SigLIP picture search, a local image model, WanGP or another generator for pictures, clips, voice or music.

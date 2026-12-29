@@ -35,3 +35,17 @@ The optional example interview is an excerpt from NASA Earth Science Subject Mat
 
 Rushes calls external programs (for example FFmpeg, whisper.cpp, auto-editor, DeepFilterNet, gitleaks) as separate
 processes; they are not distributed with Rushes and keep their own licences. See components/registry.yaml.
+
+The product logos in ui/src/lib/logos are trademarks of their respective owners.
+They identify the products in the studio and are excluded from the Rushes licence.
+  - Premiere Pro — Adobe Inc. — https://www.adobe.com/cc-shared/assets/img/product-icons/svg/premiere-pro.svg
+  - DaVinci Resolve — Blackmagic Design Pty. Ltd. — https://commons.wikimedia.org/wiki/File:DaVinci_Resolve_17_logo.svg (Asav)
+  - Final Cut Pro — Apple Inc. — https://www.apple.com/v/final-cut-pro/w/images/overview/welcome/icon_final_cut__yfw80qlav4yq_large_2x.png
+  - Kdenlive — KDE e.V. — https://github.com/KDE/kdenlive/blob/master/data/icons/sc-apps-kdenlive.svg
+  - Claude — Anthropic PBC — https://claude.ai/favicon.svg
+  - ChatGPT — OpenAI — https://cdn.oaistatic.com/assets/favicon-l4nq08hd.svg
+  - Ollama — Ollama, Inc. — https://ollama.com/public/ollama.png
+  - Hugging Face — Hugging Face, Inc. — https://huggingface.co/front/assets/huggingface_logo-noborder.svg
+  - Cinetic — Leonxlnx — https://github.com/Leonxlnx/cinetic/blob/main/docs/brand/mark-dark.svg
+  - HyperFrames — HeyGen — https://hyperframes.heygen.com/favicon.svg
+  - Bloodshot — Anomaly — https://github.com/anomalyco/bloodshot/blob/c39a3753b79a424d3648876a668f4be4cad7d021/docs/brand/bloodshot-dark.svg

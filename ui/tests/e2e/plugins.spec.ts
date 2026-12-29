@@ -24,6 +24,11 @@ test('three examples play muted, identify an earlier version, compare the shot a
     { ...plugin, id: 'graphics/bloodshot', name: 'Bloodshot', version: '0.1.1', sample_version: '0.1.0', description: 'Show how three layers fit together in 3D.' },
   ] })));
   await page.goto('#/settings/plugins');
+  for (const name of ['Cinetic', 'HyperFrames', 'Bloodshot']) {
+    const logo = page.getByRole('region', { name }).locator(`img[data-product="graphics/${name.toLowerCase()}"]`);
+    await expect(logo).toHaveAttribute('alt', '');
+    await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
   const movie = row(page).locator('video');
   await expect.poll(() => page.locator('[data-plugin] video').evaluateAll(videos =>
     videos.filter(v => v instanceof HTMLVideoElement && v.muted && !v.paused && v.currentTime > 0 && v.loop).length,

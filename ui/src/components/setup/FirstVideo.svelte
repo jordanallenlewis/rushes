@@ -3,10 +3,12 @@
   import { app } from '../../lib/app.svelte';
   import { steps, type FirstSetup, type Step, type SetupMovie } from '../../lib/firstSetup';
   import { downloads } from '../../lib/setupDownloads.svelte';
+  import { pluginNames } from '../../lib/plugins';
   import { refusedFile } from '../../lib/uploads.svelte';
   import { emptyProject, projectFromFiles } from '../../lib/dropped';
   import ExampleDownload from '../start/ExampleDownload.svelte';
   import Icon from '../Icon.svelte';
+  import ProductLogo from '../ProductLogo.svelte';
 
   let { journal, features, repair, leave, blocked, own, waitingFiles }: {
     journal: FirstSetup; features: string[]; repair: (step: Step) => void; leave: (show: () => void) => Promise<void>;
@@ -38,8 +40,9 @@
   const deferred = $derived(steps.slice(0, -1).filter(s => journal.choices?.[s.id]?.state !== 'saved'));
   const unresolved = $derived(movie?.rows.filter(r => r.state !== 'ok') ?? []);
   const missing = $derived(downloads.rows.blocked);
+  const unavailable = $derived((journal.features ?? []).filter(id => !features.includes(id)).map(id => pluginNames.get(id)));
   const transcript = $derived(unresolved.some(row => row.what === 'Example transcript'));
-  const ready = $derived(seen && movie?.ready && !unresolved.length && !deferred.length && !blocked && !downloads.problem && !downloads.active && !downloads.failures.length && !downloads.rows.blocked.length);
+  const ready = $derived(seen && movie?.ready && !unavailable.length && !unresolved.length && !deferred.length && !blocked && !downloads.problem && !downloads.active && !downloads.failures.length && !downloads.rows.blocked.length);
   const status = $derived(ready ? 'Ready' : waiting || running ? 'Still setting up' : movie ? 'Example only' : 'First video');
   const fixes: Record<Step, string> = {
     computers: 'Check computers', projects: 'Check folder', speech: 'Check speech tools', extras: 'Check plugins',
@@ -125,6 +128,11 @@
       <span>{ready ? 'Your edit is ready.' : movie.ready && !seen ? 'Play the video with sound to check the cut.' : transcript ? 'Rushes used the interview transcript for this edit.' : 'Play the finished interview.'}</span>
     {/if}
   </div>
+  {#if !downloads.installingPlugins && unavailable.length}
+    <p class="fallback" role="status">Unavailable for now · {unavailable.join(', ')}. You can edit with the built-in tools.
+      <button class="btn ghost sm" onclick={() => repair('extras')}>Review plugins</button>
+    </p>
+  {/if}
   {#if problem}
     <p role="alert">{problem}</p>
     <button class="btn sm" onclick={render}>Try again</button>
@@ -152,8 +160,9 @@
       <b>{status}</b>
       {#if blocked}<button class="btn sm" onclick={() => repair('projects')}>Check folder</button>{/if}
       {#each movie?.rows ?? [] as row}
+        {@const plugin = row.step === 'extras' && [...pluginNames].find(([, name]) => name === row.what)?.[0]}
         <div class="result">
-          <span>{row.what} · {row.where}<small>{row.state === 'skipped' && !row.text.startsWith('Not tested') ? 'Not tested. ' : ''}{row.text}</small></span>
+          <span>{#if plugin}<ProductLogo id={plugin} size={16} inline />{/if}{row.what} · {row.where}<small>{row.state === 'skipped' && !row.text.startsWith('Not tested') ? 'Not tested. ' : ''}{row.text}</small></span>
           {#if row.state !== 'ok' && unresolved.find(r => r.step === row.step) === row}<button class="btn sm" onclick={() => row.step === 'video' ? render() : repair(row.step)}>{fixes[row.step]}</button>{/if}
         </div>
       {/each}
@@ -185,7 +194,8 @@
   .line span { width: 100%; }
   .video > .btn { color: var(--c-muted); }
   .line, .result { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--s-3); padding-block: var(--s-3); }
-  .line span, small { font-size: var(--fs-sm); color: var(--c-muted); }
+  .line span, small, .fallback { font-size: var(--fs-sm); color: var(--c-muted); }
+  .fallback { text-align: center; margin-block-end: var(--s-3); }
   .result { border-bottom: 1px solid var(--c-line); }
   .result span { flex: 1 1 15rem; }
   small { display: block; }

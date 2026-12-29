@@ -94,7 +94,10 @@ for (const width of [1440, 390]) {
           await expect(sheet.getByRole('radio', { name: /Talking head/ })).toBeChecked();
           await expect(sheet.locator('video').first()).toHaveJSProperty('paused', true);
         }
-        if (i === 5) for (const plugin of ['Cinetic', 'HyperFrames', 'Bloodshot']) await expect(sheet.getByText(plugin, { exact: true })).toBeVisible();
+        if (i === 5) for (const plugin of ['Cinetic', 'HyperFrames', 'Bloodshot']) {
+          await expect(sheet.getByText(plugin, { exact: true })).toBeVisible();
+          await expect(sheet.getByRole('checkbox', { name: plugin })).toBeDisabled();
+        }
         if (i === 7) {
           await expect(sheet.locator('video[aria-label="Finished example"]')).toBeVisible();
           await enter(page, sheet.locator('.video summary'));

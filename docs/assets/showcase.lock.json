@@ -3,11 +3,11 @@
     "rev": 1
   },
   "features": {
-    "rev": 24,
+    "rev": 25,
     "watch": "58d43e4a63e9ceeb4de10005bc5b9b20625fba97cc2ad833490379079062fafb"
   },
   "plugins": {
-    "rev": 2,
+    "rev": 3,
     "watch": "74fabf9747c9352efe5d99bb701b18b0ddc7e8ac010b353e1c98cdd0fa2944be"
   },
   "readme_before_after": {
@@ -24,7 +24,7 @@
   },
   "studio": {
     "rev": 1,
-    "watch": "87d71f8f9e14795202dc19c40639767df9aab4466ad0caacf358ce6f60bf56b8"
+    "watch": "3b2702f0d557b6a40eba05775e1f8565fe32619e31ce3e81d2d766ac51af354d"
   },
   "studio_interview": {
     "rev": 1,

@@ -507,6 +507,8 @@ test('shows plugin choices beside the finished video and distinguishes uncertain
   await expect(box.locator('.plugins')).toBeHidden();
   await box.getByText('Plugins in the finished video').click();
   await expect(box.locator('.plugins')).toBeVisible();
+  await expect(box.locator('img[data-product="graphics/cinetic"][alt=""]')).toHaveCount(2);
+  await expect(box.locator('img[data-product="recording"]')).toHaveCount(0);
   await expect(box).toContainText('Used Cinetic 3.0.0 · MIT');
   await expect(box).toContainText('Visible · 99% similar');
   await expect(box).toContainText('Suggested HyperFrames');

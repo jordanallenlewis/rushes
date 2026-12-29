@@ -1359,6 +1359,7 @@ class Maker:
         return units, plan, story, self.document(look, units, plan)
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
+        from ..serve import start  # noqa: PLC0415
         from . import plugins  # noqa: PLC0415
 
         about = maker_words(self.prof, self.ctx.take)
@@ -1371,7 +1372,8 @@ class Maker:
             entries = edit_log.snapshot(self.ctx.take) if (self.ctx.take / edit_log.LOG).is_file() else {}
         except RushesError:
             return doc  # maker_words logged the error. We cannot check earlier refusals.
-        return plugins.suggest(doc, look, self.prof, about, entries, self.run_dir / "work")
+        suggestions = start.read(self.ctx.take).get("plugin_suggestions")
+        return plugins.suggest(doc, look, self.prof, about, entries, self.run_dir / "work", suggestions)
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
         early: list[dict] = []

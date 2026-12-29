@@ -1,7 +1,9 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { downloads } from '../lib/setupDownloads.svelte';
+  import { downloads, modelSource } from '../lib/setupDownloads.svelte';
+  import { products } from '../lib/logos';
   import { amount, keyOf, pick, picked, selection, totals, type Advice, type ModelRow, type ModelAction, type Picks } from '../lib/localModels';
   import ThinBar from './ThinBar.svelte';
   import ModelHub from './ModelHub.svelte';
@@ -175,7 +177,12 @@
                   {/each}
                 </select>
               </label>
-              {#if o}<p>{o.licence} · {amount(o.extra)} to download. {o.method}</p>{/if}
+              {#if o}
+                <p>{o.licence} · {amount(o.extra)} to download. {o.method}</p>
+                {#if modelSource(o) === products.huggingface.name}
+                  <p><ProductLogo id="huggingface" size={18} inline />{products.huggingface.name}</p>
+                {/if}
+              {/if}
             {/if}
             {#if o?.measurement}
               {@const t = o.measurement}
@@ -198,7 +205,7 @@
             {/if}
             <div class="actions">
               {#if o && row.options.length > 1}<button class="btn sm" aria-expanded={compare} onclick={() => compare = !compare}>Compare</button>{/if}
-              <button class="btn sm" aria-haspopup="dialog" disabled={locked} onclick={() => hub?.browse(row.job)}><Icon name="search" size={14} />Find more on Hugging Face</button>
+              <button class="btn sm" aria-haspopup="dialog" disabled={locked} onclick={() => hub?.browse(row.job)}><ProductLogo id="huggingface" size={18} />Find more on Hugging Face</button>
               <button class="btn sm ghost" disabled={locked} onclick={() => row.saved.model ? refresh({ reset: row.job }) : choose(row.job, row.suggested ? keyOf(row.suggested) : '')}>Always use the recommended one</button>
             </div>
             {#if compare && o}<ModelComparison job={row.job} options={[o, ...row.options.filter(v => keyOf(v) !== keyOf(o)).slice(0, 2)]} />{/if}

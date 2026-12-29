@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   import { app } from '../lib/app.svelte';
   import { bytes } from '../lib/noticeModel';
   import { tools } from '../lib/tools.svelte';
@@ -9,8 +10,9 @@
   import InstallStatus from './InstallStatus.svelte';
   import PluginSample from './PluginSample.svelte';
 
-  let { checks = $bindable(), onupdates }: { checks?: string[]; onupdates?: () => void } = $props();
-  let inventory = $state.raw<Awaited<ReturnType<typeof app.client.plugins>>>();
+  type Inventory = Awaited<ReturnType<typeof app.client.plugins>>;
+  let { onupdates, oninventory }: { onupdates?: () => void; oninventory?: (data: Inventory) => void } = $props();
+  let inventory = $state.raw<Inventory>();
   let failed = $state(false);
   let changing = $state(false);
   let removing = $state.raw<Plugin>();
@@ -23,7 +25,10 @@
     failed = false;
     try {
       const data = await app.client.plugins();
-      if (mine === request) inventory = data;
+      if (mine === request) {
+        inventory = data;
+        oninventory?.(data);
+      }
     } catch { if (mine === request) failed = true; }
   }
   $effect(() => { void tools.revision; void load(); });
@@ -65,7 +70,7 @@
       <PluginSample plugin={p} />
       <div class="info">
         <header>
-          <h3>{p.name}</h3>
+          <h3><ProductLogo id={p.id} size={24} />{p.name}</h3>
           <span class="muted">{p.version}</span>
           {#if p.ready}<span class="ready"><Icon name="check" size={14} />Ready</span>{/if}
         </header>
@@ -102,9 +107,6 @@
             {#if p.managed}<button class="btn" disabled={busy || p.busy} onclick={() => removing = p}>Remove</button>{/if}
           </div>
         {/if}
-        {#if checks && (p.ready || checks.includes(p.id))}
-          <label class="actions"><input type="checkbox" value={p.id} bind:group={checks} />Test {p.name} on the example</label>
-        {/if}
         <details>
           <summary>Requirements and licence</summary>
           <p>{p.systems.map(s => s === 'linux-x64' ? 'Linux x64' : s).join(', ')} · {p.mem_gb} GB of memory · {bytes(p.temp_bytes)} of temporary space</p>
@@ -129,7 +131,7 @@
   section + section { border-top: 1px solid var(--c-line); }
   .info { min-width: 0; overflow-wrap: anywhere; }
   header, .actions, .ready { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
-  h3 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
+  h3 { display: flex; align-items: center; gap: var(--s-3); white-space: nowrap; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .ready { margin-left: auto; gap: var(--s-1); color: var(--c-success); }
   .muted, details { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   p, details { margin-top: var(--s-2); }

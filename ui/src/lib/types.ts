@@ -370,6 +370,9 @@ export interface Plugin {
   installed_bytes: number; installed_estimate_bytes: number; installed_version: string; download_bytes: number;
   systems: string[]; mem_gb: number; temp_bytes: number; shared: string[]; dependencies: string[];
   sample: boolean; sample_version?: string; projects: string[]; busy: boolean; hidden: boolean;
+  /** Offered only to the owner of a computer that supports setup recommendations. */
+  setup_eligible?: boolean; setup_suggested?: boolean; setup_reason?: string;
+  setup_disk?: number; setup_available_bytes?: number;
 }
 
 export interface Run {

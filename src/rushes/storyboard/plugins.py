@@ -5,7 +5,8 @@ Invariants:
 - Only a local, tested copy can be accepted. Test: tests/test_storyboard_plugins.py::test_install_does_not_accept
 - Only the offered data can become a pin. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
 - One request for 3D offers one example, without inventing a real object's layer order. Test: tests/test_storyboard_plugins.py::test_three_layers
-- With automatic graphics off, only a direct request for 3D can offer one scene. Test: tests/test_storyboard_plugins.py::test_direct_request
+- With automatic graphics off, existing projects can still request 3D. Test: tests/test_storyboard_plugins.py::test_direct_request
+- New projects respect Setup's choices even with automatic graphics on. Test: tests/test_storyboard_plugins.py::test_setup_suggestions
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from .. import plugin_catalogue, plugin_inventory, plugin_preferences, templates
+from .. import plugin_catalogue, plugin_inventory, plugin_preferences, profiles, templates
 from ..broll import norm
 from ..contract import RushesError
 from ..decision_id import digest
@@ -246,7 +247,9 @@ def _valid(row: dict, spec: dict) -> bool:
         return False
 
 
-def suggest(doc: dict, look: dict, prof: Any, about: str, entries: dict, work: Path) -> dict:
+def suggest(
+    doc: dict, look: dict, prof: Any, about: str, entries: dict, work: Path, suggestions: list[str] | None = None
+) -> dict:
     """At most one suggestion per kept part. Each job has one reviewed template."""
     notes = f"{prof.get('style.notes') or ''}. {about}"
     for beat in doc["beats"]:
@@ -254,24 +257,37 @@ def suggest(doc: dict, look: dict, prof: Any, about: str, entries: dict, work: P
         beat.pop("plugin_request", None)
         beat["plugin_reason"] = "The recording already shows what the viewer needs."
     graphics = prof.get("graphics.enabled")
-    if "graphics" in (prof.get("stages.skip") or []) or _PLAIN.search(notes) or (not graphics and not _THREE_D.search(about)):
+    # An empty Setup selection is an explicit opt-out. Older projects have no snapshot.
+    if isinstance(suggestions, list):
+        locked_off = not graphics and profiles._locked(["graphics.enabled"], prof.get("locks") or [])
+        selected = () if locked_off else tuple(suggestions)
+    elif graphics:
+        selected = _IDS
+    else:
+        selected = ("graphics/bloodshot",) if _THREE_D.search(about) else ()
+    if "graphics" in (prof.get("stages.skip") or []) or _PLAIN.search(notes) or not selected:
         for beat in doc["beats"]:
             beat["plugin_reason"] = "This edit calls for simple cuts or has graphics switched off."
         return doc
     requests = {}
-    if graphics:
-        wanted = _phrases(notes)
+    if "graphics/cinetic" in selected or "graphics/hyperframes" in selected:
+        wanted = _phrases(notes if graphics else about)
         # Only a title supplied for this recording can stand in for a missing card.
         opening = next((m[1] for m in _TITLE.finditer(about) if not _NO.search(about[: m.start()])), "")
         said = edits.words_of(doc, {f["name"]: f.get("words") or [] for f in look["files"]}) if wanted else {}
         for index, b in enumerate(doc["beats"]):
+            if not graphics and b["cards"] and (index or not opening):
+                continue
             key = b["id"]
             words = [w for w in said.get(key, {}).get("words", []) if not edits.taken_out(w[1], w[2], b["heard"]["trims"])]
-            if pair := _request(b, words, wanted, prof, "" if index else opening):
+            pair = _request(b, words, wanted, prof, "" if index else opening)
+            if pair and pair[0] in selected:
                 requests[key] = pair
     # A 3D example has flexible timing. Never displace a title or words requested at a specific time.
     # With automatic graphics off, the maker can still ask for this one scene in the brief.
-    scene = _layers(notes if graphics else about, [b for b in doc["beats"] if b["id"] not in requests], entries)
+    scene = None
+    if "graphics/bloodshot" in selected:
+        scene = _layers(notes if graphics else about, [b for b in doc["beats"] if b["id"] not in requests], entries)
     available = {}
     for b in doc["beats"]:
         key = b["id"]

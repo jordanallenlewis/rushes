@@ -1,13 +1,15 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { app } from '../../lib/app.svelte';
-  import { downloads as queue } from '../../lib/setupDownloads.svelte';
+  import { downloads as queue, modelSource } from '../../lib/setupDownloads.svelte';
+  import { products } from '../../lib/logos';
   import { amount } from '../../lib/localModels';
   import { managed } from '../../lib/managed.svelte';
   import { shell } from '../../lib/shell.svelte';
   import { tools } from '../../lib/tools.svelte';
   import ThinBar from '../ThinBar.svelte';
   import Icon from '../Icon.svelte';
+  import ProductLogo from '../ProductLogo.svelte';
 
   let { summary = false, speech = false, tasks = false }: { summary?: boolean; speech?: boolean; tasks?: boolean } = $props();
   let confirming = $state(false);
@@ -24,7 +26,7 @@
   const source = $derived(queue.rows.missing.length && packages?.source && packages.command);
   const unknown = $derived(queue.desktop?.part === 'ffmpeg' && queue.desktop.state === 'downloading' && !queue.desktop.total);
   $effect(() => {
-    if (!plan && app.caps.local_models) return queue.observe();
+    if (!plan) return queue.observe();
   });
   $effect(() => {
     if (plan) return;
@@ -49,9 +51,13 @@
           {/each}
         {/if}
         {#each d.rows as { job, title, option: o } (job)}
+          {@const publisher = modelSource(o)}
           <div class="part">
             <div class="line"><span>{title}</span><span class="num">{o.installed ? 'Installed' : amount(o.extra)}</span></div>
-            <p>{o.name} · {o.licence} · {o.source || (o.engine === 'asr/faster-whisper' ? 'Hugging Face' : 'Rushes catalogue')}</p>
+            <p>{o.name} · {o.licence} ·
+              {#if publisher === products.huggingface.name}<span class="publisher"><ProductLogo id="huggingface" size={16} inline />{publisher}</span>
+              {:else}{publisher}{/if}
+            </p>
             <p>{o.reason}</p>
           </div>
         {/each}
@@ -131,7 +137,7 @@
       <details class="more">
         <summary>Details</summary>
         {#each bar.items as row (row.id)}
-          <p><strong>{row.name}</strong> · {row.message || row.state}</p>
+          <p><strong>{#if row.product}<ProductLogo id={row.product} size={16} inline />{/if}{row.name}</strong> · {row.message || row.state}</p>
         {/each}
         {#if bar.items.some(t => t.control)}
           {#if confirming}
@@ -170,6 +176,7 @@
   .group .num { color: var(--c-muted); }
   code { display: block; padding-block: var(--s-2); color: var(--c-text); user-select: all; }
   .part { padding-block-start: var(--s-3); }
+  .publisher { white-space: nowrap; }
   .part .line { font-size: var(--fs-md); }
   strong, summary:hover { color: var(--c-text); font-weight: 550; }
   summary { cursor: pointer; min-height: var(--h-md); align-content: center; text-align: start; }

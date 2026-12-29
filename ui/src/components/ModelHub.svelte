@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
@@ -38,7 +39,7 @@
   const active = $derived(!!status.active || !!incoming);
   const transfer = $derived(status.state === 'downloading' || status.state === 'paused');
   const title = $derived(rows.find(row => row.job === (view === 'progress' ? status.job : job))?.title);
-  const topic = $derived(view === 'search' ? 'Find more on Hugging Face' : view === 'confirm' || incoming ? 'Review download'
+  const topic = $derived(view === 'search' ? 'Find more on Hugging Face' : view === 'confirm' || incoming ? 'Review Hugging Face download'
     : status.state === 'signin' ? 'Hugging Face sign-in' : 'Hugging Face download');
 
   async function open(next: typeof view) {
@@ -201,14 +202,15 @@
 
 {#if status.signed_in}
   <div class="summary">
-    <span>Hugging Face sign-in on this computer</span>
+    <span><ProductLogo id="huggingface" size={18} inline />Hugging Face sign-in on this computer</span>
     <button class="btn sm" disabled={sending} onclick={() => update({ action: 'signout' })}>Sign out of Hugging Face</button>
   </div>
 {/if}
 {#if !view && error}<p role="alert">{error}</p>{/if}
 {#if status.state !== 'idle'}
   <div class="summary">
-    <div><strong>{incoming ? 'Review a Hugging Face download' : status.repo || 'Hugging Face'}</strong>
+    <div><strong><ProductLogo id="huggingface" size={18} inline />{incoming ? 'Review a Hugging Face download' : 'Hugging Face'}</strong>
+      {#if !incoming && status.repo}<p>{status.repo}</p>{/if}
       <p class="muted t-sm">{status.message}</p>
     </div>
     <button class="btn sm" onclick={() => open('progress')}>{incoming ? 'Review' : 'Show details'}</button>
@@ -217,7 +219,7 @@
 <dialog class="dialog" bind:this={dialog} aria-labelledby={uid} onkeydown={e => e.stopPropagation()} onclose={() => { view = ''; accepted = error = ''; }}>
   <header class="split">
     <div>
-      <h2 class="t-xl" tabindex="-1" bind:this={heading} id={uid}>{topic}</h2>
+      <h2 class="t-xl" tabindex="-1" bind:this={heading} id={uid}><ProductLogo id="huggingface" size={22} />{topic}</h2>
       {#if title}<p class="muted">{title}</p>{/if}
     </div>
     <button class="btn ghost icon" aria-label="Close" onclick={() => dialog.close()}><Icon name="x" /></button>
@@ -225,7 +227,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if view === 'search'}
     <form onsubmit={e => { e.preventDefault(); void search(); }}>
-      <input class="input" aria-label="Model name or author" placeholder="Model name, @author or author/model" type="search" spellcheck="false" autocomplete="off" bind:value={query} bind:this={searchBox} />
+      <input class="input" aria-label="Model name or author" placeholder="Model name or @author" type="search" spellcheck="false" autocomplete="off" bind:value={query} bind:this={searchBox} />
       <button class="btn primary" disabled={searching}><Icon name="search" size={14} />Search</button>
     </form>
     <p class="muted t-sm">Searches are anonymous. Your recordings and computer details stay private.</p>
@@ -309,6 +311,7 @@
     border: 0; padding: var(--s-8); margin: auto; overflow: hidden; overflow-wrap: anywhere; }
   dialog[open] { display: flex; flex-direction: column; gap: var(--s-4); }
   dialog::backdrop { background: var(--c-smoke); }
+  h2 { display: flex; align-items: center; gap: var(--s-3); }
   h2:focus { outline: none; }
   header p { margin-top: var(--s-1); }
   .input { flex: 1; min-width: 0; background: var(--c-bg); border-color: var(--c-line); }
@@ -338,6 +341,7 @@
   .btn { white-space: normal; height: auto; min-height: var(--h-md); max-width: 100%; }
   @media (max-width: 550px) {
     dialog { padding: var(--s-5); }
+    h2.t-xl { font-size: var(--fs-lg); line-height: var(--lh-lg); }
     article { padding: var(--s-4); }
     .actions, .summary, form { gap: var(--s-3); flex-wrap: wrap; }
     .input { flex-basis: 200px; }

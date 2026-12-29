@@ -103,7 +103,9 @@ it('requires an explicit choice to read a local login and to save it', async () 
   const save = screen.getByRole('checkbox');
   expect(save).not.toBeChecked();
   await fireEvent.click(save);
-  await click('Use the Hugging Face sign-in on this computer');
+  const local = await btn('Use my local Hugging Face sign-in');
+  expect(local.querySelector('img[data-product="huggingface"]')).toHaveAttribute('alt', '');
+  await fireEvent.click(local);
   expect(send).toHaveBeenLastCalledWith('talk', { action: 'local', id: 'run', save: true });
 });
 

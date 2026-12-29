@@ -114,6 +114,8 @@ def _available(root: Path, runs: Runs, owner: bool) -> dict:
             and bool(_sample("before.webp") and _sample("before.webm")),
             **plugin_preferences.preference(eid),
         )
+    if owner:
+        plugin_inventory.setup_options(rows)
     return {"plugins": rows, "owner": owner}
 
 

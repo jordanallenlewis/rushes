@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   // The server supplies only eligible choices. A download changes availability, never the storyboard.
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -86,12 +87,12 @@
 {/if}
 {#if refused && choice}
   <section aria-label="Plugin choice">
-    <p>Keeping the recording. You hid {pluginName(choice.id)} for {refused === 'scene' ? 'this scene' : refused === 'video' ? 'this video' : 'this video and future videos'}.</p>
+    <p>Keeping the recording. You hid <strong><ProductLogo id={choice.id} size={18} inline />{pluginName(choice.id)}</strong> for {refused === 'scene' ? 'this scene' : refused === 'video' ? 'this video' : 'this video and future videos'}.</p>
     {#if activeOp && mayChoose}<button class="btn sm" disabled={!editable} onclick={() => onundo ? onundo(activeOp!) : b.undo(activeOp)}>Undo this choice</button>{/if}
   </section>
 {:else if offer && (!result?.used || !accepted || !offer.ready) && (accepted || offer.ready || offer.installable)}
   <section aria-label="{offer.name} for this part">
-    <p><strong>{offer.name}</strong> <span>{offer.version}{offer.licence ? ` · ${offer.licence}` : ''} · This computer · No estimate yet</span></p>
+    <p class="offer"><strong><ProductLogo id={offer.id} size={18} inline />{offer.name}</strong> <span>{offer.version}{offer.licence ? ` · ${offer.licence}` : ''} · This computer · No estimate yet</span></p>
     <p>{offer.reason}</p>
     {#if offer.params.order && offer.params.order !== '123'}<p>{layerOrder(offer.params.order)}</p>{/if}
     <div class="stills">
@@ -159,6 +160,8 @@
 <style>
   section { display: flex; flex-direction: column; gap: var(--s-3); align-items: flex-start; min-width: 0; padding-block: var(--s-4); border-block: 1px solid var(--c-line); font-size: var(--fs-md); line-height: var(--lh-md); overflow-wrap: anywhere; }
   span, small, figcaption, .taste { color: var(--c-muted); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-sm); }
+  strong { white-space: nowrap; }
+  .offer { display: grid; gap: var(--s-1); }
   .stills { display: flex; gap: var(--s-3); width: 100%; }
   .stills:empty { display: none; }
   figure { flex: 1; min-width: 0; margin: 0; }

@@ -1,6 +1,6 @@
 # graphics
 
-**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every taste. Chapters appear in the description. The last shot remains on screen while the audio resolves.
+**Layer:** picture (after skin, before captions). Automatic cards are off by default (`[graphics] enabled = false`). [Setup](../how-to/gui.md#set-up-rushes) selects compatible plugins for storyboard suggestions on new projects. Each use needs approval. Chapters appear in the description. The last shot remains on screen while the audio resolves.
 
 ## What it does
 

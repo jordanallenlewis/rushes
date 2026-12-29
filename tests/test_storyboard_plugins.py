@@ -5,9 +5,10 @@ from copy import deepcopy
 
 import pytest
 
-from rushes import edit_log, origin, plugin_catalogue, plugin_inventory, plugin_preferences
+from rushes import edit_log, first_setup, origin, plugin_catalogue, plugin_inventory, plugin_preferences
 from rushes.artifacts import read_artifact
 from rushes.contract import RushesError
+from rushes.serve import start
 from rushes.storyboard import approve, bind, edits, plugins, propose
 
 from .storyboard_look import TEXT, profile, spoken
@@ -367,6 +368,59 @@ def test_no_unsupported_three_d(tmp_path, notes):
 def test_three_jobs_in_one_board(tmp_path):
     doc, _, _ = sketch(tmp_path, NOTES + " I would like a three-dimensional animation.")
     assert [b["plugin_offer"]["id"] for b in doc["beats"]] == [CINETIC, BLOODSHOT, HYPERFRAMES]
+
+
+def test_setup_suggestions(tmp_path, inventory):
+    def begin(name):
+        take = tmp_path / start.create(tmp_path, name)["take"]
+        start.save(take, {"about": 'Title card "Oak boat". Show “the hull” as I say it. Add a 3D animation.'})
+        start.apply(take, profile())
+        return take
+
+    def offered(take, **settings):
+        look = spoken()
+        look["files"][0]["kind"] = "video"
+        taste = profile(**settings)
+        grants = list(taste.get("plugins.allow"))
+        maker = propose.Maker(take, taste, take / "run", threads=1)
+        doc = maker.sketch(look)[-1]
+        said = edits.words_of(doc, {"talk.mp4": look["files"][0]["words"]})
+        offers = plugins.visible(doc, {}, take)
+        assert not any(o["accepted"] for o in offers.values())
+        assert not any("plugin" in p for p in approve.parts_of(doc, {}, said))
+        assert "profile/plugins.allow" not in edit_log.snapshot(take)
+        assert taste.get("plugins.allow") == grants
+        return [o["id"] for o in offers.values()]
+
+    original = begin("Original.mp4")
+    assert offered(original) == [BLOODSHOT]
+    save = dict(step="privacy", choices={"extras": "saved"}, source="suggestion")
+    first_setup.save(save | {"revision": 0, "features": [CINETIC, HYPERFRAMES, BLOODSHOT]})
+    selected = begin("Selected.mp4")
+    first_setup.save(save | {"revision": 1, "features": [CINETIC]})
+    one = begin("One.mp4")
+    first_setup.save(save | {"revision": 2, "features": []})
+    unticked = begin("Unticked.mp4")
+    assert offered(unticked) == []
+    assert offered(one) == [CINETIC]
+    assert offered(selected) == [CINETIC, BLOODSHOT, HYPERFRAMES]
+    assert offered(selected, **{"stages.skip": ["graphics"]}) == []
+    assert offered(selected, locks=["graphics"]) == []
+    graphics = {"graphics.enabled": True}
+    assert offered(unticked, **graphics) == []
+    assert offered(unticked, **graphics, **{"plugins.allow": [CINETIC]}) == []
+    assert offered(one, **graphics) == [CINETIC]
+    assert offered(selected, **graphics, locks=["graphics"]) == [CINETIC, BLOODSHOT, HYPERFRAMES]
+    assert offered(original, **graphics) == [CINETIC, BLOODSHOT, HYPERFRAMES]
+    assert offered(original) == [BLOODSHOT]
+    assert "plugin_suggestions" not in start.read(original)
+    # A failed install leaves this project on the built-in path. Later success applies only to new projects.
+    first_setup.save(save | {"revision": 3, "features": [HYPERFRAMES]})
+    inventory[HYPERFRAMES].update(ready=False, installable=True)
+    offline = begin("Offline.mp4")
+    inventory[HYPERFRAMES].update(ready=True, installable=False)
+    assert offered(offline) == []
+    assert offered(begin("Online.mp4")) == [HYPERFRAMES]
 
 
 def test_direct_request(tmp_path):

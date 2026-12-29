@@ -1,0 +1,86 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { planPlugins } from '../../src/lib/setupPlugins';
+import { SetupDownloads } from '../../src/lib/setupDownloads.svelte';
+import { tools } from '../../src/lib/tools.svelte';
+import type { Plugin } from '../../src/lib/types';
+
+const fresh = {
+  id: 'graphics/cinetic', setup_eligible: true, setup_suggested: true, setup_disk: 1, setup_available_bytes: 200,
+  installable: true, ready: false, download_bytes: 20, installed_estimate_bytes: 40, temp_bytes: 30,
+} as Plugin;
+const ready = { ...fresh, id: 'graphics/bloodshot', installable: false, ready: true };
+const other = { ...fresh, id: 'graphics/hyperframes' };
+const storage = { ram: 16, desktop: true, disks: [{ label: 'Models', path: '', disk: 1, free: 200, ok: true }] };
+const online = { offline: false, metered: false };
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('includes installed plugins without charging for their files and preserves an empty selection', () => {
+  const rows = [fresh, ready];
+  expect(planPlugins(rows, undefined, storage, 0, online)).toMatchObject({
+    ids: [fresh.id, ready.id], bytes: 20, pending: [fresh],
+  });
+  expect(planPlugins(rows, [], storage, 0, online)).toMatchObject({ ids: [], bytes: 0, pending: [] });
+  expect(planPlugins(rows, [ready.id], storage, 0, online)).toMatchObject({ ids: [ready.id], bytes: 0, pending: [] });
+});
+
+it('reserves room for models, downloads, installation and temporary files on the same disk', () => {
+  const rows = [fresh, other, ready];
+  const limited = planPlugins(rows, undefined, storage, 80, online);
+  expect(limited.ids).toEqual([fresh.id, ready.id]);
+  expect(limited.rows[1].blocked).toMatch(/disk space/);
+  expect(planPlugins(rows, [ready.id], storage, 80, online).rows[1].blocked).toBe('');
+  expect(planPlugins(rows, [other.id, ready.id], storage, 80, online).ids).toEqual([other.id, ready.id]);
+  expect(planPlugins(rows, undefined, storage, 180, online).ids).toEqual([]);
+  expect(planPlugins([{ ...other, setup_disk: 2 }], undefined, storage, 180, online).ids).toEqual([other.id]);
+});
+
+it('reconsiders smaller plugins when the local models displace a larger suggestion', () => {
+  const small = { ...other, id: ready.id, setup_suggested: false, temp_bytes: 5, installed_estimate_bytes: 5 };
+  const rows = [fresh, other, small];
+  expect(planPlugins(rows, undefined, storage, 0, online).ids).toEqual([fresh.id, other.id]);
+  expect(planPlugins(rows, undefined, storage, 80, online).ids).toEqual([fresh.id, small.id]);
+  expect(planPlugins(rows, [fresh.id, other.id], storage, 80, online).ids).toEqual([fresh.id]);
+});
+
+it('rejects unsupported computers and stale picks, and never silently opts in a personal copy', () => {
+  const unavailable = { ...fresh, setup_suggested: false, setup_eligible: false, setup_reason: 'No tested build.' };
+  const personal = { ...other, personal: true, setup_suggested: false };
+  const rows = [unavailable, personal];
+  expect(planPlugins(rows, undefined, storage, 0, online).ids).toEqual([]);
+  const chosen = planPlugins(rows, [fresh.id, other.id], storage, 0, online);
+  expect(chosen.ids).toEqual([other.id]);
+  expect(chosen.rows[0].blocked).toBe('No tested build.');
+});
+
+it('uses installed tools offline or metered and stops pending installs if the connection changes', async () => {
+  for (const connection of [{ ...online, offline: true }, { ...online, metered: true }]) {
+    expect(planPlugins([fresh, ready], undefined, storage, 0, connection).ids).toEqual([ready.id]);
+  }
+  const queue = new SetupDownloads();
+  const refresh = vi.spyOn(queue, 'checkPlugins').mockResolvedValue();
+  const start = vi.spyOn(tools, 'installPlugin').mockImplementation(async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    return 'done';
+  });
+  await queue.installPlugins([fresh, other]);
+  expect(start).toHaveBeenCalledExactlyOnceWith(fresh.id);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(queue.active).toBe(false);
+});
+
+it('waits for the selected runtime and skips all remaining plugins after cancellation', async () => {
+  const queue = new SetupDownloads();
+  const newRuntime = { id: 'test', name: 'Test', jobs: ['speech'], licence: 'MIT', size: 50 };
+  let finish!: (ok: boolean) => void;
+  vi.spyOn(tools, 'installRuntimes').mockImplementation(() => new Promise(resolve => finish = resolve));
+  vi.spyOn(queue, 'rows', 'get').mockReturnValue({ runtimes: [newRuntime] } as typeof queue.rows);
+  vi.spyOn(queue, 'checkPlugins').mockResolvedValue();
+  const start = vi.spyOn(tools, 'installPlugin').mockResolvedValue('cancelled');
+  void queue.installMissing();
+  const done = queue.installPlugins([fresh, other]);
+  expect(start).not.toHaveBeenCalled();
+  finish(false);
+  await done;
+  expect(start).toHaveBeenCalledExactlyOnceWith(fresh.id);
+});

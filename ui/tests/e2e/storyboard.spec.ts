@@ -1142,6 +1142,7 @@ test.describe('plugin choices', () => {
     });
     const s = await open(page, { owner: true, plugins, approves: true });
     const card = page.getByRole('region', { name: 'Cinetic for this part' });
+    await expect(card.locator('img[data-product="graphics/cinetic"]')).toHaveAttribute('alt', '');
     await expect(card).toContainText(suggestion.reason);
     await expect(card).toContainText(suggestion.alternative);
     await expect(card).toContainText('No estimate yet');

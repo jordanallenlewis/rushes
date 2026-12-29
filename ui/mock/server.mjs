@@ -922,7 +922,7 @@ if (!CAPS.first_setup) {
   CAPS.scan_ocr = argv.includes('--ocr');
   CAPS.scan_gitleaks = argv.includes('--gitleaks');
   const journal = { version: 1, revision: 0, step: 'language', done: setupDone, owner: true, dismissed: false, choices: {}, defaults: setupDefaults, writer: null };
-  // The same reviewed samples are available offline. This fixture never installs a plugin.
+  // Serve the reviewed examples offline. Successful installations only change this in-memory inventory.
   const plugins = [
     ['Cinetic', 'Bring the words of a title into place one at a time.', '3.0.0', 'MIT', 50000000],
     ['HyperFrames', 'Show each word of a phrase as the speaker says it.', '0.10.63', 'Apache-2.0', 250000000],
@@ -931,8 +931,15 @@ if (!CAPS.first_setup) {
     id: 'graphics/' + name.toLowerCase(), name, description, version, licence, download_bytes, sample: true,
     installable: true, state: 'install', reason: '', systems: [], mem_gb: 0, temp_bytes: 0, installed_estimate_bytes: download_bytes,
     dependencies: [], shared: [], projects: [], busy: false, ready: false,
+    setup_eligible: true, setup_suggested: true, setup_disk: 1, setup_available_bytes: 80e9, setup_reason: '',
   }));
-  setupRoute('GET', '/api/plugins', 'serve plugins', () => ({ owner: false, plugins }));
+  setupRoute('GET', '/api/plugins', 'serve plugins', () => ({ owner: true, plugins }));
+  setupRoute('POST', '/api/plugins', 'serve plugins', ({ id, action }) => {
+    const plugin = plugins.find(p => p.id === id);
+    const ok = plugin?.installable && action === 'install';
+    if (ok) Object.assign(plugin, { ready: true, installable: false, state: 'ready', download_bytes: 0 });
+    return { run_id: crypto.randomUUID(), take: 'setup', profile: 'tools', state: ok ? 'done' : 'failed', plugin: { id, action } };
+  });
   Object.assign(MIME, { '.webm': 'video/webm', '.webp': 'image/webp' });
   route('GET', '/api/plugins/samples/{name}', (req, res, { name }) => {
     if (!/^(before|cinetic|bloodshot|hyperframes)\.(webp|webm)$/.test(name)) return fail(res, 404, 'serve plugins', 'usage', 'Missing sample.', '');
@@ -971,6 +978,9 @@ if (!CAPS.first_setup) {
     examples.add(key);
     return { key, seconds: 6.5, ready: false, rows: [
       { what: 'Speech', where: hardware.name, state: 'skipped', text: 'The example uses a transcript.', step: 'speech' },
+      ...plugins.filter(p => p.ready && b.features?.includes(p.id)).map(p => ({
+        what: p.name, where: hardware.name, state: 'ok', text: 'Drew a sample on this computer.', step: 'extras',
+      })),
       { what: 'Example', where: hardware.name, state: 'ok', text: 'The example has sound.', step: 'video' },
     ] };
   });

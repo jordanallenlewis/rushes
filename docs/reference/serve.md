@@ -13,7 +13,13 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 
 ## Plugin controls
 
-`GET /api/plugins` lists the local catalogue without launching anything. The owner can send
+`GET /api/plugins` lists the local catalogue without launching anything. Owner responses include
+`setup_eligible`, `setup_suggested` and `setup_reason` for each plugin. Setup uses `setup_disk` and
+`setup_available_bytes` to check the whole selection alongside model downloads. Saving **Extras** records
+the selected IDs in `features`. New studio projects copy only ready, eligible IDs into `plugin_suggestions`.
+The storyboard still requires a choice for each part.
+
+The owner can send
 `{"id":"graphics/cinetic","action":"install"}` to `POST /api/plugins`. Install and update return a supervised
 Setup job. Poll, pause, resume or cancel it through the existing run endpoints. Remove affects only an idle managed
 copy. Keep and disconnect refer to the person's own files. Reset clears a standing refusal.

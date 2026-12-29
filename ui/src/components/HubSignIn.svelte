@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   import type { HubAction, HubStatus } from '../lib/localModels';
   import Icon from './Icon.svelte';
 
@@ -25,7 +26,7 @@
       <button class="btn primary" disabled={sending} onclick={() => send({ action: 'saved', id })}>Use my saved sign-in</button>
     {/if}
     {#if status.browser}
-      <button class="btn primary" disabled={sending} onclick={() => send({ action: 'browser', id, save })}>Sign in with Hugging Face<Icon name="external" size={14} /></button>
+      <button class="btn primary" disabled={sending} onclick={() => send({ action: 'browser', id, save })}><ProductLogo id="huggingface" size={18} />Sign in with Hugging Face<Icon name="external" size={14} /></button>
       <button class="btn" disabled={sending} onclick={() => send({ action: 'device', id })}>Sign in from another browser for this download</button>
     {/if}
     <div class="paste">
@@ -39,7 +40,7 @@
         <button class="btn primary" disabled={sending}>Use token</button>
       </form>
     </div>
-    <button class="btn" disabled={sending} onclick={() => send({ action: 'local', id, save })}>Use the Hugging Face sign-in on this computer</button>
+    <button class="btn" disabled={sending} onclick={() => send({ action: 'local', id, save })}><ProductLogo id="huggingface" size={18} />Use my local Hugging Face sign-in</button>
     {#if status.store_available}
       <label><input type="checkbox" bind:checked={remember} disabled={sending} />Save a new sign-in securely on this computer</label>
     {:else}

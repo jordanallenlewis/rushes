@@ -242,7 +242,10 @@ it('exports an editable ZIP from the keyboard and keeps the download with its pr
     render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
     const button = await screen.findByRole('button', { name: 'Export…' });
     await fireEvent.click(button);
-    expect(screen.getByRole('group', { name: 'Finish in another editor' })).toBeVisible();
+    const editors = screen.getByRole('group', { name: 'Finish in another editor' });
+    expect(editors).toBeVisible();
+    const logos = [...editors.querySelectorAll('img[data-product][alt=""]')];
+    expect(logos.map(img => img.getAttribute('data-product'))).toEqual(['premiere', 'resolve', 'fcp', 'kdenlive']);
     expect(screen.getAllByRole('menuitem').map(b => b.querySelector('.what')?.textContent)).toEqual([
       'YouTube', 'Shorts / vertical', 'Premiere Pro', 'DaVinci Resolve', 'Final Cut Pro', 'Kdenlive',
     ]);

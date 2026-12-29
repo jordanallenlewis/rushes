@@ -5,8 +5,9 @@ that animate cleanly, never cover your face, the camera overlay or the captions,
 
 ## 1. Install the renderer once
 
-[Settings → Plugins](gui.md#choose-plugins) offers Cinetic for animated titles and HyperFrames for phrases timed
-to speech. Both use the processor. Managed installs are available on Linux x64. Other systems can still use the
+Studio setup selects Cinetic for animated titles, HyperFrames for phrases timed to speech and Bloodshot for
+3D scenes when they fit this computer. You can untick each one in **Extras** or install it later in
+[Settings → Plugins](gui.md#choose-plugins). All three can use the processor. Managed installs are available on Linux x64. Other systems can still use the
 personal installs below. The CLI shows the same catalogue, including reasons a plugin cannot run here.
 
 ```bash

@@ -85,7 +85,10 @@ Choose **Step by step** to review each suggestion. **Change** opens more choices
 5. Review [speech and writing tools](../models.md#local-models). **Details** shows sizes, licences and computers.
    Choose **Install missing tools** if offered. You can keep going while the progress bar moves or find the
    downloads later in Tasks. Choose **Change** to compare models or search Hugging Face.
-6. Watch the [plugin examples](plugins.md) or choose **Keep built-in tools** for cuts and captions.
+6. In **Extras**, watch the [plugin examples](plugins.md). The same plugins are ticked here and on the
+   first page. Untick any to see the download total change. Choose **Install and continue**, or untick
+   them all and choose **Keep built-in tools**. If a download fails, continue with your first edit.
+   You can try the install again in **Settings → Plugins**.
 7. Review [automatic update checks](plugins.md#check-for-updates) and privacy. Rushes waits for you to choose
    which updates to install. The desktop keeps the answer you gave during installation.
 8. Play the finished interview with sound to hear the cut. **All checks and choices** shows whether Rushes

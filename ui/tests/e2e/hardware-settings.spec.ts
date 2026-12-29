@@ -622,7 +622,10 @@ test.describe('settings', () => {
     await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
     const form = (await page.locator('.form').boundingBox())!;
     expect(form.width).toBeLessThanOrEqual(640);
-    const rows = page.locator('.set-row');
+    // The public-domain credit includes a multiline attribution below the four controls.
+    const credits = page.locator('.set-row').filter({ hasText: 'Studio credits' });
+    await expect(credits.getByRole('link', { name: 'View credits' })).toBeVisible();
+    const rows = page.locator('.set-row').filter({ hasNotText: 'Studio credits' });
     await expect(rows).toHaveCount(4);
     for (const box of await rows.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); const c = e.lastElementChild!.getBoundingClientRect(); return { h: r.height, left: e.firstElementChild!.getBoundingClientRect().x - r.x, right: r.right - c.right }; }))) {
       expect(box).toEqual({ h: 44, left: 0, right: 0 }); // the label starts the row, the control ends it
@@ -691,6 +694,8 @@ test.describe('settings', () => {
   test('AI services: a row per service with what it is sent and a switch', async ({ page }) => {
     await page.goto('#/settings/ai');
     const row = (id: string) => page.locator(`[data-service="${id}"]`);
+    await expect(row('local').locator('img[data-product="ollama"]')).toHaveAttribute('alt', '');
+    await expect(row('provider:openai').locator('img[data-product]')).toHaveCount(0);
     const sends = row('local').locator('.sends');
     await expect(sends).toHaveText('Sends text only');
     expect(await sends.evaluate((e) => [getComputedStyle(e).fontSize, !!e.querySelector('svg')])).toEqual(['12px', true]);

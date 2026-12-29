@@ -44,8 +44,10 @@ The sample stays on this computer. The check also asks paired devices whether th
 ## Install first-choice tools
 
 On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.
-In **Set up Rushes**, review **Speech & writing** and **Extras**. The desktop app uses the same screen.
-In the terminal, `rushes setup` offers the same downloads during the check step. Press Enter to skip installation.
+In **Set up Rushes**, review **Speech & writing** and **Extras**. The studio also selects
+[compatible plugins](plugins.md) for new projects. Untick any you want to skip.
+In the terminal, `rushes setup` offers first-choice tools during the check step. Press Enter to skip installation.
+Use `rushes plugins list` to check plugins separately.
 
 Run `rushes tools status best` for the offline list. Run `rushes tools install best` to see it and confirm once,
 or add `--yes` for an unattended install. Rushes skips ready tools, tries the remaining downloads even if one

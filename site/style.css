@@ -102,6 +102,7 @@ footer p{margin:0}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
 .card h3{margin:0 0 6px;font-size:17px;letter-spacing:-.01em}
+.card ul+h3{margin-top:18px}
 .card p{margin:0;color:var(--muted);font-size:14.5px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
 .card .tag{display:inline-block;font:12px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 8px;margin:0 6px 6px 0}
