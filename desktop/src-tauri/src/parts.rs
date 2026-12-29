@@ -1,4 +1,4 @@
-//! Optional installs belong to the running studio. Keep one job across page changes,
+//! Installs belong to the running studio. Keep one job across page changes,
 //! including the idle engine restart needed to switch Python runtimes.
 
 use crate::shared::{lock, Shared};
@@ -8,6 +8,7 @@ use rushes_desktop_core::engine::{output, Invocation};
 use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::managed::Bundle;
 use rushes_desktop_core::parts::{self, Ask, Job, Nvidia, Part, Parts, Phase};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::Stdio;
@@ -25,6 +26,10 @@ pub struct Installs {
 
 impl Installs {
     pub fn set_managed(&self, managed: bool) {
+        // Each engine gets a new page. Wait for its own greeting and discovery.
+        let mut parts = lock(&self.parts);
+        parts.connection = None;
+        parts.ffmpeg = false;
         self.managed.store(managed, Ordering::SeqCst);
     }
 
@@ -52,6 +57,39 @@ fn send(app: &AppHandle, parts: &Parts) {
     window::run_in_studio(app, &parts.tell());
 }
 
+fn runs(shared: &Shared, program: &std::path::Path) -> bool {
+    output(
+        &shared.outside(Invocation::new(program).arg("-version")),
+        Duration::from_secs(5),
+    )
+    .is_some()
+}
+
+/// Before drawing, only check for shadowing of an already verified installation.
+pub fn engine_path(shared: &Shared) -> OsString {
+    let path = shared.path();
+    let folder = shared.engines.ffmpeg_folder();
+    if !folder.is_dir() {
+        return path;
+    }
+    parts::ffmpeg_path(&path, &folder, |p| {
+        p.starts_with(&folder) || runs(shared, p)
+    })
+    .unwrap_or(path)
+}
+
+fn needs_ffmpeg(shared: &Shared) -> bool {
+    parts::ffmpeg_path(&shared.path(), &shared.engines.ffmpeg_folder(), |p| {
+        runs(shared, p)
+    })
+    .is_none()
+}
+
+fn auto_ffmpeg(app: &AppHandle, shared: &Shared, parts: &mut Parts) -> bool {
+    !app.state::<Updates>().installing.load(Ordering::SeqCst)
+        && parts.auto_ffmpeg(lock(&shared.state).without_ffmpeg)
+}
+
 /// Only after the studio has drawn, so even a stalled driver cannot delay it.
 pub fn discover(app: &AppHandle) {
     let shared = app.state::<Shared>();
@@ -74,9 +112,7 @@ pub fn discover(app: &AppHandle) {
     let engines = &shared.engines;
     let version = &bundle.version;
     let marker = engines.graphics(version);
-    let ffmpeg = ["ffmpeg", "ffprobe"]
-        .iter()
-        .any(|p| find_program(p, &path).is_none());
+    let ffmpeg = needs_ffmpeg(&shared);
     let extras = bundle.optional.is_some()
         && find_program("auto-editor", &path).is_none()
         && find_program("auto-editor", engines.scripts(version).as_os_str()).is_none()
@@ -92,16 +128,25 @@ pub fn discover(app: &AppHandle) {
     parts.mb = mb;
     parts.ffmpeg = ffmpeg;
     parts.extras = extras;
-    if marker == "refresh"
+    if ffmpeg && parts.connection.is_none() {
+        return; // The greeting will start the job without flashing an install prompt.
+    }
+    let start = if auto_ffmpeg(app, &shared, &mut parts) {
+        Some(Part::Ffmpeg)
+    } else if !ffmpeg
+        && marker == "refresh"
         && mb > 0
         && !app.state::<Updates>().installing.load(Ordering::SeqCst)
         && parts.begin(Part::Nvidia)
     {
-        send(app, &parts);
-        drop(parts);
-        install(app, &shared, bundle, Part::Nvidia);
+        Some(Part::Nvidia)
     } else {
-        send(app, &parts);
+        None
+    };
+    send(app, &parts);
+    drop(parts);
+    if let Some(part) = start {
+        install(app, &shared, bundle, part);
     }
 }
 
@@ -135,16 +180,23 @@ pub fn asked(app: &AppHandle, url: &Url) {
             }
             return;
         }
-        if let Ask::Start(part) = ask {
-            if !app.state::<Updates>().installing.load(Ordering::SeqCst) && parts.begin(part) {
-                send(&app, &parts);
-                drop(parts);
-                return install(&app, &shared, bundle, part);
+        let start = match ask {
+            Ask::Start(part) => (!app.state::<Updates>().installing.load(Ordering::SeqCst)
+                && parts.begin(part))
+            .then_some(part),
+            _ => {
+                if parts.control(ask) == Some(Part::Ffmpeg) {
+                    shared.change(|s| s.without_ffmpeg = true);
+                }
+                (matches!(ask, Ask::Hello(_)) && auto_ffmpeg(&app, &shared, &mut parts))
+                    .then_some(Part::Ffmpeg)
             }
-        } else {
-            parts.control(ask);
-        }
+        };
         send(&app, &parts);
+        drop(parts);
+        if let Some(part) = start {
+            install(&app, &shared, bundle, part);
+        }
     });
 }
 
@@ -176,6 +228,7 @@ fn paused(shared: &Shared) -> bool {
 enum End {
     Pause,
     Cancel,
+    Unreachable,
     Failed(String),
 }
 
@@ -251,6 +304,8 @@ fn run(app: &AppHandle, shared: &Shared, step: Invocation, seconds: u64) -> Resu
         }
         match status {
             Ok(Some(exit)) if exit.success() => return Ok(()),
+            // get_ffmpeg.py distinguishes connection failures from rejected files.
+            Ok(Some(exit)) if confirm && exit.code() == Some(3) => return Err(End::Unreachable),
             Ok(Some(exit)) => return Err(End::Failed(format!("The installer ended with {exit}."))),
             Err(e) => break End::from(e),
             Ok(None) => {}
@@ -343,6 +398,10 @@ fn prepare(app: &AppHandle, shared: &Shared, bundle: &Bundle, part: Part) -> Res
             }
         }
         Part::Ffmpeg => {
+            // The user may have installed their own copy since discovery or Pause.
+            if !needs_ffmpeg(shared) {
+                return publish(shared);
+            }
             let step = engines.ffmpeg_step(bundle, &shared.resources);
             let scratch = engines.ffmpeg_folder().with_extension("partial");
             fs::create_dir_all(&scratch)?;
@@ -412,6 +471,12 @@ fn install(app: &AppHandle, shared: &Shared, bundle: &Bundle, part: Part) {
         if let Some(job) = parts.job.as_mut() {
             if job.cancel || matches!(reason, End::Cancel) {
                 job.say(Phase::Cancelled, "The installation was cancelled.");
+            } else if matches!(reason, End::Unreachable) {
+                job.log.clear(); // The details are already in the app log.
+                job.say(
+                    Phase::Failed,
+                    "Rushes could not reach the FFmpeg download server.",
+                );
             } else if let End::Failed(why) = reason {
                 job.line(why);
                 job.say(Phase::Failed, if part == Part::Nvidia {
@@ -461,6 +526,9 @@ fn install(app: &AppHandle, shared: &Shared, bundle: &Bundle, part: Part) {
     parts.nvidia = Nvidia::from_marker(&marker(), parts.mb);
     if part == Part::Ffmpeg {
         parts.ffmpeg = false;
+        if lock(&shared.state).without_ffmpeg {
+            shared.change(|s| s.without_ffmpeg = false);
+        }
     }
     if part == Part::Extras {
         parts.extras = false;

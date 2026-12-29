@@ -1,10 +1,31 @@
 //! The desktop downloads the studio may ask for. Only this fixed vocabulary crosses
 //! the bridge, never a file name, command, destination or URL.
 
+use crate::environment::find_program;
 use crate::updates::has_key;
 use serde::Serialize;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 pub const ASKS: &str = "/desktop/parts/";
+
+/// Keep the user's PATH unless a broken program would shadow a working managed pair.
+pub fn ffmpeg_path(path: &OsStr, folder: &Path, runs: impl Fn(&Path) -> bool) -> Option<OsString> {
+    let works = |path: &OsStr| {
+        ["ffmpeg", "ffprobe"]
+            .iter()
+            .all(|name| find_program(name, path).is_some_and(|program| runs(&program)))
+    };
+    if works(path) {
+        return Some(path.to_owned());
+    }
+    if !works(folder.as_os_str()) {
+        return None;
+    }
+    let others = env::split_paths(path).filter(|p| p != folder);
+    env::join_paths(std::iter::once(folder.to_owned()).chain(others)).ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -16,8 +37,15 @@ pub enum Part {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    Online,
+    Offline,
+    Metered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
-    Hello,
+    Hello(Connection),
     FfmpegSize,
     Start(Part),
     Pause,
@@ -30,7 +58,9 @@ pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
         return None;
     }
     Some(match path.strip_prefix(ASKS)? {
-        "hello" => Ask::Hello,
+        "hello" => Ask::Hello(Connection::Online),
+        "hello-offline" => Ask::Hello(Connection::Offline),
+        "hello-metered" => Ask::Hello(Connection::Metered),
         "ffmpeg-size" => Ask::FfmpegSize,
         "nvidia" => Ask::Start(Part::Nvidia),
         "processor" => Ask::Start(Part::Processor),
@@ -94,6 +124,19 @@ pub struct Job {
 }
 
 impl Job {
+    fn new(part: Part, state: Phase, message: &'static str) -> Self {
+        Self {
+            part,
+            state,
+            message,
+            done: 0,
+            total: 0,
+            log: Vec::new(),
+            cancel: false,
+            publishing: false,
+        }
+    }
+
     /// Under the same lock as the buttons. Once the checked files are being put in
     /// place it is too late to cancel, but the updater must still wait for that move.
     pub fn publish(&mut self) -> bool {
@@ -129,7 +172,7 @@ impl Job {
                 .and_then(|text| text.split_once(' '))
                 .map(|(a, b)| (a.parse::<u64>().ok(), b.parse::<u64>().ok()))
             {
-                if total >= done {
+                if total == 0 || total >= done {
                     self.done = done;
                     self.total = total;
                     return;
@@ -169,9 +212,31 @@ pub struct Parts {
     pub checking_size: bool,
     pub extras: bool,
     pub job: Option<Job>,
+    #[serde(skip)]
+    pub connection: Option<Connection>,
 }
 
 impl Parts {
+    /// The studio's greeting and post-draw discovery can arrive in either order.
+    /// A job stays here even after failure or cancellation. Only a button retries it.
+    pub fn auto_ffmpeg(&mut self, without_ffmpeg: bool) -> bool {
+        if !self.ffmpeg || without_ffmpeg || self.job.is_some() || self.checking_size {
+            return false;
+        }
+        match self.connection {
+            None | Some(Connection::Metered) => false,
+            Some(Connection::Online) => self.begin(Part::Ffmpeg),
+            Some(Connection::Offline) => {
+                self.job = Some(Job::new(
+                    Part::Ffmpeg,
+                    Phase::Failed,
+                    "Connect to the internet to download FFmpeg.",
+                ));
+                false
+            }
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.as_ref().is_some_and(|j| {
             matches!(
@@ -202,26 +267,20 @@ impl Parts {
             Part::Extras if self.extras => "Downloading extra tools for cutting silences.",
             _ => return false,
         };
-        self.job = Some(Job {
-            part,
-            state: Phase::Downloading,
-            message,
-            done: 0,
-            total: 0,
-            log: Vec::new(),
-            cancel: false,
-            publishing: false,
-        });
+        self.job = Some(Job::new(part, Phase::Downloading, message));
         true
     }
 
-    pub fn control(&mut self, ask: Ask) {
-        if !self.busy() {
-            return;
+    /// Return the cancelled part only when the worker can still honour Cancel.
+    pub fn control(&mut self, ask: Ask) -> Option<Part> {
+        if let Ask::Hello(connection) = ask {
+            self.connection = Some(connection);
+            return None;
         }
-        let Some(job) = self.job.as_mut().filter(|j| !j.cancel && !j.publishing) else {
-            return;
-        };
+        if !self.busy() {
+            return None;
+        }
+        let job = self.job.as_mut().filter(|j| !j.cancel && !j.publishing)?;
         match ask {
             Ask::Pause if job.state == Phase::Downloading => {
                 job.state = Phase::Paused;
@@ -231,9 +290,13 @@ impl Parts {
                 job.say(Phase::Downloading, "Resuming the download.");
             }
             // Remain busy until the worker has stopped and cleaned up.
-            Ask::Cancel => job.cancel = true,
+            Ask::Cancel => {
+                job.cancel = true;
+                return Some(job.part);
+            }
             _ => {}
         }
+        None
     }
 
     pub fn tell(&self) -> String {
@@ -262,6 +325,8 @@ mod tests {
             "resume",
             "cancel",
             "hello",
+            "hello-offline",
+            "hello-metered",
         ] {
             let route = format!("{ASKS}{path}");
             assert!(ask(&route, Some("key=abc"), "abc").is_some());
@@ -270,6 +335,118 @@ mod tests {
             assert!(ask(&route, None, "abc").is_none());
         }
         assert!(ask(&format!("{ASKS}extras/more"), Some("key=abc"), "abc").is_none());
+    }
+
+    #[test]
+    fn ffmpeg_starts_once_when_the_drawn_studio_and_discovery_are_both_ready() {
+        for greeting_first in [false, true] {
+            let mut parts = Parts {
+                nvidia: Nvidia::Offer,
+                extras: true,
+                ..Parts::default()
+            };
+            if greeting_first {
+                parts.control(Ask::Hello(Connection::Online));
+            } else {
+                parts.ffmpeg = true;
+            }
+            assert!(!parts.auto_ffmpeg(false));
+            assert!(parts.job.is_none());
+            parts.ffmpeg = true;
+            parts.control(Ask::Hello(Connection::Online));
+            assert!(parts.auto_ffmpeg(false));
+            assert_eq!(parts.job.as_ref().unwrap().part, Part::Ffmpeg);
+            assert!(parts.busy());
+            assert!(!parts.begin(Part::Nvidia));
+            assert!(!parts.begin(Part::Extras));
+            assert!(!parts.auto_ffmpeg(false));
+            parts.job.as_mut().unwrap().state = Phase::Failed;
+            parts.control(Ask::Hello(Connection::Online));
+            assert!(!parts.auto_ffmpeg(false));
+            assert!(parts.begin(Part::Ffmpeg));
+        }
+    }
+
+    #[test]
+    fn cancelling_ffmpeg_leaves_only_manual_retry_even_after_reopening() {
+        let mut parts = Parts::default();
+        parts.ffmpeg = true;
+        parts.control(Ask::Hello(Connection::Online));
+        assert!(parts.auto_ffmpeg(false));
+        parts.control(Ask::Pause);
+        assert_eq!(parts.control(Ask::Cancel), Some(Part::Ffmpeg));
+        parts.job.as_mut().unwrap().state = Phase::Cancelled;
+        assert!(!parts.auto_ffmpeg(false));
+        let mut reopened = Parts {
+            ffmpeg: true,
+            ..Parts::default()
+        };
+        reopened.control(Ask::Hello(Connection::Online));
+        assert!(!reopened.auto_ffmpeg(true));
+        assert!(reopened.begin(Part::Ffmpeg));
+        assert!(reopened.job.as_mut().unwrap().publish());
+        assert_eq!(reopened.control(Ask::Cancel), None);
+    }
+
+    #[test]
+    fn offline_and_metered_connections_leave_the_download_to_the_user() {
+        for connection in [Connection::Offline, Connection::Metered] {
+            let mut parts = Parts {
+                ffmpeg: true,
+                ..Parts::default()
+            };
+            parts.control(Ask::Hello(connection));
+            assert!(!parts.auto_ffmpeg(false));
+            assert!(!parts.busy());
+            if connection == Connection::Offline {
+                let job = parts.job.as_ref().unwrap();
+                assert_eq!(job.state, Phase::Failed);
+                assert_eq!(job.message, "Connect to the internet to download FFmpeg.");
+                assert!(job.log.is_empty());
+            } else {
+                assert!(parts.job.is_none());
+            }
+            assert!(parts.begin(Part::Ffmpeg));
+        }
+    }
+
+    #[test]
+    fn a_working_ffmpeg_and_ffprobe_prevent_any_install() {
+        let bin = crate::state::tests::folder("video-tools");
+        let managed = bin.join("managed");
+        let path = env::join_paths([&bin, &managed]).unwrap();
+        let program = |dir: &Path, name: &str| {
+            let file = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            std::fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            file
+        };
+        let ffmpeg = program(&bin, "ffmpeg");
+        assert!(ffmpeg_path(&path, &managed, |_| true).is_none());
+        let ffprobe = program(&bin, "ffprobe");
+        assert!(ffmpeg_path(&path, &managed, |p| p != ffmpeg).is_none());
+        assert!(ffmpeg_path(&path, &managed, |p| p != ffprobe).is_none());
+        let own = ffmpeg_path(&path, &managed, |_| true);
+        assert_eq!(own.as_ref(), Some(&path));
+        let mut parts = Parts {
+            ffmpeg: own.is_none(),
+            ..Parts::default()
+        };
+        parts.control(Ask::Hello(Connection::Online));
+        assert!(!parts.auto_ffmpeg(false));
+        assert!(!parts.begin(Part::Ffmpeg));
+        assert!(parts.job.is_none());
+
+        std::fs::create_dir(&managed).unwrap();
+        program(&managed, "ffmpeg");
+        program(&managed, "ffprobe");
+        let fallback = ffmpeg_path(&path, &managed, |p| p != ffmpeg).unwrap();
+        assert_eq!(env::split_paths(&fallback).next().unwrap(), managed);
+        assert_eq!(ffmpeg_path(&path, &managed, |_| true), Some(path));
     }
 
     #[test]

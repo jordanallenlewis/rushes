@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import re
 import sys
 import tarfile
@@ -90,7 +91,43 @@ def test_the_download_names_the_app(tmp_path, capsys):
         gf.download(f"http://127.0.0.1:{server.server_port}/f", hashlib.sha256(WORKS).hexdigest(), tmp_path / "f")
         server.shutdown()
     assert names == ["rushes-desktop"]
-    assert f"bytes {len(WORKS)} {len(WORKS)}" in capsys.readouterr().err
+    assert capsys.readouterr().err.splitlines() == [f"bytes 0 {len(WORKS)}", f"bytes {len(WORKS)} {len(WORKS)}"]
+
+
+def test_an_unreachable_download_returns_a_distinct_result_for_the_studio(tmp_path, monkeypatch):
+    sleep_here(monkeypatch, lambda _: None)
+    build = _archive(tmp_path, "zip", {"ffmpeg": WORKS, "ffprobe": WORKS})
+    pins = tmp_path / "pins.json"
+    pins.write_text(json.dumps({"local": [build]}))
+    monkeypatch.setattr(gf, "PINS", pins)
+    monkeypatch.setattr(gf, "triple", lambda *_: "local")
+    to = tmp_path / "ffmpeg"
+    args = ["--confirm", "--to", str(to)]
+
+    def unreachable(*args, **kwargs):
+        raise gf.urllib.error.URLError("offline")
+
+    with monkeypatch.context() as offline:
+        offline.setattr(gf.urllib.request, "urlopen", unreachable)
+        assert gf.main(args) == 3
+    pins.write_text(json.dumps({"local": [build | {"sha256": "0" * 64}]}))
+    assert gf.main(args) == 1
+    assert not to.exists()
+
+
+@unix
+def test_the_two_mac_archives_share_one_download_size(tmp_path, capsys):
+    builds = []
+    for name in ("ffmpeg", "ffprobe"):
+        folder = tmp_path / name
+        folder.mkdir()
+        builds.append(_archive(folder, "zip", {name: WORKS}) | {"programs": [name]})
+    total = gf.transfer_size(builds)
+    gf.install(builds, tmp_path / "app" / "ffmpeg")
+    progress = [line for line in capsys.readouterr().err.splitlines() if line.startswith("bytes ")]
+    assert progress[0] == f"bytes 0 {total}"
+    assert progress[-1] == f"bytes {total} {total}"
+    assert all(line.endswith(f" {total}") for line in progress)
 
 
 def test_asking_for_the_size_only_reads_headers_and_counts_both_mac_archives():
@@ -120,8 +157,6 @@ def test_asking_for_the_size_only_reads_headers_and_counts_both_mac_archives():
 
 @unix
 def test_the_studio_can_cancel_after_the_checks_before_replacing_files(tmp_path, monkeypatch, capsys):
-    import json  # noqa: PLC0415
-
     build = _archive(tmp_path, "zip", {"ffmpeg": WORKS, "ffprobe": WORKS})
     pins = tmp_path / "pins.json"
     pins.write_text(json.dumps({"local": [build]}))
@@ -149,8 +184,6 @@ def test_a_program_that_does_not_run_here_is_refused(tmp_path):
 
 
 def test_every_system_of_the_app_has_a_pinned_build():
-    import json
-
     sys.path.insert(0, str(ROOT / "scripts"))
     import desktop_manifest  # noqa: PLC0415
 

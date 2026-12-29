@@ -7,7 +7,7 @@ import { chrome, os } from './platform';
 import { updates } from './updates.svelte';
 
 export type Part = 'nvidia' | 'processor' | 'ffmpeg' | 'extras';
-export type PartAction = Part | 'hello' | 'pause' | 'resume' | 'cancel' | 'ffmpeg-size';
+export type PartAction = Part | 'hello' | 'hello-offline' | 'hello-metered' | 'pause' | 'resume' | 'cancel' | 'ffmpeg-size';
 export interface Install {
   part: Part;
   state: 'downloading' | 'paused' | 'checking' | 'waiting' | 'failed' | 'done' | 'cancelled';
@@ -31,6 +31,13 @@ export const extrasSize = { mac: '13 MB', windows: '16 MB', linux: '18 MB' }[os]
 
 interface Bridge { __RUSHES_UPDATES__?: string; __RUSHES_PARTS__?: (parts: Parts) => void }
 
+// Tell the desktop before it starts a download. Some webviews expose only onLine.
+function greeting(): PartAction {
+  if (navigator.onLine === false) return 'hello-offline';
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; metered?: boolean } };
+  return connection?.saveData || connection?.metered ? 'hello-metered' : 'hello';
+}
+
 class Managed {
   parts = $state.raw<Parts | null>(null);
   private pending = $state<PartAction | null>(null);
@@ -45,7 +52,10 @@ class Managed {
       this.pending = null;
       this.parts = parts;
     };
-    updates.part('hello');
+    // The window can miss a navigation while the page is opening. The desktop
+    // keeps the same job if it receives this greeting twice.
+    this.timer = setTimeout(() => updates.part(greeting()), 3000);
+    updates.part(greeting());
     return () => { clearTimeout(this.timer); delete bridge.__RUSHES_PARTS__; };
   }
 
@@ -55,7 +65,7 @@ class Managed {
     updates.part(action);
     this.timer = setTimeout(() => {
       this.pending = null;
-      updates.part('hello');
+      updates.part(greeting());
       app.toast('error', 'The installer has not answered yet.', 'You can check the download in Hardware.');
     }, 12000);
   }
@@ -70,11 +80,16 @@ class Managed {
     if (job) {
       const title = names[job.part];
       if (active(job)) {
-        const moving = job.state === 'downloading' || job.state === 'checking';
-        return notices.post({ key, title, weight: 'progress', text: job.message, main: open,
-          progress: moving ? { done: job.done, total: job.total, text: ofBytes(job.done, job.total) } : undefined });
+        const paused = job.state === 'paused';
+        const video = job.part === 'ffmpeg' && (job.state === 'downloading' || paused);
+        const moving = video || job.state === 'downloading' || job.state === 'checking';
+        return notices.post({ key, title, weight: 'progress', text: video ? videoUse : job.message, main: open,
+          progress: moving ? { done: job.done, total: job.total, text: video ? progress(job) : ofBytes(job.done, job.total), paused } : undefined });
       }
-      if (job.state === 'failed') return notices.post({ key, title, weight: 'card', tone: 'error', text: job.message, main: open });
+      if (job.state === 'failed') return notices.post({ key, title, weight: 'card', tone: 'error', text: job.message,
+        main: job.part === 'ffmpeg' ? { label: 'Try again', run: () => this.ask('ffmpeg') } : open });
+      if (job.part === 'ffmpeg' && job.state === 'cancelled') return notices.post({ key, title, text: job.message,
+        main: { label: 'Install FFmpeg', run: () => this.ask('ffmpeg') } });
       return notices.post({ key, title, tone: job.state === 'done' ? 'ok' : 'info', text: job.message });
     }
     if (parts.ffmpeg) {

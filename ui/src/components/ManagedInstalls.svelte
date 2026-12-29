@@ -23,6 +23,7 @@
         <div role="status">
           {#if running}
             {#if job.part === 'nvidia'}<p>You can keep editing on the processor. Rushes switches over between edits.</p>{/if}
+            {#if job.part === 'ffmpeg'}<p>{videoUse}</p><small>GPL</small>{/if}
             <ThinBar label={names[job.part]} done={job.done} total={job.total} text={progress(job)} paused={job.state === 'paused'} />
           {:else}
             <p>{job.message}</p>
@@ -41,7 +42,9 @@
             {/if}
             {#if job.state !== 'waiting'}<button class="btn ghost" onclick={() => managed.ask('cancel')}>Cancel</button>{/if}
           {:else if job.state !== 'done'}
-            <button class="btn primary" disabled={managed.busy} onclick={() => managed.ask(job.part)}>Try again</button>
+            <button class="btn primary" disabled={managed.busy} onclick={() => managed.ask(job.part)}>
+              {job.part === 'ffmpeg' && job.state === 'cancelled' ? 'Install FFmpeg' : 'Try again'}
+            </button>
             {#if job.part === 'nvidia'}<button class="btn ghost" disabled={managed.busy} onclick={() => managed.ask('processor')}>Stay on the processor</button>{/if}
           {:else if choosing && showCard}
             <button class="btn" disabled={managed.busy} onclick={() => managed.ask(nvidia === 'installed' ? 'processor' : 'nvidia')}>

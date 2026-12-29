@@ -512,7 +512,7 @@ fn open_current(
     // Only the managed server installs into this environment. Its scripts include ffmpeg-normalize.
     let mut base = base.env("RUSHES_UV", shared.uv.as_os_str());
     let python = engines.python(version);
-    let inherited = shared.path();
+    let inherited = parts::engine_path(shared);
     let path = python
         .parent()
         .into_iter()

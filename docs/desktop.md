@@ -79,8 +79,11 @@ pause, resume, cancel or try again. When the installer cannot report bytes, the 
 Resuming can restart the current file. Rushes keeps editing on the processor while NVIDIA support downloads.
 Once work finishes, the engine switches over in the same window.
 
-- **[FFmpeg](https://ffmpeg.org)** reads and exports video. If either FFmpeg or FFprobe is missing, the studio
-  offers to install both. **Check size** asks the download server for the archive sizes without fetching the files.
+- **[FFmpeg](https://ffmpeg.org)** reads and exports video. After the studio opens, Rushes downloads both FFmpeg
+  and FFprobe automatically if either is missing or cannot run. The bar shows the size when the server provides it.
+  **Cancel** stops automatic downloads of FFmpeg, even after a restart. Use **Install FFmpeg** in **Hardware**
+  to start it yourself. Rushes also waits for you on a connection reported as metered or in data saver mode.
+  If you're offline, reconnect and press **Try again**.
   The GPL builds come from [BtbN](https://github.com/BtbN/FFmpeg-Builds) on Windows and
   Linux and [Martin Riedl](https://ffmpeg.martin-riedl.de) on Mac. Rushes checks the SHA-256 of each download
   and runs both programs before putting them in place.
