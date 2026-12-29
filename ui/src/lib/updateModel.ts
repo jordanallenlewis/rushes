@@ -96,7 +96,8 @@ function byApp(t: Told, i: { work: readonly string[]; ago: (t: number) => string
   const install = { id: 'install' as const, label: i.work.length ? `Update when ${workWords(i.work).when}` : 'Update and restart', main: true };
   switch (t.phase) {
     case 'checking': return { title: 'Checking for updates', text: '', tone: 'plain', progress: { done: 0, total: 0, text: 'Looking for the newest release on GitHub.' } };
-    case 'newest': return { title: 'You have the newest version', text: t.why ?? looked(t.checked, i.ago), tone: 'ok', act: check };
+    case 'newest': if (next && !t.why) return { title: `Rushes ${next} is out`, text: 'Some computers get it first. Check for updates to get it now.', tone: 'plain', act: check, link };
+      return { title: 'You have the newest version', text: t.why ?? looked(t.checked, i.ago), tone: 'ok', act: check };
     case 'available': return { title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', tone: 'news', act: install, link };
     case 'downloading': return { title: `Downloading Rushes ${next}`, text: '', tone: 'plain', progress: { done: t.done, total: t.total, text: [ofBytes(t.done, t.total), 'You can keep editing.'].filter(Boolean).join(' · ') }, link };
     case 'ready': return { title: `Rushes ${next} is ready`, text: t.summary ?? 'It is downloaded and starts after a restart.', tone: 'news', act: install, link };

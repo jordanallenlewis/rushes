@@ -215,6 +215,7 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
         });
     }
     let mut availability = Availability::Hidden;
+    let mut later_here = None; // out, but not yet this computer's turn
     let latest = find(app, None).map(|found| {
         found.filter(|u| {
             let had_offer = lock(&updates.found).is_some();
@@ -228,6 +229,11 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
                 state.install_id,
                 &state.skip,
             );
+            if availability == Availability::Hidden
+                && updates::comes_later(&u.raw_json, &u.version, state.install_id, &state.skip)
+            {
+                later_here = Some(u.version.clone());
+            }
             availability != Availability::Hidden
         })
     });
@@ -264,7 +270,7 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
             let Some(update) = offered else {
                 tell(app, |t| {
                     t.phase = Phase::Newest;
-                    t.next = None;
+                    t.next = later_here;
                     t.summary = None;
                     t.why = if installing {
                         before.next.map(|v| {

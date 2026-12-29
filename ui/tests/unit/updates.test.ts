@@ -38,6 +38,12 @@ describe('words', () => {
     expect(standing(here, told, { ...i, work: ['edit', 'upload'] }).act?.label).toBe('Update when this finishes');
     expect(standing(here, { ...told, phase: 'newest', why: 'Rushes 0.5.0 was called back, so it was not installed.' }, i).text).toContain('called back');
   });
+  it('does not call this version the newest while other computers get a newer one first', () => {
+    const s = standing(here, { ...told, phase: 'newest', next: '0.5.0', why: null }, i);
+    expect(s.title).toBe('Rushes 0.5.0 is out');
+    expect(s.act?.id).toBe('check');
+    expect(standing(here, { ...told, phase: 'newest', next: null, why: null }, i).title).toBe('You have the newest version');
+  });
   it('shows only measured download progress and keeps other steps indeterminate', () => {
     const state = (phase: Told['phase'], total = 0) => standing(here, { ...told, phase, done: 3_000_000, total }, i);
     expect(state('checking').progress).toMatchObject({ done: 0, total: 0 });
