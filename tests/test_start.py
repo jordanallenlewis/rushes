@@ -620,7 +620,7 @@ def test_styles_for_start_include_the_caption_lock_and_mode(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     silent = next(r for r in rows if r["name"] == "silent")
     assert silent["facts"]["captions.mode"] == "off"
-    assert silent["captionLock"] == "This style makes no subtitles."
+    assert silent["captionLock"] == "This taste makes no subtitles."
     row = next(r for r in rows if r["name"] == "quiet")
     assert row["facts"]["captions.mode"] == "off"
-    assert row["captionLock"] == "Choose another style to change subtitles."
+    assert row["captionLock"] == "Choose another taste to change subtitles."

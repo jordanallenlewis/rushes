@@ -13,7 +13,7 @@
   // `profile`: the choice for this one, saved in its file. Without it, it is for every profile that names none.
   let { setup = false, profile, current = $bindable(null), onchange }: { setup?: boolean; profile?: string; current?: string | null; onchange?: (now: AiServices) => void } = $props();
   let data = $state<AiServices | null>(null); let failed = $state(false); let loading = $state(false);
-  const whose = $derived(profile ? 'This profile only' : 'All profiles');
+  const whose = $derived(profile ? 'This taste only' : 'All tastes');
   let open = $state<string | null>(null); let copied = $state<string | null>(null);
   let testing = $state<string | null>(null); let results = $state<Record<string, AiTestResult>>({});
   let saving = $state(false); let said = $state(''); let models = $state<Record<string, string>>({});
@@ -69,7 +69,7 @@
   const switched = (r: ServiceRow) => !setup && (r.id === 'local' || r.id.startsWith('provider:'));
   const canFlip = (r: ServiceRow) => !saving && (data?.own === false || !!data?.can_choose) && (r.step.kind === 'choose' || r.step.kind === 'model' || r.step.kind === 'test');
   function fixedWhy(r: ServiceRow): string {
-    if (data?.own !== false && !data?.can_choose) return data?.own ? `The profile ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the profile.';
+    if (data?.own !== false && !data?.can_choose) return data?.own ? `The taste ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the taste.';
     return `${r.state}: ${r.step.label.toLowerCase()} first.`;
   }
   async function flip(r: ServiceRow) {
@@ -87,7 +87,7 @@
   async function follow() {
     if (saving) return;
     saving = true;
-    try { await save('inherit'); said = 'Removed this profile’s choice.'; await load(); } catch (e) { app.error(e, 'Could not change the choice'); } finally { saving = false; }
+    try { await save('inherit'); said = 'Removed this taste’s choice.'; await load(); } catch (e) { app.error(e, 'Could not change the choice'); } finally { saving = false; }
   }
   async function toggle(r: ServiceRow) {
     open = open === r.id ? null : r.id;
@@ -179,16 +179,16 @@
     {/if}
     <section class="current set-row" aria-labelledby="current-title">
       <div class="set-what">
-        <span id="current-title">In use for {profile ? profileName(profile) : 'all profiles'}</span>
+        <span id="current-title">In use for {profile ? profileName(profile) : 'all tastes'}</span>
         {#if data.routing?.mode && !data.none.in_use}
           <small class="now">Job choices are active. Choosing a single service below replaces them.</small>
         {:else}<small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
       </div>
-      {#if !profile}<a class="btn" href="#/profiles" title="A profile can have a choice of its own">Choose for one profile</a>
-      {:else if data.here}<button class="btn" disabled={saving} title="Take this profile’s own choice out again" onclick={follow}>Follow the settings</button>{/if}
+      {#if !profile}<a class="btn" href="#/profiles" title="A taste can have a choice of its own">Choose for one taste</a>
+      {:else if data.here}<button class="btn" disabled={saving} title="Take this taste’s own choice out again" onclick={follow}>Follow the settings</button>{/if}
     </section>
     <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
-    <p class="hint">{#if profile && data.can_choose}{data.here ? 'Saved in this profile.' : `It follows ${data.own ? 'the profile this one builds on' : 'the choice for all profiles'}.`} Profiles based on this one also inherit No AI unless they have their own choice. A running edit keeps its original choice.{:else if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for all profiles that have none of their own.{/if} Rushes never asks for a key or a password.</p>
+    <p class="hint">{#if profile && data.can_choose}{data.here ? 'Saved in this taste.' : `It follows ${data.own ? 'the taste this one builds on' : 'the choice for all tastes'}.`} Tastes based on this one also inherit No AI unless they have their own choice. A running edit keeps its original choice.{:else if data.own}The taste {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for all tastes that have none of their own.{/if} Rushes never asks for a key or a password.</p>
   {/if}
   <ul class="rows" class:panel={setup} class:flat={!setup}>{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
   {#if setup}

@@ -373,7 +373,7 @@ def test_the_last_line_says_what_is_made(client, take, capsys):
     write_artifact(out, "shorts", [])
     assert last() == "Choose with FROM-TO."
     last("2-0")
-    assert last("--set", 'stages.skip=["shorts"]') == "This style leaves Shorts out (stages.skip), so none is made."
+    assert last("--set", 'stages.skip=["shorts"]') == "This taste leaves Shorts out (stages.skip), so none is made."
 
 
 def test_picker_does_not_guess_when_the_transcript_is_missing(client, take, capsys):

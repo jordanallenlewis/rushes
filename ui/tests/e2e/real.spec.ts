@@ -44,13 +44,13 @@ test('the profile editor sets reviewed keys on a copy (capability profile_keys, 
   const drafts: { set?: Record<string, unknown> }[] = [];
   page.on('request', (r) => { if (r.url().includes('/api/profile/draft')) drafts.push(r.postDataJSON()); });
   await page.goto('#/profiles/vlog');
-  await page.getByRole('button', { name: 'Duplicate to edit' }).click();
-  const style = page.getByRole('complementary', { name: 'Style' });
+  await page.getByRole('button', { name: 'Duplicate taste' }).click();
+  const style = page.getByRole('complementary', { name: 'Taste settings' });
   const camera = style.getByRole('slider', { name: 'Camera motion', exact: true });
   await expect(camera).toBeEnabled();
   // Vlog has a custom pause and post-roll. Check the untouched draft before editing the camera.
   await expect.poll(() => drafts[0]?.set).toMatchObject({ 'cut.max_pause': 1.1, 'cut.post_roll': 0.5, 'cut.max_cuts_per_min': 12 });
-  await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the profile’s file');
+  await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the taste’s file');
   await camera.focus();
   await page.keyboard.press('Home');
   await expect.poll(() => drafts.some((d) => d.set?.['moves.style'] === 'off')).toBe(true);
@@ -97,7 +97,7 @@ test('the real sample wipe renders a saved profile and changes with a draft', as
   const sample = page.getByTestId('profile-sample');
   const ready = sample.locator('.stack.ready');
   await expect(ready).toBeVisible();
-  await page.getByRole('button', { name: 'Duplicate to edit' }).click();
+  await page.getByRole('button', { name: 'Duplicate taste' }).click();
   const slider = page.getByRole('slider', { name: 'Camera motion', exact: true });
   async function frame(key: string) {
     const previous = await sample.getAttribute('data-preview');

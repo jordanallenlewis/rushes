@@ -1,3 +1,4 @@
+import { msg } from './locale';
 import type { Change } from './changes';
 import type { ReviewPack } from './types';
 import { placeOf } from './words';
@@ -6,8 +7,8 @@ export interface LookFrame {
   main: string; cam?: string; mask?: string; role?: 'main' | 'cam'; at: number;
   settings: Record<string, unknown>;
 }
-export const cameras = { original: 'Original', rounded: 'Rounded', circle: 'Circle', cutout: 'Cutout', blur: 'Background blur' };
-export const captions = { clean: 'Clean', spoken: 'Spoken word', bold: 'Bold' };
+export const cameras = { original: msg('look.original'), rounded: msg('look.rounded'), circle: msg('look.circle'), cutout: msg('look.cutout'), blur: msg('look.blur') };
+export const captions = { clean: msg('look.clean'), spoken: msg('look.spoken'), bold: msg('look.bold') };
 export type Camera = keyof typeof cameras;
 export type Caption = keyof typeof captions;
 export interface Comparison { frame: LookFrame; camera: Camera; caption: Caption | null; words: string[]; spoken: number }

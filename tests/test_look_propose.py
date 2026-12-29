@@ -228,8 +228,8 @@ def test_the_command_that_is_printed_finds_the_profile(tmp_path, monkeypatch, ca
     import shlex
 
     argv = shlex.split(said.removeprefix("use it: rushes "))
-    at = argv.index("--profile-path")
-    assert profiles.load(argv[argv.index("--profile") + 1], [argv[at + 1]]).get("captions.position") == 0.72
+    at = argv.index("--taste-path")
+    assert profiles.load(argv[argv.index("--taste") + 1], [argv[at + 1]]).get("captions.position") == 0.72
 
 
 def test_a_soft_change_and_a_frame_are_said_and_set():

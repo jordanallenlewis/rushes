@@ -22,7 +22,7 @@ check (`--to qa`) leaves all of them as they were.
 
 ## Use your own title, tags and links
 
-Put them in your profile:
+Put them in your taste:
 
 ```toml
 [package]
@@ -32,10 +32,10 @@ hashtags = ["#editing"]          # at most 3 are used
 ```
 
 Links and credits come from the brand file, so every video of the channel gets them. Name the file at the top of the
-profile, before the first `[section]`, with the line `brand = "brand.toml"`:
+taste, before the first `[section]`, with the line `brand = "brand.toml"`:
 
 ```toml
-[brand]             # brand.toml, beside the profile
+[brand]             # brand.toml, beside the taste
 name = "Example Show"
 credits = "Filmed in the workshop."
 
@@ -46,7 +46,7 @@ Website = "https://example.org"
 Then make the text again. This takes seconds and does not touch the video:
 
 ```bash
-rushes run my-take --profile my-show --only package
+rushes run my-take --taste my-show --only package
 ```
 
 `description.txt` now reads:
@@ -64,7 +64,7 @@ Filmed in the workshop.
 #editing
 ```
 
-A title is often for one video only. Then leave it out of the profile and give it to the run:
+A title is often for one video only. Then leave it out of the taste and give it to the run:
 `--set 'package.title=From raw footage to a finished video'`. `{topic}` and `{take}` in it stand for the subject Rushes
 found and the name of the folder.
 
@@ -98,7 +98,7 @@ number = "3"                     # a badge, for a series; leave out for none
 ```
 
 ```bash
-rushes run my-take --profile my-show --only thumbnails
+rushes run my-take --taste my-show --only thumbnails
 ```
 
 | `thumbnails.style` | What you get |
@@ -127,10 +127,10 @@ Run `--only thumbnails` again: the picture at 12 seconds comes first. `text` is 
 ## Turn them off
 
 `thumbnails.count = 0` makes no thumbnails and removes older ones from `out/`. `package.llm = false` keeps text models
-away from the title and the description: they then come from your talk or your profile.
+away from the title and the description: they then come from your talk or your taste.
 
 ## Where next
 
 - [The package stage](../stages/package.md) and [the thumbnails stage](../stages/thumbnails.md): every rule and key.
 - [Publish to YouTube](publish.md).
-- [Profiles](../profiles.md) and the brand file.
+- [Tastes](../profiles.md) and the brand file.

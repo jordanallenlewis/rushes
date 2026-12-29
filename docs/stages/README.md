@@ -32,7 +32,7 @@ shows how to use the stage.
 | cards | picture | Experimental: presents local HTML, screenshots, or Linux-only network captures as tilted, vetoable source cards with a word-timed marker, a line that names the source, and your own picture blurred behind. | Full | [cards](cards.md) | [source-cards](../how-to/source-cards.md) |
 | layout | picture | Presenter appearances: the camera full frame for the hook, opinions, section edges and the close of a screen recording, the screen with the card elsewhere; whole sentences, a target share, every beat a vetoable, movable `layout:` decision. | Full | [layout](layout.md) | [presenter](../how-to/presenter.md) |
 | audio | picture | Cuts, cleans and levels the voice to a loudness target; mixes the soundscape's music and ambience beds ([soundscape](soundscape.md)). | Full | [audio](audio.md) | [sound](../how-to/sound.md) |
-| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing); a screen recording stays whole and still, with close-ups only for text too small to read; crop + one scale, sub-pixel, never on overlays. On, and `subtle`, unless a style says otherwise. | Full | [moves](moves.md) | [zooms](../how-to/zooms.md) |
+| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing); a screen recording stays whole and still, with close-ups only for text too small to read; crop + one scale, sub-pixel, never on overlays. On, and `subtle`, unless a taste says otherwise. | Full | [moves](moves.md) | [zooms](../how-to/zooms.md) |
 | matte | picture | Cuts the speaker out of the room: a soft-edged mask for every kept piece with a face, steady over time. | Full | [matte](matte.md) | [background-blur](../how-to/background-blur.md) |
 | skin | picture | Very faint deterministic skin evening on the face (frequency separation, guided filter, redness pull; never generative). | Full | [skin](skin.md) | [background-blur](../how-to/background-blur.md) |
 | bokeh | picture | Blurs the room behind the speaker like a fast lens does. The speaker stays as recorded. | Full | [bokeh](bokeh.md) | [background-blur](../how-to/background-blur.md) |
@@ -50,23 +50,25 @@ shows how to use the stage.
 | shorts | derived | Stand-alone 9:16 clips with word-highlight captions. | Simple | [shorts](shorts.md) | [shorts](../how-to/shorts.md) |
 | publish | (command) | Uploads the passed master to YouTube, private by default. | Full for YouTube | [publish](publish.md) | [publish](../how-to/publish.md) |
 
-## Stages that are off until a style switches them on
+<a id="stages-that-are-off-until-a-style-switches-them-on"></a>
+
+## Stages that are off until a taste switches them on
 
 | Stage | On in |
 |---|---|
-| cards | no built-in style: you switch it on |
+| cards | no built-in taste: you switch it on |
 | layout | `news-explainer`, `screen-tutorial` |
-| matte | no built-in style: you switch it on |
+| matte | no built-in taste: you switch it on |
 | skin | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
-| bokeh | no built-in style: you switch it on |
+| bokeh | no built-in taste: you switch it on |
 | camoverlay | `screen-tutorial` |
-| graphics | no built-in style: you switch it on |
-| chapterstrip | no built-in style: you switch it on |
-| scenes | no built-in style: you switch it on |
-| spokentype | no built-in style: you switch it on |
+| graphics | no built-in taste: you switch it on |
+| chapterstrip | no built-in taste: you switch it on |
+| scenes | no built-in taste: you switch it on |
+| spokentype | no built-in taste: you switch it on |
 | sfx | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
 
-`rushes profile explain <style> --keys <section>` shows the setting and the file it comes from. Some stages that are on do
+`rushes taste explain <name> --keys <section>` shows the setting and the file it comes from. Some stages that are on do
 nothing without something to do: `broll` needs a clip, `skin` a face.
 
 ## The tools behind the stages
@@ -108,8 +110,8 @@ Stages run in this order, most fundamental first.
 
 ```
 rushes stages                                   # list stages
-rushes run <take> --profile talking-head        # run everything
-rushes run <take> --profile talking-head --only <stage>
+rushes run <take> --taste talking-head        # run everything
+rushes run <take> --taste talking-head --only <stage>
 rushes run <take> --from cut --to render        # a range
 rushes run <take> --force                       # ignore the cache
 rushes run <take> --set cut.max_pause=0.6       # override one profile key
@@ -120,7 +122,7 @@ rushes status <take>                            # stage table for a take
 
 ### edits.json
 
-A file named `edits.json` in the take folder lets a human or an agent override decisions without touching the profile:
+A file named `edits.json` in the take folder lets a human or an agent override decisions without touching the taste:
 
 ```json
 {"cut": [12, 13], "keep": [4], "chapters": [{"id": 0, "title": "Intro"}, {"id": 21, "title": "Setup"}], "cards": [{"phrase": "the field note", "url": "https://example.com/note"}]}
@@ -147,4 +149,4 @@ rushes deps check --tier plugin   # only one licence tier
 
 Licence tiers: `core` (permissive, or a GPL/LGPL program called as a separate process), `plugin` (GPL, AGPL, source-available, non-commercial or custom licence: opt-in, installed by the user, run out of process, never a default), `reference` (ideas only, no code is used).
 
-See also the [profile reference](../profile-reference.md) for every profile key.
+See also the [taste settings](../profile-reference.md) for every profile key.

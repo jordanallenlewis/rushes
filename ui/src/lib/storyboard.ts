@@ -1,6 +1,7 @@
 // The storyboard in the page: proposal + edits, added up here so that an edit shows at once. The same sum as
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
+import { msg } from './locale';
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Colour } from './livePlan';
@@ -32,7 +33,13 @@ export interface Beat {
   title?: string; seen?: Seen; /** What Rushes proposed, where somebody chose other pictures. */ proposed?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
+export interface SpeechLanguage {
+  requested: string; detected: string; confirmed: string; confidence: number | null; silent?: boolean;
+}
+export interface LanguageChoice { file: string; code: string }
+export interface CaptionFont { key: string; pack: string; lang: string; rtl: boolean }
 export interface BoardDoc {
+  made?: { [key: string]: unknown; languages?: Record<string, SpeechLanguage>; style?: { 'transcribe.language'?: string } };
   title: string; point: string; seconds: number;
   beats: Beat[]; left_out: Beat[];
   questions: { beat: number; ask: string }[];
@@ -59,6 +66,9 @@ export interface Making {
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
 export interface BoardAnswer {
+  /** The style chooses one language for all recordings. */
+  language_fixed?: boolean;
+  caption_fonts?: Record<string, CaptionFont>;
   /** The shape the video gets, where it is not simply that of its recording. */
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */
@@ -435,40 +445,40 @@ export function nameOf(b: Beat): string {
 /** Rules keep usable speech in recording order. Describe the proposal's actual boundaries and cuts, including on
  * saved boards with no written reason. The explanation belongs to the proposal, even after a part moves. */
 export function whyOf(doc: BoardDoc, b: Beat, part: Part): string {
-  if (b.keep !== part.keep) return part.keep ? 'You brought this part back into the video.' : 'You removed this part from the video.';
+  if (b.keep !== part.keep) return part.keep ? msg('board.back') : msg('board.removed');
   const why = b.why?.trim();
   if (why) return why[0].toUpperCase() + why.slice(1) + (SENTENCE.test(why) ? '' : '.');
-  if (!part.keep) return 'The original cut left this part out.';
+  if (!part.keep) return msg('board.leftOut');
   const { text, trims } = b.heard;
   if (!text) {
     const length = seconds(b.at.t1 - b.at.t0);
-    if ((b.proposed ?? b.seen)?.kind === 'still') return `The cut holds this photograph for ${length} to give you time to see it.`;
-    return `This ${length} shot fits the running time after the clips are ranked by sound and movement.`;
+    if ((b.proposed ?? b.seen)?.kind === 'still') return msg('board.still', { length });
+    return msg('board.shot', { length });
   }
   const i = doc.beats.findIndex((beat) => beat.id === b.id);
   const next = doc.beats[i + 1];
   const end = clip(text.split(/\s+/).slice(-3).join(' ').replace(/[.,;:?!…]+$/, ''), 36);
   if (trims.length) {
     const skipped = trims.reduce((s, [a, z]) => s + z - a, 0);
-    return `The cut keeps the line together by skipping ${seconds(skipped)} within it.`;
+    return msg('board.skip', { duration: seconds(skipped) });
   }
   if (b.next?.hide && next?.at.file === b.at.file && next.at.t0 > b.at.t1) {
-    return `Cutting after “${end}” skips ${seconds(next.at.t0 - b.at.t1)} of the same shot.`;
+    return msg('board.gap', { end, duration: seconds(next.at.t0 - b.at.t1) });
   }
-  if (i === 0 && text.endsWith('?')) return `Starting with the whole question lets the speaker finish on “${end}”.`;
+  if (i === 0 && text.endsWith('?')) return msg('board.question', { end });
   if (SENTENCE.test(text)) {
-    if (b.next?.join === 'end') return `Ending on “${end}” lets the speaker finish the sentence.`;
-    return `The sentence ends at “${end}”, a natural place to split the recording.`;
+    if (b.next?.join === 'end') return msg('board.finish', { end });
+    return msg('board.split', { end });
   }
   if (b.next?.join === 'none' || b.next?.why === 'the voice runs on') {
-    if (/[,;:—–]["')\]]*$/.test(b.at.end?.at(-1) ?? '')) return `The clause ends at “${end}”, so the voice can carry on across the split.`;
+    if (/[,;:—–]["')\]]*$/.test(b.at.end?.at(-1) ?? '')) return msg('board.clause', { end });
     if (next?.heard.text) {
       const start = clip(next.heard.text.split(/\s+/).slice(0, 3).join(' '), 36);
-      return `Splitting before “${start}” keeps this part short without interrupting the voice.`;
+      return msg('board.short', { start });
     }
   }
-  if (b.next?.why === 'another view') return `The cut keeps the words through “${end}” before the view changes.`;
-  return `The cut keeps the speech from ${clock(b.at.t0)} through “${end}” in recording order.`;
+  if (b.next?.why === 'another view') return msg('board.view', { end });
+  return msg('board.order', { time: clock(b.at.t0), end });
 }
 /** A file the way a person would say it: "low-water_02.mp4" is "low water 02". */
 export const fileName = (file: string) => file.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
@@ -477,7 +487,7 @@ const lower = (text: string) => (/^[A-Z][a-z]/.test(text) || /^A /.test(text) ? 
 function view(s: Seen): string {
   const shows = s.shows?.replace(/\.$/, '');
   if (s.kind === 'speaker') return 'The speaker, on camera';
-  if (s.kind === 'scene') return shows && shows !== 'The picture has not been checked' ? shows : 'Original footage';
+  if (s.kind === 'scene') return shows && shows !== 'The picture has not been checked' ? shows : msg('board.original');
   if (s.kind === 'sound') return 'No picture: this is a sound recording';
   if (s.kind === 'missing') return s.say?.replace(/\.$/, '') ?? 'A shot that is not filmed yet';
   return (shows ?? `Your clip “${fileName(s.file ?? '')}”`) + (s.runs_on ? ' runs on' : '');
@@ -526,7 +536,7 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { filter?(key: string): string; light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string }
+export interface Media { filter?(key: string): string; light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string; captionFont?(key: string): string }
 const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
@@ -904,7 +914,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type' | 'frame'>>, media: Media, sound: Heard | null = null): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'caption_fonts' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type' | 'frame'>>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -980,12 +990,16 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       if (g.t < p.t0 - EPS || g.t1 > p.t1 + EPS) continue; // shortened since: placed anew in a moment
       blocks.push({ ...g, at, dur: Math.min(g.dur, now.seconds - at), from: p.from, to: p.from + p.s });
     }
+    const face = answer.caption_fonts?.[b.at.file];
+    const family = face?.key ? media.captionFont?.(face.key) : undefined;
     for (const [a, c, text, said] of answer.captions[p.id] ?? []) {
+      if (face && !family) continue;
       if (c <= p.t0 + EPS || a >= p.t1 - EPS) continue;
       const at = inPart(p, Math.max(a, p.t0));
       const end = inPart(p, Math.min(c, p.t1));
       if (end - at > 0.05) captions.push({
-        at: p.from + at, dur: end - at, lines: [text], starts: said?.map((t) => p.from + inPart(p, Math.max(p.t0, Math.min(t, p.t1)))),
+        at: p.from + at, dur: end - at, lines: text.split('\n'), starts: said?.map((t) => p.from + inPart(p, Math.max(p.t0, Math.min(t, p.t1)))),
+        ...(face && { family, lang: face.lang, rtl: face.rtl }),
         y: tall ? 0.708 : 0.879, size: tall ? 0.046 : 0.064,
       });
     }

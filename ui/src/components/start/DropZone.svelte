@@ -1,6 +1,7 @@
 <script lang="ts">
   // The first screen: a place for a video, and nothing to decide before it. Rushes finds out itself what this computer
   // can do. The whole area takes a drop; the one white button opens the file picker, on a phone its own videos.
+  import { msg } from '../../lib/locale';
   import type { Snippet } from 'svelte';
   import { app } from '../../lib/app.svelte';
   import { dragLabel, leftZone, emptyProject, projectFromFiles } from '../../lib/dropped';
@@ -31,10 +32,10 @@
   <div class="zone" class:over class:touch role="group" aria-labelledby="first-title" data-testid="drop-zone"
     ondragenter={dragging} ondragover={dragging} ondragleave={(e) => { if (leftZone(e)) over = ''; }}
     ondrop={(e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); e.stopPropagation(); over = ''; if (app.caps.upload) void take([...e.dataTransfer.files]); }}>
-    {#if still}<img src={still} alt="A moment of {name}" />
+    {#if still}<img src={still} alt={msg('drop.still', { name })} />
     {:else}<span class="mark" aria-hidden="true"><Icon name={over ? 'upload' : 'film'} size={28} /></span>{/if}
-    <h1 id="first-title" aria-live="polite">{name || (over ? `Release to add ${over}` : touch ? 'Start with a video' : 'Drop a video here')}</h1>
-    <p>{busy ? 'Opening your project…' : over ? 'A new project will open with your recording.' : 'Rushes finds the best parts and shows them to you as a storyboard. Your own file stays as it is.'}</p>
+    <h1 id="first-title" aria-live="polite">{name || (over ? msg('drop.release', { files: over }) : touch ? msg('drop.start') : msg('drop.here'))}</h1>
+    <p>{busy ? msg('drop.opening') : over ? msg('drop.new') : msg('drop.storyboard')}</p>
     <button class="btn primary" data-command="project.choose" disabled={busy || !app.caps.upload} onclick={() => picker?.click()}>{touch ? 'Choose from this phone' : 'Choose a video'}</button>
     <input bind:this={picker} hidden type="file" aria-label="Video files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void take(f); }} />
   </div>

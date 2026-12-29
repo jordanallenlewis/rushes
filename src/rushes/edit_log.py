@@ -324,7 +324,7 @@ _PLAIN = {
     "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_words": "a word taken out", "cut_spans": "a part left out", "keep_spans": "a part put in",
     "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
-    "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
+    "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a taste setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
     "scenes": "a drawn scene", "type": "words shown large", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
     "offers": "a picture you were offered",

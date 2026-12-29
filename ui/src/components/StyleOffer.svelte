@@ -41,7 +41,7 @@
 
 {#if !closed && (rows.length || said || problem)}
   <section class="offer panel" aria-labelledby="so-head" data-testid="style-offer">
-    <header><h2 id="so-head">Make this part of your style?</h2><button class="btn sm ghost" onclick={() => (closed = true)}>Not now</button></header>
+    <header><h2 id="so-head">Make this part of your taste?</h2><button class="btn sm ghost" onclick={() => (closed = true)}>Not now</button></header>
     {#if rows.length}
       <p class="note">You made {rows.length === 1 ? 'this correction' : 'these corrections'} on most takes with {profile}.</p>
       <ul>
@@ -56,7 +56,7 @@
           </li>
         {/each}
       </ul>
-      {#if !learned?.own}<p class="note">{profile} is built in, so it is not changed. Duplicate it in Profiles to keep these.</p>{/if}
+      {#if !learned?.own}<p class="note">{profile} is built in, so it is not changed. Duplicate it in the Taste Library to keep these.</p>{/if}
     {/if}
     {#if said}<p class="note" role="status">{said}</p>{/if}
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}

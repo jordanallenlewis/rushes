@@ -70,6 +70,6 @@ export class EditHistory {
   }
 }
 
-const WHO: Record<string, string> = { person: 'You', agent: 'Agent', model: 'Agent', profile: 'Style', file: 'You, in the file' };
+const WHO: Record<string, string> = { person: 'You', agent: 'Agent', model: 'Agent', profile: 'Taste', file: 'You, in the file' };
 /** Who made a change, in the list's words. */
 export const whoMade = (by: string): string => WHO[by] ?? 'Rushes';

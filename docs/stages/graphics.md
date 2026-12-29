@@ -1,6 +1,6 @@
 # graphics
 
-**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every profile. Chapters appear in the description. The last shot remains on screen while the audio resolves.
+**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every taste. Chapters appear in the description. The last shot remains on screen while the audio resolves.
 
 ## What it does
 

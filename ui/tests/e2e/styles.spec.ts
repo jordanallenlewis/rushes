@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-// Shared styles (#826, #827): a mock of its own, since these change who is signed in and which profiles there are.
+// Shared tastes (#826, #827): a mock of its own, since these change who is signed in and which profiles there are.
 const Q = 'paper-boat/quick-cuts';
 const set = (page: Page, b: Record<string, unknown>) => page.request.post('/__mock/hub', { data: b, headers: { Authorization: 'Bearer e2e' } }).then((r) => expect(r.ok()).toBe(true));
 const list = (page: Page) => page.getByTestId('style-list');
@@ -10,8 +10,8 @@ test.beforeEach(async ({ page }) => { await set(page, { reset: true }); });
 test('from Profiles to a style that moves, by mouse and by keyboard, and nothing loads before', async ({ page }) => {
   const asked: string[] = []; page.on('request', (r) => asked.push(r.url()));
   await page.goto('#/profiles');
-  await page.getByRole('link', { name: 'Find more styles' }).press('Enter'); // no pointer, or it may rest on a tile
-  await expect(page.getByRole('heading', { level: 1, name: 'Find a style' })).toBeVisible();
+  await page.getByRole('link', { name: 'Browse tastes' }).press('Enter'); // no pointer, or it may rest on a tile
+  await expect(page.getByRole('heading', { level: 1, name: 'Browse tastes' })).toBeVisible();
   await expect(tile(page, Q)).toContainText('Fast cuts, big captions, lively zooms, no music');
   await expect(tile(page, Q).locator('img')).toBeVisible();
   expect(asked.filter((u) => u.includes('clip.mp4'))).toEqual([]);
@@ -48,11 +48,11 @@ test('search, kind and pace; nothing found; going back finds the list as it was'
   await page.getByLabel('Pace').selectOption('Slow');
   await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Wide and quiet']);
   await list(page).getByRole('link', { name: 'Calm talk' }).click();
-  await page.getByRole('link', { name: 'All styles' }).click();
+  await page.getByRole('link', { name: 'All tastes' }).click();
   await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Wide and quiet']);
   await page.getByRole('searchbox').fill('zebra');
-  await expect(page.getByRole('heading', { name: 'No style fits' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show all styles' }).click();
+  await expect(page.getByRole('heading', { name: 'No taste fits' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all tastes' }).click();
   await expect(tile(page, Q)).toBeVisible();
 });
 
@@ -71,7 +71,7 @@ test('500 styles come a page at a time', async ({ page }) => {
   await expect(list(page).locator('.tile')).toHaveCount(24); await expect(shelved).toHaveCount(0);
 });
 
-for (const [state, title] of [['closed', 'Shared styles are not open yet'], ['nothing', 'The site cannot be reached'], ['empty', 'Share the first style'], ['off', 'Shared styles are switched off']] as const)
+for (const [state, title] of [['closed', 'Shared tastes are not open yet'], ['nothing', 'The site cannot be reached'], ['empty', 'Share the first taste'], ['off', 'Shared tastes are switched off']] as const)
   test(`the state "${state}" says what is going on`, async ({ page }) => {
     await set(page, { state });
     await page.goto('#/styles');
@@ -86,7 +86,7 @@ test('with nothing shared the page asks for the first style, and has nothing to 
   await expect(first).toContainText('Nobody has shared one here yet');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Kind of video' })).toHaveCount(0);
-  await first.getByRole('link', { name: 'Open your styles' }).click();
+  await first.getByRole('link', { name: 'Open your tastes' }).click();
   await expect(page).toHaveURL(/#\/profiles$/);
 });
 
@@ -104,26 +104,26 @@ test('with a few styles the last place asks for one more, but not in a search', 
 test('a person without styles: yours says how, another says so', async ({ page }) => {
   await set(page, { handle: 'morning-light' });
   await page.goto('#/styles/@morning-light');
-  await expect(page.getByRole('heading', { name: 'You share no style yet' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open your styles' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You share no taste yet' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open your tastes' })).toBeVisible();
   await page.goto('#/styles/@nobody-here');
-  await expect(page.getByRole('heading', { name: 'nobody-here shares no style right now' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'nobody-here shares no taste right now' })).toBeVisible();
 });
 
 test('a style that cannot be checked is not taken, and the dialog keeps the keyboard', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Get taste' }).click();
   await set(page, { deny: ['bad_signature', 0] });
   const box = page.getByRole('dialog');
-  await box.getByRole('button', { name: 'Add to your styles' }).click();
-  await expect(box).toContainText('Rushes only takes styles whose list it can verify');
+  await box.getByRole('button', { name: 'Make a copy' }).click();
+  await expect(box).toContainText('Rushes only takes tastes whose list it can verify');
   // The button was disabled while it asked, so the focus is on nothing: Tab and Escape are still the dialog's.
   await page.keyboard.press('Tab');
   expect(await box.evaluate((e) => e.contains(document.activeElement))).toBe(true);
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press('Escape');
   await expect(box).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Use this style' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Get taste' })).toBeVisible();
 });
 
 test('signed out, rating, commenting, reporting and sharing ask to sign in, and go on afterwards', async ({ page }) => {
@@ -136,12 +136,13 @@ test('signed out, rating, commenting, reporting and sharing ask to sign in, and 
     await page.getByRole('button', { name: 'Not now' }).click();
     await expect(box).toHaveCount(0);
   }
-  await page.getByRole('button', { name: 'Report this style' }).click();
+  await page.getByRole('button', { name: 'Report this taste' }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto('#/profiles/my-show/share');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('link', { name: 'Open styles.example' }).focus();
+  await box.getByRole('button', { name: 'Sign in' }).click();
+  await box.getByRole('button', { name: 'Use another device' }).click();
+  await page.getByRole('link', { name: 'styles.example/hub/device' }).focus();
   await set(page, { confirm: 'morning-light' });
   await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused(); // the keyboard goes on where the sign-in was
@@ -152,8 +153,8 @@ test('without the site: the copy with its date, and yours still works', async ({
   await page.goto('#/styles');
   await expect(page.getByTestId('copy-of')).toContainText('19 December 2026');
   await tile(page, 'slow-river/calm-talk').getByRole('link').click();
-  await expect(page.getByTestId('copy-of')).toContainText('You can try and use this style when the site answers again');
-  await expect(page.getByRole('button', { name: 'Use this style' })).toHaveCount(0);
+  await expect(page.getByTestId('copy-of')).toContainText('You can try and use this taste when the site answers again');
+  await expect(page.getByRole('button', { name: 'Get taste' })).toHaveCount(0);
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByTestId('copy-of')).toContainText('Yours keeps working');
 });
@@ -179,7 +180,7 @@ test('signing out when the site cannot be told says so, with the way to end it t
   await page.getByRole('button', { name: /^More: sign in/ }).click();
   await page.getByRole('menuitem', { name: 'Sign out morning-light' }).click();
   await expect(page.getByTestId('untold')).toContainText('styles.example could not be told yet');
-  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account');
+  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account#apps');
 });
 
 test('a picture that cannot be shown leaves the drawing, and nothing looks broken', async ({ page }) => {
@@ -192,7 +193,7 @@ test('a picture that cannot be shown leaves the drawing, and nothing looks broke
 test('withdrawn and blocked styles', async ({ page }) => {
   await set(page, { withdraw: Q, have: ['fast', Q, 2] });
   await page.goto(`#/styles/${Q}`);
-  await expect(page.getByRole('heading', { name: 'This style is not shared any more' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This taste is not shared any more' })).toBeVisible();
   await expect(page.getByText('You have it as fast, version 2. It keeps working.')).toBeVisible();
   await set(page, { reset: true, block: Q, have: ['fast', Q, 2] });
   await set(page, { block: Q, have: ['fast', Q, 2] });
@@ -206,15 +207,15 @@ test('withdrawn and blocked styles', async ({ page }) => {
 test('a style for a new project: found, got and picked there', async ({ page }) => {
   await page.goto('#/new/sample-take');
   await page.getByRole('radio', { name: /^Vlog/ }).check();
-  await page.getByRole('link', { name: 'Find more tastes' }).click();
+  await page.getByRole('link', { name: 'Browse tastes' }).click();
   await expect(page.getByText('For your project Welcome to the sample take.')).toBeVisible();
   await tile(page, Q).getByRole('link').click();
   await expect(page.getByText('For your project Welcome to the sample take')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try this taste' })).toBeVisible();
   await expect(page.getByLabel('compared with').locator('option:checked')).toHaveText('Vlog, chosen now');
-  await page.getByRole('button', { name: 'Use this style' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Use Quick cuts' });
-  const name = dialog.getByLabel('Its name among your styles');
+  await page.getByRole('button', { name: 'Get taste' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Get Quick cuts' });
+  const name = dialog.getByLabel('Name on this computer');
   await expect(name).toBeFocused();
   await expect(dialog).toContainText('Your project: ');
   await name.fill('talking-head');
@@ -227,9 +228,9 @@ test('a style for a new project: found, got and picked there', async ({ page }) 
 
 test('only adding a style leaves you on its page, and it can be used later', async ({ page }) => {
   await page.goto('#/new/sample-take');
-  await page.getByRole('link', { name: 'Find more tastes' }).click();
+  await page.getByRole('link', { name: 'Browse tastes' }).click();
   await tile(page, Q).getByRole('link').click();
-  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Get taste' }).click();
   await page.getByRole('button', { name: 'Only add it' }).click();
   await expect(page.getByTestId('style-yours')).toContainText('You have it as quick-cuts, version 3.');
   await page.getByRole('button', { name: 'Use it for this project' }).click();
@@ -245,8 +246,8 @@ test('try it on the start of the open project: at once, without touching it, the
   await expect(page.getByTestId('for-project')).toContainText('Your project: Welcome to the sample take');
   const seen = wrote(page);
   for (const use of [false, true]) {
-    await page.getByRole('button', { name: 'Try it on my video' }).click();
-    await expect(page.getByTestId('try')).toContainText('The first 30 seconds of Welcome to the sample take in this style');
+    await page.getByRole('button', { name: 'Try this taste' }).click();
+    await expect(page.getByTestId('try')).toContainText('The first 30 seconds of Welcome to the sample take in this taste');
     await expect(page.getByTestId('try')).toBeFocused();
     await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'The sample' }).click();
@@ -254,14 +255,14 @@ test('try it on the start of the open project: at once, without touching it, the
     await page.getByRole('button', { name: 'Your video' }).click();
     await expect(page.getByTestId('try-video')).toBeVisible();
     if (use) {
-      await page.getByRole('button', { name: 'Use this style' }).click();
+      await page.getByRole('button', { name: 'Get taste' }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Use it for this project' }).click();
       await expect(page).toHaveURL(/#\/new\/sample-take$/);
       await expect(page.getByRole('radio', { name: /Quick Cuts/ })).toBeChecked();
     } else {
       await page.getByRole('button', { name: 'Not for me' }).click();
       await expect(page.getByTestId('try-video')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Try this taste' })).toBeFocused();
     }
   }
   // trying wrote nothing; what the person took at the end is kept with the project, and is all that is
@@ -270,7 +271,7 @@ test('try it on the start of the open project: at once, without touching it, the
 
 test('without an open project somebody chooses one; a look can be stopped, and one that fails says why', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try this taste' }).click();
   const which = page.getByLabel('On which project?');
   await expect(which).toBeFocused();
   await which.selectOption({ label: 'Welcome to the sample take' });
@@ -281,7 +282,7 @@ test('without an open project somebody chooses one; a look can be stopped, and o
   await gone;
   await expect(page.getByTestId('try')).toHaveCount(0);
   await set(page, { fail: true });
-  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try this taste' }).click();
   await page.getByRole('button', { name: 'Try it', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('No words were found in the start of the recording.', { timeout: 20_000 });
   await set(page, { fail: false });
@@ -291,7 +292,7 @@ test('without an open project somebody chooses one; a look can be stopped, and o
 
 test('a look goes on when somebody leaves the page or loads it again', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try this taste' }).click();
   await page.getByRole('button', { name: 'Try it', exact: true }).click();
   await expect(page.getByTestId('try')).toBeVisible();
   await page.goto('#/styles');
@@ -322,7 +323,7 @@ test('the page says what was measured, which versions there are, and what the st
 
 test('all its settings, in words first and the finer ones by name', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await page.getByText('All 10 settings of this style').click();
+  await page.getByText('All 10 settings of this taste').click();
   const all = page.getByTestId('all-settings');
   for (const said of ['Pace', 'Captions', 'Colour and light', 'a little more contrast, a little stronger colours', 'Main colour', '#FFD75E', 'Finer points', 'Pauses in the speech shorter than this keep the music ducked']) await expect(all).toContainText(said);
   await expect(all).not.toContainText(/contrast=|picture\.eq|captions\./);
@@ -349,8 +350,8 @@ test('where people watch it: a filter of its own, and it joins the others', asyn
   await page.getByLabel('Pace').selectOption('Slow');
   await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Wide and quiet']);
   await page.getByLabel('Watched on').selectOption('Square');
-  await expect(page.getByRole('heading', { name: 'No style fits' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show all styles' }).click();
+  await expect(page.getByRole('heading', { name: 'No taste fits' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all tastes' }).click();
   await expect(page.getByLabel('Watched on')).toHaveValue('');
 });
 
@@ -382,7 +383,7 @@ test('a saved style that is gone can be taken out', async ({ page }) => {
   await set(page, { withdraw: Q });
   await page.reload();
   await page.getByRole('button', { name: 'Take it out' }).click();
-  await expect(page.getByText('It is among your saved styles.')).toHaveCount(0);
+  await expect(page.getByText('It is among your saved tastes.')).toHaveCount(0);
 });
 
 test('a link of a style opens its page and nothing else', async ({ page }) => {
@@ -400,7 +401,7 @@ test('a link of a style opens its page and nothing else', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto('#/styles');
   await page.getByRole('searchbox').fill(`https://elsewhere.example/styles/${Q}`);
-  await expect(page.getByRole('heading', { name: 'No style fits' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No taste fits' })).toBeVisible();
 });
 
 test('rate it after using it: before that the page says so, and the kind of video goes with it', async ({ page }) => {
@@ -426,12 +427,12 @@ test('rate it after using it: before that the page says so, and the kind of vide
 test('a quick look is use enough to rate it', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByRole('button', { name: 'Rate it' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try this taste' }).click();
   await page.getByRole('button', { name: 'Try it', exact: true }).click();
   await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('button', { name: 'Rate it' })).toBeVisible();
   // and the project it was tried on is the one it is used for
-  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Get taste' }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Use it for this project' })).toBeVisible();
 });
 
@@ -456,17 +457,17 @@ test('while the site is open for reading only, nothing offers to write, and repo
   await page.getByRole('dialog').getByRole('button', { name: 'Report' }).click();
   await sent;
   await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Use this style' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Get taste' })).toBeEnabled();
 });
 
 test('a report button on every style, rating and comment of somebody else', async ({ page }) => {
   await set(page, { handle: 'lantern' });
   await page.goto(`#/styles/${Q}`);
-  await expect(page.getByRole('button', { name: 'Report this style' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Report this taste' })).toBeVisible();
   for (const who of ['slow-river', 'kitchen-table']) await expect(page.getByRole('button', { name: `Report the rating of ${who}` })).toBeVisible();
   for (const who of ['kitchen-table', 'paper-boat', 'north-room']) await expect(page.getByRole('button', { name: `Report the comment of ${who}` })).toBeVisible();
   await expect(page.getByRole('button', { name: /Report the .* of lantern/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Report this style' }).click();
+  await page.getByRole('button', { name: 'Report this taste' }).click();
   await page.getByLabel('What is wrong?').selectOption('impersonation');
   await page.getByRole('dialog').getByRole('button', { name: 'Report' }).click();
   await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
@@ -503,16 +504,16 @@ test('by keyboard alone: find, look at, save, try and use a style', async ({ pag
   await expect(page.getByRole('heading', { level: 1, name: 'Quick cuts' })).toBeVisible();
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
   await to('Save'); await page.keyboard.press('Space'); await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeFocused();
-  await to('Try it on my video'); await page.keyboard.press('Enter');
+  await to('Try this taste'); await page.keyboard.press('Enter');
   await expect(page.getByLabel('On which project?')).toBeFocused();
   await to('Try it'); await page.keyboard.press('Enter');
   await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-  await to('Use this style'); await page.keyboard.press('Enter');
-  await expect(page.getByLabel('Its name among your styles')).toBeFocused();
+  await to('Get taste'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Name on this computer')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Use this style' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Get taste' })).toBeFocused();
 });
 
 test('an update shows what it changes, keeps your changes, and one click goes back', async ({ page }) => {
@@ -520,7 +521,7 @@ test('an update shows what it changes, keeps your changes, and one click goes ba
   const asked: string[] = []; page.on('request', (r) => { if (/\/api\/hub\/./.test(r.url())) asked.push(r.url()); });
   const taken: string[] = []; page.on('request', (r) => { if (/\/update$/.test(r.url()) && r.postDataJSON()?.yes) taken.push(r.url()); });
   await page.goto('#/profiles/fast');
-  await expect(page.getByRole('link', { name: 'Its shared style' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Its shared taste' })).toBeVisible();
   await page.waitForTimeout(500);
   expect(asked, 'opening Profiles asks the site nothing (SECURITY.md)').toEqual([]);
   await page.getByRole('button', { name: 'Check for updates' }).click();
@@ -543,9 +544,10 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByText('<b>Works well</b> for me')).toBeVisible();
   await page.getByRole('button', { name: 'Rate it' }).click();
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('region', { name: 'Sign in' }).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Use another device' }).click();
   await expect(page.getByTestId('signin-code')).toHaveText('BCDF-GHJK');
-  const link = page.getByRole('link', { name: 'Open styles.example' });
+  const link = page.getByRole('link', { name: 'styles.example/hub/device' });
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(link).toHaveAttribute('target', '_blank');
   await set(page, { confirm: 'morning-light' });
@@ -582,7 +584,7 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
 test('nobody rates their own style, and the author is marked', async ({ page }) => {
   await set(page, { handle: 'paper-boat' });
   await page.goto(`#/styles/${Q}`);
-  await expect(page.getByText('This is your style. Others rate it')).toBeVisible();
+  await expect(page.getByText('This is your taste. Others rate it')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rate it' })).toHaveCount(0);
   await expect(page.getByText('Author', { exact: true })).toHaveCount(1);
 });
@@ -590,13 +592,13 @@ test('nobody rates their own style, and the author is marked', async ({ page }) 
 test('share a style: all of it is shown, the name is typed, and it can be withdrawn', async ({ page }) => {
   await set(page, { handle: 'morning-light', own: 'my-show' });
   await page.goto('#/profiles/my-show');
-  await page.getByRole('link', { name: 'Share this style' }).click();
+  await page.getByRole('link', { name: 'Share taste' }).click();
   await expect(page.getByRole('heading', { name: 'What becomes public' })).toBeVisible();
   await expect(page.getByText('Words you look for can be private')).toBeVisible();
   const exact = page.getByRole('region', { name: 'What becomes public' });
   await expect(exact).toContainText('My own style');
   const rows = (of: Locator) => of.locator('dl > div').evaluateAll((all) => all.map((d) => [...d.children].map((x) => x.textContent?.trim()).join(': ')));
-  expect(await rows(exact)).toEqual(['By: morning-light', 'Name: my-show', 'Description: My own styleFrom your style. Change it there.', 'Pauses: up to 0.35 s', 'Caption size: big', 'Caption look: the spoken word stands out', 'Audio: duck hold: 0.4']); // one without plain words too
+  expect(await rows(exact)).toEqual(['By: morning-light', 'Name: my-show', 'Description: My own styleFrom your taste. Change it there.', 'Pauses: up to 0.35 s', 'Caption size: big', 'Caption look: the spoken word stands out', 'Audio: duck hold: 0.4']); // one without plain words too
   expect(await rows(page.locator('section', { has: page.getByRole('heading', { name: 'What stays with you' }) }))).toEqual(['Words you look for can be private: scan.words', 'A file on your computer: sound.music_file', 'The AI service you use: llm.model']);
   await page.getByText('Show the exact files').click();
   await expect(page.getByTestId('publish-lock')).toContainText('hardware.where.matte');
@@ -670,7 +672,7 @@ test('under the serve CSP: no violation with pictures and a playing sample', asy
 test('while new styles have to wait, sharing says so before a name is typed, and goes on afterwards', async ({ page }) => {
   await set(page, { handle: 'morning-light', own: 'my-show', deny: ['publishing_rests', 3600] });
   await page.goto('#/profiles/my-show/share');
-  await expect(page.getByRole('heading', { name: 'New styles have to wait a little' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New tastes have to wait a little' })).toBeVisible();
   await expect(page.getByText('Nothing was published, and everything else works. Publish again in 60 minutes.')).toBeVisible();
   await expect(page.getByTestId('publish-confirm')).toHaveCount(0);
   await set(page, { deny: null });
@@ -684,14 +686,14 @@ test('who may not write is sent to the reason, not told to change what they wrot
   await page.getByRole('button', { name: 'Write a comment' }).click();
   await page.getByLabel('Your comment').fill('Thank you for this');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('You cannot add anything there right now. The reason is on your account page. Finding and getting styles still works.');
+  await expect(page.getByRole('alert')).toHaveText('You cannot add anything there right now. The reason is on your account page. Finding and getting tastes still works.');
   await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account#shared');
   await expect(page.getByLabel('Your comment')).toHaveValue('Thank you for this');
 });
 
 test('when the site takes in no more today, what was written stays, and reading goes on', async ({ page }) => {
   await set(page, { handle: 'morning-light', own: 'my-show', refuse: ['busy', 30000], used: { [Q]: 1 } });
-  const said = 'The site takes in no more today. Nothing was stored there. Finding and getting styles still works. Try again tomorrow.';
+  const said = 'The site takes in no more today. Nothing was stored there. Finding and getting tastes still works. Try again tomorrow.';
   await page.goto(`#/styles/${Q}`);
   await page.getByRole('button', { name: 'Write a comment' }).click();
   await page.getByLabel('Your comment').fill('Thank you for this');
@@ -715,7 +717,7 @@ test('when the site takes in no more today, what was written stays, and reading 
   await expect(tile(page, Q)).toBeVisible();
 });
 
-test('an old list of blocked styles is said on the list, on a style and on the page of a person', async ({ page }) => {
+test('an old list of blocked tastes is said on the list, on a style and on the page of a person', async ({ page }) => {
   await page.goto('#/styles');
   await expect(tile(page, Q)).toBeVisible();
   await expect(page.getByTestId('list-old')).toHaveCount(0);
@@ -723,7 +725,7 @@ test('an old list of blocked styles is said on the list, on a style and on the p
   for (const [to, ready] of [['#/profiles', 'main'], ['#/styles', '[data-testid=style-list]'], [`#/styles/${Q}`, '#st-comments'], ['#/styles/@paper-boat', '[data-testid=style-list]']]) {
     await page.goto(to); if (to === '#/styles') await page.reload();
     await page.waitForSelector(ready);
-    if (to !== '#/profiles') await expect(page.getByTestId('list-old')).toHaveText('The list of blocked styles is from 10 December 2026, and no newer one came. A style that was blocked since then may still be shown here.');
+    if (to !== '#/profiles') await expect(page.getByTestId('list-old')).toHaveText('The list of blocked tastes is from 10 December 2026, and no newer one came. A taste that was blocked since then may still be shown here.');
   }
 });
 
@@ -756,8 +758,8 @@ test('by keyboard alone: use a style, rate it, report, update and share, and alw
   await to('Report'); await page.keyboard.press('Enter');
   await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
   await page.goto('#/styles/slow-river/calm-talk');
-  await to('Use this style'); await page.keyboard.press('Enter');
-  await expect(page.getByLabel('Its name among your styles')).toBeFocused();
+  await to('Get taste'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Name on this computer')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByText('You have it as calm-talk')).toBeVisible();
   await page.goto('#/profiles/my-show/share');
@@ -773,7 +775,7 @@ test('every text can be read in both themes', async ({ browser, baseURL }) => {
     const page = await c.newPage();
     await set(page, { reset: true }); await set(page, { have: ['fast', Q, 2], own: 'my-show', handle: 'morning-light', used: { [Q]: 1 } });
     await page.goto('');
-    for (const [to, ready, act] of [['#/styles', '.tile', ''], [`#/styles/${Q}`, '.words', 'Rate it'], ['#/styles/slow-river/calm-talk', '.words, #st-comments', 'Use this style'], ['#/profiles/my-show/share', '[data-testid=publish-confirm]', ''], ['#/styles/saved', '.empty', '']]) {
+    for (const [to, ready, act] of [['#/styles', '.tile', ''], [`#/styles/${Q}`, '.words', 'Rate it'], ['#/styles/slow-river/calm-talk', '.words, #st-comments', 'Get taste'], ['#/profiles/my-show/share', '[data-testid=publish-confirm]', ''], ['#/styles/saved', '.empty', '']]) {
       await page.goto(to); await page.waitForSelector(ready); if (act) await page.getByRole('button', { name: act }).click();
       await page.waitForTimeout(300);
       const poor = await page.evaluate(() => {
@@ -797,11 +799,11 @@ test('every text can be read in both themes', async ({ browser, baseURL }) => {
   }
 });
 
-const look = (page: Page, name: 'Try it on my video' | 'Try it') => page.getByRole('button', { name, exact: true }).click();
+const look = (page: Page, name: 'Try this taste' | 'Try it') => page.getByRole('button', { name, exact: true }).click();
 
 test('a look that is made stays, also when the site refuses the page', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await look(page, 'Try this taste'); await look(page, 'Try it');
   await page.route(`**/api/hub/styles/${Q}*`, (r) => r.fulfill({ status: 429, json: { rushes_json: 1, command: 'x', ok: false, data: { code: 'rate_limited', retry_after: 60 }, error: { kind: 'usage', message: 'no', stage: null, file: null, fix: '' }, warnings: [] } }));
   await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
   await page.waitForTimeout(600);
@@ -811,11 +813,11 @@ test('a look that is made stays, also when the site refuses the page', async ({ 
 
 test('a try that is refused leaves the look before it going', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await look(page, 'Try this taste'); await look(page, 'Try it');
   await expect(page.getByTestId('try')).toHaveAttribute('data-state', 'running');
   await page.route('**/calm-talk/look', (r) => r.fulfill({ status: 503, json: { rushes_json: 1, command: 'x', ok: false, data: { code: 'unreachable' }, error: { kind: 'usage', message: 'no', stage: null, file: null, fix: '' }, warnings: [] } }));
   await page.goto('#/styles/slow-river/calm-talk');
-  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await look(page, 'Try this taste'); await look(page, 'Try it');
   await expect(page.getByRole('alert')).toContainText('The site cannot be reached');
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
@@ -828,7 +830,7 @@ test('a late answer about the state takes no new look away', async ({ page }) =>
   await expect(tile(page, Q)).toBeVisible();
   held = true;
   await page.goto('#/profiles'); await page.goto(`#/styles/${Q}`); // both ask for the state, and it takes its time
-  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await look(page, 'Try this taste'); await look(page, 'Try it');
   await expect(page.getByTestId('try')).toBeVisible();
   await page.waitForTimeout(2000);
   await expect(page.getByTestId('try')).toBeVisible();
@@ -889,10 +891,10 @@ const sent = (page: Page, end: string) => { const seen: Record<string, unknown>[
 test('a style that moved on is not added: the page shows the new version and asks again', async ({ page }) => {
   const got = sent(page, '/get');
   await page.goto(`#/styles/${Q}`);
-  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Get taste' }).click();
   await expect(page.getByRole('dialog')).toContainText('You get version 3');
   await set(page, { version: [Q, 4, { 'cut.max_pause': 1.7, 'moves.style': 'off' }] });
-  await page.getByRole('dialog').getByRole('button', { name: 'Add to your styles' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Make a copy' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const note = page.getByTestId('moved');
   await expect(note).toContainText('There is a version 4 since you opened this page, so nothing was added.');
@@ -900,9 +902,9 @@ test('a style that moved on is not added: the page shows the new version and ask
   await expect(page.getByTestId('style-yours')).toHaveCount(0);
   await expect(page.locator('header .plain')).toContainText('Long pauses'); // all of the page is about the new one
   await expect(page.getByRole('region', { name: 'What it does' })).toContainText('up to 1.7 s');
-  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Get taste' }).click();
   await expect(page.getByRole('dialog')).toContainText('You get version 4');
-  await page.getByRole('dialog').getByRole('button', { name: 'Add to your styles' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Make a copy' }).click();
   await expect(page.getByTestId('style-yours')).toContainText('version 4');
   await expect(note).toHaveCount(0);
   expect(got.map((b) => b.seen)).toEqual([3, 4]);
@@ -914,16 +916,16 @@ test('a try is of the version on the page, and an older look says which one it i
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByTestId('for-project')).toBeVisible();
   await set(page, { version: [Q, 4] });
-  await look(page, 'Try it on my video');
+  await look(page, 'Try this taste');
   await expect(page.getByTestId('moved')).toContainText('There is a version 4 since you opened this page, so nothing was made.');
   await expect(page.getByTestId('try')).toHaveCount(0);
-  await look(page, 'Try it on my video');
+  await look(page, 'Try this taste');
   await expect(page.getByTestId('try')).toBeVisible();
   await set(page, { version: [Q, 5] });
-  await expect(page.getByTestId('try')).toContainText('in version 4 of this style', { timeout: 20_000 });
+  await expect(page.getByTestId('try')).toContainText('in version 4 of this taste', { timeout: 20_000 });
   await expect(page.getByTestId('try')).toContainText('This page shows version 5 now.');
   await expect(page.getByRole('button', { name: 'Not for me' })).toHaveCount(0); // what is offered is version 5, which nobody has tried
-  await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Try this taste' })).toBeEnabled();
   await page.getByRole('button', { name: 'Close this look' }).click();
   await expect(page.getByTestId('try')).toHaveCount(0);
 });
@@ -951,7 +953,7 @@ test('an older copy of yours is never used as if it were the version on the page
   await expect(page.locator('.crumb')).toContainText('Welcome');
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByRole('button', { name: 'Use your version 1 for this project' })).toBeVisible();
-  await look(page, 'Try it on my video');
+  await look(page, 'Try this taste');
   await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('button', { name: 'Use your version 1 for this project' })).toBeVisible(); // what was tried is version 3
   await page.getByRole('button', { name: 'See what version 3 changes' }).click();
@@ -970,7 +972,7 @@ test('the sample, the settings, a rating and a report are of the version on the 
   await page.getByRole('radio', { name: '4 of 5' }).check({ force: true });
   await page.getByRole('button', { name: 'Publish my rating' }).click();
   await expect(page.getByRole('region', { name: 'Ratings' })).toContainText('morning-light');
-  await page.getByRole('button', { name: 'Report this style' }).click();
+  await page.getByRole('button', { name: 'Report this taste' }).click();
   await page.getByLabel('What is wrong?').selectOption('broken');
   await page.getByRole('dialog').getByRole('button', { name: 'Report', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -996,7 +998,7 @@ test('shelves by kind of video, what the site picked first, and never an empty o
   const ids = await page.locator('main .tile').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.style));
   expect(new Set(ids).size).toBe(ids.length); expect(ids).toHaveLength(9);
   await set(page, { reset: true }); await page.reload();
-  await page.getByRole('button', { name: 'All styles: You on camera' }).click();
+  await page.getByRole('button', { name: 'All tastes: You on camera' }).click();
   await expect(page.getByRole('radio', { name: 'You on camera' })).toBeChecked();
   await expect(page.locator('[data-shelf]')).toHaveCount(0); await expect(list(page).locator('.tile')).toHaveCount(5);
   await page.getByRole('radio', { name: 'Any video' }).check();
@@ -1047,10 +1049,10 @@ test('on a phone the row of kinds shows that it goes on, and takes the chosen on
 
 test('a broken link says what is wrong with it, and leads back to all styles', async ({ page }) => {
   const asked: string[] = []; page.on('request', (r) => { if (/\/api\/hub\/styles\//.test(r.url())) asked.push(r.url()); });
-  for (const [to, said] of [['paper-boat', 'It ends after “paper-boat”.'], ['paper-boat/', 'It ends after “paper-boat”.'], ['Paper-Boat/Quick-Cuts', 'cannot be the name of a style'], ['paper-boat/quick-cuts/get', 'has too many parts'], ['@NO', 'cannot be the name of somebody'], ['paper-boat/quick%2', 'cannot be the name of a style']]) {
+  for (const [to, said] of [['paper-boat', 'It ends after “paper-boat”.'], ['paper-boat/', 'It ends after “paper-boat”.'], ['Paper-Boat/Quick-Cuts', 'cannot be the name of a taste'], ['paper-boat/quick-cuts/get', 'has too many parts'], ['@NO', 'cannot be the name of somebody'], ['paper-boat/quick%2', 'cannot be the name of a taste']]) {
     await page.goto(`#/styles/${to}`);
     await expect(page.getByTestId('broken-link')).toContainText(said);
-    await expect(page.getByTestId('broken-link').getByRole('link', { name: 'See all styles' })).toHaveAttribute('href', '#/styles');
+    await expect(page.getByTestId('broken-link').getByRole('link', { name: 'See all tastes' })).toHaveAttribute('href', '#/styles');
   }
   expect(asked, 'nothing is asked for a link that names nothing').toEqual([]);
   await page.goto('#/styles/Paper-Boat/Quick-Cuts.');
@@ -1058,6 +1060,6 @@ test('a broken link says what is wrong with it, and leads back to all styles', a
   await expect(page.getByRole('heading', { level: 1, name: 'Quick cuts' })).toBeVisible();
   await page.goto('#/styles/paper-boat/quick-cutz');
   await expect(page.locator('main')).toContainText('Nothing is shared as paper-boat/quick-cutz right now.');
-  await page.getByRole('link', { name: 'See all styles' }).click();
+  await page.getByRole('link', { name: 'See all tastes' }).click();
   await expect(tile(page, Q)).toBeVisible();
 });

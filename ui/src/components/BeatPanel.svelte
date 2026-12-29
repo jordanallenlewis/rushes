@@ -1,5 +1,6 @@
 <script lang="ts">
   // One part of the video in words: what is heard, what is seen and why, and everything that can be done with it.
+  import { msg } from '../lib/locale';
   import Icon from './Icon.svelte';
   import BeatPictures from './BeatPictures.svelte';
   import LargeWords from './LargeWords.svelte';
@@ -48,7 +49,7 @@
     {:else}
       <div><dt>Heard</dt><dd class="muted">Nobody speaks here</dd></div>
     {/if}
-    <div><dt>{part.keep ? 'Why' : 'Why it is out'}</dt><dd>{whyOf(b.doc!, beat, part)}</dd></div>
+    <div><dt>{part.keep ? msg('board.why') : msg('board.whyOut')}</dt><dd>{whyOf(b.doc!, beat, part)}</dd></div>
     {#if beat.seen || part.keep}
       <div><dt>Seen</dt>
         <dd>

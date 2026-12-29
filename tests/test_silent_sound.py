@@ -59,7 +59,7 @@ def test_what_whisper_cpp_writes_for_no_speech_is_no_word(tmp_path, monkeypatch)
     model.write_bytes(b"x")
     monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
     monkeypatch.setenv("RUSHES_WHISPER_BIN", "whisper-cli")
-    ctx = _ctx(tmp_path, "transcribe")
+    ctx = _ctx(tmp_path, "transcribe", **{"transcribe.language": "en"})
     heard = [" [", "BL", "ANK", "_AUDIO", "]", " Hello", " [", " Silence", " ]", " \u266a", " there."]
     tokens = [{"text": t, "offsets": {"from": 100 * i, "to": 100 * i + 90}} for i, t in enumerate(heard)]
 

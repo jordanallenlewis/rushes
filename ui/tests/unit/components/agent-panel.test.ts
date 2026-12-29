@@ -258,7 +258,7 @@ it('shows storyboard commands when the profile has AI off and only suggests part
   board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
   s.board = board;
   const field = await screen.findByPlaceholderText('Request a change');
-  expect(field).toHaveAccessibleDescription('Move or remove parts and change the title without AI. For questions, choose a service in Profiles.');
+  expect(field).toHaveAccessibleDescription('Move or remove parts and change the title without AI. For questions, choose a service in the Taste Library.');
   expect(screen.getByRole('button', { name: 'Leave out part 2' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Open with part 2' })).toBeVisible();
   board.answer = { ...board.answer, board: { ...board.answer.board, beats: board.answer.board.beats.slice(0, 1) } };
@@ -514,7 +514,7 @@ it('offers the same answer once, puts it in the profile, and takes it back', asy
   const { learn, sent, s } = withOffer();
   expect(await screen.findByText(/the same answer in your last 3 videos/)).toBeVisible();
   expect(screen.getAllByTestId('agent-question')).toHaveLength(1);
-  await fireEvent.click(screen.getByRole('button', { name: 'Put it in my profile' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Put it in my taste' }));
   expect(await screen.findByTestId('agent-kept')).toHaveTextContent('is now part of mine, so I stop asking');
   expect(learn).toHaveBeenCalledWith(s.profile, { accept: ['sound.music'] });
   expect(await screen.findByText('Who tied the boat to the wall?')).toBeVisible();
@@ -535,7 +535,7 @@ it('remembers a no, and makes a new profile where the one in use is not the pers
   expect(screen.queryByTestId('agent-kept')).toBeNull();
   cleanup();
   const { learn, s } = withOffer({ own: false, name: 'my-talking-head' });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Put it in my profile' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Put it in my taste' }));
   expect(await screen.findByTestId('agent-kept')).toHaveTextContent('Choose it for your next video.');
   expect(learn).toHaveBeenLastCalledWith(s.profile, { accept: ['sound.music'], name: 'my-talking-head' });
 });
@@ -553,7 +553,7 @@ it('says when a profile asks less than its person usually wants', async () => {
   autonomy.profile = s.profile;
   autonomy.know([{ name: s.profile, level: 'hands-off' }]);
   try {
-    expect(await screen.findByTestId('agent-level')).toHaveTextContent('This profile starts hands-off. You usually work hands-on.');
+    expect(await screen.findByTestId('agent-level')).toHaveTextContent('This taste starts hands-off. You usually work hands-on.');
     expect(screen.queryByTestId('agent-question')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Work hands-on' }));
     expect(await screen.findByText('What should somebody remember from this video?')).toBeVisible();

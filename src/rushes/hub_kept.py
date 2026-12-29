@@ -57,7 +57,7 @@ def _write(what: str, ref: str, row: dict[str, Any] | None) -> None:
         if row is not None:
             if len(rows) >= MOST:
                 if what == "saved":
-                    raise RushesError("usage", f"you have saved {MOST} styles already", fix="take one out first")
+                    raise RushesError("usage", f"you have saved {MOST} tastes already", fix="take one out first")
                 rows.pop(next(iter(rows)))
             rows[ref] = row
         doc[hub.address()] = (here if isinstance(here, dict) else {}) | {what: rows}

@@ -69,6 +69,7 @@ import type {
   VersionCompare,
   VersionReverted,
   HubAccount,
+  HubLibrary,
   HubSignin,
   HubState,
   SharedStyle,
@@ -85,7 +86,7 @@ import type {
   SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
-import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
+import type { BoardAnswer, LanguageChoice, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Coming, FootageKind, FootagePanel, FoundList } from './footage';
 import type { Imports } from './imports';
@@ -613,7 +614,7 @@ export class Client {
     return env.data;
   }
   pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
-  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true; language?: LanguageChoice } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   // ---- free footage (#1100). The server asks the libraries; the page never does.
@@ -634,9 +635,11 @@ export class Client {
   hub(): Promise<HubState> { return this.get('api/hub'); }
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
   hubAccount(): Promise<HubAccount> { return this.get('api/hub/account'); }
-  hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
+  hubLibrary(list: 'saved' | 'published', cached = false): Promise<HubLibrary> { return this.get('api/hub/library', { list, cached: cached ? 1 : undefined }); }
+  changeLibrary(choice: { clear: true } | { picture: boolean }): Promise<unknown> { return this.post('api/hub/library', choice); }
+  hubSignIn(method: 'browser' | 'code' = 'browser', session_only = false, unlock = false): Promise<HubSignin> { return this.post('api/hub/signin', { method, session_only, unlock }); }
   /** Whether the account is the person's own. No ends the sign-in, at any time. */
-  hubSignInAnswer(yes: boolean, handle = ''): Promise<HubState> { return this.post('api/hub/signin/answer', yes ? { yes, handle } : { yes }); }
+  hubSignInAnswer(yes: boolean, handle = '', attempt?: string): Promise<HubState> { return this.post('api/hub/signin/answer', yes && handle ? { yes, handle, attempt } : { yes, attempt }); }
   hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
   sharedStyles(query: { q?: string; kind?: string; pace?: string; screen?: string; sort?: string; page?: number; /** 1: the first page with a shelf for each kind of video. */ shelves?: 1 }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
   stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }

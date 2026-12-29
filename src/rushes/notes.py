@@ -317,7 +317,7 @@ def resolve(
         key, op, amount = STYLE[i]
         before = base(key)
         if op == "mul" and before is None:
-            return out | {"status": "no_target", "why": f"Load a profile to change {key}."}
+            return out | {"status": "no_target", "why": f"Load a taste to change {key}."}
         value = style_value(key, op, amount, before, bounds(key))
         return out | {"status": "applied", "key": key, "value": value, "say": _style_change(i, before, value)}
     if scope == "always":
@@ -407,7 +407,7 @@ def record(
                 "key": key,
                 "videos": [*seen[s], video],
                 "note": {"t": mine[0]["t"], "text": mine[0]["text"], "scope": "always"},
-                "why": f"the same note in {len(seen[s]) + 1} videos: set scope always to lock {key} in the profile",
+                "why": f"the same note in {len(seen[s]) + 1} videos: set scope always to lock {key} in the taste",
             }
         )
     old = videos.get(video)

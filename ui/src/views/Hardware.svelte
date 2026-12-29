@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   // Hardware: every device Rushes can use as one 56 px row with its live meters and a switch; the selected device's
   // reservation, connection and last jobs are in the inspector. A change is saved at once.
   import { onMount, tick, untrack } from 'svelte';
@@ -487,13 +488,13 @@
                     <button class="btn sm ghost" data-rename={group.id} aria-label="Rename {group.name}" onclick={() => edit(group.id, group.name)}><Icon name="pencil" size={14} /></button>
                   {/if}
                 </div>
-                <div class="kind">{group.id === 'local' ? 'This computer · ' : ''}{group.devices.filter(d => d.name !== group.name).map(d => d.name).join(' · ') || group.devices[0]?.kind}</div>
+                <div class="kind">{group.id === 'local' ? msg('hardware.local') + ' · ' : ''}{group.devices.filter(d => d.name !== group.name).map(d => d.name).join(' · ') || group.devices[0]?.kind}</div>
               {/if}
               </div>
               <div class="loads">
                 {#each group.devices as d (d.id)}
                   {#if d.util}
-                    {@render meter({ ...d.util, text: `${d.kind === 'CPU' ? 'CPU' : 'GPU'} ${d.util.text}` }, `Load of ${group.name} · ${d.name}`, '')}
+                    {@render meter({ ...d.util, text: `${d.kind === 'CPU' ? 'CPU' : 'GPU'} ${d.util.text}` }, msg('hardware.load', { computer: group.name, device: d.name }), '')}
                   {/if}
                 {/each}
               </div>
@@ -502,7 +503,7 @@
               {:else}
                 <span class="now {group.state.tone}">{status}</span>
               {/if}
-              <button class="btn disclosure" aria-label="Details for {group.name}" aria-expanded={shown} onclick={() => expanded[group.id] = !shown}>Details <Icon name="chevron-down" size={12} /></button>
+              <button class="btn disclosure" aria-label={msg('hardware.detailsFor', { computer: group.name })} aria-expanded={shown} onclick={() => expanded[group.id] = !shown}>{msg('hardware.details')} <Icon name="chevron-down" size={12} /></button>
             </div>
             {#if mismatch}
               <div class="pad acts">

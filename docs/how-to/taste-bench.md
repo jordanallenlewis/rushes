@@ -20,7 +20,7 @@ You get three things in the folder it names at the end:
 ## What happens
 
 1. **Both versions are frozen.** The code is copied aside, so you can go on working. Both get the same recordings, words,
-   profile, model and settings, and the same packages unless one of them asks for others. Nothing learned from your own projects is used, and no usage report is sent.
+   taste, model and settings, and the same packages unless one of them asks for others. Nothing learned from your own projects is used, and no usage report is sent.
 2. **Both make their result.** Ten recordings of five kinds: interview, screen recording, vlog, talk and product. See
    [where they come from](../../examples/taste/MANIFEST.md) or run `taste_bench.py recordings`. The first start fetches about
    240 MB and draws the others, about a minute each. For thumbnails only the steps they depend on are run, by each

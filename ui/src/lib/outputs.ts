@@ -1,6 +1,7 @@
 // Everything a run made (#29), in one place: serve lists out/ (GET /outputs) and serves its text files
 // (/media/.../file/{name}). Against an older serve without them, the gallery probes the files it knows by name
 // through the media endpoints, and says which text outputs need a newer server.
+import { msg } from './locale';
 import { ApiError, type Client } from './api';
 
 export type OutputKind = 'video' | 'image' | 'audio' | 'json' | 'text' | 'other';
@@ -222,12 +223,12 @@ export function thumbnailInfo(text: string | undefined): Record<string, Thumbnai
 /** A thumbnail's check result as one line. */
 export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: boolean } | null {
   if (!info) return null;
-  if (info.needs_a_look) return { text: 'Needs a look', bad: true };
+  if (info.needs_a_look) return { text: msg('thumb.look'), bad: true };
   const gates = Object.entries(info.gates ?? {});
   const fails = new Set([...(Array.isArray(info.fails) ? info.fails : []), ...gates.filter(([, ok]) => !ok).map(([name]) => name.replaceAll('_', ' '))]);
-  if (info.pass === false || fails.size) return { text: `Fails ${[...fails].join(', ') || 'a check'}`, bad: true };
+  if (info.pass === false || fails.size) return { text: fails.size ? msg('thumb.fails', { checks: [...fails].join(', ') }) : msg('thumb.check'), bad: true };
   if (info.pass !== true && !gates.length) return null;
-  return { text: 'Passes checks', bad: false };
+  return { text: msg('thumb.passes'), bad: false };
 }
 
 /** Only a checked pass can lead. Preserve file order on ties and for older unscored runs. */

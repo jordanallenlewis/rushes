@@ -34,8 +34,8 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
    `src/rushes/data/profiles/hardware/`). A preset sets `hardware.accel` and a transcription model size:
 
    ```bash
-   rushes run ./my-take --profile talking-head --hardware nvidia
-   rushes run ./my-take --profile talking-head --set hardware.accel=cpu   # force the CPU path
+   rushes run ./my-take --taste talking-head --hardware nvidia
+   rushes run ./my-take --taste talking-head --set hardware.accel=cpu   # force the CPU path
    ```
 
 ## What runs locally
@@ -79,7 +79,7 @@ the run waits for it for up to 30 minutes and then goes on here (`hardware.remot
 ## What leaves the machine
 
 No footage, unless you configure it ([SECURITY.md](../../SECURITY.md)). `rushes run` downloads the speech model at the
-first transcription. It contacts an AI service only when you choose one, in **Settings** or in a profile; that service
+first transcription. It contacts an AI service only when you choose one, in **Settings** or in a taste; that service
 then gets [text about the video](../models.md#choosing-services-by-job), and pictures when you allow them. It also asks
 a model server on this computer, the pages of source cards when you turn those on, and the computers you paired or named
 in `RUSHES_REMOTE_URL`. Those computers can receive whole input files: paired ones over an encrypted connection, the one

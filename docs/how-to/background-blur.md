@@ -2,7 +2,7 @@
 
 Goal: the person on camera stays exactly as filmed, the room behind them goes soft like a fast lens, and optionally
 their skin tone is evened a little. Three stages do it, in this order: **matte** (who is the subject), **skin**
-(optional retouch) and **bokeh** (the blur). Matte and bokeh are off in every built-in profile. Skin is on, very faint
+(optional retouch) and **bokeh** (the blur). Matte and bokeh are off in every built-in taste. Skin is on, very faint
 (`skin.strength = 0.21`), in `talking-head`, `screen-tutorial`, `vlog` and `short-vertical`, and off in the others.
 
 ## 1. Install the extras and the models
@@ -20,7 +20,9 @@ rushes models fetch yunet                        # face track (analyze)
 `rushes run` does not download these models, unless you set `models.auto_fetch_core = true`. Each file is checked against
 its sha256. `rushes doctor` then shows which matte model and backend your machine will use.
 
-## 2. Turn the stages on in your profile
+<a id="2-turn-the-stages-on-in-your-profile"></a>
+
+## 2. Turn the stages on in your taste
 
 ```toml
 # profiles/my-show.toml
@@ -39,7 +41,7 @@ strength = 0.5            # 0 untouched ... 0.8 at most
 ```
 
 ```bash
-rushes run ./my-take --profile my-show
+rushes run ./my-take --taste my-show
 ```
 
 ## 3. Pick the matte engine for your hardware
@@ -51,8 +53,8 @@ rushes run ./my-take --profile my-show
 | A CPU and a long take | `matte.engine = "matte/mediapipe"` | about 0.25 s a frame, softer at hair |
 
 Blur over the MediaPipe matte is the riskier choice for qa: its alpha is made at 640 px and its soft edge is wide, so
-the blur composite can leave out-of-range pixels in the band (`bokeh_band_range`). `rushes profile validate` and
-`rushes run` warn when a profile turns bokeh on over `matte/mediapipe`.
+the blur composite can leave out-of-range pixels in the band (`bokeh_band_range`). `rushes taste validate` and
+`rushes run` warn when a taste turns bokeh on over `matte/mediapipe`.
 
 - `matte.refine` (experimental, off by default) re-estimates MediaPipe's soft edge from the frame's colours. On the
   benchmark interview it does not look better than the raw matte (seams at the crown, holes beside the hands) and does

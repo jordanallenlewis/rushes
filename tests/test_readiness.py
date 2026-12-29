@@ -989,6 +989,13 @@ def test_face_model_download_with_runtime(parts, monkeypatch):
     assert any(t["missing"] == ["yunet"] for t in report["tasks"])
 
 
+def test_caption_fonts_are_optional_local_parts(parts):
+    here = {p["id"]: p for p in readiness.inventory(True)["parts"]}
+    assert here["noto-hi"]["licence"] == "OFL-1.1" and here["noto-hi"]["download"]
+    assert "Devanagari" in here["noto-hi"]["name"]
+    assert not any(p["id"].startswith("noto-") for p in readiness.inventory(False)["parts"])
+
+
 @pytest.mark.parametrize("cancel", [True, False])
 def test_studio_pause(parts, tmp_path, monkeypatch, cancel):
     from .test_serve_api import AUTH, make_client

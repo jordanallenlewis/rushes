@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
@@ -1159,7 +1160,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{preview ? 'Look preview' : source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{preview ? msg('look.preview') : source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
@@ -1180,8 +1181,8 @@
 
   {#if projection}
     <div class="join-info">
-      <span role="status" class="num"><span>{fmtTime(duration, true)}</span> → <strong>{fmtTime(projection.duration, true)}</strong> after this change</span>
-      <button class="btn sm" onclick={() => projection && hear(projection.toPlan(projection.join))}><Icon name="play" size={12} />Listen to join</button>
+      <span role="status" class="num"><span>{fmtTime(duration, true)}</span> → <strong>{fmtTime(projection.duration, true)}</strong> {msg('review.after')}</span>
+      <button class="btn sm" onclick={() => projection && hear(projection.toPlan(projection.join))}><Icon name="play" size={12} />{msg('review.listen')}</button>
     </div>
   {/if}
   {#if pack || !packError}<Timeline

@@ -70,7 +70,7 @@
   /** Somebody wanted this version, and there is another one since. Nothing was done: show that one, say so, and leave the choice to them. */
   async function isNew(what: string) {
     const before = style?.version; getting = false; await load(); void hub.load();
-    moved = style && style.version !== before ? `There is a version ${style.version} since you opened this page, so ${what}. The page shows it now. Look at it, then choose again.` : `This style changed while you were looking, so ${what}. Look at it again in a moment.`;
+    moved = style && style.version !== before ? `There is a version ${style.version} since you opened this page, so ${what}. The page shows it now. Look at it, then choose again.` : `This taste changed while you were looking, so ${what}. Look at it again in a moment.`;
     requestAnimationFrame(() => { movedNote?.focus(); movedNote?.scrollIntoView({ block: 'nearest' }); });
   }
   async function refresh() { await Promise.all([hub.load(), load()]); }
@@ -110,10 +110,10 @@
     const what = confirm; confirm = null;
     try {
       if (what === 'withdraw') { await app.client.styleWithdraw(id); hub.styles = null; app.toast('ok', `${styleName(slug)} is withdrawn. People who have it keep it.`); app.go({ view: 'styles', section: undefined }); }
-      else if (what) { await app.client.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your styles.`); }
+      else if (what) { await app.client.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your tastes.`); }
     } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
   }
-  $effect(() => { if (hub.handle) asking = false; });
+  $effect(() => { if (hub.signedIn) asking = false; });
   const menu = $derived([
     ...hub.accountMenu(() => (asking = true)),
     ...have.map((h) => ({ label: `Remove ${h.name}`, icon: 'trash', run: () => (confirm = h.name) })),
@@ -123,24 +123,24 @@
   const rows = $derived(real ? sayChanges(real.changes, facts) : []);
 </script>
 
-<Toolbar crumbs={[{ label: 'Your styles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: styleName(slug) }]}>
+<Toolbar crumbs={[{ label: 'Taste Library', href: '#/profiles' }, { label: 'Browse tastes', href: '#/styles' }, { label: styleName(slug) }]}>
   {#snippet trailing()}{#if menu.length}<ProjectMenu label="More: sign in, remove" items={menu} down />{/if}{/snippet}
 </Toolbar>
 
 <main class="page">
   {#if wrong}
     <div class="wrap"><h1 class="sr-only">{styleName(slug)}</h1><HubTrouble trouble={wrong} style={id} onagain={() => { wrong = null; void load(); }} />
-      {#if hub.isSaved(id) && (wrong.kind === 'gone' || wrong.kind === 'blocked')}<p class="keeps">It is among your saved styles. <button class="btn" onclick={() => { const s = hub.saved?.find((x) => x.id === id); if (s) void hub.save(s, false); }}>Take it out</button></p>{/if}
+      {#if hub.isSaved(id) && (wrong.kind === 'gone' || wrong.kind === 'blocked')}<p class="keeps">It is among your saved tastes. <button class="btn" onclick={() => { const s = hub.saved?.find((x) => x.id === id); if (s) void hub.save(s, false); }}>Take it out</button></p>{/if}
       {#each have as h (h.name)}<p class="keeps">You have it as <a href="#/profiles/{encodeURIComponent(h.name)}">{h.name}</a>, version {h.version}. {#if wrong.kind === 'blocked'}<button class="btn" onclick={() => (confirm = h.name)}>Remove {h.name}</button>{:else}It keeps working.{/if}</p>{/each}</div>
   {:else if !style}
-    <div class="wrap" aria-busy="true"><h1 class="sr-only">{styleName(slug)}</h1><p class="sr-only" role="status">Loading the style</p>
+    <div class="wrap" aria-busy="true"><h1 class="sr-only">{styleName(slug)}</h1><p class="sr-only" role="status">Loading the taste</p>
       <div class="gh"><div class="skeleton t1"></div><div class="skeleton t3"></div></div>
       <div class="cols"><div class="skeleton pic"></div><div class="gh side"><div class="skeleton t3"></div><div class="skeleton t3"></div><div class="skeleton t1"></div><div class="skeleton t3"></div></div></div></div>
   {:else}
     <div class="wrap">
       <header>
         <div class="what">
-          <a class="back" href="#/styles"><Icon name="back" size={14} />All styles</a>{#if hub.forTake}<span class="for">For your project {project?.name ?? hub.forTake}</span>{/if}
+          <a class="back" href="#/styles"><Icon name="back" size={14} />All tastes</a>{#if hub.forTake}<span class="for">For your project {project?.name ?? hub.forTake}</span>{/if}
           <h1>{styleName(style.name)}</h1>
           <p class="plain">{sayFacts(facts)}</p>
           <p class="by"><span>by <a href={styleHref(`@${style.handle}`)}>{style.handle}</a></span><Stars rating={style.rating} /></p>
@@ -148,22 +148,23 @@
         <div class="acts">
           <SaveStyle {style} />
           {#if own}
+            {#if !profile && !yours && !offline}<button class="btn primary" onclick={() => (getting = true)}>Get taste</button>{/if}
             <button class="btn lg" onclick={() => (confirm = 'withdraw')} disabled={offline}>Withdraw</button><button class="btn lg" onclick={() => (editing = true)} disabled={!writing}>Change the text</button>{#if profile}<a class="btn lg" href="#/profiles/{encodeURIComponent(profile)}/share">Share a new version</a>{/if}
           {:else if done}
             <button class="btn lg" onclick={notForMe}>Not for me</button>
-            {#if older && !offline}<button class="btn lg" onclick={() => useIt(yours.name)}>{use}</button><button class="btn primary" onclick={() => (hub.showUpdate = yours.name)}>See what version {style.version} changes</button>{:else if have.length}<button class="btn primary" onclick={() => useIt(yours.name)}>{use}</button>{:else if !offline}<button class="btn primary" onclick={() => (getting = true)}>Use this style</button>{/if}
+            {#if older && !offline}<button class="btn lg" onclick={() => useIt(yours.name)}>{use}</button><button class="btn primary" onclick={() => (hub.showUpdate = yours.name)}>See what version {style.version} changes</button>{:else if have.length}<button class="btn primary" onclick={() => useIt(yours.name)}>{use}</button>{:else if !offline}<button class="btn primary" onclick={() => (getting = true)}>Get taste</button>{/if}
           {:else}
-            {#if have.length}<button class="btn lg" onclick={() => useIt(yours.name)}>{use}</button>{:else if !offline}<button class="btn lg" onclick={() => { moved = ''; getting = true; }}>Use this style</button>{/if}
-            {#if !offline || have.length}<button class="btn primary" bind:this={tryButton} onclick={tryIt} disabled={running || !projects.length} aria-describedby={projects.length ? undefined : 'no-project'}>Try it on my video</button>{/if}
+            {#if have.length}<button class="btn lg" onclick={() => useIt(yours.name)}>{use}</button>{:else if !offline}<button class="btn lg" onclick={() => { moved = ''; getting = true; }}>Get taste</button>{/if}
+            {#if !offline || have.length}<button class="btn primary" bind:this={tryButton} onclick={tryIt} disabled={running || !projects.length} aria-describedby={projects.length ? undefined : 'no-project'}>Try this taste</button>{/if}
           {/if}
         </div>
       </header>
-      {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
+      {#if asking && !hub.signedIn}<SignIn first why="Sign in to rate, comment and share your own tastes." />{/if}
       <SignedOutHere />
       {#if moved}<p class="note" bind:this={movedNote} tabindex="-1" data-testid="moved"><Icon name="rerun" size={14} /><span>{moved}{#if style.versions[0]?.changes}{' '}What its author says of it: {style.versions[0].changes}{/if}</span></p>{/if}
       {#if style.list_old}<p class="note" data-testid="list-old"><Icon name="warn" size={14} />{sayOldList(style.list_old)}</p>{/if}
-      {#if !offline && !writing}<p class="note" data-testid="reading-only"><Icon name="clock" size={14} />The site is open for reading only right now. You can find, try and use styles; rating and comments come back later.</p>{/if}
-      {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can try and use this style when the site answers again.'}</p>{/if}
+      {#if !offline && !writing}<p class="note" data-testid="reading-only"><Icon name="clock" size={14} />The site is open for reading only right now. You can find, try and use tastes; rating and comments come back later.</p>{/if}
+      {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can try and use this taste when the site answers again.'}</p>{/if}
 
       <div class="cols">
         <div class="left">
@@ -183,17 +184,17 @@
             {:else if !real}<div class="skeleton t2 short" aria-busy="true"></div>
             {:else if rows.length}<ChangeRows {rows} />
             {:else}<p class="quiet">Nothing: it does the same as {profileName(against)}.</p>{/if}
-            {#if real?.not_carried.length}<p class="quiet">The author also set {real.not_carried.map((k) => sayLabel(k, k).toLowerCase()).join(', ')}, which a style never carries. Yours can look or sound different there.</p>{/if}
+            {#if real?.not_carried.length}<p class="quiet">The author also set {real.not_carried.map((k) => sayLabel(k, k).toLowerCase()).join(', ')}, which a taste never carries. Yours can look or sound different there.</p>{/if}
           </section>
           <Ratings {style} onchanged={refresh} onreport={(w) => (report = w)} />
           {#if !offline}<Comments {id} author={style.handle} {writing} onreport={(w) => (report = w)} />{/if}
         </div>
 
-        <aside aria-label="About this style">
+        <aside aria-label="About this taste">
           {#each have as h (h.name)}
             <UpdateStyle profile={h.name} version={h.version} newest={style.version} {offline} onchanged={refresh} />
           {/each}
-          {#if got}<p class="quiet" role="status">{got} is one of your styles now. Choose it for any project.</p>{/if}
+          {#if got}<p class="quiet" role="status">{got} is one of your tastes now. Choose it for any project.</p>{/if}
           {#if style.description}<blockquote>{style.description}</blockquote>{/if}
           <dl>
             {#if style.good_for}<div><dt>Good for</dt><dd>{style.good_for}</dd></div>{/if}
@@ -203,7 +204,7 @@
             <div><dt>Version</dt><dd>{style.version}, {when(style.versions[0]?.published_at)}{#if style.versions[0]?.changes}<br />{style.versions[0].changes}{/if}
               {#if style.versions.length > 1}<details><summary>Older versions</summary><ol>{#each style.versions.slice(1) as v (v.version)}<li>Version {v.version}, {when(v.published_at)}{#if v.changes}: {v.changes}{/if}</li>{/each}</ol></details>{/if}</dd></div>
           </dl>
-          {#if !own && !offline}<button class="btn report" onclick={() => (report = { name: styleName(slug) })}><Icon name="flag" size={14} />Report this style</button>{/if}
+          {#if !own && !offline}<button class="btn report" onclick={() => (report = { name: styleName(slug) })}><Icon name="flag" size={14} />Report this taste</button>{/if}
         </aside>
       </div>
     </div>
@@ -213,7 +214,7 @@
 {#if getting && style}<GetStyle {style} taken={profiles.map((p) => p.name)} project={project?.name ?? ''} onclose={() => (getting = false)} onmoved={() => isNew('nothing was added')} ongot={gotIt} />{/if}
 {#if editing && style}<EditAbout {style} onclose={() => (editing = false)} ondone={load} />{/if}
 {#if report}<ReportForm style={id} version={style?.version} what={report} onclose={() => (report = null)} />{/if}
-{#if confirm}<ConfirmDialog title={confirm === 'withdraw' ? `Withdraw ${styleName(slug)}?` : `Remove ${confirm}?`} message={confirm === 'withdraw' ? 'It leaves the site, with its ratings and comments. People who have it keep it.' : 'It leaves your styles. Projects you made with it keep their videos.'} confirmLabel={confirm === 'withdraw' ? 'Withdraw' : 'Remove'} cancelLabel="Keep it" destructive onconfirm={() => void confirmed()} oncancel={() => (confirm = null)} />{/if}
+{#if confirm}<ConfirmDialog title={confirm === 'withdraw' ? `Withdraw ${styleName(slug)}?` : `Remove ${confirm}?`} message={confirm === 'withdraw' ? 'It leaves the site, with its ratings and comments. People who have it keep it.' : 'It leaves your tastes. Projects you made with it keep their videos.'} confirmLabel={confirm === 'withdraw' ? 'Withdraw' : 'Remove'} cancelLabel="Keep it" destructive onconfirm={() => void confirmed()} oncancel={() => (confirm = null)} />{/if}
 
 <style>
   .page { flex: 1; min-height: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-12); }

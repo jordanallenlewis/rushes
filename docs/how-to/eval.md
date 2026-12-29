@@ -20,7 +20,7 @@ id = "sample"                          # lowercase letters, digits, ".", "_", "-
 take = "../sample-take"                # the take folder, relative to this file
 profile = "talking-head"
 hardware = "cpu"                       # optional hardware preset
-set = ['cut.max_pause=0.6']            # optional profile overrides, as with `rushes run --set`
+set = ['cut.max_pause=0.6']            # optional taste overrides, as with `rushes run --set`
 sha256 = { "take.mp4" = "b919..." }    # optional: pinned hashes of the take's files, checked before the run
 ```
 

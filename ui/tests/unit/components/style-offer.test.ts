@@ -38,7 +38,7 @@ describe('StyleOffer', () => {
   it('offers the learned rows after an apply, accepts one and rejects another', async () => {
     const c = client();
     render(StyleOffer, { profile: 'mine', client: c, ask: 1 });
-    expect(await screen.findByText('Make this part of your style?')).toBeInTheDocument();
+    expect(await screen.findByText('Make this part of your taste?')).toBeInTheDocument();
     const pos = document.querySelector('[data-learn="captions.position"]') as HTMLElement;
     expect(pos).toHaveTextContent('seen in 3 of 4 takes: a, b, c');
     await fireEvent.click(pos.querySelector('button') as HTMLElement); // Accept

@@ -518,7 +518,7 @@ def _words(change: dict) -> str:
         what = rest.replace(".", " ").replace("_", " ")
         value = change.get("to")
         if "drop" in change:
-            return f"Put the style setting {what} back"
+            return f"Put the taste setting {what} back"
         shown = (
             "on"
             if value is True

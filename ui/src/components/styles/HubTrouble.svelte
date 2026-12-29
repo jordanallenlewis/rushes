@@ -16,10 +16,10 @@
     <p>{trouble.kind === 'off' && hub.elsewhere ? 'They can be switched on only on the computer Rushes runs on.' : trouble.kind === 'gone' && style ? `Nothing is shared as ${style} right now. Its author may have withdrawn it, or the link has a typing mistake. If you have it, it keeps working.` : trouble.text}</p>
     <div class="acts">
       {#if trouble.kind === 'off' && hub.elsewhere}{:else if trouble.kind === 'off'}<button class="btn primary" onclick={() => hub.turn(true)}>Switch on</button>
-      {:else if trouble.kind === 'closed'}<a class="btn" href={FILES_URL} target="_blank" rel="noopener noreferrer">How to send a style as a file<Icon name="external" size={14} /></a>
-      {:else if trouble.kind === 'gone' || trouble.kind === 'blocked'}<a class="btn" href="#/styles">See all styles</a>
+      {:else if trouble.kind === 'closed'}<a class="btn" href={FILES_URL} target="_blank" rel="noopener noreferrer">How to send a taste as a file<Icon name="external" size={14} /></a>
+      {:else if trouble.kind === 'gone' || trouble.kind === 'blocked'}<a class="btn" href="#/styles">See all tastes</a>
       {:else if trouble.kind === 'you'}<ToAccount />
-      {:else}<button class="btn" onclick={onagain}>Try again</button>{#if style}<a class="btn" href="#/styles">See all styles</a>{/if}{/if}
+      {:else}<button class="btn" onclick={onagain}>Try again</button>{#if style}<a class="btn" href="#/styles">See all tastes</a>{/if}{/if}
     </div>
   </EmptyState>
 </div>

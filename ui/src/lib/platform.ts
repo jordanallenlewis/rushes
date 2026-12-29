@@ -169,3 +169,9 @@ export function comeForward() {
   const key = (window as unknown as { __RUSHES_UPDATES__?: string }).__RUSHES_UPDATES__;
   if (chrome === 'native' && key) window.location.assign(`/desktop/come-forward?key=${encodeURIComponent(key)}`);
 }
+
+/** The shell can notice a browser reply even when the system suspends the hidden page's timers. */
+export function watchSignIn() {
+  const key = (window as unknown as { __RUSHES_UPDATES__?: string }).__RUSHES_UPDATES__;
+  if (chrome === 'native' && key) window.location.assign(`/desktop/watch-signin?key=${encodeURIComponent(key)}`);
+}

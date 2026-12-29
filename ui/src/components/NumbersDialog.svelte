@@ -1,6 +1,7 @@
 <script lang="ts">
   // Show numbers on a part (#1098): choose a table, say what to show or fill in the fields, and watch it before it is kept.
   // The server draws every try with the code that renders it; nothing is an edit before "Show it".
+  import { msg } from '../lib/locale';
   import { onMount, untrack } from 'svelte';
   import Select from './Select.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
@@ -102,7 +103,7 @@
   async function attempt(): Promise<void> {
     if (!doc) return;
     if (open) { got = null; problem = 'Say first how this table is written.'; return; }
-    if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown on the picture.'; return; }
+    if (!doc.source.trim()) { got = null; problem = msg('chart.source'); return; }
     if (!onMap(doc.kind) && !doc.y?.length) { got = null; problem = 'Choose the column to draw.'; return; }
     const answer = await send({ part: id, ...same, data: tidy($state.snapshot(doc) as NumbersDoc) });
     got = answer?.row ? answer : null;
@@ -177,14 +178,14 @@
     <div class="cols">
       <div class="picture">
         <div class="stage" class:wait={busy}>
-          {#if score}<canvas bind:this={canvas} width={score.w > score.h ? 1600 : 900} height={Math.round((score.w > score.h ? 1600 : 900) * score.h / score.w)} aria-label="The picture as it will play" aria-describedby="numbers-description"></canvas>
+          {#if score}<canvas bind:this={canvas} width={score.w > score.h ? 1600 : 900} height={Math.round((score.w > score.h ? 1600 : 900) * score.h / score.w)} aria-label={msg('chart.preview')} aria-describedby="numbers-description"></canvas>
           {:else}<p class="muted">{busy ? 'Drawing' : 'The picture plays here.'}</p>{/if}
         </div>
         {#if score && got?.row}
           {@const data = got.row.scene.data}
           <div class="preview-line">
             <span class="muted small" id="numbers-description">{data.note || data.title} · {data.source}</span>
-            <button class="btn sm" onclick={() => score && (play = { score, animate: finished })}>{finished ? 'Replay' : 'Show last frame'}</button>
+            <button class="btn sm" onclick={() => score && (play = { score, animate: finished })}>{finished ? msg('chart.replay') : msg('chart.last')}</button>
           </div>
         {/if}
         {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
@@ -238,7 +239,7 @@
               {#each KINDS as [kind, name] (kind)}<option value={kind}>{name}</option>{/each}
             </Select></div>
           <label class="field"><span class="label">Title</span><input class="input" maxlength="60" bind:value={doc.title} oninput={() => change()} /></label>
-          <label class="field"><span class="label">What is measured</span><input class="input" placeholder="Measure and reference period" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
+          <label class="field"><span class="label">{msg('chart.measured')}</span><input class="input" placeholder={msg('chart.measure')} maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
           <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
             <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, table))}>

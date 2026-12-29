@@ -564,7 +564,7 @@ test('the same answer three times is offered once to the profile, and taken back
   const bodies = await learns(page, s);
   await asked(page, 'the same answer in your last 3 videos');
   await shot(page, 'offer');
-  await ask(page).getByRole('button', { name: 'Put it in my profile' }).click();
+  await ask(page).getByRole('button', { name: 'Put it in my taste' }).click();
   await expect(page.getByTestId('agent-kept')).toContainText('is now part of my-talking-head');
   await asked(page, 'Who tied the boat to the wall?');
   await shot(page, 'offer-yes');
@@ -582,7 +582,7 @@ test('a profile that asks less says so, and the person’s own choice wins', asy
   });
   await starts('hands-off');
   await talk(page);
-  await expect(page.getByTestId('agent-level')).toContainText('This profile starts hands-off. You usually work guided.');
+  await expect(page.getByTestId('agent-level')).toContainText('This taste starts hands-off. You usually work guided.');
   await expect(ask(page)).toHaveCount(0);
   await shot(page, 'level');
   await page.getByRole('button', { name: 'Work guided' }).click();
@@ -810,18 +810,18 @@ test('pictures of the style and new files are offered, to take or to leave', asy
   const offer = (id: string, of: string, f: string, at: string | null, more = {}) => ({ id, of, file: f, kind: f.endsWith('.png') ? 'still' : 'clip', part: at, word: at ? data.words[at].words[1][0] : '', from: 0, hold: 1, seconds: 1, instead: '', set: at ? seen(at, f) : [], ...more });
   const s = await open(page, { more: clips, offers: [offer('a1', 'style', 'gulls.mp4', A), offer('a2', 'style', 'wall.mp4', D), offer('a3', 'folder', 'map.png', null)] });
   await expect(page.getByText('1 new file in your footage')).toBeVisible();
-  await page.getByRole('button', { name: '2 pictures of your style are not in this storyboard' }).click();
+  await page.getByRole('button', { name: '2 pictures of your taste are not in this storyboard' }).click();
   await expect(page.locator('body')).not.toContainText('undefined');
   expect(s.ops).toHaveLength(0); // looking changes nothing
   await part(page, TITLES[0]).click();
-  const style = page.getByRole('region', { name: 'From your style' });
+  const style = page.getByRole('region', { name: 'From your taste' });
   await expect(style).toContainText(`When “${data.words[A].words[1][0]}” is said`);
   await style.getByRole('button', { name: 'Show gulls' }).click();
   await expect(page.getByTestId('pictures').locator('.row')).toContainText('gulls');
-  await expect(page.getByText('1 picture of your style is not in this storyboard')).toBeVisible();
-  await page.getByText('1 picture of your style is not in this storyboard').click();
+  await expect(page.getByText('1 picture of your taste is not in this storyboard')).toBeVisible();
+  await page.getByText('1 picture of your taste is not in this storyboard').click();
   await page.getByRole('button', { name: 'Leave out wall' }).click();
-  await expect(page.getByText('of your style')).toHaveCount(0);
+  await expect(page.getByText('of your taste')).toHaveCount(0);
   await page.getByRole('button', { name: 'Show map' }).click();
   await expect(page.getByTestId('pictures').locator('.row')).toContainText('map');
   // on a phone each of the lines at the top can be tapped
@@ -829,8 +829,8 @@ test('pictures of the style and new files are offered, to take or to leave', asy
   await page.setViewportSize({ width: 393, height: 852 });
   await page.reload();
   await page.getByText('1 new file in your footage').click();
-  await page.getByText('2 pictures of your style are not in this storyboard').click();
-  await expect(page.getByRole('region', { name: 'From your style' })).toBeVisible();
+  await page.getByText('2 pictures of your taste are not in this storyboard').click();
+  await expect(page.getByRole('region', { name: 'From your taste' })).toBeVisible();
 });
 
 const TIDES = `<body style="margin:0;font:20px/1.6 sans-serif;background:#101418;color:#eee"><main style="max-width:760px;margin:40px auto"><h1>Tides of the bay</h1><p>${'The harbour wall keeps the water out for six hours and lets it in again before the boats come home. '.repeat(4)}</p><p id="k">Low water is at half past four.</p><p>${'The harbour wall keeps the water out for six hours and lets it in again before the boats come home. '.repeat(24)}</p></main></body>`;
@@ -977,7 +977,7 @@ test('a picture that was left out or taken is gone from the offers at once, befo
   await part(page, TITLES[0]).click();
   await page.getByRole('button', { name: 'Leave out wall' }).click();
   await expect(page.getByRole('button', { name: 'Leave out wall' })).toHaveCount(0, { timeout: 1000 });
-  await expect(page.getByText('1 picture of your style is not in this storyboard')).toBeVisible({ timeout: 1000 });
+  await expect(page.getByText('1 picture of your taste is not in this storyboard')).toBeVisible({ timeout: 1000 });
 });
 
 test('a taken picture is gone from the offers at once', async ({ page }) => {
@@ -986,7 +986,7 @@ test('a taken picture is gone from the offers at once', async ({ page }) => {
   await part(page, TITLES[0]).click();
   await page.getByRole('button', { name: 'Show gulls' }).click();
   await expect(page.getByTestId('pictures').locator('.row')).toContainText('gulls');
-  await expect(page.getByRole('region', { name: 'From your style' })).toHaveCount(0, { timeout: 1000 });
+  await expect(page.getByRole('region', { name: 'From your taste' })).toHaveCount(0, { timeout: 1000 });
 });
 
 async function picker(page: Page, o: Partial<Board> = {}) {

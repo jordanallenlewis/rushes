@@ -12,6 +12,8 @@ Invariants:
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
 - The player and stills share the recording's grade with the live edit. Test: tests/test_sdr.py::test_storyboard_brightness_matches_the_render
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
+- A language correction belongs to one recording and never changes a fixed profile. Test: tests/test_serve_storyboard.py::test_read_again_in_one_language
+- A saved language is shown and used on a fresh read until it is corrected. Test: tests/test_serve_storyboard.py::test_saved_language
 """
 
 from __future__ import annotations
@@ -32,9 +34,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log, hearing, origin, pages, procs, sdr, speech_model
+from .. import edit_log, hearing, languages, origin, pages, procs, sdr, speech_model
 from ..broll import INSERT_DEFAULTS
-from ..cache import atomic_write, read_text_shared, rush_hashes
+from ..cache import atomic_write, file_lock, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
@@ -89,7 +91,11 @@ class Boards:
             doc = read_artifact(path, "storyboard")
         except (OSError, ValueError, RushesError):
             return None
-        rev = rev_of({k: v for k, v in doc.items() if k != "made"})
+        shown = {k: v for k, v in doc.items() if k != "made"}
+        # A language correction matters even if the transcript's letters did not change.
+        if spoken := doc["made"].get("languages"):
+            shown["languages"] = spoken
+        rev = rev_of(shown)
         if len(self._docs) > 200:
             self._docs.clear()
         self._docs[str(path)] = (ident, doc, rev)
@@ -379,9 +385,78 @@ def _log_stamp(take: Path, run: Path) -> list:
     return out
 
 
+Font = Callable[[str, bool, str], str]
+
+
+def speech_profile(take: Path, profile: Any) -> Any:
+    """Use a per-take speech setting, if any, under the same rules as a run."""
+    if (take / "edits.json").is_file() or (take / edit_log.LOG).is_file():
+        key = "transcribe.language"
+        if (value := edit_log.snapshot(take).get(f"profile/{key}")) is not None:
+            from ..profiles import with_take_values  # noqa: PLC0415
+
+            return with_take_values(profile, {key: value}, "edits.json")
+    return profile
+
+
+def _saved_language(doc: dict, said: dict) -> dict:
+    """Older boards stored one speech setting. Keep this addition out of the saved proposal and its revision."""
+    made = doc["made"]
+    choice = made.get("style", {}).get("transcribe.language")
+    if "languages" in made or not (languages.tag(choice) or choice == "auto"):
+        return doc
+    speech = {
+        b["at"]["file"]: languages.decision(choice)
+        for b in [*doc["beats"], *doc["left_out"]]
+        if b["heard"]["text"] or said[b["id"]]["words"]
+    }
+    return {**doc, "made": {**made, "languages": speech}}
+
+
+def _caption_fonts(doc: dict, said: dict, font: Font, frame: dict, tall: bool) -> tuple[dict, dict]:
+    """Register only faces that draw the actual words. Give the player the same face used to fit each line."""
+    import unicodedata  # noqa: PLC0415
+
+    from .. import caption_fonts, caption_lines, fonts  # noqa: PLC0415
+    from ..captions_place import font_file, text_measurer  # noqa: PLC0415
+
+    speech = doc["made"].get("languages", {})
+    texts: dict[str, list[str]] = {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        name = b["at"]["file"]
+        if name in speech and languages.base(speech[name].get("confirmed")) != "en":
+            texts.setdefault(name, []).extend(w[0] for w in said[b["id"]]["words"])
+    styles, fits = {}, {}
+    size = 0.046 if tall else 0.064
+    aspect = (frame.get("width") or 1920) / (frame.get("height") or 1080)
+    room = aspect * (0.80 if tall else 0.68)
+    most = edits.CAPTION_CHARS_TALL if tall else edits.CAPTION_CHARS
+    for name, tokens in texts.items():
+        tag, text = speech[name].get("confirmed") or "", "".join(tokens)
+        pack = caption_fonts.pack_for(tag, text)
+        styles[name] = {"key": "", "pack": pack, "lang": tag, "rtl": pack == "noto-ar" or languages.base(tag) == "ar"}
+        folder = caption_fonts.installed(pack)
+        if pack and not folder:
+            continue
+        family, directory = caption_fonts.FAMILIES.get(pack, "Inter"), str(folder or "")
+        face = font_file(family, True, directory)
+        letters = {c for c in text if not c.isspace() and unicodedata.category(c) != "Cf"}
+        if not face or not caption_fonts.covers(Path(face), letters, pack):
+            continue
+        measure = text_measurer(family, True, directory)
+        if measure:
+            height = fonts.cell(Path(face)) * size * 1000
+            fits[name] = lambda s, measure=measure, height=height: (
+                caption_lines.length(s) <= most and measure(s, height) <= room * 1000
+            )
+            styles[name]["key"] = font(family, True, directory)
+    return styles, fits
+
+
 def view(
-    boards: Boards, take: Path, run: Path, prof: str, dirs: list[str], making: dict | None, rev: str | None, stamp: str
-) -> dict:
+    boards: Boards, take: Path, run: Path, prof: str, dirs: list[str], making: dict | None, rev: str | None, stamp: str,
+    font: Font | None = None,
+) -> dict:  # fmt: skip
     """The answer of ``GET /storyboard``; ``{"same": true}`` when nothing changed since the page's ``stamp``."""
     new = boards.newest(run) if run.is_dir() else None
     if new is None:
@@ -403,13 +478,20 @@ def view(
     tables = numbers.stamp(take)
     measured = boards.edges_ident(take, new[0], files)
     have = boards.pictures(take, run, p, files)
-    style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
+    if font and (new[0]["made"].get("languages") or "style" in new[0]["made"]):
+        from .. import caption_fonts, models  # noqa: PLC0415
+
+        # A downloaded font changes the preview without another read of the recording.
+        measured.append([_ident(models.models_dir() / pack) for pack in caption_fonts.FAMILIES])
+    language = p.get("transcribe.language") if p is not None else None
+    style = rev_of(jsonable([have, p.section("broll") if p is not None else None, language]))  # what can be offered
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
+    fixed = language != "auto" or entries.get("profile/transcribe.language", "auto") != "auto"
     doc, shown, newest = boards.board(run, prof, entries, rev, take=take)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
@@ -421,9 +503,14 @@ def view(
         )
     boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
+    doc = _saved_language(doc, said)
+    non_english = any(languages.base(s.get("confirmed")) != "en" for s in doc["made"].get("languages", {}).values())
     captions = p is None or drawn.visible_captions(p, entries) is not None
     why: dict[str, str] = {}
-    frame = _frame(p, entries, _first(doc, files))
+    first = _first(doc, files)
+    frame = _frame(p, entries, first)
+    tall = frame["height"] > frame["width"] if frame else _tall(doc, files)
+    styles, fits = _caption_fonts(doc, said, font, frame or first, tall) if captions and font and non_english else ({}, {})
     return {
         "state": "ready",
         "stamp": rev_of(
@@ -433,11 +520,11 @@ def view(
         "rev": shown,
         "newest": newest,
         "board": doc,
+        "language_fixed": fixed,
         "words": said,
         **({"type": large} if large else {}),
-        "captions": edits.captions_of(doc, said, tall=frame["height"] > frame["width"] if frame else _tall(doc, files))
-        if captions
-        else {},
+        "captions": edits.captions_of(doc, said, tall=tall, fits=fits, fps=float(first.get("fps") or 30)) if captions else {},
+        **({"caption_fonts": styles} if styles else {}),
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), boards.films.on(take, p), take, why),
         "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
         **({"frame": frame} if frame else {}),
@@ -769,7 +856,7 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
         if "part" in body and ("text" in body or "data" in body):
             p = _profile(prof, dirs)
             if p is None:
-                raise RushesError("profile_invalid", "The style of this project cannot be read.", fix="Choose another style.")
+                raise RushesError("profile_invalid", "The taste of this project cannot be read.", fix="Choose another taste.")
             if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
                 raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
             t = steer.Table(take, run, p, read_only=True)
@@ -956,6 +1043,40 @@ class Making:
 HEARD = "Rushes hears somebody speak in it. To know what is said, it needs the speech model or your own transcript."
 
 
+def choose_language(take: Path, run: Path, profile: Any, choice: Any) -> None:
+    """Remember one recording's language. The supplied file name is only ever a key in the map."""
+    if profile.get("transcribe.language") != "auto":
+        raise RushesError("usage", "This taste sets the language.", fix="Set transcribe.language to auto in the taste first.")
+    name, code = (choice.get("file"), choice.get("code")) if isinstance(choice, dict) else (None, None)
+    recordings = [p.name for p in read.material(take) if not p.is_symlink() and p.suffix.lower() not in read.STILL_EXT]
+    if not (
+        isinstance(name, str)
+        and isinstance(code, str)
+        and set(choice) == {"file", "code"}
+        and (code == "auto" or (len(code) <= 35 and languages.tag(code)))
+        and name in recordings
+    ):
+        raise RushesError("usage", "Choose a recording and a language.", fix="Reload the storyboard and choose again.")
+    path = take / "_rushes" / "languages.json"
+    lock = path.with_suffix(".lock")
+    if any(p.is_symlink() for p in (path.parent, path, lock)):
+        raise RushesError("usage", "The language file or its folder is a link.", fix="Remove the link first.")
+    path.parent.mkdir(exist_ok=True)
+    with file_lock(lock):
+        choices = languages.choices(take)
+        if not path.exists():
+            # Move a legacy project-wide setting to the other files on the first correction.
+            saved = languages.saved(profile, take, run)
+            if tag := languages.tag(saved.get("transcribe.language")):
+                choices = dict.fromkeys(recordings, tag)
+        if code == "auto":
+            choices.pop(name, None)
+        else:
+            choices[name] = code
+        with atomic_write(path) as tmp:
+            tmp.write_text(json.dumps(choices, ensure_ascii=False), encoding="utf-8")
+
+
 class Makers:
     """The storyboards being made by this server, one per take and profile."""
 
@@ -986,11 +1107,18 @@ class Makers:
     def start(
         self, take: str, prof: str, flags: list[str], first: Callable[[Making], None] | None = None,
         give_up: Callable[[], None] | None = None, silent: bool = False,
+        prepare: Callable[[], None] | None = None,
     ) -> dict:  # fmt: skip
         """``first``: what must be there before it can begin, waited for on a thread of its own; it raises when it
         cannot be had. ``give_up`` ends that wait."""
         argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
         with self._lock:
+            if prepare:
+                if any(t == take and not m.over for (t, _), m in self._all.items()):
+                    raise RushesError(
+                        "usage", "Rushes is still reading this project.", fix="Wait until it finishes and try again."
+                    )
+                prepare()
             if (old := self._all.get((take, prof))) and not old.over:
                 return old.view()  # pressed twice: the same one
             made = Making(give_up=give_up, silent=silent)

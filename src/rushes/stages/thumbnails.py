@@ -1869,7 +1869,7 @@ def thumbnails(ctx: Ctx) -> None:
         pins.record(ctx, "thumbnails", rows)
 
     if count <= 0:
-        follow("this profile makes no thumbnails (thumbnails.count)")
+        follow("this taste makes no thumbnails (thumbnails.count)")
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -1990,7 +1990,7 @@ def thumbnails(ctx: Ctx) -> None:
         elif any(start <= float(idea) <= end for start, end in redacted):
             why_not = "something private is said or shown at that moment"
         elif still_candidates:
-            why_not = "the profile gives its own picture (thumbnails.subject_still)"
+            why_not = "the taste gives its own picture (thumbnails.subject_still)"
         else:
             manual = float(idea)
 

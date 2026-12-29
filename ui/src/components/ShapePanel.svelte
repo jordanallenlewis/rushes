@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -159,7 +160,7 @@
         <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} disabled={s.review?.saving || s.live.waits || !!s.edits.failed} onpick={chooseSubtitles} />
       {/if}
       {#if app.caps.draft}
-      <details><summary>Draft controls</summary><div class="draft">
+      <details><summary>{msg('look.draft')}</summary><div class="draft">
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
         <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />

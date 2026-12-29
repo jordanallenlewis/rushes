@@ -3,6 +3,7 @@
   // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
+  import { msg } from '../lib/locale';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { notices } from '../lib/notices.svelte';
@@ -245,12 +246,12 @@
       const project = take, style = profile, folder = outdir;
       const canShow = app.caps.open_folder || (nativeShell?.reveal && folder);
       notices.post({
-        key: `master:${project}/${style}`, weight: 'card', tone: 'ok', title: 'master.mp4 is saved',
-        text: `In the output folder for ${project}. Your browser handles the downloaded copy.`,
-        main: canShow ? { label: 'Show in folder', run: () => void reveal(project, style, saved, folder) } : undefined,
+        key: `master:${project}/${style}`, weight: 'card', tone: 'ok', title: msg('export.saved'),
+        text: msg('export.location', { project }),
+        main: canShow ? { label: msg('export.reveal'), run: () => void reveal(project, style, saved, folder) } : undefined,
       });
     } else {
-      app.toast('ok', c.files.length === 1 ? `Saving ${fileName(saved.path)}` : `Saving ${c.files.length} files`);
+      app.toast('ok', c.files.length === 1 ? msg('export.file', { file: fileName(saved.path) }) : msg('export.files', { count: c.files.length }));
     }
   }
   const canFinish = $derived(app.caps.nle_export && !readOnly && (current?.id === 'out/master.mp4' || !out?.files.some(f => f.path === 'out/master.mp4')));
@@ -271,7 +272,7 @@
       notices.post({
         key, weight: 'card', tone: 'ok', title: `${label} timeline ready`,
         text: `${project} · ${fileName(path)}` + (missing ? `. Relink ${missing} missing media file${missing === 1 ? '' : 's'} in the editor.` : ''),
-        main: reveal && folder ? { label: 'Show in folder', run: () => reveal(diskPath(folder, path)) }
+        main: reveal && folder ? { label: msg('export.reveal'), run: () => reveal(diskPath(folder, path)) }
           : { label: 'Download ZIP', run: () => download(project, style, path) },
       });
       if (project === take && style === profile) void load();
@@ -476,11 +477,11 @@
               {@const best = i === 0 && line?.bad === false}
               {@const number = f.path.match(/thumbnail_(\d+)/)?.[1] ?? i + 1}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {number}{best ? ', the best one' : ''}{look ? ', needs a look' : line?.bad ? ', ' + line.text : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label={msg(best ? 'thumb.top' : look ? 'thumb.inspect' : line?.bad ? 'thumb.failed' : 'thumb.number', { number, reason: line?.text ?? '' })} tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
+                  {#if look}<span class="chip look"><Icon name="warn" size={12} />{msg('thumb.look')}</span>{/if}
                 </button>
-                <p class="cap"><span>Thumbnail {number}</span>{#if best}<strong class="best"><Icon name="check" size={12} />Best</strong>{:else if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                <p class="cap"><span>{msg('thumb.number', { number })}</span>{#if best}<strong class="best"><Icon name="check" size={12} />{msg('thumb.best')}</strong>{:else if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>

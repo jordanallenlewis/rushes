@@ -35,6 +35,7 @@ def _ctx(tmp_path, name="take", **values):
 
 def _sentences(ctx, texts=SENTS, step=30.0):
     sents = [{"id": i, "t0": i * step, "t1": i * step + step - 1, "text": t} for i, t in enumerate(texts)]
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "language": "en", "confirmed": "en"})
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
     return sents
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
+  import { msg } from '../lib/locale';
   import { ApiError } from '../lib/api';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -295,7 +296,7 @@
       </details>
     {/if}
   {/if}
-  {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />Release to start a project with {over}</p></div>{/if}
+  {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />{msg('drop.project', { files: over })}</p></div>{/if}
 </main>
 {#if selecting}
   {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}

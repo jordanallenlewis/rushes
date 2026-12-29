@@ -281,7 +281,7 @@ class Page:
     def letters(self, text: str, bold: bool) -> None:
         """A text the face has no letters for would be a row of boxes: it is refused."""
         if odd := missing(self.face(bold), text):
-            raise ValueError(f"the letters of this style have no {odd!r} ({text!r}). Write it in other letters")
+            raise ValueError(f"the letters of this taste have no {odd!r} ({text!r}). Write it in other letters")
 
     def text(
         self, text: str, size: float, x: float, y: float, role: str = "ink", bold: bool = False, f: float = 0.0, align: float = 0.0,

@@ -1,5 +1,6 @@
 // A project from recordings: dropped on the project list, or chosen on the first screen. The server names it after the
 // first file; the files go up by themselves (lib/uploads.svelte.ts) while the start page is open or not.
+import { msg } from './locale';
 import { firstLook } from './firstLook';
 import { ApiError } from './api';
 import { app } from './app.svelte';
@@ -12,10 +13,10 @@ export function dragLabel(e: DragEvent): string {
   const items = Array.from(data.items ?? []).filter(item => item.kind === 'file');
   e.preventDefault();
   data.dropEffect = 'copy';
-  if (!items.length) return 'files';
+  if (!items.length) return msg('drop.files');
   const kind = items.every(item => item.type.startsWith('video/')) ? 'video'
-    : items.every(item => item.type.startsWith('audio/')) ? 'audio file' : 'file';
-  return `${items.length} ${kind}${items.length === 1 ? '' : 's'}`;
+    : items.every(item => item.type.startsWith('audio/')) ? 'audio' : 'file';
+  return msg(`drop.${kind}.${items.length === 1 ? 'one' : 'other'}`, { count: items.length });
 }
 
 export function leftZone(e: DragEvent): boolean {
@@ -61,7 +62,7 @@ export async function projectFromFiles(files: File[], preview?: (name: string, s
     handed = true;
     app.go({ view: 'new', take, section: undefined });
     void app.client.setupDone().catch(() => undefined); // whoever starts a project needs no first-run page any more
-  } catch (e) { app.error(e, 'The project could not be started'); } finally {
+  } catch (e) { app.error(e, msg('drop.failed')); } finally {
     starting = false;
     if (!handed) void look.then(frame => { if (frame?.still) URL.revokeObjectURL(frame.still); });
   }
@@ -71,5 +72,5 @@ export async function projectFromFiles(files: File[], preview?: (name: string, s
 export async function emptyProject(): Promise<void> {
   if (starting) return;
   starting = true;
-  try { app.go({ view: 'new', take: await named(`Video ${new Date().toLocaleDateString('sv-SE')}.mp4`), section: undefined }); } catch (e) { app.error(e, 'The project could not be started'); } finally { starting = false; }
+  try { app.go({ view: 'new', take: await named(`Video ${new Date().toLocaleDateString('sv-SE')}.mp4`), section: undefined }); } catch (e) { app.error(e, msg('drop.failed')); } finally { starting = false; }
 }

@@ -51,7 +51,7 @@ function normalise(given) {
   if (unknown.length) return fail(`Unknown answer '${unknown[0]}'`);
   const answer = { ...DEFAULTS, ...given };
   if (typeof answer.name !== 'string' || answer.name.trim().length > 80 || !/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(answer.name.trim()))
-    return fail('Profile name may use letters, numbers, spaces, underscores and hyphens only');
+    return fail('Taste name may use letters, numbers, spaces, underscores and hyphens only');
   for (const key of ['base_profile', 'caption_position', 'caption_style', 'caption_highlight', 'camoverlay_style', 'camoverlay_corner', 'pacing']) {
     if (typeof answer[key] !== 'string' || !BY_ID[key].choices.includes(answer[key]))
       return fail(`${BY_ID[key].label} must be one of: ${BY_ID[key].choices.join(', ')}`);
@@ -131,7 +131,7 @@ export function profileDraft(given) {
   const changed = Object.entries(overrides(answer)).filter(([key, value]) => base[key] !== value);
   const description = answer.description || `Profile for ${answer.name}`;
   const lines = [
-    '# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written.',
+    '# Built by `rushes taste new --ask`. Only settings that differ from the selected base are written.',
     ...PROFILE_QUESTIONS.map((question) => `# Answer: ${question.label} = ${shown(answer[question.id])}`),
     '',
     `name = ${toml(answer.name)}`,

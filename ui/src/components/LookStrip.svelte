@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { subtitleChange } from '../lib/changes';
@@ -62,17 +63,17 @@
 
 {#if picture}
   {#if options.length > 1 && sample.words.length}
-    <div class="seg" role="group" aria-label="Compare looks">
-      <button aria-pressed={!showCaptions} onclick={() => (showCaptions = false)}>Camera</button>
-      <button aria-pressed={showCaptions} onclick={() => (showCaptions = true)}>Captions</button>
+    <div class="seg" role="group" aria-label={msg('look.compare')}>
+      <button aria-pressed={!showCaptions} onclick={() => (showCaptions = false)}>{msg('look.camera')}</button>
+      <button aria-pressed={showCaptions} onclick={() => (showCaptions = true)}>{msg('look.captions')}</button>
     </div>
   {/if}
   {#if preview}
-    <p role="status">{camera === 'blur' && frame?.cam ? 'Blur applies to full-screen presenter shots.' : 'Final framing and type may vary.'}</p>
-  {:else if !frame?.mask && options.length > 1}<p>Cutout and blur need a subject mask.</p>{/if}
+    <p role="status">{camera === 'blur' && frame?.cam ? msg('look.full') : msg('look.approximate')}</p>
+  {:else if !frame?.mask && options.length > 1}<p>{msg('look.mask')}</p>{/if}
   <div class="looks">
     {#if options.length > 1 && !showCaptions}
-      <div role="group" aria-label="Camera">
+      <div role="group" aria-label={msg('look.camera')}>
         {#each options as id (id)}
           <button type="button" {disabled} aria-pressed={camera === id} onclick={() => choose('camera', id)}>
             <span><LookPicture small picture={{ ...picture, camera: id, caption: null }} /></span>{cameras[id]}
@@ -80,7 +81,7 @@
         {/each}
       </div>
     {:else if sample.words.length}
-      <div role="group" aria-label="Caption looks">
+      <div role="group" aria-label={msg('look.captionLooks')}>
         {#each Object.keys(captions) as key (key)}
           {@const id = key as Caption}
           <button type="button" disabled={disabled || !!s.edits.view?.captions?.lock} aria-pressed={enabled && caption === id} onclick={() => choose('caption', id)}>
@@ -90,7 +91,7 @@
       </div>
     {/if}
   </div>
-{:else if !failed}<p role="status">Preparing a frame…</p>{/if}
+{:else if !failed}<p role="status">{msg('look.preparing')}</p>{/if}
 
 <style>
   .looks, .looks [role="group"] { display: flex; gap: var(--s-3); }

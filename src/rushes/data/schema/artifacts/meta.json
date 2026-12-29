@@ -23,6 +23,10 @@
     "captions": {
       "type": "string"
     },
+    "captionLanguage": {
+      "type": "string",
+      "description": "Confirmed speech tag for the caption track. Empty means ask before uploading."
+    },
     "snippet": {
       "type": "object",
       "properties": {

@@ -3,6 +3,7 @@
   // whether a message is a question or a change; only a request phrased as a question ("could you cut the intro?")
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
+  import { msg } from '../lib/locale';
   import { tick, untrack, type Snippet } from 'svelte';
   import { suggestions } from '../lib/noticeSources.svelte';
   import { suggestion, type Suggestion } from '../lib/suggest';
@@ -87,7 +88,21 @@
   $effect(() => { if (s) s.unsent = queue.filter(q => !q.held).length + Number(!!undecided); });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const local = $derived(noService && !target && !readOnly);
-  const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? (local ? localExamples : examples).slice(0, 2) : []);
+  // Offer the directions this selection accepts without requiring anyone to type the English request.
+  const tries = $derived.by(() => {
+    if (!enabled || readOnly || text || answering || confirm || phase !== 'ready') return [];
+    if (!point) return said ? [] : (local ? localExamples : examples).slice(0, 2);
+    if (point.part) {
+      const part = board?.now?.parts.find(p => p.id === point?.part);
+      return !part ? [] : !part.keep ? ['Put this back'] : ['Shorten this part', 'Start with this'];
+    }
+    const kind = point.id?.split(':')[0];
+    if (kind === 'removed') return ['Put this back'];
+    if (kind === 'caption') return ['Put the captions at the top', 'Put the captions at the bottom'];
+    if (kind === 'graphic' || kind === 'broll') return ['1 second longer', 'Remove this'];
+    if (kind === 'cut') return ['1 second longer', '1 second shorter'];
+    return [];
+  });
   export function writeAnswer(id: string) {
     if (s) s.point = null;
     replyId = id;
@@ -346,7 +361,7 @@
       {:else if phase === 'error'}
         <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
       {:else if !rows.length && !filled && !queue.length}
-        <p class="quiet">{local ? 'Say what to change in the video.' : 'Say what to change, or ask about the edit.'}</p>
+        <p class="quiet">{local ? msg('request.direct') : msg('request.ask')}</p>
       {/if}
       {#each rows as row (row.key)}
         {#if row.item}
@@ -417,11 +432,11 @@
 {/if}
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
-    {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
+    {#if readOnly}<small>Choose an installed taste to send messages.</small>{/if}
     {#if local}
       <small id={hint}>
-        {board ? 'Move or remove parts and change the title without AI.' : 'Adjust captions, music and pauses without AI.'}
-        For questions, choose a service in {offHere ? 'Profiles' : 'Settings'}.
+        {board ? msg('request.board') : msg('request.edit')}
+        {offHere ? msg('request.taste') : msg('request.settings')}
       </small>
     {/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
@@ -432,7 +447,7 @@
       <button class="chip" type="button" aria-label="Cancel reply" onclick={() => { replyId = ''; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
     {/if}
     <textarea bind:this={box} bind:value={text} rows="2" maxlength="2000" data-agent-box aria-label="Message to Rushes"
-      aria-describedby={local ? hint : undefined} placeholder={local ? 'Request a change' : 'Ask or request a change'} onkeydown={e => {
+      aria-describedby={local ? hint : undefined} placeholder={local ? msg('request.change') : msg('request.either')} onkeydown={e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     }}></textarea>
     <div class="send">

@@ -61,7 +61,11 @@ def clips_in(folder: Path) -> list[Path]:
 
 
 def sidecar_of(clip: Path) -> Path | None:
-    return next((s for ext in SIDECARS if (s := clip.with_suffix(ext)).is_file()), None)
+    from .languages import labelled_subtitle
+
+    return next((s for ext in SIDECARS if (s := clip.with_suffix(ext)).is_file()), None) or labelled_subtitle(
+        clip.with_suffix("")
+    )
 
 
 # --- transcript ------------------------------------------------------------------------------------------------------

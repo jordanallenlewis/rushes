@@ -1,6 +1,7 @@
 <script lang="ts">
   // The styles as pictures, each drawn from its own settings in the shape that is chosen. What the chosen one does stands
   // in one line below, so the cards stay quiet. On a phone a list: a small picture, the name, one line.
+  import { msg } from '../../lib/locale';
   import { app } from '../../lib/app.svelte';
   import { cleanProfileDescription, groupProfiles, profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
@@ -17,7 +18,7 @@
     'short-vertical': 'Short and quick, with every spoken word marked.', 'voiceover-essay': 'A told story over pictures.', 'news-explainer': 'A clear, brisk explanation.',
     vlog: 'A personal story, tightened.', gameplay: 'Takes out the silences and adds captions.', 'podcast-2cam': 'Two people talking, in the wide picture all the way.',
   };
-  const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || 'A taste of your own.');
+  const says = (p: ProfileRow) => SAYS[p.name] ?? (cleanProfileDescription(p.description) || msg('taste.own'));
   const kind = (name: string) => (/screen|lesson/.test(name) ? 'screen' : /voice|essay/.test(name) ? 'narrated' : 'talk');
   const SIZE = { wide: { 'render.width': 1920, 'render.height': 1080 }, upright: { 'render.width': 1080, 'render.height': 1920, 'captions.max_chars': 18, 'captions.size': 0.056, 'captions.position': 0.708 } };
   const facts = (p: ProfileRow) => (shapeOf(p.facts) === shape ? (p.facts ?? {}) : { ...p.facts, ...SIZE[shape] });
@@ -28,8 +29,8 @@
 </script>
 
 <fieldset>
-  <legend>Taste</legend>
-  {#if failed}<p role="alert">The tastes could not be loaded. <button class="btn sm" onclick={onagain}>Try again</button></p>
+  <legend>{msg('taste.label')}</legend>
+  {#if failed}<p role="alert">{msg('taste.loadFailed')} <button class="btn sm" onclick={onagain}>{msg('taste.retry')}</button></p>
   {:else}
     {#if !styles}<div class="grid" aria-busy="true">{#each [0, 1, 2, 3, 4, 5, 6, 7] as n (n)}<div class="face" aria-hidden="true"><span class="pic skeleton"></span><span class="words"><b class="skeleton line"></b></span></div>{/each}</div>{/if}
     {#each headed ? groups : styles ? [{ name: '', items: groups.flatMap((g) => g.items) }] : [] as g (g.name)}
@@ -40,7 +41,7 @@
       {/each}
     </div></div>
     {/each}
-    <p class="about"><span>{chosen ? says(chosen) : ''}</span>{#if app.caps.hub}<a class="btn sm ghost" href="#/styles" onclick={() => { hub.forTake = take; hub.forProfile = picked; }}><Icon name="search" size={14} />Find more tastes</a>{/if}</p>
+    <p class="about"><span>{chosen ? says(chosen) : ''}</span>{#if app.caps.hub}<a class="btn sm ghost" href="#/styles" onclick={() => { hub.forTake = take; hub.forProfile = picked; }}><Icon name="search" size={14} />{msg('taste.browse')}</a>{/if}</p>
   {/if}
 </fieldset>
 

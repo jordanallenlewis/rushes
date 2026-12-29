@@ -2,6 +2,7 @@
   // From nothing to a storyboard (#1149). Without a project: a place for a video. With one: a single page with the
   // recording, what the video should be, its shape, length and style, and one button. Everything has a likely answer
   // already, so the button is the only thing that has to be pressed; every choice is saved as it is made.
+  import { msg } from '../lib/locale';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
@@ -207,7 +208,7 @@
       {#if !forBoard}
         <section class="wish" aria-label="Your video">
           {#if app.caps.start}
-            <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
+            <label class="about" for="about">What should this video be?<small>Use English or choose the shape and length below.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
             {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
             <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} cutAway={s.cutAway} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
@@ -216,7 +217,7 @@
             {/if}
           {/if}
           <StylePick {picture} styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
-          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This taste')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
+          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered)}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
           <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
@@ -239,7 +240,7 @@
       {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>
       {:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" data-command="start.make" aria-disabled={!!why || waits || saving} aria-busy={waits || saving} onclick={() => go('board')}>{waits ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
     </footer>
-    {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />Release to add {over} to the project</p></div>{/if}
+    {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />{msg('drop.add', { files: over })}</p></div>{/if}
   </main>
 {/if}
 

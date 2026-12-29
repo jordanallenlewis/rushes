@@ -11,7 +11,8 @@ Invariants:
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - In a single recording even a short line counts as talking, as in the full edit. Test: tests/test_made_up_words.py::test_a_short_countdown_keeps_the_same_launch_with_a_storyboard
-- Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
+- Among confirmed English recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
+- Short speech counts in other languages even when a whole sentence has one timestamp. Test: tests/test_keep_speech.py::test_mixed_board
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Without its speech model the read ends and says so; it never goes on without the words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
@@ -230,14 +231,17 @@ def edges_kept(folder: Path, words: list[dict], tag: str | None) -> dict:
 def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     """``{words, timing, engine, unclear}`` of one file, from a transcript beside it or as the full edit hears it
     (``stages.transcribe.hear``, which then takes it from here). ``unclear``: speech that nobody understood."""
+    from .. import languages
     from ..footage_log import sidecar_of  # noqa: PLC0415
     from ..stages import transcribe as T  # noqa: PLC0415
 
+    ctx = languages.for_file(ctx, Path(row["path"]).name)
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
-        words = T.sidecar_words(Path(side))
-        got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
+        speech = languages.sidecar(Path(side), lang)
+        words = T.sidecar_words(Path(side), speech["confirmed"])
+        got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": speech["confirmed"], "speech": speech}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
     engine = "whisper.cpp" if T.asr_engine(ctx, sidecar=False) == "whisper.cpp" else "faster-whisper"
@@ -250,20 +254,22 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     from ..media import holds_nothing  # noqa: PLC0415
 
     if holds_nothing(wav):
-        nothing = {"words": [], "timing": "none", "engine": "none", "language": lang}
+        speech = {**languages.decision(lang), "silent": True}
+        nothing = {"words": [], "timing": "none", "engine": "none", "language": speech["confirmed"], "speech": speech}
         return _store(kept, {**nothing, "heard": {"gaps": [], "record": {}, "ran": {}}})
     # this computer only: the storyboard must not wait for, or fail on, a busy worker
     heard = T.hear(ctx, wav, engine, amode, local=True)
     for w in heard["words"]:
         w |= {k: round(float(v), 4) for k, v in w.items() if isinstance(v, float)}
-    words, timing = heard["words"], "aligned" if amode == "ctc" else "asr"
-    language = heard["record"].get("language") or lang
+    words, timing = heard["words"], "aligned" if heard["record"].get("amode", amode) == "ctc" else "asr"
+    speech = heard["record"]
+    language = speech.get("confirmed", speech.get("language") or lang)
     if words and timing == "asr" and language.startswith("en"):
         words, timing = _aligned(words, wav, threads)  # the page plays by these times, whatever the edit asks for
     if words == heard["words"]:
         del heard["words"]  # they are the same: kept once
     doc = {"words": words, "timing": timing, "engine": engine, "language": language, "unclear": unclear(heard["gaps"], words)}
-    return _store(kept, {**doc, "heard": heard})
+    return _store(kept, {**doc, "heard": heard, "speech": speech})
 
 
 def unclear(gaps: list[dict], words: list[dict]) -> list[list[float]]:
@@ -537,14 +543,19 @@ def still_of(row: dict, copies: list[dict], shot: dict) -> str | None:
 def give_roles(rows: list[dict]) -> None:
     """``role`` per file: talk, footage, still, sound, screen, unreadable. Files that recorded the same moment become one
     talk and its second view (``same_as``, ``offset``); the person can change all of it."""
+    from .. import languages  # noqa: PLC0415
+
     alone = sum(r["kind"] in ("video", "sound") for r in rows) == 1
+    preserve = any(r.get("words") and languages.base(r.get("language")) != "en" for r in rows)
     for r in rows:
         if r["kind"] == "unreadable":
             r["role"] = "unreadable"
         elif r["kind"] == "still":
             r["role"] = "still"
         else:
-            r["role"] = "talk" if _talks(r, alone) else "sound" if r["kind"] == "sound" else "footage"
+            r["role"] = "talk" if _talks(r, alone or preserve) else "sound" if r["kind"] == "sound" else "footage"
+    if preserve:
+        return  # Matching words alone cannot demote another take to a second camera.
     talk = [r for r in rows if r["role"] == "talk"]
     for i, a in enumerate(talk):
         for b in talk[i + 1 :]:
@@ -648,6 +659,7 @@ class Reader:
                     "words": [dict(w, i=i) for i, w in enumerate(got["words"])],
                     "timing": got["timing"],
                     "language": got.get("language"),
+                    "speech": got.get("speech"),
                 }
                 r["unclear"] = got.get("unclear") or []
                 if r["unclear"]:
@@ -658,7 +670,7 @@ class Reader:
                     r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
                 if got["words"]:
                     r["edges"] = edge_words(r, got["words"], self.ctx.profile)
-                if got["timing"] == "asr" and got["words"]:
+                if got["timing"] == "asr" and got["words"] and (r["language"] or "").startswith("en"):
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)
             except NoSpeechModel:  # not one file's fault: a talking video would become a storyboard without a word

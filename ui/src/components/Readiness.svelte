@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { managed } from '../lib/managed.svelte';
@@ -65,16 +66,16 @@
     } finally { busy = false; }
   }
   const brief = $derived.by(() => {
-    if (problem || report?.message) return 'Could not check this computer.';
-    if (!report) return 'Checking readiness…';
-    if (job?.state === 'waiting') return 'Waiting for approval.';
-    if (job?.state === 'paused') return 'Paused.';
-    if (job?.state === 'downloading') return `Downloading ${job.current || 'selected parts'}…`;
-    if (job?.state === 'failed') return 'Download failed.';
-    if (report.summary?.state === 'ready') return 'Ready to edit.';
+    if (problem || report?.message) return msg('hardware.unavailable');
+    if (!report) return msg('hardware.checking');
+    if (job?.state === 'waiting') return msg('hardware.waiting');
+    if (job?.state === 'paused') return msg('hardware.paused');
+    if (job?.state === 'downloading') return msg('hardware.downloading', { part: job.current || msg('hardware.selected') });
+    if (job?.state === 'failed') return msg('hardware.failed');
+    if (report.summary?.state === 'ready') return msg('hardware.ready');
     const names = [...new Set(parts.filter(p => p.download || p.finish).map(p => p.name))];
-    if (names.length) return `Missing ${names.slice(0, 2).join(' and ')}${names.length > 2 ? ` plus ${names.length - 2} more` : ''}.`;
-    return report.summary?.text.split('. ')[0] || 'Readiness unavailable.';
+    if (names.length) return msg(names.length > 2 ? 'hardware.missingMore' : 'hardware.missing', { parts: new Intl.ListFormat('en').format(names.slice(0, 2)), count: names.length - 2 });
+    return report.summary?.text.split('. ')[0] || msg('hardware.unknown');
   });
   onMount(() => {
     void refresh();
@@ -162,7 +163,7 @@
       <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details open={job?.state === 'failed'}>
-      <summary>{expanded ? 'Tasks and licences' : 'Details'}</summary>
+      <summary>{expanded ? msg('hardware.tasks') : 'Details'}</summary>
       {#each report.tasks ?? [] as task}
         <p>{task.name} · {task.state === 'ready' ? 'Ready' : task.state === 'missing' ? 'Missing ' + task.missing.map(i => parts.find(p => p.id === i)?.name).join(', ') : 'Not possible here'}</p>
       {/each}

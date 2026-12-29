@@ -12,7 +12,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 ## Flow
 
 0. Optional: `thumbnails.subject_still` names one or more approved stills of the presenter (a deliberate thumbnail photo).
-   Each is looked up (a relative path is read beside the profile that set it, then in the take folder), must be an image
+   Each is looked up (a relative path is read beside the taste that set it, then in the take folder), must be an image
    at least 540 px on its short edge, and is then scored with the picker's own gates: one face found, eyes to camera and
    open, mouth closed or smiling, lips not pursed, a sharp face, no hand over the face, and room for the whole head.
    Eye openness and face focus are taken against the take's own levels; without a usable take face, absolute levels
@@ -69,7 +69,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
    check, and when a mixed staged set needs another headline from the transcript, it takes the first whole sentence that
    passes every option check. The model does not choose plates or panels.
-   A [service chosen for this profile](../models.md#a-service-for-one-profile) takes precedence over a thumbnail
+   A [service chosen for this taste](../models.md#a-service-for-one-profile) takes precedence over a thumbnail
    program and gets text only. Without job routing, pictures require both `llm.frames` and
    `thumbnails.creative.send_frames`. Signed-in programs get text only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -278,7 +278,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
   the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
   quote from speech must fit in full.
-- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
+- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the taste, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
