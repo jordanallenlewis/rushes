@@ -54,7 +54,7 @@ Best Python audio graph and VST3 host, but GPL: never import from the core.
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `1.47.3`  **Update source:** `pypi:ffmpeg-normalize`
+- **Pinned:** `1.47.8`  **Update source:** `pypi:ffmpeg-normalize`
 - **Repo:** https://github.com/slhck/ffmpeg-normalize  **Home:** https://github.com/slhck/ffmpeg-normalize
 - **Install:** `pip install ffmpeg-normalize`
 - **Used by:** audio  **Formats:** all  **Hardware:** cpu
