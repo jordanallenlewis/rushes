@@ -73,6 +73,14 @@ def test_srt_needs_confirmation_and_manual_choice_wins(ctx_factory):
     assert languages.confirmed(ctx) == "es-MX"
 
 
+def test_a_spoken_script_is_english_only_with_clear_words():
+    assert languages.of_script("Open the settings and pick a plan.") == "en"
+    assert languages.of_script("Wir sind in Berlin. Was will man mehr?") == ""
+    assert languages.of_script("Abre los ajustes y elige un plan.") == ""
+    assert languages.of_script("Открой the settings and go.") == ""
+    assert languages.of_script("Settings, plan, done.") == ""
+
+
 def test_language_explanation_once():
     guessed = languages.decision("auto", "es", 0.94)
     assert languages.describe({"a": guessed, "b": guessed}).startswith("Spanish, heard automatically.")

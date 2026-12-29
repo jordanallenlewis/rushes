@@ -184,6 +184,13 @@ def english_conflict(words: list[dict]) -> bool:
     return len(set(tokens)) < len(tokens) and ENGLISH_EVIDENCE.isdisjoint(tokens)
 
 
+def of_script(text: str) -> str:
+    """The language of a script Rushes has spoken itself: English with two words only English has, otherwise unknown."""
+    only_english = {"the", "and", "you", "your", "this", "that", "with", "they", "have"}
+    found = only_english.intersection(re.findall(r"[^\W\d_]+", text.casefold()))
+    return "en" if len(found) >= 2 and not english_conflict([{"w": w} for w in text.split()]) else ""
+
+
 NAMES = {
     "en": "English",
     "es": "Spanish",
