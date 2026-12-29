@@ -46,6 +46,7 @@ from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
 from . import asked as asked_mod
+from . import example as example_mod
 from . import footage as footage_mod
 from . import guard, home, spec
 from . import history as history_mod
@@ -345,6 +346,7 @@ def build_app(cfg: Config) -> Starlette:
     finder = footage_mod.Finder()
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
     speech = speech_model.Fetch()
+    interview = example_mod.Interview()
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
 
     def on_done(run: Any, stage: str) -> None:
@@ -2372,8 +2374,20 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve example")
     async def example_ep(request: Request) -> Response:
         body = await _small_body(request)
-        if body:
-            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        if body == {"interview": "progress"}:
+            return _ok("serve example", interview.progress())
+        if body == {"interview": "cancel"}:
+            interview.cancel()
+            return _ok("serve example", {"cancelled": True})
+        if body == {"interview": "start"}:
+            try:
+                result = await anyio.to_thread.run_sync(interview.open, root)
+            except (home.Exists, Refused):
+                raise RushesError("locked", "The example project changed while it was opening.") from None
+            if result is not None:
+                return _ok("serve example", result, 201 if result.get("created") else 200)
+        elif body:
+            raise RushesError("usage", "unknown example request", fix='send {} or {"interview": "start"}')
         src = spec.example_source()
         if not (src / "take.mp4").is_file():
             raise NotImplementedError("the bundled sample take is not in this install")
@@ -2400,6 +2414,8 @@ def build_app(cfg: Config) -> Starlette:
                 "locked", f"{SAMPLE_TAKE} exists and is not a folder", fix=f"remove {root / SAMPLE_TAKE} and try again"
             ) from None
         data = {"take": SAMPLE_TAKE, "path": str(root / SAMPLE_TAKE), "created": created}
+        if body:
+            data["fallback"] = True
         return _ok("serve example", data, 201 if created else 200)
 
     # -------------------------------------------------------------------------------- AI services

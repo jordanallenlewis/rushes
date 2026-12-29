@@ -27,6 +27,7 @@
   import SkimThumb from '../components/SkimThumb.svelte';
   import SourceList from '../components/SourceList.svelte';
   import DropZone from '../components/start/DropZone.svelte';
+  import ExampleDownload from '../components/start/ExampleDownload.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   // `behind`: the list is the backdrop of the first-run sheet, which then owns the page title and the keys.
@@ -97,7 +98,7 @@
   function setLayout(next: HomeLayout) { chosenLayout = next; keep('rushes.home.layout', next); }
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
 
-  const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
+  const hasSample = $derived(!!takes?.some((t) => t.take.startsWith('Example interview') && t.videos.includes('example-interview.mp4')));
   async function start(take: string, profile: string) { starting = take; try { await autonomy.ready(app.client); await app.client.run(take, { profile, ...(app.caps.storyboard_approval ? { storyboard: autonomy.of(profile) === 'hands-off' ? 'auto' : 'ask' } : {}) }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
   /** A recording is on its way to it: the card shows how far, wherever the upload was started. */
   function arriving(take: string): ProjectState | null {
@@ -140,7 +141,8 @@
     if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);
   }
-  async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
+  let example = $state<ReturnType<typeof ExampleDownload>>();
+  const tryExample = () => void example?.open();
   function metaText(r: Row): string {
     const { t, run } = r;
     const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
@@ -159,7 +161,7 @@
   const canSelect = $derived(!!app.caps.projects && !!takes?.some((t) => t.runs.length));
   const listMenu = $derived([
     ...(canSelect ? [{ label: selecting ? 'Stop selecting' : 'Select', icon: 'check', run: () => (selecting ? stopSelecting() : (selecting = true)) }] : []),
-    ...(app.caps.example && !hasSample ? [{ label: 'Try the example', icon: 'film', run: () => void tryExample() }] : []),
+    ...(app.caps.example && !hasSample && !trying ? [{ label: 'Try the example', icon: 'film', run: tryExample }] : []),
     ...(app.caps.setup ? [{ label: 'Set up Rushes', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
   ]);
   onMount(() => commands.register([
@@ -207,6 +209,7 @@
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
+{#if !behind && app.caps.example}<ExampleDownload bind:this={example} bind:busy={trying} />{/if}
 <!-- the row is there while the list loads: the cards do not move down when it has come -->
 {#if takes?.length || (takes === null && !failed)}
   <div class="display">

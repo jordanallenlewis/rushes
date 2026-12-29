@@ -26,5 +26,7 @@ examples
 !examples/sample-take/take.mp4.json
 !examples/sample-take/transcript.json
 !examples/sample-take/MANIFEST.md
+!examples/example-interview/media.toml
+!examples/example-interview/MANIFEST.md
 docs
 plugins

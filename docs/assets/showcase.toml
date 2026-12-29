@@ -15,6 +15,12 @@ rev = 1
 file = "docs/assets/demo/before-after.webp"
 spokes = { "README.md" = 1 }
 
+[example.studio_interview]
+what = "The studio example project opens the interview about Venus and Jupiter"
+rev = 1
+watch = ["examples/example-interview/media.toml"]
+spokes = { "README.md" = 1, "docs/how-to/gui.md" = 1, "docs/how-to/reproduce-examples.md" = 1, "site/index.html" = 1 }
+
 [example.social_card]
 what = "The link preview card"
 rev = 3

@@ -673,6 +673,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "extends": "rushes_style_from_video:extends", "answers": "rushes_style_from_video:answers",
     },
     "POST /api/takes": {"name": "rushes_project:take", "exist_ok": "a project that is there already is opened with show"},
+    "POST /api/takes/example": {"interview": "only a person in the studio starts or stops the download, the tool uses the bundled recording"},
     "POST /api/profiles/{profile}/restore": {"n": "rushes_style_change:restore"},
     "POST /api/profiles/{profile}/notes": {
         "text": "rushes_style_change:text", "write": "rushes_style_change:save", "accept": "rushes_style_change:settings",

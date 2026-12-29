@@ -575,7 +575,12 @@ export class Client {
   stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
   /** The styles with what their cards are drawn from. */
   stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
-  example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
+  /** The first request waits for the interview or the built-in example. */
+  example(signal: AbortSignal): Promise<(NewTake & { fallback?: boolean }) | { cancelled: true }> {
+    return this.request('POST', 'api/takes/example', {}, { interview: 'start' }, signal);
+  }
+  exampleProgress(): Promise<{ done: number; total: number }> { return this.post('api/takes/example', { interview: 'progress' }); }
+  cancelExample(): Promise<{ cancelled: true }> { return this.post('api/takes/example', { interview: 'cancel' }); }
   /** Name a project; null drops the manual name (the video's title shows again). */
   rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
   /** Delete projects of a take to its trash (dry_run: only the names and the space they take). */

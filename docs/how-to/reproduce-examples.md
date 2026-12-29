@@ -1,21 +1,23 @@
 # Reproduce and compare an example
 
-Rushes keeps example media out of the repository. For an example you can download, a checked-in `media.toml` pins every
-public source file by exact byte count and SHA-256; `SOURCE.md` carries its licence and attribution. No such example is
-registered yet: `rushes examples list` says so. You can still [edit a NASA interview](#edit-a-nasa-interview) with Rushes.
+**Open the example** in the studio downloads a 33-second excerpt from a
+[NASA interview](../../examples/example-interview/MANIFEST.md) about Venus and Jupiter. The recording includes
+the pauses and filler words you can hear before editing. NASA does not endorse Rushes.
+The [download record](../../examples/example-interview/media.toml) pins the byte count and SHA-256.
 
 List examples without using the network, then explicitly fetch one:
 
 ```bash
 rushes examples list
-rushes examples fetch <slug>
+rushes examples fetch example-interview
 ```
 
 `fetch` is the only examples command that opens a network connection. It tries the official public HTTPS URL, then an
 optional mirror, streams to `<name>.part`, verifies both pins, and atomically renames the file into the Rushes user
 cache. It never writes media under the repository and never reads credentials. The command prints the cached path.
 
-Run the example with its documented profile. Compare the resulting run folder with the small recorded artifacts:
+For examples that include an `expected` folder, you can compare a run with the recorded results.
+The studio interview ships with the download record only.
 
 ```bash
 rushes examples check <slug> <run>

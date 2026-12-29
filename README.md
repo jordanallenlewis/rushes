@@ -64,7 +64,9 @@ rushes serve --open             # the studio, in your browser
 
 Rather use the command line? `rushes run ./my-footage --profile talking-head` does the whole edit.
 
-No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) uses a short sample recording.
+No footage at hand? **Open the example** in the studio downloads a 33-second [NASA interview](examples/example-interview/MANIFEST.md)
+about Venus and Jupiter. If the download fails, Rushes opens the built-in recording from the
+[first video tutorial](docs/tutorials/first-video.md). NASA does not endorse Rushes.
 
 ## Install
 

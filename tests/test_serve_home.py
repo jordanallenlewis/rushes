@@ -2,14 +2,21 @@
 """rushes serve, the home page's "New project" flow: the profile list, a new take folder, its file list, uploads into
 it and the bundled sample take. Every write stays under the root, never overwrites and never follows a link."""
 
+import hashlib
+import io
 import os
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
+from threading import Event
 
 import pytest
 
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
+from rushes import examples  # noqa: E402
 from rushes.serve import app as serve_app  # noqa: E402
 from rushes.serve import home, spec  # noqa: E402
 
@@ -376,6 +383,114 @@ def test_example_refuses_link_and_body(root, sample, tmp_path):
 
 def test_bundled_sample_exists_in_checkout():
     assert (spec.example_source() / "take.mp4").is_file()
+
+
+CLIP = b"recording"
+
+
+@pytest.fixture
+def interview(monkeypatch):
+    """Use the release URL and the real downloader, with a small file in place of the movie."""
+    manifest = examples.load_manifest("example-interview")
+    (file,) = manifest.files
+    assert file.url == "https://github.com/jordanallenlewis/rushes/releases/download/example-1/example-interview.mp4"
+    assert file.name == "example-interview.mp4" and 0 < file.size < 25_000_000
+    pin = replace(file, size=len(CLIP), sha256=hashlib.sha256(CLIP).hexdigest())
+    monkeypatch.setattr(examples, "load_manifest", lambda slug: replace(manifest, files=(pin,)))
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        return io.BytesIO(CLIP)
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    return calls
+
+
+def _interview(client, action="start"):
+    r = client.post("/api/takes/example", json={"interview": action}, headers=AUTH)
+    assert r.status_code in (200, 201), r.text
+    return r.json()["data"]
+
+
+def test_interview_downloads_on_request_and_reuses_verified_cache(root, sample, interview):
+    c = make_client(root)
+    c.get("/api/contract", headers=AUTH)
+    c.get("/api/takes", headers=AUTH)
+    assert _interview(c, "progress")["done"] == 0 and not interview
+    first = _interview(c)
+    assert first["created"] and first["take"] == "Example interview"
+    assert c.get("/api/takes/Example interview/start", headers=AUTH).json()["data"]["name"] == "Example interview"
+    project = root / first["take"]
+    cached = examples.cache_dir("example-interview") / "example-interview.mp4"
+    assert cached.read_bytes() == (project / cached.name).read_bytes() == CLIP
+    assert not (project / "transcript.json").exists()
+    assert "NASA does not endorse Rushes" in (project / "MANIFEST.md").read_text(encoding="utf-8")
+    again = _interview(c)
+    assert not again["created"] and again["take"] == first["take"]
+    other = root.parent / "other"
+    other.mkdir()
+    assert _interview(make_client(other))["created"]
+    assert (other / first["take"] / cached.name).read_bytes() == CLIP
+    assert len(interview) == 1
+    cached.write_bytes(b"x" * len(CLIP))
+    _interview(make_client(other))
+    assert len(interview) == 2 and cached.read_bytes() == CLIP
+
+
+def test_interview_leaves_an_existing_project_with_the_same_name_alone(root, sample, interview):
+    original = root / "Example interview"
+    original.mkdir()
+    (original / "example-interview.mp4").write_bytes(CLIP)
+    client = make_client(root)
+    opened = _interview(client)
+    assert opened["take"] == "Example interview 2"
+    assert tree(original) == {"example-interview.mp4"}
+    assert _interview(client)["take"] == opened["take"]
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["wrong-checksum", "offline"])
+def test_interview_falls_back_to_bundled_sample(root, sample, interview, monkeypatch, offline):
+    def broken(self, request, timeout):
+        interview.append(request.full_url)
+        if offline:
+            raise urllib.error.URLError("offline")
+        return io.BytesIO(b"x" * len(CLIP))
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", broken)
+    opened = _interview(make_client(root))
+    assert len(interview) == 1
+    assert opened["fallback"] is True and opened["take"] == "sample-take"
+    assert (root / "sample-take" / "take.mp4").read_bytes() == (sample / "take.mp4").read_bytes()
+    assert not (root / "Example interview").exists()
+    assert not list(examples.cache_dir().rglob("*.mp4"))
+    no_temps(examples.cache_dir())
+
+
+def test_cancel_stops_the_interview_without_opening_either_project(root, sample, interview, monkeypatch):
+    reading, resume = Event(), Event()
+
+    class Slow(io.BytesIO):
+        def read(self, size):
+            if self.tell():
+                reading.set()
+                assert resume.wait(5)
+            return super().read(3)
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", lambda *a, **kw: Slow(CLIP))
+    with make_client(root) as client, ThreadPoolExecutor(1) as pool:
+        opening = pool.submit(_interview, client)
+        try:
+            assert reading.wait(5)
+            assert _interview(client, "progress") == {"done": 3, "total": len(CLIP)}
+            assert _interview(client, "cancel") == {"cancelled": True}
+        finally:
+            resume.set()
+        assert opening.result(timeout=5) == {"cancelled": True}
+        assert not (root / "Example interview").exists() and not (root / "sample-take").exists()
+        assert not list(examples.cache_dir().rglob("*.mp4"))
+        no_temps(examples.cache_dir())
+        assert _interview(client)["created"]
 
 
 # ------------------------------------------------------------------------------------------------ contract
